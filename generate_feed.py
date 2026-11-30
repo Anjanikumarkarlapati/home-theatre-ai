@@ -2406,6 +2406,7 @@ html.is-tv .ht-updated {{ display: none; }}
   font-weight: 600;
   min-height: 44px;
   padding: 10px 20px;
+  white-space: nowrap;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-subtle);
   transition: transform 180ms var(--ease-glide), background-color 180ms var(--ease-glide), border-color 180ms var(--ease-glide);
@@ -2814,7 +2815,9 @@ a.ht-ott-chip:hover {{
 .ht-modal-backdrop {{
   position: fixed;
   inset: 0;
-  z-index: 100;
+  /* Above the search overlay (110): a movie opened from search results must be
+     visible, not hidden behind the still-open results panel. */
+  z-index: 120;
   background: var(--scrim-modal);
   backdrop-filter: blur(12px);
   display: flex;
@@ -2836,6 +2839,13 @@ a.ht-ott-chip:hover {{
   gap: 28px;
   padding: 28px;
   animation: htScaleIn 220ms var(--ease-glide);
+}}
+/* Poster column stays pinned while the modal scrolls (no blank half-screen);
+ * align-self:start keeps the column short so sticky actually has room to travel */
+.ht-modal > div:first-child {{
+  position: sticky;
+  top: 0;
+  align-self: start;
 }}
 .ht-modal-poster {{
   width: 100%;
@@ -2967,7 +2977,7 @@ a.ht-ott-chip:hover {{
   border: 1px solid var(--line-subtle);
   animation: htScaleIn 260ms var(--ease-glide);
 }}
-.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-gold); margin-bottom: 10px; }}
+.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-gold); background: rgba(8, 10, 16, 0.62); padding: 5px 12px; border-radius: 99px; width: fit-content; margin-bottom: 10px; }}
 .ht-ai-dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--accent-match); animation: htPulse 1.8s ease-in-out infinite; }}
 @keyframes htPulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 rgba(80, 220, 160, 0.55); }} 70% {{ box-shadow: 0 0 0 7px rgba(80, 220, 160, 0); }} }}
 .ht-ai-badge {{ margin-left: auto; padding: 2px 9px; border-radius: var(--radius-pill); background: rgba(8, 10, 16, 0.72); color: #ff7aa8; border: 1px solid rgba(255, 122, 168, 0.45); text-transform: none; letter-spacing: 0; }}
@@ -3159,6 +3169,22 @@ html.ht-tv .ht-ai-dot {{
   animation: none !important;
   filter: none !important;
 }}
+/* --- Live-TV audit fixes (961x541 class panels + v3.2 shell) --- */
+/* Focused vs active must never collide: the active pill is solid white, so the
+   TV focus ring is gold on every interactive control. */
+html.ht-tv :focus-visible,
+html.ht-tv .is-tv-focused {{
+  outline-color: #ffd60a !important;
+}}
+/* One-screen zero-scroll modal: the action row (Play / Trailer / Watched /
+   Close) sits above the fold right under the title; buzz + classifier panels
+   live below it. */
+html.ht-tv .ht-modal-backdrop {{ padding: 24px; }}
+html.ht-tv .ht-modal {{ max-height: calc(var(--vh-fit, 100vh) - 48px); gap: 24px; }}
+html.ht-tv .ht-modal > div:last-child {{ display: flex; flex-direction: column; min-width: 0; }}
+html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 14px; }}
+html.ht-tv .ht-modal-actions {{ margin-top: 4px; }}
+html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
   </style>
 </head>
 <body>
@@ -3259,6 +3285,7 @@ html.ht-tv .ht-ai-dot {{
         <div class="ht-social-tag" id="ht-modal-badge"></div>
         <h2 class="ht-modal-title" id="ht-modal-title"></h2>
         <div class="ht-modal-sub" id="ht-modal-sub"></div>
+        <div class="ht-modal-primary" id="ht-modal-primary"></div>
         <p class="ht-modal-overview" id="ht-modal-overview"></p>
         <div class="ht-modal-credits" id="ht-modal-credits"></div>
 
@@ -3315,6 +3342,9 @@ html.ht-tv .ht-ai-dot {{
         || /HomeTheatreTV|SmartTV|Android TV|BRAVIA|AFT|SHIELD|Chromecast|AI PONT|MiBOX|Amlogic/i.test(navigator.userAgent || "")
         || (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2);
       if (IS_LOW_RAM_TV) document.documentElement.classList.add("ht-tv");
+      // v3.2 shell bridge present -> OK on a card launches the classifier-picked
+      // OTT app in one tap instead of detouring through the details modal.
+      const TV_DIRECT_LAUNCH = Boolean(window.HTAndroidBridge);
 
       const STORAGE_KEY = "ht_ai_watched_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
@@ -3322,14 +3352,20 @@ html.ht-tv .ht-ai-dot {{
       /* TV viewport calibration — MUST run before any layout-dependent code.
        * The 10-foot design is calibrated for 1920x1080; panels reporting other
        * logical sizes (720p TVs, 4K TVs, odd panels) get one uniform zoom so
-       * cards, chrome and text keep the same angular size on every screen.
-       * Users can fine-tune their own panel with localStorage "ht_tv_zoom". */
+              * cards, chrome and text keep the same angular size on every screen.
+        * The floor stays BELOW the true fit scale so small logical panels
+        * (a 961x541 WebView on a 720p-class TV -> scale 0.5) still render the
+        * whole 1080p design inside the viewport: clamping to a higher floor
+        * overflows and clips the header, the rails, the 6th card and the
+        * modal, which is the clipping the live-TV audit captured. Overscan is
+        * the launcher's job, not the design's.
+        * Users can fine-tune their own panel with localStorage "ht_tv_zoom". */
       (function calibrateTvZoom() {{
         try {{
           const saved = parseFloat(localStorage.getItem("ht_tv_zoom") || "");
           let scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
           if (!isFinite(scale) || scale <= 0) return;
-          scale = Math.min(2.4, Math.max(0.62, scale));
+          scale = Math.min(2.4, Math.max(0.45, scale));
           if (!isNaN(saved) && saved >= 0.5 && saved <= 3) scale = saved;
           document.documentElement.style.zoom = String(scale);
           // Calibrated panels keep the 1080p design: opt every viewport-dependent
@@ -3471,16 +3507,20 @@ html.ht-tv .ht-ai-dot {{
         );
       }}
 
+      let sectionPinToken = 0;
       function scrollToSection(sec) {{
         if (!sec) return;
         // Re-pin the target for ~1s: the fold transition and lazy-loaded posters
         // above the rail shift layout after the first jump, and a one-shot target
         // would land the rail title under the sticky header. The loop stops as
-        // soon as the user navigates elsewhere.
+        // soon as the user navigates elsewhere or bumps the token (Top chip,
+        // D-pad moves) so it can never fight manual scrolling.
         const startMood = activeMood;
+        const token = ++sectionPinToken;
         let ticks = 0;
         const repin = () => {{
           ticks += 1;
+          if (token !== sectionPinToken) return;
           if (!sec.isConnected || activeMood !== startMood) return;
           const docTop = sec.getBoundingClientRect().top + window.scrollY;
           const targetRaw = docTop - (stickyHeaderHeight() + 16);
@@ -3787,7 +3827,10 @@ html.ht-tv .ht-ai-dot {{
 
         renderClassifierPanel(data);
 
-        modalActions.innerHTML = "";
+        // Primary action row: rendered into #ht-modal-primary (top of the modal,
+        // above the fold on TV); #ht-modal-actions keeps "More like this" below.
+        const primaryActions = document.getElementById("ht-modal-primary") || modalActions;
+        primaryActions.innerHTML = "";
         getOrderedActions(data).forEach((act, idx) => {{
           const a = document.createElement("a");
           a.className = (idx === 0 ? "ht-btn ht-btn--primary" : "ht-btn ht-btn--secondary") + " ht-ott-launch";
@@ -3795,7 +3838,7 @@ html.ht-tv .ht-ai-dot {{
           a.rel = "noopener noreferrer";
           applyLaunchAttrs(a, data.id, act);
           a.textContent = "▶ Play on " + act.platform;
-          modalActions.appendChild(a);
+          primaryActions.appendChild(a);
         }});
 
         const trailerLink = document.createElement("a");
@@ -3804,7 +3847,7 @@ html.ht-tv .ht-ai-dot {{
         trailerLink.target = "_blank";
         trailerLink.rel = "noopener";
         trailerLink.textContent = (data.actions && data.actions.length) ? "🎬 Trailer" : "🔍 Watch Trailer / Check OTT";
-        modalActions.appendChild(trailerLink);
+        primaryActions.appendChild(trailerLink);
 
         const hideBtn = document.createElement("button");
         hideBtn.type = "button";
@@ -3818,15 +3861,16 @@ html.ht-tv .ht-ai-dot {{
           renderLibrary();
           closeMovieModal();
         }});
-        modalActions.appendChild(hideBtn);
+        primaryActions.appendChild(hideBtn);
 
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
         closeBtn.className = "ht-btn ht-btn--ghost";
-        closeBtn.textContent = "✕ Back";
+        closeBtn.textContent = "✕ Close";
         closeBtn.addEventListener("click", () => closeMovieModal());
-        modalActions.appendChild(closeBtn);
+        primaryActions.appendChild(closeBtn);
 
+        modalActions.innerHTML = "";
         // "More like this": classifier similarity over the catalog the TV already has
         const similar = findSimilar(data.id, 6);
         if (similar.length >= 3) {{
@@ -3868,8 +3912,11 @@ html.ht-tv .ht-ai-dot {{
         // Note: no history.pushState for modals — the TV Back key is forwarded to
         // window.htHandleBack() by the Android shell, so page history stays a single
         // entry and Back can never walk stale modal states or exit the hub.
-        const firstAction = modalActions.querySelector("a, button");
-        if (firstAction) firstAction.focus({{ preventScroll: true }});
+        // Reopened modals keep their previous panel scroll — always start at the top
+        const panelEl = document.getElementById("ht-modal");
+        if (panelEl) panelEl.scrollTop = 0;
+        const firstAction = primaryActions.querySelector("a, button");
+        if (firstAction) firstAction.focus();
       }}
 
       function closeMovieModal(fromPopState = false) {{
@@ -3934,7 +3981,14 @@ html.ht-tv .ht-ai-dot {{
       }}
 
       document.addEventListener("keydown", (e) => {{
-        const key = e.key;
+        const rawKey = e.key;
+        let key = rawKey;
+        if (!key && e.keyCode) {{
+          // Some TV firmwares (realme/Hisense/Vu etc.) deliver remapped D-pad events
+          // with an empty key name — fall back to keyCode so navigation never dies.
+          const map = {{ 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 13: "Enter", 27: "Escape" }};
+          key = map[e.keyCode] || "";
+        }}
 
         // Search overlay trap: Escape / Back (or Backspace on an empty field) closes;
         // arrow keys fall through to the row navigator, which only sees overlay rows.
@@ -3964,14 +4018,51 @@ html.ht-tv .ht-ai-dot {{
             return;
           }}
           if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(key)) {{
-            const items = Array.from(modalActions.querySelectorAll("a, button")).filter(isVisible);
+            const items = Array.from(
+              document.querySelectorAll("#ht-modal-primary a, #ht-modal-primary button, #ht-modal-actions a, #ht-modal-actions button")
+            ).filter(isVisible);
             if (!items.length) return;
             e.preventDefault();
-            const idx = Math.max(0, items.indexOf(document.activeElement));
-            const delta = (key === "ArrowRight" || key === "ArrowDown") ? 1 : -1;
-            const next = items[(idx + delta + items.length) % items.length];
-            next.focus({{ preventScroll: true }});
-            next.scrollIntoView({{ block: "nearest", inline: "nearest" }});
+            const modalPanel = document.getElementById("ht-modal");
+            let idx = items.indexOf(document.activeElement);
+            if (idx === -1) idx = 0;
+            let nextIdx;
+            if (key === "ArrowLeft") {{
+              // TV affordance: Left = top of the modal. One keypress returns a
+              // scrolled-down panel to the title, poster and overview.
+              if (modalPanel) modalPanel.scrollTop = 0;
+              items[0].focus();
+              try {{
+                items[0].scrollIntoView({{ block: "nearest", inline: "nearest" }});
+              }} catch (_) {{
+                items[0].scrollIntoView();
+              }}
+              return;
+            }} else if (key === "ArrowRight") {{
+              nextIdx = items.length - 1;
+            }} else {{
+              // Up/Down walk the actions WITHOUT wrap: pressing Up at the top stays
+              // put instead of teleporting to the bottom of "More like this".
+              nextIdx = Math.min(items.length - 1, Math.max(0, idx + (key === "ArrowDown" ? 1 : -1)));
+              if (nextIdx === idx) {{
+                // Clamped: honor the intent anyway. Up at the first action rolls the
+                // panel back to the title; the panel otherwise stays scrolled down.
+                if (key === "ArrowUp" && modalPanel) modalPanel.scrollTop = 0;
+                return;
+              }}
+            }}
+            const next = items[nextIdx];
+            // Plain focus() lets the modal panel scroll the target into view —
+            // the standard TV-WebView pattern (never pair focus with preventScroll
+            // and expect the panel to follow). Always scroll, even when the index
+            // is clamped: the panel may have been scrolled while this action kept
+            // focus, and the user must be able to walk the panel back up.
+            next.focus();
+            try {{
+              next.scrollIntoView({{ block: "nearest", inline: "nearest" }});
+            }} catch (_) {{
+              next.scrollIntoView();
+            }}
           }}
           return;
         }}
@@ -3982,8 +4073,15 @@ html.ht-tv .ht-ai-dot {{
           const mid = document.activeElement.getAttribute("data-movie-id");
           if (key === "Enter") {{
             e.preventDefault();
-            // OK inspects the title (details modal); quick-play chip launches OTT.
-            openMovieModal(mid);
+            // With the v3.2 HTAndroidBridge, OK launches the classifier-picked OTT
+            // in one tap (live-TV audit: 3 D-pad presses just to reach Play).
+            // The details modal stays the fallback (no bridge / theatrical-only).
+            const act = TV_DIRECT_LAUNCH ? resolvePreferredAction(mid) : null;
+            if (act) {{
+              launchMovieAction(act, (CATALOG[String(mid)] || {{}}).trailer_url);
+            }} else {{
+              openMovieModal(mid);
+            }}
             return;
           }}
           if (key === "i" || key === "I" || key === "ContextMenu" || key === "Info") {{
@@ -3994,6 +4092,7 @@ html.ht-tv .ht-ai-dot {{
         }}
 
         if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(key)) return;
+        sectionPinToken += 1; // D-pad movement always wins over a pending section re-pin
         if (document.activeElement && document.activeElement.tagName === "INPUT" && (key === "ArrowLeft" || key === "ArrowRight")) {{
           return;
         }}
@@ -4098,11 +4197,17 @@ html.ht-tv .ht-ai-dot {{
 
         const card = e.target.closest(".ht-card");
         if (card) {{
-          // A card click always inspects the title: the modal carries the classifier
-          // panel, the classifier-picked "Play on X" one-tap, trailer and similar row.
-          // Silent OTT-launch failures (app missing / scheme blocked) made cards feel
-          // unclickable — direct launch stays on the quick-play chip and modal action.
-          openMovieModal(card.getAttribute("data-movie-id"));
+          const mid = card.getAttribute("data-movie-id");
+          const act = TV_DIRECT_LAUNCH ? resolvePreferredAction(mid) : null;
+          if (act) {{
+            launchMovieAction(act, (CATALOG[String(mid)] || {{}}).trailer_url);
+          }} else {{
+            // A card click always inspects the title: the modal carries the classifier
+            // panel, the classifier-picked "Play on X" one-tap, trailer and similar row.
+            // Silent OTT-launch failures (app missing / scheme blocked) made cards feel
+            // unclickable — direct launch stays on the quick-play chip and modal action.
+            openMovieModal(mid);
+          }}
         }}
       }});
 
@@ -4122,6 +4227,18 @@ html.ht-tv .ht-ai-dot {{
       }}
 
       document.addEventListener("focusin", (e) => {{
+        // TV: keep one persistent focus ring class on whatever the D-pad lands on
+        // (cold launch, header pills, cards, modal actions) so focus is always visible.
+        if (document.documentElement.classList.contains("ht-tv") && e.target && e.target.classList) {{
+          const prev = document.querySelector(".is-tv-focused");
+          if (prev && prev !== e.target) prev.classList.remove("is-tv-focused");
+          if (e.target.classList.contains("ht-card")
+            || e.target.tagName === "BUTTON"
+            || e.target.tagName === "A"
+            || e.target.tagName === "INPUT") {{
+            e.target.classList.add("is-tv-focused");
+          }}
+        }}
         const card = e.target.closest && e.target.closest(".ht-card");
         if (!card) return;
         centerElementInRow(card);
@@ -4219,12 +4336,16 @@ html.ht-tv .ht-ai-dot {{
       const scrollTopBtn = document.getElementById("ht-scroll-top");
       if (scrollTopBtn) {{
         scrollTopBtn.addEventListener("click", () => {{
+          sectionPinToken += 1; // cancel any active section re-pin so it can't yank back
           glideScroll(window, "y", 0);
-          // Exact snap after the glide settles so the chip always ends at y=0
+          // Exact snap after the glide settles so the chip always ends at y=0 —
+          // focus first (no scroll), then pin to top twice: once immediately and
+          // once after the header fold settles (it shifts content on expansion).
           setTimeout(() => {{
-            window.scrollTo(0, 0);
             const firstCard = document.querySelector('.ht-card:not([hidden])');
             if (firstCard) firstCard.focus({{ preventScroll: true }});
+            window.scrollTo(0, 0);
+            requestAnimationFrame(() => window.scrollTo(0, 0));
           }}, 750);
         }});
       }}
@@ -4893,13 +5014,17 @@ html.ht-tv .ht-ai-dot {{
       applyFilters();
       renderLibrary();
 
-      // 10-foot TV: land initial focus on the first card so the D-pad glow shows immediately
-      if (/TV|SmartTV|Android;.*;.*(BRAVIA|AFT|SHIELD|Chromecast)/i.test(navigator.userAgent)) {{
-        const firstCard = document.querySelector('.ht-card');
-        if (firstCard) {{
-          firstCard.focus({{ preventScroll: true }});
-          firstCard.classList.add('is-tv-focused');
-          firstCard.scrollIntoView({{ block: 'center', inline: 'start' }});
+      // 10-foot TV: land initial focus where playback starts — the Hero Play
+      // button (zero D-pad presses to launch), else the first card. Detected via
+      // the ht-tv class (shell bridge + TV UA + low-RAM), which also covers AI
+      // PONT-class panels the old narrow UA regex missed.
+      if (document.documentElement.classList.contains("ht-tv")) {{
+        const heroPlay = document.getElementById("ht-hero-play-btn");
+        const initialTarget = (heroPlay && heroPlay.offsetParent !== null) ? heroPlay : document.querySelector(".ht-card");
+        if (initialTarget) {{
+          initialTarget.focus({{ preventScroll: true }});
+          initialTarget.classList.add("is-tv-focused");
+          window.scrollTo(0, 0);
         }}
       }}
     }})();

@@ -2280,6 +2280,7 @@ html.is-tv .ht-updated {{ display: none; }}
 .ht-dock::-webkit-scrollbar, .ht-mood-bar::-webkit-scrollbar, .ht-filter-bar::-webkit-scrollbar {{ display: none; }}
 .ht-dock {{ margin-bottom: 4px; }}
 .ht-filter-bar {{ margin-top: 6px; }}
+.ht-filter-bar .ht-chip, .ht-filter-bar .ht-profile-btn {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
 
 .ht-dock-btn, .ht-mood-pill, .ht-chip, .ht-profile-btn {{
   flex: 0 0 auto;
@@ -2936,9 +2937,11 @@ a.ht-ott-chip:hover {{
 .ht-menu-canvas.is-live {{ opacity: 0.9; }}
 
 .ht-mood-pill {{
-  position: relative; overflow: hidden; gap: 8px;
-  font-size: 1rem;
-  padding: 9px 20px;
+  position: relative; overflow: hidden; gap: 9px;
+  font-size: 1.3rem;
+  font-weight: 700;
+  padding: 11px 26px;
+  min-height: 52px;
   background: var(--bg-elevated); color: var(--ink-secondary);
   border-color: var(--line-subtle);
   transform: translateZ(0);
@@ -2946,6 +2949,7 @@ a.ht-ott-chip:hover {{
     background-color 260ms ease, color 200ms ease, border-color 200ms ease;
 }}
 .ht-mood-pill .ht-pill-glyph {{ display: inline-flex; color: var(--pill-color, currentColor); opacity: 0.92; transition: transform 320ms cubic-bezier(0.22, 1.5, 0.36, 1); }}
+.ht-mood-pill .ht-pill-glyph svg {{ width: 24px; height: 24px; }}
 .ht-mood-pill .ht-pill-label {{ white-space: nowrap; }}
 .ht-mood-pill .ht-pill-spark {{
   position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, #fff);

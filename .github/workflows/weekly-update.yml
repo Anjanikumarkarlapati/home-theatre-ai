@@ -37,6 +37,7 @@ jobs:
       - name: Generate Telugu OTT movie feed
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python generate_feed.py
 
       - name: Commit and push updated index.html

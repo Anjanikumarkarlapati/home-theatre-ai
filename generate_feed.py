@@ -27,6 +27,7 @@ from social_pulse import (
     norm_title_key,
     scrape_monthly_telugu_releases,
 )
+from gemini_enrich import LANGUAGE_LABELS as GEMINI_LANGUAGE_LABELS, apply_gemini_enrichment
 
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
@@ -70,8 +71,9 @@ OTT_PLATFORMS: dict[str, dict[str, Any]] = {
         "package": "com.suntv.sunnxt",
     },
     "ETV Win": {
-        "provider_ids": (614, 1815),
-        "aliases": ("etv win", "etvwin"),
+        # Not a TMDB-listed India provider — matching relies on the JustWatch alias path only.
+        "provider_ids": (),
+        "aliases": ("etv win", "etvwin", "etv win original"),
         "package": "com.etvwin.mobile",
     },
 }
@@ -361,7 +363,8 @@ class CatalogEnricher:
         if year:
             params["primary_release_year"] = year
         results = _tmdb_get(self.session, self.api_key, "/search/movie", params).get("results") or []
-        te_matches = [m for m in results if m.get("original_language") == "te" and m.get("id")]
+        # TMDB mis-tags Telugu films as Tamil (and vice versa) — accept both, Gemini corrects labels later.
+        te_matches = [m for m in results if m.get("original_language") in ("te", "ta") and m.get("id")]
         if not te_matches and year:
             # Retry without strict year in case theatrical/OTT year shifted by 1
             results2 = _tmdb_get(
@@ -371,7 +374,7 @@ class CatalogEnricher:
                 {"query": title.strip(), "region": "IN", "include_adult": "false"},
             ).get("results") or []
             for m in results2:
-                if m.get("original_language") == "te" and m.get("id"):
+                if m.get("original_language") in ("te", "ta") and m.get("id"):
                     ry = str(m.get("release_date") or "")[:4]
                     if not ry.isdigit() or abs(int(ry) - year) <= 1:
                         te_matches.append(m)
@@ -505,7 +508,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
                     "watch_region": "IN",
                     "with_watch_monetization_types": "flatrate|free|ads",
                     "with_watch_providers": all_provider_ids,
-                    "with_original_language": "te",
+                    "with_original_language": "te|ta",
                     "primary_release_date.gte": since,
                     "primary_release_date.lte": today.isoformat(),
                     "sort_by": "primary_release_date.desc",
@@ -514,7 +517,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
                 },
             )
             for m in payload.get("results") or []:
-                if m.get("id") and m.get("original_language") == "te":
+                if m.get("id") and m.get("original_language") in ("te", "ta"):
                     fresh_pool.setdefault(int(m["id"]), dict(m))
         if len(fresh_pool) >= 18:
             break
@@ -637,7 +640,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
                 api_key,
                 "/discover/movie",
                 {
-                    "with_original_language": "te",
+                    "with_original_language": "te|ta",
                     "primary_release_year": current_year,
                     "sort_by": sort_by,
                     "include_adult": "false",
@@ -645,7 +648,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
                 },
             )
             for m in res.get("results") or []:
-                if m.get("id") and m.get("original_language") == "te":
+                if m.get("id") and m.get("original_language") in ("te", "ta"):
                     tmdb_year_pool.setdefault(int(m["id"]), dict(m))
 
     # Targeted TMDB lookup for scraped titles in current month & adjacent months so posters/OTT resolve
@@ -858,7 +861,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
     year = rdate[:4] or "2026"
     vote = float(m.get("vote_average") or 0.0)
     score_txt = f"★ {vote:.1f}" if vote > 0 else "NEW"
-    genres = " · ".join(GENRE_NAMES[g] for g in (m.get("genre_ids") or []) if g in GENRE_NAMES)[:34]
+    genres = ", ".join(GENRE_NAMES[g] for g in (m.get("genre_ids") or []) if g in GENRE_NAMES)[:34]
     platforms = list(m.get("platforms") or [])
     deeplinks: dict[str, dict[str, str]] = dict(m.get("deeplinks") or {})
     poster_url = str(m.get("poster_url") or "")
@@ -867,6 +870,11 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
     match_pct = int(social.get("match_pct") or 85)
     social_badge = str(social.get("badge") or "Telugu Pick")
     is_family_safe = "1" if 27 not in (m.get("genre_ids") or []) else "0"
+    lang_code = str(m.get("original_language") or "te")
+    lang_label = GEMINI_LANGUAGE_LABELS.get(lang_code, "Telugu")
+    if m.get("is_dub"):
+        lang_label = f"{lang_label} (Dub)"
+    why_line = str(m.get("why") or "").strip()
 
     if poster_url:
         poster_html = (
@@ -880,7 +888,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
             f'<div class="ht-poster-fallback">'
             f'<span class="ht-match-pill">{match_pct}% Match</span>'
             f'<div class="ht-poster-fallback-title">{html.escape(title)}</div>'
-            f'<div class="ht-poster-fallback-meta">Telugu · {html.escape(rdate or year)}</div>'
+            f'<div class="ht-poster-fallback-meta">{html.escape(lang_label)} · {html.escape(rdate or year)}</div>'
             f"</div>"
         )
 
@@ -912,14 +920,16 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         f'data-family-safe="{is_family_safe}" data-title-search="{html.escape(title.lower())}">'
         f"{poster_html}"
         f'<div class="ht-card-body">'
-        f'<div class="ht-social-tag">{html.escape(social_badge)}</div>'
         f'<h3 class="ht-movie-title">{html.escape(title)}</h3>'
         f'<div class="ht-meta-row">'
+        f'<span class="ht-social-tag">{html.escape(social_badge)}</span>'
         f'<span class="ht-meta-score">{html.escape(score_txt)}</span>'
         f"<span>{html.escape(rdate if section_key.startswith('month_') and rdate else year)}</span>"
+        f"<span>{html.escape(lang_label)}</span>"
         + (f"<span>{html.escape(genres)}</span>" if genres else "")
         + "</div>"
-        f'<div class="ht-ott-row">{ott_chips}</div>'
+        + (f'<p class="ht-why-line">{html.escape(why_line)}</p>' if why_line else "")
+        + f'<div class="ht-ott-row">{ott_chips}</div>'
         f"{primary_play_html}"
         f"</div>"
         f"</article>"
@@ -946,8 +956,8 @@ def _render_rail_section(
           <p class="ht-rail-sub">{html.escape(subtitle)}</p>
         </div>
         <div class="ht-rail-paddles" aria-hidden="true">
-          <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll left">‹</button>
-          <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll right">›</button>
+          <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll left">Back</button>
+          <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll right">Next</button>
         </div>
       </div>
       <div class="ht-rail" id="rail-{html.escape(rail_id)}" data-tv-row="rail">
@@ -1013,7 +1023,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
       <div class="ht-hero-content">
         <div class="ht-hero-eyebrow">
           <span class="ht-live-dot"></span>
-          <span>TELUGU CINEMA SPOTLIGHT · {int(h_social.get("match_pct") or 92)}% AI MATCH</span>
+          <span>Telugu cinema spotlight: {int(h_social.get("match_pct") or 92)}% AI match</span>
           <span class="ht-hero-badge">{html.escape(str(h_social.get("badge") or "Trending on OTT"))}</span>
         </div>
         <h2 class="ht-hero-title" id="ht-hero-title">{html.escape(h_title)}</h2>
@@ -1026,8 +1036,8 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         <p class="ht-hero-overview" id="ht-hero-overview">{html.escape(h_overview)}</p>
         <div class="ht-hero-actions" data-tv-row="controls">
           {hero_cta}
-          <button type="button" class="ht-btn ht-btn--secondary" id="ht-hero-more-btn" data-open-movie="{h_id}">ⓘ Select Title &amp; Social Pulse</button>
-          <button type="button" class="ht-btn ht-btn--ghost" data-jump-section="ht-monthly-explorer">📅 {html.escape(MONTH_NAMES[current_month])} {year} Releases</button>
+          <button type="button" class="ht-btn ht-btn--secondary" id="ht-hero-more-btn" data-open-movie="{h_id}">Details &amp; social pulse</button>
+          <button type="button" class="ht-btn ht-btn--ghost" data-jump-section="ht-monthly-explorer">{html.escape(MONTH_NAMES[current_month])} {year} releases</button>
         </div>
       </div>
     </section>"""
@@ -1090,7 +1100,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     rails_parts.append(
         _render_rail_section(
             "classics_2000s",
-            "2000s Golden Telugu Classics (2000–2009)",
+            "2000s Golden Telugu Classics (2000 to 2009)",
             "Iconic blockbusters, Trivikram/Rajamouli/Sukumar milestones, and evergreen rewatchable hits",
             catalog.get("classics_2000s") or [],
             mood_tag="classics_2000s",
@@ -1109,7 +1119,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         m_items = monthly_data.get(str(m_num)) or []
         is_cur = m_num == current_month
         is_future = m_num > current_month
-        badge_suffix = " · This Month" if is_cur else (" · Upcoming" if is_future else "")
+        badge_suffix = " (This Month)" if is_cur else (" (Upcoming)" if is_future else "")
         active_cls = " is-active" if is_cur else ""
         hidden_attr = "" if is_cur else " hidden"
 
@@ -1154,7 +1164,9 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;100,600;100,700;125,600&display=swap" rel="stylesheet">
   <style>
-/* Astryx-inspired 10-foot Dark Cinema Design System · Pure Telugu TV Edition v3.0 */
+/* Hallmark · shape: app screen · genre: atmospheric · theme: Dark Cinema (by request, Telugu TV v3 r1)
+ * axes: dark/grotesk-sans/cool · posture: committed · signature: hero billboard + D-pad OTT rails
+ * sweep: sloplint post-migration · waived: 58 word count (movie catalog), F7 container repeats (rail system) */
 :root {{
   color-scheme: dark;
   --bg-canvas: #07090e;
@@ -1172,6 +1184,36 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --accent-gold: #f5c518;
   --accent-match: #22c55e;
   --focus-ring: #ffffff;
+  --paper-bright: #f2f6fb;
+  --edge-fade: #000000;
+  --bg-deep: #0b101b;
+  --bg-deep-2: #090d16;
+  --bg-nav: #0f172a;
+  --bg-hero-fallback: #1e293b;
+  --glow-cinema: var(--glow-cinema);
+  --glow-gold: var(--glow-gold);
+  --focus-halo: var(--focus-halo);
+  --focus-shadow: var(--focus-shadow);
+  --glass-header: var(--glass-header);
+  --glass-dock: var(--glass-dock);
+  --scrim-modal: var(--scrim-modal);
+  --scrim-96: var(--scrim-96);
+  --scrim-95: var(--scrim-95);
+  --scrim-84: var(--scrim-84);
+  --scrim-82: var(--scrim-82);
+  --scrim-32: var(--scrim-32);
+  --scrim-black-32: var(--scrim-black-32);
+  --paper-a06: var(--paper-a06);
+  --paper-a09: var(--paper-a09);
+  --paper-a10: var(--paper-a10);
+  --paper-a12: var(--paper-a12);
+  --paper-a14: var(--paper-a14);
+  --paper-a22: var(--paper-a22);
+  --paper-a24: var(--paper-a24);
+  --pulse-a45: var(--pulse-a45);
+  --pulse-a16: var(--pulse-a16);
+  --match-a45: var(--match-a45);
+  --gold-a12: var(--gold-a12);
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -1183,6 +1225,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
 html {{
+  overflow-x: clip;
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
@@ -1199,8 +1242,8 @@ body {{
   margin: 0;
   overflow-x: clip;
   background:
-    radial-gradient(circle at 18% 0%, rgba(229, 9, 20, 0.11), transparent 38%),
-    radial-gradient(circle at 85% 8%, rgba(245, 197, 24, 0.07), transparent 34%),
+    radial-gradient(circle at 18% 0%, var(--glow-cinema), transparent 38%),
+    radial-gradient(circle at 85% 8%, var(--glow-gold), transparent 34%),
     var(--bg-canvas);
   padding-bottom: 72px;
 }}
@@ -1211,7 +1254,7 @@ body {{
 :focus-visible, .is-tv-focused {{
   outline: 3px solid var(--focus-ring) !important;
   outline-offset: 3px;
-  box-shadow: 0 0 0 6px rgba(229, 9, 20, 0.38), 0 22px 44px -12px rgba(0, 0, 0, 0.85) !important;
+  box-shadow: 0 0 0 6px var(--focus-halo), 0 22px 44px -12px var(--focus-shadow) !important;
 }}
 
 /* Sticky Cinema Navigation Header */
@@ -1244,7 +1287,7 @@ body {{
   justify-content: center;
   padding: 4px 10px;
   background: var(--accent-cinema);
-  color: #fff;
+  color: var(--paper-bright);
   font-weight: 700;
   font-size: 0.82rem;
   letter-spacing: 0.08em;
@@ -1252,6 +1295,7 @@ body {{
 }}
 h1 {{
   margin: 0;
+  text-wrap: balance;
   font-size: clamp(1.25rem, 2vw, 1.65rem);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -1312,7 +1356,7 @@ h1 {{
   transition: transform 180ms var(--ease-glide), background-color 180ms var(--ease-glide), color 180ms var(--ease-glide), border-color 180ms var(--ease-glide);
 }}
 .ht-dock-btn {{
-  background: rgba(248, 250, 252, 0.06);
+  background: var(--paper-a06);
   color: var(--ink-primary);
 }}
 .ht-dock-btn:hover, .ht-mood-pill:hover, .ht-chip:hover, .ht-profile-btn:hover {{
@@ -1322,7 +1366,7 @@ h1 {{
 }}
 .ht-mood-pill.is-active {{
   background: var(--accent-cinema);
-  color: #fff;
+  color: var(--paper-bright);
   border-color: var(--accent-cinema);
 }}
 .ht-chip.is-active, .ht-profile-btn.is-active {{
@@ -1338,9 +1382,9 @@ h1 {{
   border-radius: var(--radius-lg);
   overflow: hidden;
   background:
-    linear-gradient(90deg, rgba(7, 9, 14, 0.96) 0%, rgba(7, 9, 14, 0.82) 48%, rgba(7, 9, 14, 0.32) 100%),
-    linear-gradient(0deg, rgba(7, 9, 14, 0.95) 0%, transparent 45%),
-    var(--hero-bg, radial-gradient(circle at 70% 30%, #1e293b, #07090e));
+    linear-gradient(90deg, var(--scrim-96) 0%, var(--scrim-82) 48%, var(--scrim-32) 100%),
+    linear-gradient(0deg, var(--scrim-95) 0%, transparent 45%),
+    var(--hero-bg, radial-gradient(circle at 70% 30%, var(--bg-hero-fallback), var(--bg-canvas)));
   background-size: cover;
   background-position: center 22%;
   border: 1px solid var(--line-subtle);
@@ -1357,8 +1401,7 @@ h1 {{
   align-items: center;
   gap: 8px;
   font-size: 0.76rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 600;
   color: var(--accent-match);
   margin-bottom: 8px;
 }}
@@ -1371,7 +1414,7 @@ h1 {{
 .ht-hero-badge {{
   padding: 2px 8px;
   border-radius: var(--radius-sm);
-  background: rgba(248, 250, 252, 0.12);
+  background: var(--paper-a12);
   color: var(--ink-primary);
   letter-spacing: 0.02em;
 }}
@@ -1425,7 +1468,7 @@ h1 {{
 }}
 .ht-btn--primary {{
   background: var(--accent-cinema);
-  color: #fff;
+  color: var(--paper-bright);
   border-color: var(--accent-cinema);
 }}
 .ht-btn--primary:hover {{
@@ -1433,13 +1476,13 @@ h1 {{
   border-color: var(--accent-cinema-hover);
 }}
 .ht-btn--secondary {{
-  background: rgba(248, 250, 252, 0.14);
+  background: var(--paper-a14);
   color: var(--ink-primary);
-  border-color: rgba(248, 250, 252, 0.24);
+  border-color: var(--paper-a24);
 }}
-.ht-btn--secondary:hover {{ background: rgba(248, 250, 252, 0.22); }}
+.ht-btn--secondary:hover {{ background: var(--paper-a22); }}
 .ht-btn--ghost {{
-  background: rgba(14, 19, 29, 0.75);
+  background: var(--glass-dock);
   color: var(--ink-secondary);
 }}
 .ht-btn--ghost:hover {{ color: var(--ink-primary); border-color: var(--line-strong); }}
@@ -1458,6 +1501,7 @@ h1 {{
   margin-bottom: 12px;
 }}
 .ht-rail-header h2 {{
+  text-wrap: balance;
   margin: 0;
   font-size: clamp(1.18rem, 1.7vw, 1.45rem);
   font-weight: 600;
@@ -1494,8 +1538,21 @@ h1 {{
   padding: 14px var(--gutter) 22px;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--gutter);
+  scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, var(--edge-fade) var(--gutter), var(--edge-fade) calc(100% - 56px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, var(--edge-fade) var(--gutter), var(--edge-fade) calc(100% - 56px), transparent 100%);
 }}
 .ht-rail::-webkit-scrollbar {{ display: none; }}
+.ht-card {{ scroll-snap-align: start; }}
+/* Staggered rail reveal (GPU-only: opacity + transform, capped at the 6th card) */
+.ht-rail .ht-card {{ animation: htScaleIn 460ms var(--ease-glide) both; }}
+.ht-rail .ht-card:nth-child(2) {{ animation-delay: 60ms; }}
+.ht-rail .ht-card:nth-child(3) {{ animation-delay: 120ms; }}
+.ht-rail .ht-card:nth-child(4) {{ animation-delay: 180ms; }}
+.ht-rail .ht-card:nth-child(5) {{ animation-delay: 240ms; }}
+.ht-rail .ht-card:nth-child(n + 6) {{ animation-delay: 300ms; }}
 
 /* GPU-Animated TV Movie Card */
 .ht-card {{
@@ -1510,7 +1567,7 @@ h1 {{
   cursor: pointer;
   transform: translate3d(0, 0, 0) scale(1);
   will-change: transform;
-  transition: transform 220ms var(--ease-glide), background-color 220ms var(--ease-glide), border-color 220ms var(--ease-glide), box-shadow 220ms var(--ease-glide);
+  transition: transform 220ms var(--ease-glide), background-color 220ms var(--ease-glide), border-color 220ms var(--ease-glide);
 }}
 .ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {{
   transform: translate3d(0, -6px, 0) scale(1.05);
@@ -1522,7 +1579,7 @@ h1 {{
   position: relative;
   width: 100%;
   aspect-ratio: 2 / 3;
-  background: #0b101b;
+  background: var(--bg-deep);
   overflow: hidden;
 }}
 .ht-poster-frame img {{
@@ -1540,7 +1597,7 @@ h1 {{
   flex-direction: column;
   justify-content: flex-end;
   padding: 16px;
-  background: linear-gradient(160deg, #1e293b 0%, #0f172a 60%, #090d16 100%);
+  background: linear-gradient(160deg, var(--bg-hero-fallback) 0%, var(--bg-nav) 60%, var(--bg-deep-2) 100%);
 }}
 .ht-poster-fallback-title {{ font-size: 1.05rem; font-weight: 700; line-height: 1.25; }}
 .ht-poster-fallback-meta {{ font-size: 0.8rem; color: var(--ink-muted); margin-top: 4px; }}
@@ -1551,8 +1608,8 @@ h1 {{
   left: 8px;
   padding: 3px 8px;
   border-radius: var(--radius-sm);
-  background: rgba(7, 9, 14, 0.84);
-  border: 1px solid rgba(34, 197, 94, 0.45);
+  background: var(--scrim-84);
+  border: 1px solid var(--match-a45);
   color: var(--accent-match);
   font-size: 0.72rem;
   font-weight: 700;
@@ -1604,13 +1661,13 @@ h1 {{
 .ht-ott-chip {{
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(248, 250, 252, 0.09);
+  background: var(--paper-a09);
   color: var(--ink-secondary);
   font-size: 0.7rem;
   font-weight: 600;
 }}
 .ht-ott-chip--theatrical {{
-  background: rgba(245, 197, 24, 0.12);
+  background: var(--gold-a12);
   color: var(--accent-gold);
 }}
 .ht-quick-play {{
@@ -1620,9 +1677,9 @@ h1 {{
   justify-content: center;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
-  background: rgba(229, 9, 20, 0.16);
-  border: 1px solid rgba(229, 9, 20, 0.45);
-  color: #fff;
+  background: var(--pulse-a16);
+  border: 1px solid var(--pulse-a45);
+  color: var(--paper-bright);
   text-decoration: none;
   font-size: 0.76rem;
   font-weight: 600;
@@ -1683,12 +1740,12 @@ h1 {{
 .ht-month-tab.is-active {{
   background: var(--accent-cinema);
   border-color: var(--accent-cinema);
-  color: #fff;
+  color: var(--paper-bright);
 }}
 .ht-month-count {{
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  background: rgba(0, 0, 0, 0.32);
+  background: var(--scrim-black-32);
   font-size: 0.74rem;
 }}
 .ht-monthly-grid {{
@@ -1730,8 +1787,6 @@ h1 {{
   font-size: 0.74rem;
   font-weight: 700;
   color: var(--accent-gold);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }}
 .ht-insight-prob {{ color: var(--ink-secondary); }}
 .ht-insight-fix {{ color: var(--ink-primary); }}
@@ -1741,7 +1796,7 @@ h1 {{
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(4, 6, 11, 0.86);
+  background: var(--scrim-modal);
   backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
@@ -1756,9 +1811,9 @@ h1 {{
   background: var(--bg-elevated);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
-  box-shadow: 0 32px 64px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 32px 64px var(--focus-shadow);
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: 28px;
   padding: 28px;
   animation: htScaleIn 220ms var(--ease-glide);
@@ -1788,22 +1843,26 @@ h1 {{
   margin-bottom: 8px;
 }}
 .ht-pulse-metric span {{ display: block; font-size: 0.75rem; color: var(--ink-muted); margin-bottom: 4px; }}
-.ht-bar-track {{ height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }}
+.ht-bar-track {{ height: 6px; border-radius: 99px; background: var(--paper-a10); overflow: hidden; }}
 .ht-bar-fill {{ height: 100%; border-radius: 99px; background: var(--accent-match); }}
 .ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
 .ht-empty {{ padding: 24px; color: var(--ink-muted); background: var(--bg-card); border-radius: var(--radius-md); }}
+.ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; }}
+.ht-why-line::before {{ content: "\\201C"; color: var(--accent-gold); font-weight: 700; }}
+.ht-why-line::after {{ content: "\\201D"; color: var(--accent-gold); font-weight: 700; }}
 
 @keyframes htFadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
 @keyframes htScaleIn {{ from {{ opacity: 0; transform: scale(0.96) translateY(8px); }} to {{ opacity: 1; transform: scale(1) translateY(0); }} }}
 
 @media (max-width: 760px) {{
   :root {{ --card-w: 176px; }}
-  .ht-modal {{ grid-template-columns: 1fr; padding: 18px; }}
+  .ht-modal {{ grid-template-columns: minmax(0, 1fr); padding: 18px; }}
   .ht-modal-poster {{ max-width: 180px; }}
-  .ht-pulse-bars {{ grid-template-columns: 1fr; }}
+  .ht-pulse-bars {{ grid-template-columns: minmax(0, 1fr); }}
 }}
 @media (prefers-reduced-motion: reduce) {{
   *, *::before, *::after {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }}
+  .ht-rail {{ scroll-behavior: auto; }}
 }}
   </style>
 </head>
@@ -1811,13 +1870,12 @@ h1 {{
   <header class="ht-header">
     <div class="ht-topbar">
       <div class="ht-brand">
-        <span class="ht-logo-mark">TELUGU TV</span>
-        <div>
+              <div>
           <h1>Home Theatre AI</h1>
         </div>
       </div>
       <div class="ht-header-meta">
-        <span class="ht-remote-hint">TV Remote: D-Pad Glide · OK to Select Title · Back to Close</span>
+        <span class="ht-remote-hint">TV remote: glide with the D-pad, press OK to open a title, Back to close</span>
         <span class="ht-updated">Updated {html.escape(stamp_date)}</span>
       </div>
     </div>
@@ -1844,8 +1902,8 @@ h1 {{
     <section class="ht-monthly-section" id="ht-monthly-explorer">
       <div class="ht-monthly-top">
         <div>
-          <h2>{year} Monthly Telugu Releases · Select Any Title</h2>
-          <p class="ht-rail-sub">Complete monthly Telugu cinema tracker ({html.escape(MONTH_NAMES[current_month])} {year} highlighted) — select any movie to inspect OTT availability, cast &amp; social buzz</p>
+          <h2>{year} Monthly Telugu Releases: Select Any Title</h2>
+          <p class="ht-rail-sub">Complete monthly Telugu cinema tracker ({html.escape(MONTH_NAMES[current_month])} {year} highlighted): select any movie to inspect OTT availability, cast &amp; social buzz</p>
         </div>
         <input type="search" id="ht-title-search" class="ht-search-input" placeholder="Search Telugu title in month…" aria-label="Search Telugu movie title">
       </div>
@@ -1867,7 +1925,7 @@ h1 {{
   <div class="ht-modal-backdrop" id="ht-modal-backdrop" hidden>
     <div class="ht-modal" id="ht-modal" role="dialog" aria-modal="true" aria-labelledby="ht-modal-title">
       <div>
-        <img class="ht-modal-poster" id="ht-modal-poster" src="" alt="">
+        <img class="ht-modal-poster" id="ht-modal-poster" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='3'%3E%3Crect width='2' height='3' fill='%230b101b'/%3E%3C/svg%3E" alt="" data-slot="modal poster">
       </div>
       <div>
         <div class="ht-social-tag" id="ht-modal-badge"></div>
@@ -2395,6 +2453,8 @@ def main() -> None:
     api_key = load_tmdb_key()
     session = _make_session(api_key)
     catalog = build_telugu_catalog(session, api_key)
+    catalog, gemini_status = apply_gemini_enrichment(catalog)
+    print(gemini_status)
     out_path = Path(__file__).resolve().parent / "index.html"
     out_path.write_text(render_html(catalog), encoding="utf-8")
     cur_m = catalog["current_month"]

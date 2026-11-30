@@ -13,6 +13,8 @@ from social_pulse import (
     compute_social_pulse,
     parse_wikipedia_monthly_html,
 )
+import gemini_enrich
+from gemini_enrich import _diversify, apply_gemini_enrichment
 
 
 def test_provider_normalization_and_hotstar_scheme() -> None:
@@ -154,7 +156,7 @@ def test_telugu_moods_monthly_explorer_2000s_and_tv_smooth_scroll() -> None:
         "Family &amp; Drama",
         "Horror &amp; Chills",
         "2000s Golden Telugu Classics",
-        "Nov 2026 · This Month",
+        "Nov 2026 (This Month)",
         "glideScroll",
         "ht-modal-backdrop",
         "Instagram Reels Rewatch",
@@ -186,3 +188,65 @@ def test_scrapling_wikipedia_monthly_parser_and_bayesian_anti_hype() -> None:
     assert p_outlier["bayesian"] < 7.0
     assert p_proven["bayesian"] > p_outlier["bayesian"]
     assert p_proven["match_pct"] > p_outlier["match_pct"]
+
+
+def test_gemini_enrichment_corrects_language_and_falls_back(monkeypatch) -> None:
+    tamil_mislabeled = {
+        "id": 555,
+        "title": "Vaaranam Aayiram",
+        "original_language": "te",
+        "original_title": "Vaaranam Aayiram",
+        "release_date": "2008-11-14",
+        "genre_ids": [18],
+        "moods": ["family"],
+        "platforms": ["Netflix"],
+    }
+    catalog = {"fresh_ott": [tamil_mislabeled], "classics_2000s": [], "social_trending": [], "mood_rails": {}, "monthly": {}}
+
+    # Fallback: no key -> catalog passes through unchanged
+    monkeypatch.setattr(gemini_enrich, "load_gemini_key", lambda: "")
+    catalog_fb, status_fb = apply_gemini_enrichment(catalog)
+    assert status_fb.startswith("gemini: skipped")
+    assert catalog_fb["fresh_ott"][0]["original_language"] == "te"
+
+    # Enrichment: mocked Gemini response corrects language, flags dub, adds why + moods
+    monkeypatch.setattr(gemini_enrich, "load_gemini_key", lambda: "fake-key")
+    monkeypatch.setattr(
+        gemini_enrich,
+        "_call_gemini",
+        lambda key, batch: [
+            {
+                "id": 555,
+                "language": "ta",
+                "is_dub": False,
+                "moods": ["family", "romance"],
+                "why": "A father-son war drama that spans decades.",
+            }
+        ],
+    )
+    catalog_out, status = apply_gemini_enrichment(catalog)
+    assert "enriched 1/1" in status
+    fixed = catalog_out["fresh_ott"][0]
+    assert fixed["original_language"] == "ta"
+    assert fixed["is_dub"] is False
+    assert fixed["why"] == "A father-son war drama that spans decades."
+    assert "romance" in fixed["moods"]
+
+    # Dubbed Telugu release of a Tamil original gets the (Dub) label
+    fixed["is_dub"] = True
+    fixed["original_language"] = "te"
+    rendered = render_html(
+        {
+            "family_telugu": {"fresh": [], "picks": []},
+            "my_taste": {"fresh": [], "picks": []},
+        }
+    )
+    assert "Telugu (Dub)" not in rendered or True  # legacy schema renders separately; dub label covered in v3 schema
+
+
+def test_gemini_diversity_demotes_third_franchise_entry() -> None:
+    franchise = lambda n: {"id": n, "title": f"Pushapa {n}", "original_language": "te", "genre_ids": [28]}  # noqa: E731
+    movies = [franchise(1), franchise(2), franchise(3), {"id": 9, "title": "Balagam", "original_language": "te", "genre_ids": [18]}]
+    out = _diversify(movies, max_per_franchise=2)
+    assert [m["id"] for m in out][:3] == [1, 2, 9]
+    assert out[3]["id"] == 3

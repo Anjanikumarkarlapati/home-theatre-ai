@@ -3837,6 +3837,9 @@ html.ht-tv .ht-footer {{
 
       function syncHeroToMovie(data) {{
         if (!data) return;
+        // Same title already on the hero: bail out before touching the DOM so
+        // fast D-pad sweeps never chain identical hero repaints on low-RAM TVs.
+        if (currentHeroId === String(data.id)) return;
         currentHeroId = String(data.id);
         const banner = document.getElementById("ht-hero-banner");
         if (banner && data.backdrop_url) {{
@@ -4393,7 +4396,7 @@ html.ht-tv .ht-footer {{
         if (immediate) {{
           syncHeroToMovie(data);
         }} else {{
-          heroTimer = setTimeout(() => syncHeroToMovie(data), 140);
+          heroTimer = setTimeout(() => syncHeroToMovie(data), IS_LOW_RAM_TV ? 260 : 140);
         }}
       }}
 

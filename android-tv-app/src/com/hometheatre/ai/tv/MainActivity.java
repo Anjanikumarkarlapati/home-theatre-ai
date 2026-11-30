@@ -3,9 +3,11 @@ package com.hometheatre.ai.tv;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.net.Uri;
+import android:net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.View;
 import android.webkit.WebResourceRequest;
@@ -14,11 +16,25 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final String START_URL = "https://anjanikumarkarlapati.github.io/home-theatre-ai/";
     private static final String PAGES_HOST = "anjanikumarkarlapati.github.io";
+    private static final Set<String> ALLOWED_TV_APPS = new HashSet<String>(Arrays.asList(
+            "com.netflix.ninja",
+            "com.amazon.amazonvideo.livingroom",
+            "in.startv.hotstar",
+            "com.sonyliv",
+            "ahaflix.tv",
+            "com.google.android.youtube.tv",
+            "com.mediatek.wwtv.tvcenter",
+            "com.android.tv.settings",
+            "com.tvlauncher"
+    ));
     private WebView webView;
 
     @Override
@@ -42,8 +58,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                return handleUri(uri);
+                return handleUri(request.getUrl());
             }
 
             @Override
@@ -69,12 +84,42 @@ public class MainActivity extends Activity {
             return false;
         }
 
+        if ("tvapp".equals(scheme)) {
+            if (ALLOWED_TV_APPS.contains(host)) {
+                launchInstalledApp(host);
+            } else {
+                Toast.makeText(this, "Blocked app package", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+
         String targetPackage = resolveOttPackage(scheme, host);
         if (targetPackage != null) {
-            launchExternalApp(uri, targetPackage);
+            launchExternalUri(uri, targetPackage);
             return true;
         }
         return false;
+    }
+
+    private void launchInstalledApp(String packageName) {
+        PackageManager pm = getPackageManager();
+        Intent launch = pm.getLeanbackLaunchIntentForPackage(packageName);
+        if (launch == null) {
+            launch = pm.getLaunchIntentForPackage(packageName);
+        }
+        if (launch == null && "com.android.tv.settings".equals(packageName)) {
+            launch = new Intent(Settings.ACTION_SETTINGS);
+        }
+        if (launch == null) {
+            Toast.makeText(this, "App not installed: " + packageName, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try {
+            startActivity(launch);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Unable to open: " + packageName, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private String resolveOttPackage(String scheme, String host) {
@@ -97,7 +142,7 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private void launchExternalApp(Uri uri, String packageName) {
+    private void launchExternalUri(Uri uri, String packageName) {
         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
         intent.setPackage(packageName);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -110,8 +155,14 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (keyCode == KeyEvent.KEYCODE_MENU && webView != null) {
+            webView.reload();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+            }
             return true;
         }
         return super.onKeyDown(keyCode, event);

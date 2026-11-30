@@ -66,8 +66,6 @@ def test_render_html_escapes_xss_and_includes_profiles() -> None:
     assert "My Taste" in output
     assert "Play on Netflix" in output
     assert "com.netflix.ninja" in output
-    assert "tvapp://com.netflix.ninja" in output
-    assert "tvapp://com.tvlauncher" in output
-    assert "tvapp://com.android.tv.settings" in output
+    assert "tvapp://" not in output
     assert '<script>alert("xss")</script>' not in output
     assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in output

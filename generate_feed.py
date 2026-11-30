@@ -47,18 +47,6 @@ OTT_PLATFORMS: dict[str, dict[str, Any]] = {
     },
 }
 
-QUICK_APPS: tuple[tuple[str, str], ...] = (
-    ("Netflix", "com.netflix.ninja"),
-    ("Prime Video", "com.amazon.amazonvideo.livingroom"),
-    ("JioHotstar", "in.startv.hotstar"),
-    ("SonyLIV", "com.sonyliv"),
-    ("aha", "ahaflix.tv"),
-    ("YouTube", "com.google.android.youtube.tv"),
-    ("Live TV", "com.mediatek.wwtv.tvcenter"),
-    ("Settings", "com.android.tv.settings"),
-    ("All Apps", "com.tvlauncher"),
-)
-
 _ID_TO_PLATFORM = {
     pid: name for name, meta in OTT_PLATFORMS.items() for pid in meta["provider_ids"]
 }
@@ -497,11 +485,6 @@ def render_html(feeds: dict[str, dict[str, list[dict[str, Any]]]], updated_utc: 
             f'<button type="button" class="ht-chip" data-filter-plat="{html.escape(plat)}">{html.escape(plat)}</button>'
         )
 
-    dock_links = "".join(
-        f'<a class="ht-dock-btn" href="tvapp://{html.escape(pkg)}">{html.escape(label)}</a>'
-        for label, pkg in QUICK_APPS
-    )
-
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -543,10 +526,6 @@ html, body {{ overflow-x: clip; margin: 0; background: var(--color-paper); color
 h1 {{ margin: 0; font-family: var(--font-display); font-weight: var(--display-weight); font-stretch: var(--display-stretch); font-size: var(--text-display); letter-spacing: var(--tracking-display); line-height: 1.04; overflow-wrap: break-word; min-width: 0; text-wrap: balance; color: var(--color-ink); }}
 .ht-sub {{ color: var(--color-muted); font-size: var(--text-sm); margin-top: var(--space-2xs); }}
 .ht-updated {{ color: var(--color-ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; padding: var(--space-xs) var(--space-sm); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); }}
-.ht-dock {{ display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-md); }}
-.ht-dock-btn {{ display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; text-decoration: none; font: inherit; font-size: var(--text-sm); font-weight: 500; min-height: 40px; padding: var(--space-xs) var(--space-sm); background: var(--color-paper-2); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out); }}
-.ht-dock-btn:hover {{ background: var(--color-paper-3); border-color: var(--color-accent); }}
-.ht-dock-btn:active {{ transform: translateY(1px); }}
 .ht-profile-bar {{ display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-bottom: var(--space-md); }}
 .ht-profile-btn {{ cursor: pointer; font: inherit; font-weight: 500; padding: var(--space-sm) var(--space-lg); min-height: 44px; background: var(--color-paper-2); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out); }}
 .ht-profile-btn:hover {{ background: var(--color-paper-3); border-color: var(--color-ink-2); }}
@@ -595,10 +574,6 @@ h2 {{ margin: var(--space-lg) 0 var(--space-md); font-family: var(--font-display
       </div>
       <div class="ht-updated">Updated {html.escape(stamp_date)}</div>
     </header>
-
-    <nav class="ht-dock" aria-label="TV quick apps">
-      {dock_links}
-    </nav>
 
     <div class="ht-profile-bar" role="tablist" aria-label="Viewer profile">
       <button type="button" class="ht-profile-btn is-active" data-profile-tab="family_telugu" role="tab" aria-selected="true">Family (Telugu Focus)</button>

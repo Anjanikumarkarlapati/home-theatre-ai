@@ -3090,10 +3090,10 @@ a.ht-ott-chip:hover {{
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
 /* 10-foot sizing: the search field is a primary TV control */
-.ht-search-top .ht-search-input {{ font-size: 1.4rem; min-width: 340px; min-height: 68px; padding: 16px 26px; }}
-.ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
-.ht-search-glyph svg {{ width: 32px; height: 32px; }}
-.ht-search-trigger svg {{ width: 26px; height: 26px; }}
+.ht-search-top .ht-search-input {{ font-size: 1.6rem; min-width: 380px; min-height: 84px; padding: 18px 30px; }}
+.ht-search-top .ht-chip {{ font-size: 1.15rem; padding: 12px 26px; min-height: 56px; }}
+.ht-search-glyph svg {{ width: 36px; height: 36px; }}
+.ht-search-trigger svg {{ width: 30px; height: 30px; }}
 .ht-search-top .ht-search-input {{
   flex: 1 1 auto; min-width: 0;
   font-size: 1.8rem;

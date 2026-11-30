@@ -3818,7 +3818,7 @@ html.ht-tv .ht-footer {{
           if (act) {{
             playBtn.classList.add("ht-ott-launch");
             applyLaunchAttrs(playBtn, data.id, act);
-            playBtn.textContent = "▶ Play on " + act.platform;
+            setLaunchText(playBtn, "▶ Play on " + act.platform);
           }} else {{
             playBtn.classList.remove("ht-ott-launch");
             playBtn.removeAttribute("data-platform");

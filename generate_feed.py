@@ -2858,6 +2858,11 @@ a.ht-ott-chip:hover {{
 .ht-modal-sub {{ display: flex; flex-wrap: wrap; gap: 10px; color: var(--ink-secondary); font-size: 0.9rem; margin-bottom: 12px; }}
 .ht-modal-overview {{ color: var(--ink-secondary); font-size: 0.96rem; line-height: 1.6; margin: 0 0 16px; }}
 .ht-modal-credits {{ font-size: 0.85rem; color: var(--ink-muted); margin-bottom: 16px; }}
+.ht-modal-genres {{ display: flex; flex-wrap: wrap; gap: 7px; margin: -6px 0 14px; }}
+.ht-genre-chip {{
+  padding: 4px 12px; border-radius: var(--radius-pill); font-size: 0.8rem; font-weight: 600;
+  background: var(--paper-a10); color: var(--ink-primary); border: 1px solid var(--line-subtle);
+}}
 .ht-pulse-box {{
   padding: 14px;
   border-radius: var(--radius-md);
@@ -2932,6 +2937,8 @@ a.ht-ott-chip:hover {{
 
 .ht-mood-pill {{
   position: relative; overflow: hidden; gap: 8px;
+  font-size: 1rem;
+  padding: 9px 20px;
   background: var(--bg-elevated); color: var(--ink-secondary);
   border-color: var(--line-subtle);
   transform: translateZ(0);
@@ -3123,7 +3130,7 @@ a.ht-ott-chip:hover {{
 
 @media (max-width: 1350px) {{
   html:not(.is-tv) .ht-ai-metric {{ grid-template-columns: 150px minmax(0, 1fr) 52px; }}
-  html:not(.is-tv) .ht-mood-pill {{ font-size: 0.88rem; padding: 7px 15px; }}
+  html:not(.is-tv) .ht-mood-pill {{ font-size: 0.95rem; padding: 7px 15px; }}
 }}
 @media (prefers-reduced-motion: reduce) {{
   *, *::before, *::after {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }}
@@ -3285,6 +3292,7 @@ html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
         <div class="ht-social-tag" id="ht-modal-badge"></div>
         <h2 class="ht-modal-title" id="ht-modal-title"></h2>
         <div class="ht-modal-sub" id="ht-modal-sub"></div>
+        <div class="ht-modal-genres" id="ht-modal-genres" aria-label="Genres"></div>
         <div class="ht-modal-primary" id="ht-modal-primary"></div>
         <p class="ht-modal-overview" id="ht-modal-overview"></p>
         <div class="ht-modal-credits" id="ht-modal-credits"></div>
@@ -3342,9 +3350,6 @@ html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
         || /HomeTheatreTV|SmartTV|Android TV|BRAVIA|AFT|SHIELD|Chromecast|AI PONT|MiBOX|Amlogic/i.test(navigator.userAgent || "")
         || (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2);
       if (IS_LOW_RAM_TV) document.documentElement.classList.add("ht-tv");
-      // v3.2 shell bridge present -> OK on a card launches the classifier-picked
-      // OTT app in one tap instead of detouring through the details modal.
-      const TV_DIRECT_LAUNCH = Boolean(window.HTAndroidBridge);
 
       const STORAGE_KEY = "ht_ai_watched_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
@@ -3804,9 +3809,18 @@ html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
         document.getElementById("ht-modal-sub").textContent = [
           data.score,
           data.release_date,
-          data.is_dub ? (data.language || "Telugu") + " (Dub)" : (data.language || "Telugu"),
-          (data.genres || []).join(" / ")
+          data.is_dub ? (data.language || "Telugu") + " (Dub)" : (data.language || "Telugu")
         ].filter(Boolean).join("  ·  ");
+
+        // Genre chips: quick at-a-glance detail row under the title
+        const genresEl = document.getElementById("ht-modal-genres");
+        genresEl.innerHTML = "";
+        (data.genres || []).forEach((g) => {{
+          const chip = document.createElement("span");
+          chip.className = "ht-genre-chip";
+          chip.textContent = g;
+          genresEl.appendChild(chip);
+        }});
         document.getElementById("ht-modal-overview").textContent = data.overview;
 
         const creditsParts = [];
@@ -3842,11 +3856,11 @@ html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
         }});
 
         const trailerLink = document.createElement("a");
-        trailerLink.className = (data.actions && data.actions.length) ? "ht-btn ht-btn--ghost" : "ht-btn ht-btn--primary";
+        trailerLink.className = (data.actions && data.actions.length) ? "ht-btn ht-btn--secondary" : "ht-btn ht-btn--primary";
         trailerLink.href = data.trailer_url;
         trailerLink.target = "_blank";
         trailerLink.rel = "noopener";
-        trailerLink.textContent = (data.actions && data.actions.length) ? "🎬 Trailer" : "🔍 Watch Trailer / Check OTT";
+        trailerLink.textContent = (data.actions && data.actions.length) ? "▶ Watch Trailer" : "🔍 Watch Trailer / Check OTT";
         primaryActions.appendChild(trailerLink);
 
         const hideBtn = document.createElement("button");
@@ -4073,15 +4087,10 @@ html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
           const mid = document.activeElement.getAttribute("data-movie-id");
           if (key === "Enter") {{
             e.preventDefault();
-            // With the v3.2 HTAndroidBridge, OK launches the classifier-picked OTT
-            // in one tap (live-TV audit: 3 D-pad presses just to reach Play).
-            // The details modal stays the fallback (no bridge / theatrical-only).
-            const act = TV_DIRECT_LAUNCH ? resolvePreferredAction(mid) : null;
-            if (act) {{
-              launchMovieAction(act, (CATALOG[String(mid)] || {{}}).trailer_url);
-            }} else {{
-              openMovieModal(mid);
-            }}
+            // OK selects the title: open the detail modal (trailer, genre chips,
+            // classifier panel) with ▶ Play on [OTT] focused — one more press
+            // launches playback through the HTAndroidBridge.
+            openMovieModal(mid);
             return;
           }}
           if (key === "i" || key === "I" || key === "ContextMenu" || key === "Info") {{
@@ -4197,17 +4206,12 @@ html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
 
         const card = e.target.closest(".ht-card");
         if (card) {{
-          const mid = card.getAttribute("data-movie-id");
-          const act = TV_DIRECT_LAUNCH ? resolvePreferredAction(mid) : null;
-          if (act) {{
-            launchMovieAction(act, (CATALOG[String(mid)] || {{}}).trailer_url);
-          }} else {{
-            // A card click always inspects the title: the modal carries the classifier
-            // panel, the classifier-picked "Play on X" one-tap, trailer and similar row.
-            // Silent OTT-launch failures (app missing / scheme blocked) made cards feel
-            // unclickable — direct launch stays on the quick-play chip and modal action.
-            openMovieModal(mid);
-          }}
+          // A card click always inspects the title: the modal carries the detail
+          // panel (trailer, genre chips, classifier) and the classifier-picked
+          // "▶ Play on X" action. Silent OTT-launch failures (app missing / scheme
+          // blocked) made cards feel unclickable — direct launch stays on the
+          // quick-play chip and the modal action row.
+          openMovieModal(card.getAttribute("data-movie-id"));
         }}
       }});
 

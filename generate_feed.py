@@ -2745,10 +2745,10 @@ a.ht-ott-chip:hover {{
 .ht-monthly-top h2 {{ margin: 0; font-size: 1.6rem; }}
 .ht-search-input {{
   font: inherit;
-  font-size: 1.25rem;
-  min-width: 260px;
-  min-height: 58px;
-  padding: 14px 20px;
+  font-size: 1.4rem;
+  min-width: 340px;
+  min-height: 68px;
+  padding: 16px 26px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-subtle);
   background: var(--bg-canvas);
@@ -3091,9 +3091,9 @@ a.ht-ott-chip:hover {{
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
 .ht-search-top .ht-search-input {{
   flex: 1 1 auto; min-width: 0;
-  font-size: 1.5rem;
-  min-height: 68px;
-  padding: 16px 26px;
+  font-size: 1.8rem;
+  min-height: 84px;
+  padding: 20px 32px;
 }}
 .ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
 .ht-search-glyph svg {{ width: 32px; height: 32px; }}
@@ -3218,7 +3218,14 @@ html.ht-tv .is-tv-focused {{
    Close) sits above the fold right under the title; buzz + classifier panels
    live below it. */
 html.ht-tv .ht-modal-backdrop {{ padding: 24px; }}
-html.ht-tv .ht-modal {{ max-height: calc(var(--vh-fit, 100vh) - 48px); gap: 24px; }}
+html.ht-tv .ht-modal {{
+  /* Wide 10-foot presentation: 980px caps into a half-width strip on big panels.
+     --vw-fit is the zoom-safe viewport width (plain vw double-scales under zoom). */
+  width: min(1560px, calc(var(--vw-fit, 100vw) * 0.94));
+  grid-template-columns: 380px minmax(0, 1fr);
+  max-height: calc(var(--vh-fit, 100vh) - 48px);
+  gap: 24px;
+}}
 html.ht-tv .ht-modal > div:last-child {{ display: flex; flex-direction: column; min-width: 0; }}
 html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 14px; }}
 html.ht-tv .ht-modal-actions {{ margin-top: 4px; }}
@@ -3463,6 +3470,7 @@ html.ht-tv .ht-footer {{
           const setFit = () => {{
             const z = parseFloat(document.documentElement.style.zoom) || 1;
             document.documentElement.style.setProperty("--vh-fit", Math.round(window.innerHeight / z) + "px");
+            document.documentElement.style.setProperty("--vw-fit", Math.round(window.innerWidth / z) + "px");
           }};
           setFit();
           window.addEventListener("resize", setFit);
@@ -3500,6 +3508,28 @@ html.ht-tv .ht-footer {{
         if (first && first.classList.contains("ht-ott-ico")) return;
         const ico = ottIconSpan(el.getAttribute("data-platform"));
         if (ico) el.insertBefore(ico, el.firstChild);
+        /* The logo replaces the generic play arrow on chips/buttons. */
+        let tn = el.lastChild;
+        while (tn && tn.nodeType !== 3) tn = tn.previousSibling;
+        if (tn && tn.nodeValue.indexOf("▶ ") === 0) tn.nodeValue = tn.nodeValue.slice(2);
+      }}
+      /* Rewrite a launch label without wiping its platform logo. */
+      function setLaunchText(el, txt) {{
+        if (!el) return;
+        if (txt.indexOf("▶ ") === 0) txt = txt.slice(2);
+        const ico = el.querySelector(".ht-ott-ico");
+        if (ico) {{
+          let tn = el.lastChild;
+          while (tn && tn.nodeType !== 3) tn = tn.previousSibling;
+          if (tn) tn.nodeValue = txt;
+          else el.appendChild(document.createTextNode(txt));
+          /* Keep the logo in sync if the preferred platform changed. */
+          const fresh = ottIconSpan(el.getAttribute("data-platform"));
+          if (fresh && fresh.innerHTML !== ico.innerHTML) el.replaceChild(fresh, ico);
+        }} else {{
+          el.textContent = txt;
+          injectOttIcon(el);
+        }}
       }}
       /* Stamp brand logos onto every statically rendered launch chip/button. */
       document.querySelectorAll("[data-platform]").forEach(injectOttIcon);
@@ -3753,8 +3783,23 @@ html.ht-tv .ht-footer {{
 
         const ua = navigator.userAgent || "";
         const isAndroid = /Android/i.test(ua);
-        const isWebViewOrTv = /; wv\\)/i.test(ua) || /TV|SmartTV|BRAVIA|AFT|SHIELD|Chromecast|MIBOX/i.test(ua);
+        const isWebViewOrTv = /; wv\\)/i.test(ua) || /TV|SmartTV|BRAVIA|AFT|SHIELD|Chromecast|MIBOX|HomeTheatreTV/i.test(ua);
         if (isAndroid && isWebViewOrTv) {{
+          // TV WebView without the v3.2 bridge: prefer the intent:// route (it
+          // launches the OTT app and falls back to the web URL via
+          // S.browser_fallback_url instead of dropping the user on an
+          // ERR_UNKNOWN_URL_SCHEME page or navigating the hub away).
+          if (act.package && tvUrl) {{
+            const m = tvUrl.match(/^([a-zA-Z0-9+.-]+):\\/\\/(.*)$/);
+            if (m) {{
+              window.location.href =
+                "intent://" + m[2] + "#Intent;scheme=" + m[1] +
+                ";package=" + encodeURIComponent(act.package) +
+                (webUrl ? ";S.browser_fallback_url=" + encodeURIComponent(webUrl) : "") +
+                ";end";
+              return;
+            }}
+          }}
           window.location.href = tvUrl || webUrl;
           return;
         }}
@@ -3873,7 +3918,7 @@ html.ht-tv .ht-footer {{
             const prefAct = resolvePreferredAction(id);
             if (prefAct) {{
               applyLaunchAttrs(quickPlay, id, prefAct);
-              quickPlay.textContent = "Play on " + prefAct.platform;
+              setLaunchText(quickPlay, "Play on " + prefAct.platform);
             }}
           }}
         }});
@@ -3966,8 +4011,8 @@ html.ht-tv .ht-footer {{
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           applyLaunchAttrs(a, data.id, act);
-          injectOttIcon(a);
           a.textContent = "▶ Play on " + act.platform;
+          injectOttIcon(a);
           primaryActions.appendChild(a);
         }});
 
@@ -4929,6 +4974,7 @@ html.ht-tv .ht-footer {{
         plats.slice(0, 3).forEach((plat, i) => {{
           const chip = document.createElement("span");
           chip.className = "ht-ott-chip" + (i === 0 && plat === pickPlat ? " ht-ott-chip--best" : "");
+          chip.setAttribute("data-platform", plat);
           chip.textContent = (i === 0 && plat === pickPlat ? "▶ " : "") + plat;
           injectOttIcon(chip);
           ottRow.appendChild(chip);
@@ -4940,6 +4986,7 @@ html.ht-tv .ht-footer {{
           play.className = "ht-quick-play ht-ott-launch";
           applyLaunchAttrs(play, cand.id, act);
           play.textContent = "Play on " + act.platform;
+          injectOttIcon(play);
           body.appendChild(play);
         }}
         card.appendChild(body);

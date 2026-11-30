@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import feedparser
+import requests
 
 WIKIPEDIA_TELUGU_YEAR_URL = "https://en.wikipedia.org/wiki/List_of_Telugu_films_of_{year}"
 
@@ -345,9 +346,13 @@ def parse_wikipedia_monthly_html(html_text: str, year: int = 2026) -> dict[int, 
 
 
 def scrape_monthly_telugu_releases(year: int | None = None) -> dict[int, list[dict[str, Any]]]:
-    """Fetch live monthly Telugu releases from Wikipedia via Scrapling Fetcher."""
+    """Fetch live monthly Telugu releases from Wikipedia via Scrapling, requests, and Wikimedia API."""
     target_year = year or datetime.now(timezone.utc).year
+    page_title = f"List_of_Telugu_films_of_{target_year}"
     url = WIKIPEDIA_TELUGU_YEAR_URL.format(year=target_year)
+    wiki_headers = {
+        "User-Agent": "HomeTheatreAI/3.1 (https://github.com/Anjanikumarkarlapati/home-theatre-ai)"
+    }
     try:
         from scrapling.fetchers import Fetcher
 
@@ -359,6 +364,29 @@ def scrape_monthly_telugu_releases(year: int | None = None) -> dict[int, list[di
             parsed = parse_wikipedia_monthly_html(raw_html, year=target_year)
             if any(parsed.values()):
                 return parsed
+    except Exception:
+        pass
+    try:
+        resp = requests.get(url, headers=wiki_headers, timeout=15)
+        if resp.status_code == 200 and resp.text:
+            parsed = parse_wikipedia_monthly_html(resp.text, year=target_year)
+            if any(parsed.values()):
+                return parsed
+    except Exception:
+        pass
+    try:
+        api_resp = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "parse", "page": page_title, "prop": "text", "format": "json"},
+            headers=wiki_headers,
+            timeout=15,
+        )
+        if api_resp.status_code == 200:
+            html_blob = (api_resp.json().get("parse") or {}).get("text", {}).get("*") or ""
+            if html_blob:
+                parsed = parse_wikipedia_monthly_html(html_blob, year=target_year)
+                if any(parsed.values()):
+                    return parsed
     except Exception:
         pass
     return {m: [] for m in range(1, 13)}

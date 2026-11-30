@@ -6,6 +6,7 @@ import html
 import json
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -262,9 +263,7 @@ def _make_session(api_key: str) -> requests.Session:
     )
     adapter = HTTPAdapter(max_retries=retry, pool_connections=16, pool_maxsize=16)
     session.mount("https://", adapter)
-    session.headers.update({"Accept": "application/json", "User-Agent": "HomeTheatreAI/3.0"})
-    if api_key.startswith("eyJ") and len(api_key) > 40:
-        session.headers.update({"Authorization": f"Bearer {api_key}"})
+    session.headers.update({"Accept": "application/json", "User-Agent": "HomeTheatreAI/3.1"})
     return session
 
 
@@ -275,12 +274,15 @@ def _tmdb_get(
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     query = dict(params or {})
-    if not (api_key.startswith("eyJ") and len(api_key) > 40):
+    headers: dict[str, str] = {}
+    if api_key.startswith("eyJ") and len(api_key) > 40:
+        headers["Authorization"] = f"Bearer {api_key}"
+    else:
         query["api_key"] = api_key
     url = f"{TMDB_BASE_URL}{path}"
     for attempt in range(3):
         try:
-            resp = session.get(url, params=query, timeout=12)
+            resp = session.get(url, params=query, headers=headers, timeout=12)
             resp.raise_for_status()
             return resp.json()
         except requests.RequestException:
@@ -491,16 +493,34 @@ def resolve_deeplinks(
     release_year: int | None,
     original_title: str = "",
 ) -> dict[str, dict[str, Any]]:
-    try:
-        resp = session.post(
-            JUSTWATCH_GRAPHQL_URL,
-            json={"query": _JUSTWATCH_QUERY, "variables": {"search": title, "country": "IN"}},
-            timeout=8,
-        )
-        if resp.status_code != 200:
+    jw_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+        "Origin": "https://www.justwatch.com",
+        "Referer": "https://www.justwatch.com/",
+    }
+    edges: list[dict[str, Any]] = []
+    for attempt in range(3):
+        try:
+            resp = session.post(
+                JUSTWATCH_GRAPHQL_URL,
+                json={"query": _JUSTWATCH_QUERY, "variables": {"search": title, "country": "IN"}},
+                headers=jw_headers,
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                edges = resp.json().get("data", {}).get("popularTitles", {}).get("edges") or []
+                break
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
             return {}
-        edges = resp.json().get("data", {}).get("popularTitles", {}).get("edges") or []
-    except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError):
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            return {}
+    if not edges:
         return {}
 
     target_id = str(movie_id)
@@ -573,11 +593,26 @@ def resolve_deeplinks(
     return out
 
 
+_BOT_WALL_TITLES = (
+    "amazon.com",
+    "robot check",
+    "sorry",
+    "access denied",
+    "sign in",
+    "just a moment",
+    "captcha",
+    "something went wrong",
+)
+
+
 def _prime_title_matches(movie_title: str, original_title: str, page_title: str) -> bool:
     """Return True if a live Prime Video page <title> matches the movie (tolerating minor spelling diffs)."""
+    raw_low = (page_title or "").strip().lower()
+    if any(tok in raw_low for tok in _BOT_WALL_TITLES):
+        return True  # generic/bot-wall title: do not falsely prune
     cleaned = re.sub(r"^(?:prime\s*video\s*:\s*|watch\s+)", "", (page_title or "").strip(), flags=re.I)
     cleaned = re.sub(r"\s*\|\s*prime\s*video.*$", "", cleaned, flags=re.I).strip()
-    if not cleaned or "amazon" in cleaned.lower() and "prime" in cleaned.lower():
+    if not cleaned or ("amazon" in cleaned.lower() and "prime" in cleaned.lower()):
         return True  # generic/bot-wall title: do not falsely prune
     norm_p = norm_title_key(cleaned)
     if not norm_p:
@@ -617,8 +652,10 @@ def _probe_live_ott_url(
         )
     except requests.RequestException:
         return None
-    if resp.status_code >= 400:
+    if resp.status_code in (404, 410):
         return f"http_{resp.status_code}"
+    if resp.status_code >= 400:
+        return None  # treat WAF/rate-limit (403/429/503) from cloud runners as inconclusive
     body = resp.text[:35000]
     tm = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
     page_title = html.unescape(re.sub(r"\s+", " ", (tm.group(1) if tm else "")).strip())
@@ -803,7 +840,7 @@ class CatalogEnricher:
             )
         ]
         if need_dl:
-            with ThreadPoolExecutor(max_workers=8) as ex:
+            with ThreadPoolExecutor(max_workers=4) as ex:
                 dl_futs = {}
                 for item in need_dl:
                     mid = int(item["id"])
@@ -1125,7 +1162,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
         if int(item["id"]) >= 9_000_000 and str(item.get("release_date") or "")[:10] <= today_iso
     ]
     if synth_released:
-        with ThreadPoolExecutor(max_workers=8) as ex:
+        with ThreadPoolExecutor(max_workers=4) as ex:
             synth_futs = {
                 ex.submit(
                     resolve_deeplinks,

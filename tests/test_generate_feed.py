@@ -9,8 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from generate_feed import (
     _choose_launch_url,
+    _make_session,
     _prime_title_matches,
+    _probe_live_ott_url,
     _score_justwatch_offer,
+    _tmdb_get,
     build_platform_fallback_deeplink,
     ensure_movie_deeplinks,
     normalize_provider,
@@ -21,6 +24,7 @@ from social_pulse import (
     classify_telugu_moods,
     compute_social_pulse,
     parse_wikipedia_monthly_html,
+    scrape_monthly_telugu_releases,
 )
 import gemini_enrich
 from gemini_enrich import _diversify, apply_gemini_enrichment
@@ -410,3 +414,78 @@ def test_channel_blocking_sunnxt_deeplink_and_live_link_pruning() -> None:
     assert tagore["platforms"] == ["Sun NXT"]
     assert goodachari["platforms"] == ["Amazon Prime Video"]
     assert goodachari["deeplinks"]["Amazon Prime Video"]["web_url"].startswith("https://www.primevideo.com/search")
+
+
+def test_ci_fetcher_hardening_and_token_scoping(monkeypatch) -> None:
+    import social_pulse
+
+    bearer = "eyJ" + ("a" * 60)
+    sess = _make_session(bearer)
+    assert "Authorization" not in sess.headers
+
+    captured: dict[str, object] = {}
+
+    class DummyResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"ok": True}
+
+    def fake_get(url: str, **kwargs) -> DummyResp:
+        captured["url"] = url
+        captured["headers"] = kwargs.get("headers") or {}
+        return DummyResp()
+
+    sess.get = fake_get  # type: ignore[method-assign]
+    assert _tmdb_get(sess, bearer, "/movie/1") == {"ok": True}
+    assert captured["headers"] == {"Authorization": f"Bearer {bearer}"}
+
+    class ProbeResp:
+        def __init__(self, status_code: int, text: str) -> None:
+            self.status_code = status_code
+            self.text = text
+
+    class ProbeSession:
+        def __init__(self, status_code: int, text: str) -> None:
+            self.resp = ProbeResp(status_code, text)
+
+        def get(self, url: str, **kwargs) -> ProbeResp:
+            return self.resp
+
+    # WAF 403/503 and Amazon bot/captcha walls do not falsely prune valid links
+    assert _probe_live_ott_url(ProbeSession(403, "Forbidden"), "Amazon Prime Video", "Hi Nanna", "Hi Nanna", "https://app.primevideo.com/detail?gti=x") is None  # type: ignore[arg-type]
+    assert _probe_live_ott_url(ProbeSession(503, "Service Unavailable"), "aha", "Razor", "Razor", "https://www.aha.video/movie/razor") is None  # type: ignore[arg-type]
+    assert _probe_live_ott_url(ProbeSession(200, "<title>Robot Check</title>"), "Amazon Prime Video", "Hi Nanna", "Hi Nanna", "https://app.primevideo.com/detail?gti=x") is None  # type: ignore[arg-type]
+    assert _probe_live_ott_url(ProbeSession(200, "<title>Sorry! Something went wrong!</title>"), "Amazon Prime Video", "Hi Nanna", "Hi Nanna", "https://app.primevideo.com/detail?gti=x") is None  # type: ignore[arg-type]
+    # Real 404 and Hindi-dub mismatch are still caught
+    assert _probe_live_ott_url(ProbeSession(404, "Not Found"), "aha", "Razor", "Razor", "https://www.aha.video/movie/razor") == "http_404"  # type: ignore[arg-type]
+    assert _probe_live_ott_url(ProbeSession(200, "<title>Prime Video: Gabbar Sher 2</title>"), "Amazon Prime Video", "Tagore", "Tagore", "https://app.primevideo.com/detail?gti=x") == "prime_mismatch:Prime Video: Gabbar Sher 2"  # type: ignore[arg-type]
+
+    # Wikipedia monthly scraper falls back to Wikimedia Action API when direct fetchers return empty
+    sample_html = (
+        '<table class="wikitable"><tr><th>Opening</th><th>Title</th><th>Director</th><th>Cast</th></tr>'
+        '<tr><th>November</th><td>6</td><td><i>Pokiri</i></td><td>Puri</td><td>Mahesh</td></tr></table>'
+    )
+
+    class WikiResp:
+        def __init__(self, status_code: int, text: str = "", json_data: dict | None = None) -> None:
+            self.status_code = status_code
+            self.text = text
+            self._json = json_data or {}
+
+        def json(self) -> dict:
+            return self._json
+
+    def fake_wiki_get(url: str, **kwargs):
+        if "w/api.php" in url:
+            return WikiResp(200, json_data={"parse": {"text": {"*": sample_html}}})
+        return WikiResp(403, "")
+
+    monkeypatch.setattr(social_pulse.requests, "get", fake_wiki_get)
+    # Force scrapling import/fetch failure inside scrape_monthly_telugu_releases
+    import scrapling.fetchers as sf
+    monkeypatch.setattr(sf.Fetcher, "get", staticmethod(lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("blocked"))))
+    by_month = scrape_monthly_telugu_releases(2026)
+    assert len(by_month[11]) == 1
+    assert by_month[11][0]["title"] == "Pokiri"

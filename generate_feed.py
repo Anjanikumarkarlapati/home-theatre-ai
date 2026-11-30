@@ -3232,6 +3232,21 @@ html.ht-tv .ht-pulse-box,
 html.ht-tv .ht-ai-box,
 html.ht-tv .ht-insight-card,
 html.ht-tv .ht-monthly-grid {{ contain: layout style; }}
+/* Offscreen sections skip rendering entirely: the 50-card monthly grid and the
+   diagnostics panel no longer rasterize while the user scrolls the rails,
+   which is where the frame jank lived on low-RAM panels. */
+html.ht-tv .ht-monthly-section {{
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2900px;
+}}
+html.ht-tv .ht-insights-section {{
+  content-visibility: auto;
+  contain-intrinsic-size: auto 560px;
+}}
+html.ht-tv .ht-footer {{
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}}
   </style>
 </head>
 <body>
@@ -3941,6 +3956,7 @@ html.ht-tv .ht-monthly-grid {{ contain: layout style; }}
             img.src = cand.poster_url || cand.backdrop_url || "";
             img.alt = "";
             img.loading = "lazy";
+            img.decoding = "async";
             img.hidden = !(cand.poster_url || cand.backdrop_url);
             const meta = document.createElement("span");
             meta.className = "ht-similar-meta";
@@ -4993,6 +5009,7 @@ html.ht-tv .ht-monthly-grid {{ contain: layout style; }}
           img.src = cand.poster_url || cand.backdrop_url || "";
           img.alt = "";
           img.loading = "lazy";
+          img.decoding = "async";
           img.hidden = !(cand.poster_url || cand.backdrop_url);
           const meta = document.createElement("span");
           meta.className = "ht-hit-meta";

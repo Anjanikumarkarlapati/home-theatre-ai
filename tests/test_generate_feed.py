@@ -483,9 +483,8 @@ def test_ci_fetcher_hardening_and_token_scoping(monkeypatch) -> None:
         return WikiResp(403, "")
 
     monkeypatch.setattr(social_pulse.requests, "get", fake_wiki_get)
-    # Force scrapling import/fetch failure inside scrape_monthly_telugu_releases
-    import scrapling.fetchers as sf
-    monkeypatch.setattr(sf.Fetcher, "get", staticmethod(lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("blocked"))))
+    # Force scrapling import failure inside scrape_monthly_telugu_releases (matches bare CI install)
+    monkeypatch.setitem(sys.modules, "scrapling.fetchers", None)
     by_month = scrape_monthly_telugu_releases(2026)
     assert len(by_month[11]) == 1
     assert by_month[11][0]["title"] == "Pokiri"

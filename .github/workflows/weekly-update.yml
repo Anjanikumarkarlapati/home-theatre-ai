@@ -8,6 +8,8 @@ on:
       - "generate_feed.py"
       - "social_pulse.py"
       - "requirements.txt"
+      - "tests/**"
+      - ".github/workflows/weekly-update.yml"
   schedule:
     - cron: "0 18 * * 0,3"
     - cron: "0 6 1 * *"

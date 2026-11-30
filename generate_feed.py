@@ -3089,6 +3089,11 @@ a.ht-ott-chip:hover {{
 @keyframes htSearchIn {{ from {{ opacity: 0; transform: translateY(10px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
+/* 10-foot sizing: the search field is a primary TV control */
+.ht-search-top .ht-search-input {{ font-size: 1.4rem; min-width: 340px; min-height: 68px; padding: 16px 26px; }}
+.ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+.ht-search-glyph svg {{ width: 32px; height: 32px; }}
+.ht-search-trigger svg {{ width: 26px; height: 26px; }}
 .ht-search-top .ht-search-input {{
   flex: 1 1 auto; min-width: 0;
   font-size: 1.8rem;
@@ -3294,7 +3299,7 @@ html.ht-tv .ht-footer {{
       <div class="ht-mood-aurora" id="ht-mood-aurora" aria-hidden="true"></div>
       <canvas class="ht-menu-canvas" id="ht-menu-canvas" aria-hidden="true"></canvas>
       <button type="button" class="ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search Telugu movies" aria-haspopup="dialog" aria-expanded="false">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
       <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
     </div>

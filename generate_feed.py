@@ -744,6 +744,57 @@ def verify_and_prune_live_links(
     return len(probe_jobs), sorted(set(pruned))
 
 
+def _load_prior_direct_deeplinks(index_path: Path | None = None) -> dict[int, dict[str, dict[str, Any]]]:
+    """Extract verified direct OTT actions from existing index.html to survive CI rate limits."""
+    target = index_path or (Path(__file__).resolve().parent / "index.html")
+    if not target.exists():
+        return {}
+    try:
+        html_text = target.read_text(encoding="utf-8")
+        m = re.search(r'<script id="ht-catalog-data" type="application/json">(.*?)</script>', html_text, re.S)
+        if not m:
+            return {}
+        catalog = json.loads(m.group(1))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(catalog, dict):
+        return {}
+    prior: dict[int, dict[str, dict[str, Any]]] = {}
+    for mid_key, mv in catalog.items():
+        if not isinstance(mv, dict):
+            continue
+        try:
+            mid = int(mv.get("id") or mid_key)
+        except (TypeError, ValueError):
+            continue
+        if mid <= 0 or mid >= 9_000_000:
+            continue
+        per_plat: dict[str, dict[str, Any]] = {}
+        for act in mv.get("actions") or []:
+            if not isinstance(act, dict) or not act.get("is_direct"):
+                continue
+            plat = str(act.get("platform") or "")
+            web_url = str(act.get("web_url") or "").strip()
+            tv_url = str(act.get("tv_url") or "").strip()
+            if (
+                plat in OTT_PLATFORMS
+                and web_url.startswith("https://")
+                and _is_host_allowed_for_platform(plat, web_url)
+                and tv_url
+            ):
+                per_plat[plat] = {
+                    "platform": plat,
+                    "package": str(act.get("package") or OTT_PLATFORMS[plat]["package"]),
+                    "launch_url": str(act.get("launch_url") or web_url),
+                    "tv_url": tv_url,
+                    "web_url": web_url,
+                    "is_direct": True,
+                }
+        if per_plat:
+            prior[mid] = per_plat
+    return prior
+
+
 class CatalogEnricher:
     """Thread-pooled deduplicating enricher for TMDB providers, JustWatch deeplinks & Social Pulse."""
 
@@ -754,6 +805,7 @@ class CatalogEnricher:
         self.providers_cache: dict[int, list[str]] = {}
         self.deeplinks_cache: dict[int, dict[str, dict[str, str]]] = {}
         self.search_cache: dict[str, dict[str, Any] | None] = {}
+        self.prior_direct_deeplinks = _load_prior_direct_deeplinks()
 
     def search_telugu_title(self, title: str, year: int | None = None) -> dict[str, Any] | None:
         cache_key = f"{norm_title_key(title)}:{year or ''}"
@@ -868,6 +920,10 @@ class CatalogEnricher:
                 else:
                     clean_info = {k: v for k, v in info.items() if not str(k).startswith("_")}
                     filtered_resolved[p_name] = clean_info
+            prior_map = self.prior_direct_deeplinks.get(mid) or {}
+            for p_name in item["platforms"]:
+                if p_name not in filtered_resolved and p_name in prior_map:
+                    filtered_resolved[p_name] = dict(prior_map[p_name])
             item["deeplinks"] = {p: filtered_resolved[p] for p in filtered_resolved if p in item["platforms"]}
             item["deeplinks"] = ensure_movie_deeplinks(item)
 

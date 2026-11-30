@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from generate_feed import (
     _choose_launch_url,
+    _load_prior_direct_deeplinks,
     _make_session,
     _prime_title_matches,
     _probe_live_ott_url,
@@ -488,3 +489,61 @@ def test_ci_fetcher_hardening_and_token_scoping(monkeypatch) -> None:
     by_month = scrape_monthly_telugu_releases(2026)
     assert len(by_month[11]) == 1
     assert by_month[11][0]["title"] == "Pokiri"
+
+
+def test_load_prior_direct_deeplinks_filters_fallbacks_and_bad_hosts(tmp_path: Path) -> None:
+    sample_catalog = {
+        "101": {
+            "id": 101,
+            "actions": [
+                {
+                    "platform": "Sun NXT",
+                    "package": "com.suntv.sunnxt",
+                    "launch_url": "https://www.sunnxt.com/movie/detail/10645/okkadu/",
+                    "tv_url": "sunnxt://deeplink/10645",
+                    "web_url": "https://www.sunnxt.com/movie/detail/10645/okkadu/",
+                    "is_direct": True,
+                },
+                {
+                    "platform": "Netflix",
+                    "package": "com.netflix.ninja",
+                    "launch_url": "https://www.netflix.com/search?q=Okkadu",
+                    "tv_url": "https://www.netflix.com/search?q=Okkadu",
+                    "web_url": "https://www.netflix.com/search?q=Okkadu",
+                    "is_direct": False,
+                },
+                {
+                    "platform": "SonyLIV",
+                    "package": "com.sonyliv",
+                    "launch_url": "https://app.primevideo.com/detail?gti=hijack",
+                    "tv_url": "https://app.primevideo.com/detail?gti=hijack",
+                    "web_url": "https://app.primevideo.com/detail?gti=hijack",
+                    "is_direct": True,
+                },
+            ],
+        },
+        "9000001": {
+            "id": 9000001,
+            "actions": [
+                {
+                    "platform": "aha",
+                    "package": "ahaflix.tv",
+                    "launch_url": "https://www.aha.video/movie/synth",
+                    "tv_url": "https://www.aha.video/movie/synth",
+                    "web_url": "https://www.aha.video/movie/synth",
+                    "is_direct": True,
+                }
+            ],
+        },
+    }
+    html_file = tmp_path / "index.html"
+    import json
+
+    html_file.write_text(
+        f'<script id="ht-catalog-data" type="application/json">{json.dumps(sample_catalog)}</script>',
+        encoding="utf-8",
+    )
+    loaded = _load_prior_direct_deeplinks(html_file)
+    assert set(loaded.keys()) == {101}
+    assert set(loaded[101].keys()) == {"Sun NXT"}
+    assert loaded[101]["Sun NXT"]["tv_url"] == "sunnxt://deeplink/10645"

@@ -2144,6 +2144,16 @@ body {{
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
+  /* Compact header: the brand row folds away once the rails take over the screen */
+  max-height: 140px;
+  overflow: hidden;
+  transition: max-height 280ms var(--ease-glide), opacity 220ms ease, margin-bottom 280ms var(--ease-glide);
+}}
+.ht-header.is-compact .ht-topbar {{
+  max-height: 0;
+  opacity: 0;
+  margin-bottom: 0;
+  pointer-events: none;
 }}
 .ht-brand {{
   display: flex;
@@ -3010,7 +3020,7 @@ a.ht-ott-chip:hover {{
         </div>
       </div>
       <div class="ht-header-meta">
-        <span class="ht-remote-hint">TV remote: glide with the D-pad, press OK to open in OTT, I for details</span>
+        <span class="ht-remote-hint">TV remote: D-pad to glide · OK opens title details · Play chip launches the OTT · Back closes</span>
         <span class="ht-engine-chip" title="Free classifier ensemble: mood buckets, edge-of-seat tension, Telugu-original check, best-OTT routing">Classifier · {html.escape(str(classifier_engine))}</span>
         <span class="ht-updated">Updated {html.escape(stamp_date)}</span>
         <span class="ht-credit">Made by <strong>ANJANI KUMAR</strong></span>
@@ -3715,9 +3725,8 @@ a.ht-ott-chip:hover {{
           const mid = document.activeElement.getAttribute("data-movie-id");
           if (key === "Enter") {{
             e.preventDefault();
-            const act = resolvePreferredAction(mid);
-            if (act) launchMovieAction(act);
-            else openMovieModal(mid);
+            // OK inspects the title (details modal); quick-play chip launches OTT.
+            openMovieModal(mid);
             return;
           }}
           if (key === "i" || key === "I" || key === "ContextMenu" || key === "Info") {{
@@ -3832,13 +3841,11 @@ a.ht-ott-chip:hover {{
 
         const card = e.target.closest(".ht-card");
         if (card) {{
-          const mid = card.getAttribute("data-movie-id");
-          const act = resolvePreferredAction(mid);
-          if (act) {{
-            launchMovieAction(act);
-          }} else {{
-            openMovieModal(mid);
-          }}
+          // A card click always inspects the title: the modal carries the classifier
+          // panel, the classifier-picked "Play on X" one-tap, trailer and similar row.
+          // Silent OTT-launch failures (app missing / scheme blocked) made cards feel
+          // unclickable — direct launch stays on the quick-play chip and modal action.
+          openMovieModal(card.getAttribute("data-movie-id"));
         }}
       }});
 
@@ -4280,6 +4287,22 @@ a.ht-ott-chip:hover {{
 
       setMoodAccent("ALL");
       bootMenu3D();
+
+      // Compact sticky header past the hero: the brand row folds away so the rails
+      // keep the screen (stickyHeaderHeight() re-measures automatically).
+      const headerEl = document.querySelector(".ht-header");
+      let headerCompact = false;
+      if (headerEl) {{
+        const onHeaderScroll = () => {{
+          const want = window.scrollY > 150;
+          if (want === headerCompact) return;
+          headerCompact = want;
+          headerEl.classList.toggle("is-compact", want);
+        }};
+        window.addEventListener("scroll", onHeaderScroll, {{ passive: true }});
+        onHeaderScroll();
+      }}
+
       applyFilters();
 
       // 10-foot TV: land initial focus on the first card so the D-pad glow shows immediately

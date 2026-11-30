@@ -956,8 +956,8 @@ def _render_rail_section(
           <p class="ht-rail-sub">{html.escape(subtitle)}</p>
         </div>
         <div class="ht-rail-paddles" aria-hidden="true">
-          <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll left">Back</button>
-          <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll right">Next</button>
+          <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-{html.escape(rail_id)}" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
       <div class="ht-rail" id="rail-{html.escape(rail_id)}" data-tv-row="rail">
@@ -1190,36 +1190,36 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --bg-deep-2: #090d16;
   --bg-nav: #0f172a;
   --bg-hero-fallback: #1e293b;
-  --glow-cinema: var(--glow-cinema);
-  --glow-gold: var(--glow-gold);
-  --focus-halo: var(--focus-halo);
-  --focus-shadow: var(--focus-shadow);
-  --glass-header: var(--glass-header);
-  --glass-dock: var(--glass-dock);
-  --scrim-modal: var(--scrim-modal);
-  --scrim-96: var(--scrim-96);
-  --scrim-95: var(--scrim-95);
-  --scrim-84: var(--scrim-84);
-  --scrim-82: var(--scrim-82);
-  --scrim-32: var(--scrim-32);
-  --scrim-black-32: var(--scrim-black-32);
-  --paper-a06: var(--paper-a06);
-  --paper-a09: var(--paper-a09);
-  --paper-a10: var(--paper-a10);
-  --paper-a12: var(--paper-a12);
-  --paper-a14: var(--paper-a14);
-  --paper-a22: var(--paper-a22);
-  --paper-a24: var(--paper-a24);
-  --pulse-a45: var(--pulse-a45);
-  --pulse-a16: var(--pulse-a16);
-  --match-a45: var(--match-a45);
-  --gold-a12: var(--gold-a12);
+  --glow-cinema: rgba(229, 9, 20, 0.11);
+  --glow-gold: rgba(245, 197, 24, 0.07);
+  --focus-halo: rgba(229, 9, 20, 0.38);
+  --focus-shadow: rgba(0, 0, 0, 0.85);
+  --glass-header: rgba(10, 14, 22, 0.86);
+  --glass-dock: rgba(14, 19, 29, 0.75);
+  --scrim-modal: rgba(4, 6, 11, 0.86);
+  --scrim-96: rgba(7, 9, 14, 0.96);
+  --scrim-95: rgba(7, 9, 14, 0.95);
+  --scrim-84: rgba(7, 9, 14, 0.84);
+  --scrim-82: rgba(7, 9, 14, 0.82);
+  --scrim-32: rgba(7, 9, 14, 0.32);
+  --scrim-black-32: rgba(0, 0, 0, 0.32);
+  --paper-a06: rgba(248, 250, 252, 0.06);
+  --paper-a09: rgba(248, 250, 252, 0.09);
+  --paper-a10: rgba(255, 255, 255, 0.1);
+  --paper-a12: rgba(248, 250, 252, 0.12);
+  --paper-a14: rgba(248, 250, 252, 0.14);
+  --paper-a22: rgba(248, 250, 252, 0.22);
+  --paper-a24: rgba(248, 250, 252, 0.24);
+  --pulse-a45: rgba(229, 9, 20, 0.45);
+  --pulse-a16: rgba(229, 9, 20, 0.16);
+  --match-a45: rgba(34, 197, 94, 0.45);
+  --gold-a12: rgba(245, 197, 24, 0.12);
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-pill: 999px;
   --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
-  --card-w: 236px;
+  --card-w: clamp(250px, 23vw, 340px);
   --gutter: clamp(18px, 3.6vw, 52px);
   --font-sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
 }}
@@ -1229,14 +1229,14 @@ html {{
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: clamp(17px, 1.45vw, 24px);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   scrollbar-color: #334155 var(--bg-canvas);
 }}
 @media (min-width: 1600px) {{
-  :root {{ --card-w: 268px; }}
-  html {{ font-size: 17.5px; }}
+  :root {{ --card-w: 340px; }}
+  html {{ font-size: 21px; }}
 }}
 body {{
   margin: 0;
@@ -1322,6 +1322,11 @@ h1 {{
   border: 1px solid var(--line-subtle);
   font-variant-numeric: tabular-nums;
 }}
+/* 720p living-room TVs: drop header chrome, the rails are the product */
+@media (max-width: 1350px) and (min-width: 761px) {{
+  .ht-remote-hint {{ display: none; }}
+  .ht-updated {{ border: none; background: transparent; padding-inline: 0; }}
+}}
 
 /* Horizontal Scrollable Mood, Dock & Filter Bars (TV & Touch friendly) */
 .ht-dock, .ht-mood-bar, .ht-filter-bar {{
@@ -1345,10 +1350,10 @@ h1 {{
   align-items: center;
   justify-content: center;
   font: inherit;
-  font-size: 0.84rem;
+  font-size: 0.92rem;
   font-weight: 600;
-  padding: 6px 14px;
-  min-height: 36px;
+  padding: 8px 18px;
+  min-height: 42px;
   border-radius: var(--radius-pill);
   background: var(--bg-elevated);
   color: var(--ink-secondary);
@@ -1570,7 +1575,7 @@ h1 {{
   transition: transform 220ms var(--ease-glide), background-color 220ms var(--ease-glide), border-color 220ms var(--ease-glide);
 }}
 .ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {{
-  transform: translate3d(0, -6px, 0) scale(1.05);
+  transform: translate3d(0, -8px, 0) scale(1.06);
   background: var(--bg-card-hover);
   border-color: var(--line-strong);
   z-index: 5;
@@ -2442,6 +2447,16 @@ h1 {{
       }}
 
       applyFilters();
+
+      // 10-foot TV: land initial focus on the first card so the D-pad glow shows immediately
+      if (/TV|SmartTV|Android;.*;.*(BRAVIA|AFT|SHIELD|Chromecast)/i.test(navigator.userAgent)) {{
+        const firstCard = document.querySelector('.ht-card');
+        if (firstCard) {{
+          firstCard.focus({{ preventScroll: true }});
+          firstCard.classList.add('is-tv-focused');
+          firstCard.scrollIntoView({{ block: 'center', inline: 'start' }});
+        }}
+      }}
     }})();
   </script>
 </body>

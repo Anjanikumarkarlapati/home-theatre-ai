@@ -2640,6 +2640,7 @@ html.is-tv .ht-updated {{ display: none; }}
 .ht-ott-chip {{
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--paper-a09);
@@ -2663,6 +2664,23 @@ a.ht-ott-chip:hover {{
 .ht-ott-chip--theatrical {{
   background: var(--gold-a12);
   color: var(--accent-gold);
+}}
+/* Per-OTT brand logos: every platform keeps its own icon in chips and buttons */
+.ht-ott-ico {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: 3px;
+  overflow: hidden;
+  vertical-align: middle;
+}}
+.ht-ott-ico svg {{
+  width: 100%;
+  height: 100%;
+  display: block;
 }}
 .ht-card-cta-row {{
   margin-top: 6px;
@@ -3408,6 +3426,17 @@ html.ht-tv .ht-footer {{
 
       const STORAGE_KEY = "ht_ai_watched_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
+      // Low-RAM TVs: downsize baked poster URLs (w342 -> w185). Cards render at
+      // ~215 design px, which is ~143 device px on a 961x541-class panel — the
+      // w342 decode cost 5x the visible pixels and showed up as 200ms frame
+      // spikes while scrolling. Hero backdrops keep w780 (full-bleed cover).
+      if (IS_LOW_RAM_TV) {{
+        Object.values(CATALOG).forEach((m) => {{
+          if (m && typeof m.poster_url === "string" && m.poster_url.includes("/w342/")) {{
+            m.poster_url = m.poster_url.replace("/w342/", "/w185/");
+          }}
+        }});
+      }}
 
       /* TV viewport calibration — MUST run before any layout-dependent code.
        * The 10-foot design is calibrated for 1920x1080; panels reporting other
@@ -3443,6 +3472,37 @@ html.ht-tv .ht-footer {{
       const CLIENT_MODEL = JSON.parse(document.getElementById("ht-classifier-model").textContent || "{{}}");
       const MOOD_COLORS = {{}};
       MENU.forEach((m) => {{ MOOD_COLORS[m.key] = m.color; MOOD_COLORS[m.key + "_label"] = m.label; }});
+
+      /* OTT platform logos: every launch surface (card chips, quick-play, hero,
+       * modal buttons) shows the platform's own brand icon before its label. */
+      const OTT_ICONS = {{
+        "Netflix": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#141414"/><path fill="#E50914" d="M6.5 4h3v16h-3zM14.5 4h3v16h-3zM9.5 4h3l2 16h-3z"/></svg>',
+        "Amazon Prime Video": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#0F171E"/><text x="12" y="12.4" font-family="Arial,Helvetica,sans-serif" font-size="6.6" font-weight="700" fill="#fff" text-anchor="middle">prime</text><path d="M6.1 14.9q5.9 4.4 11.8-.2" fill="none" stroke="#00A8E1" stroke-width="1.6" stroke-linecap="round"/><path d="M17.4 13.4l2.4-1-1.5 2.3z" fill="#00A8E1"/></svg>',
+        "JioHotstar": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#0D1B4B"/><path fill="#1F80E0" d="M12 4.8l2 4 4.4.6-3.2 3.1.75 4.4L12 14.9l-3.95 2 .75-4.4-3.2-3.1 4.4-.6z"/><path fill="#FFB400" d="M12 9.4l.85 1.7 1.9.3-1.35 1.3.3 1.9-1.7-.9-1.7.9.3-1.9-1.35-1.3 1.9-.3z"/></svg>',
+        "aha": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#F43F5E"/><text x="12" y="16.4" font-family="Arial,Helvetica,sans-serif" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">aha</text></svg>',
+        "SonyLIV": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#0033CC"/><text x="12" y="16" font-family="Arial,Helvetica,sans-serif" font-size="8.5" font-weight="700" fill="#fff" text-anchor="middle">LIV</text></svg>',
+        "ZEE5": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#8230C7"/><text x="12" y="15.8" font-family="Arial,Helvetica,sans-serif" font-size="7.5" font-weight="700" fill="#fff" text-anchor="middle">ZEE5</text></svg>',
+        "Sun NXT": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#F97A00"/><circle cx="12" cy="12" r="3.4" fill="#fff"/><g stroke="#fff" stroke-width="1.4" stroke-linecap="round"><path d="M12 4.6v2.4M12 17v2.4M4.6 12h2.4M17 12h2.4M6.9 6.9l1.7 1.7M15.4 15.4l1.7 1.7M17.1 6.9l-1.7 1.7M8.6 15.4l-1.7 1.7"/></g></svg>',
+        "ETV Win": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#E23744"/><text x="12" y="15.8" font-family="Arial,Helvetica,sans-serif" font-size="7.5" font-weight="700" fill="#fff" text-anchor="middle">ETV</text></svg>'
+      }};
+      function ottIconSpan(platform) {{
+        const svg = OTT_ICONS[String(platform || "").trim()];
+        if (!svg) return null;
+        const span = document.createElement("span");
+        span.className = "ht-ott-ico";
+        span.setAttribute("aria-hidden", "true");
+        span.innerHTML = svg;
+        return span;
+      }}
+      function injectOttIcon(el) {{
+        if (!el) return;
+        const first = el.firstElementChild;
+        if (first && first.classList.contains("ht-ott-ico")) return;
+        const ico = ottIconSpan(el.getAttribute("data-platform"));
+        if (ico) el.insertBefore(ico, el.firstChild);
+      }}
+      /* Stamp brand logos onto every statically rendered launch chip/button. */
+      document.querySelectorAll("[data-platform]").forEach(injectOttIcon);
 
       let activeMood = "ALL";
       let activeProfile = "all_telugu";
@@ -3493,9 +3553,9 @@ html.ht-tv .ht-footer {{
           const cur = Math.round(read());
           const goal = st[posKey];
           const diff = goal - cur;
-          const maxFrames = IS_LOW_RAM_TV ? 16 : 120;
-          const snapPx = IS_LOW_RAM_TV ? 2 : 0;
-          const lerp = IS_LOW_RAM_TV ? 0.45 : 0.24;
+          const maxFrames = IS_LOW_RAM_TV ? 9 : 120;
+          const snapPx = IS_LOW_RAM_TV ? 3 : 0;
+          const lerp = IS_LOW_RAM_TV ? 0.55 : 0.24;
           st[frameKey] += 1;
           if (Math.abs(diff) <= snapPx || st[frameKey] > maxFrames) {{
             write(goal);
@@ -3906,6 +3966,7 @@ html.ht-tv .ht-footer {{
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           applyLaunchAttrs(a, data.id, act);
+          injectOttIcon(a);
           a.textContent = "▶ Play on " + act.platform;
           primaryActions.appendChild(a);
         }});
@@ -4869,6 +4930,7 @@ html.ht-tv .ht-footer {{
           const chip = document.createElement("span");
           chip.className = "ht-ott-chip" + (i === 0 && plat === pickPlat ? " ht-ott-chip--best" : "");
           chip.textContent = (i === 0 && plat === pickPlat ? "▶ " : "") + plat;
+          injectOttIcon(chip);
           ottRow.appendChild(chip);
         }});
         body.appendChild(ottRow);

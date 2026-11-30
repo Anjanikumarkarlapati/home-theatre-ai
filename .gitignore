@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+catalog_cache.json
+.catalog_cache.json
 android-tv-app/build/
 *.keystore
 *.jks

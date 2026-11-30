@@ -7,7 +7,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from generate_feed import _choose_launch_url, normalize_provider, render_html
+from generate_feed import (
+    _choose_launch_url,
+    _prime_title_matches,
+    _score_justwatch_offer,
+    build_platform_fallback_deeplink,
+    ensure_movie_deeplinks,
+    normalize_provider,
+    render_html,
+    verify_and_prune_live_links,
+)
 from social_pulse import (
     classify_telugu_moods,
     compute_social_pulse,
@@ -250,3 +259,154 @@ def test_gemini_diversity_demotes_third_franchise_entry() -> None:
     out = _diversify(movies, max_per_franchise=2)
     assert [m["id"] for m in out][:3] == [1, 2, 9]
     assert out[3]["id"] == 3
+
+
+def test_telugu_offer_scoring_and_guaranteed_platform_fallbacks() -> None:
+    # Telugu slug must beat Tamil/Malayalam/retitled dubs on the same OTT platform
+    assert _score_justwatch_offer(
+        "RRR", "RRR", "ZEE5", "https://www.zee5.com/movies/details/rrr-telugu/0-0-1", ""
+    ) > _score_justwatch_offer(
+        "RRR", "RRR", "ZEE5", "https://www.zee5.com/movies/details/rrr-tamil/0-0-1z5148987", ""
+    )
+    assert _score_justwatch_offer(
+        "Manam", "Manam", "ZEE5", "https://www.zee5.com/movies/details/dayaalu/0-0-13654", ""
+    ) < 0
+    assert _score_justwatch_offer(
+        "Jersey", "Jersey", "Sun NXT", "https://www.sunnxt.com/movie/detail/123851/jersey-(malayalam)/", ""
+    ) < 0
+
+    # Movie with platforms=[]? No actions; movie with platforms=["Netflix"] and deeplinks={} gets guaranteed fallback
+    fb = build_platform_fallback_deeplink("Netflix", "Hi Nanna")
+    assert fb["web_url"].startswith("https://www.netflix.com/search?q=")
+    assert fb["package"] == "com.netflix.ninja"
+
+    movie_missing_dl = {
+        "id": 991,
+        "title": "Pokiri",
+        "original_language": "te",
+        "release_date": "2006-04-27",
+        "vote_average": 7.6,
+        "genre_ids": [28, 53],
+        "overview": "Action thriller.",
+        "platforms": ["Netflix", "JioHotstar"],
+        "deeplinks": {
+            "JioHotstar": {
+                "platform": "JioHotstar",
+                "package": "in.startv.hotstar",
+                "launch_url": "hotstar://content/1000064125",
+                "web_url": "https://www.hotstar.com/in/movies/pokiri/1000064125",
+            }
+        },
+    }
+    completed = ensure_movie_deeplinks(movie_missing_dl)
+    assert set(completed.keys()) == {"Netflix", "JioHotstar"}
+    assert completed["Netflix"]["web_url"].startswith("https://www.netflix.com/search?q=")
+    assert completed["JioHotstar"]["tv_url"] == "hotstar://content/1000064125"
+    assert completed["JioHotstar"]["web_url"] == "https://www.hotstar.com/in/movies/pokiri/1000064125"
+
+    html_out = render_html(
+        {
+            "year": 2026,
+            "current_month": 11,
+            "hero": movie_missing_dl,
+            "fresh_ott": [movie_missing_dl],
+            "social_trending": [movie_missing_dl],
+            "classics_2000s": [],
+            "mood_rails": {k: [] for k in ("comedy", "thriller", "adventure", "romance", "family", "horror")},
+            "monthly": {"11": [movie_missing_dl]},
+        },
+        updated_utc="2026-11-30 12:00 UTC",
+    )
+    # JioHotstar anchors use https:// href for web + data-tv-url="hotstar://content/..." for TV
+    assert 'href="https://www.hotstar.com/in/movies/pokiri/1000064125"' in html_out
+    assert 'data-tv-url="hotstar://content/1000064125"' in html_out
+    assert 'href="hotstar://' not in html_out
+    assert 'id="ht-hero-play-btn"' in html_out
+    assert "ht-ott-launch" in html_out
+    assert "launchMovieAction" in html_out
+    assert "syncHeroToMovie" in html_out
+    assert "Made by <strong>ANJANI KUMAR</strong>" in html_out
+
+
+def test_channel_blocking_sunnxt_deeplink_and_live_link_pruning() -> None:
+    # Block third-party Amazon channels / miniTV / UltraPlaybox from hijacking standalone OTTs
+    assert normalize_provider(None, "Sonyliv Amazon Channel amazonsonyliv") is None
+    assert normalize_provider(None, "Ultraplaybox Amazon Channel") is None
+    assert normalize_provider(None, "Amazon MX Player") is None
+    assert normalize_provider(None, "Amazon Prime Video with Ads") == "Amazon Prime Video"
+
+    # Sun NXT Android TV app requires sunnxt://deeplink/<id> (not https://www.sunnxt.com/...)
+    assert (
+        _choose_launch_url(
+            "Sun NXT",
+            "https://www.sunnxt.com/movie/detail/10645/okkadu/",
+            "intent://deeplink/10645#Intent;launchFlags=0x00800000;scheme=sunnxt;end",
+        )
+        == "sunnxt://deeplink/10645"
+    )
+    assert (
+        _choose_launch_url(
+            "Sun NXT",
+            "https://www.sunnxt.com/movie/detail/10645/okkadu/",
+            "",
+        )
+        == "sunnxt://deeplink/10645"
+    )
+
+    # Prime title matcher tolerates minor spelling diffs while rejecting Hindi dubs
+    assert _prime_title_matches("Balagam", "Balagam", "Prime Video: Balaga") is True
+    assert _prime_title_matches("Brochevarevarura", "Brochevarevarura", "Prime Video: Brochevaruevarura") is True
+    assert _prime_title_matches("Goodachari", "Goodachari", "Prime Video: Intelligent Khiladi") is False
+    assert _prime_title_matches("Tagore", "Tagore", "Prime Video: Gabbar Sher 2") is False
+
+    # Live link pruner drops aha soft-404 and Prime Hindi dub when another OTT remains,
+    # or replaces sole Prime Hindi dub with Prime search fallback
+    class FakeResp:
+        def __init__(self, status_code: int, text: str) -> None:
+            self.status_code = status_code
+            self.text = text
+
+    class FakeSession:
+        def get(self, url: str, **kwargs) -> FakeResp:
+            if "aha.video/movie/razor" in url:
+                return FakeResp(200, "<title>Watch Movies, Web Series, TV Shows, Live TV Channels on aha.</title>")
+            if "gti=bad-tagore" in url:
+                return FakeResp(200, "<title>Prime Video: Gabbar Sher 2</title>")
+            if "gti=bad-goodachari" in url:
+                return FakeResp(200, "<title>Prime Video: Intelligent Khiladi</title>")
+            return FakeResp(200, "<title>OK</title>")
+
+    razor = {
+        "id": 1,
+        "title": "Razor",
+        "platforms": ["JioHotstar", "aha"],
+        "deeplinks": {
+            "JioHotstar": {"platform": "JioHotstar", "web_url": "https://www.hotstar.com/in/movies/razor/1271680258", "is_direct": True},
+            "aha": {"platform": "aha", "web_url": "https://www.aha.video/movie/razor", "is_direct": True},
+        },
+    }
+    tagore = {
+        "id": 2,
+        "title": "Tagore",
+        "platforms": ["Sun NXT", "Amazon Prime Video"],
+        "deeplinks": {
+            "Sun NXT": {"platform": "Sun NXT", "web_url": "https://www.sunnxt.com/movie/detail/11130/tagore/", "tv_url": "sunnxt://deeplink/11130", "is_direct": True},
+            "Amazon Prime Video": {"platform": "Amazon Prime Video", "web_url": "https://app.primevideo.com/detail?gti=bad-tagore", "is_direct": True},
+        },
+    }
+    goodachari = {
+        "id": 3,
+        "title": "Goodachari",
+        "platforms": ["Amazon Prime Video"],
+        "deeplinks": {
+            "Amazon Prime Video": {"platform": "Amazon Prime Video", "web_url": "https://app.primevideo.com/detail?gti=bad-goodachari", "is_direct": True},
+        },
+    }
+    catalog = {"hero": razor, "fresh_ott": [razor, tagore, goodachari], "mood_rails": {}, "monthly": {}}
+    checked, pruned = verify_and_prune_live_links(catalog, FakeSession())  # type: ignore[arg-type]
+    assert checked == 3
+    assert len(pruned) == 3
+    assert razor["platforms"] == ["JioHotstar"]
+    assert tagore["platforms"] == ["Sun NXT"]
+    assert goodachari["platforms"] == ["Amazon Prime Video"]
+    assert goodachari["deeplinks"]["Amazon Prime Video"]["web_url"].startswith("https://www.primevideo.com/search")

@@ -4,7 +4,23 @@ Ad-free, Netflix-style **100% Telugu OTT cinema hub** hosted on GitHub Pages wit
 
 ## Key Capabilities
 - **Butter-Smooth 60fps TV Navigation (`index.html`)**: Custom velocity-preserving `requestAnimationFrame` glide scroller (`glideScroll`), deterministic 2D D-pad spatial navigation across horizontal rails, GPU-composited card elevation, and a focus-trapped **Movie Detail Modal** (`OK` to inspect any title, `Back` to close).
-- **Netflix-Style Telugu Moods**: Dedicated mood filter bar and rails for **Comedy**, **Thriller**, **Adventure & Action**, **Feel-Good & Romance**, **Family & Drama**, **Horror & Chills**, and **2000s Golden Telugu Classics (2000–2009)**.
+- **Netflix-Style Telugu Moods**: Dedicated mood filter bar and rails for **Comedy**, **Thriller**, **Edge of Seat**, **Adventure & Action**, **Feel-Good & Romance**, **Family & Drama**, **Horror & Chills**, and **2000s Golden Telugu Classics (2000–2009)**.
+- **Free Classifier Ensemble (`telugu_classifier.py`)**: every title is scored by a three-tier, no-cost classifier — **HuggingFace zero-shot NLI** (`MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33`, the strongest free zero-shot classifier, used as a teacher on the most ambiguous titles) blended with a **supervised TF-IDF + Bernoulli-NB student** trained at build time on TMDB genres, curated Telugu seeds and Gemini labels (validated on a deterministic hold-out split), plus a genre/lexicon rules tier that always works offline. It answers three questions per movie: which **mood** bucket it belongs to, whether it is a genuine **Telugu original** (not a dubbed Tamil/Hindi release), and **which OTT the TV should open it in** (platform affinity learned from the catalog × deep-link availability). `HT_CLASSIFIER=auto|nli|embed|rules`, `HT_NLI_MAX=<n>`.
+- **Animated Genre & Mood Menu (CSS springs + `react-three-fiber`)**: the mood bar is a 10-foot-safe animated menu — per-genre accent colours, an aurora wash that morphs on every switch, spring-scaled pills with glyph icons, staggered rail re-entry animations, and a **react-three-fiber row of 3D mood crystals** rendered on a WebGL canvas behind the pills (the active genre swells, glows and spins faster). Import-map/WebGL capability is detected at runtime; older TV WebViews, offline use and `prefers-reduced-motion` all fall back to the CSS-only animation, so the menu never breaks the D-pad.
+- **Edge-of-Seat Rail + November 2026 Spotlight**: a dedicated **Edge-of-Seat** genre (classifier `edge_score` ≥ 80, verified OTT thrillers — Kshanam, Evaru, HIT, Goodachari, Virupaksha…) with its own menu entry, and a **{Month} {Year} Spotlight** rail that puts streaming-now titles first. The monthly explorer now shows live stats (titles indexed / streaming now / with an OTT home / Telugu-original verified), a pulsing current-month tab, and the search box classifies free-text queries ("thriller", "funny family") through the model exported into the page.
 - **Monthly Telugu Releases Explorer (`Scrapling` + `TMDB`)**: Scrapes all 12 months of current-year Telugu releases (highlighting the current month) and merges with TMDB & JustWatch India so users can browse every month and select any title.
 - **X, Instagram & Reddit Social Pulse (`Agent Reach` + `social_pulse.py`)**: Combines Bayesian vote shrinkage (preventing Day-1 PR/fan-brigading distortion) with X (`#TeluguOTT`) buzz, Instagram Reels rewatchability, and Reddit (`r/tollywood`, `r/MoviesTelugu`) word-of-mouth. See [docs/AGENT_REACH_INSIGHTS.md](docs/AGENT_REACH_INSIGHTS.md).
 - **Standalone Android TV App (`android-tv-app/`)**: Hardware-accelerated WebView TV app that launches movies directly in **Netflix, Amazon Prime Video, JioHotstar, aha, SonyLIV, ZEE5, Sun NXT, ETV Win, and YouTube TV**.
+
+## Build, test & iterate
+
+```bash
+python -m pytest tests -q                 # feed renderer + classifier unit tests
+python generate_feed.py                   # full rebuild of index.html (TMDB + JustWatch + Wikipedia + Gemini + NLI teacher)
+HT_RENDER_ONLY=1 python generate_feed.py # re-render from .catalog_cache.json in seconds (UI iteration)
+HT_CLASSIFIER=rules HT_NLI_MAX=0 python generate_feed.py  # cold CI build: no model downloads
+```
+
+Classifier knobs: `HT_CLASSIFIER` (`auto` default — picks the NLI tier only when its weights are already cached), `HT_NLI_MAX` (titles the zero-shot teacher scores, default 80), `HT_OUTPUT_PATH`, `HT_VERIFY_LINKS`.
+
+Build-time metrics are printed with every run: classifier engine, Telugu-verified count, edge-of-seat rail size, month-spotlight size, NLI teacher titles and the student's hold-out precision/recall/F1.

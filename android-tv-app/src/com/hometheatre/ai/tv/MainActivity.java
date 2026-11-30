@@ -10,14 +10,18 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -27,12 +31,16 @@ public class MainActivity extends Activity {
     private static final Set<String> ALLOWED_TV_APPS = new HashSet<String>(Arrays.asList(
             "com.netflix.ninja",
             "com.amazon.amazonvideo.livingroom",
+            "com.amazon.avod.thirdpartyclient",
             "in.startv.hotstar",
+            "com.jio.media.stb.ondemand",
             "com.sonyliv",
             "ahaflix.tv",
             "com.graymatrix.did",
+            "com.zee5.aosp",
             "com.suntv.sunnxt",
             "com.etvwin.mobile",
+            "com.etvwin.tv",
             "com.google.android.youtube.tv",
             "com.mediatek.wwtv.tvcenter",
             "com.android.tv.settings",
@@ -75,9 +83,29 @@ public class MainActivity extends Activity {
             }
         });
 
+        webView.addJavascriptInterface(new OttBridge(), "HTAndroidBridge");
         setContentView(webView);
         webView.requestFocus();
         webView.loadUrl(START_URL);
+    }
+
+    private final class OttBridge {
+        @JavascriptInterface
+        public void launchOtt(final String platform, final String pkg, final String tvUrl, final String webUrl) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    String currentUrl = webView != null ? webView.getUrl() : null;
+                    Uri curUri = currentUrl == null ? null : Uri.parse(currentUrl);
+                    if (curUri == null
+                            || !"https".equalsIgnoreCase(curUri.getScheme())
+                            || !PAGES_HOST.equalsIgnoreCase(curUri.getHost())) {
+                        return;
+                    }
+                    launchOttWithFallbacks(pkg, tvUrl, webUrl);
+                }
+            });
+        }
     }
 
     private boolean handleUri(Uri uri) {
@@ -162,20 +190,96 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private void launchExternalUri(Uri uri, String packageName) {
+    private List<String> candidatePackages(String primaryPkg, String resolvedPkg) {
+        Set<String> pkgs = new LinkedHashSet<String>();
+        if (primaryPkg != null && ALLOWED_TV_APPS.contains(primaryPkg)) {
+            pkgs.add(primaryPkg);
+        }
+        if (resolvedPkg != null && ALLOWED_TV_APPS.contains(resolvedPkg)) {
+            pkgs.add(resolvedPkg);
+        }
+        if (pkgs.contains("com.amazon.amazonvideo.livingroom")) {
+            pkgs.add("com.amazon.avod.thirdpartyclient");
+        }
+        if (pkgs.contains("in.startv.hotstar")) {
+            pkgs.add("com.jio.media.stb.ondemand");
+        }
+        if (pkgs.contains("com.graymatrix.did")) {
+            pkgs.add("com.zee5.aosp");
+        }
+        if (pkgs.contains("com.etvwin.mobile")) {
+            pkgs.add("com.etvwin.tv");
+        }
+        return new ArrayList<String>(pkgs);
+    }
+
+    private boolean isAllowlistedOttUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.US);
+        return resolveOttPackage(scheme, host) != null;
+    }
+
+    private boolean tryStartViewIntent(Uri uri, String packageName) {
+        if (uri == null || !isAllowlistedOttUri(uri)) {
+            return false;
+        }
         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
-        intent.setPackage(packageName);
+        if (packageName != null) {
+            intent.setPackage(packageName);
+            if ("com.netflix.ninja".equals(packageName)) {
+                intent.putExtra("source", "30");
+            }
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         try {
             startActivity(intent);
+            return true;
         } catch (ActivityNotFoundException e) {
-            try {
-                Intent fallback = new Intent(Intent.ACTION_VIEW, uri);
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(fallback);
-            } catch (ActivityNotFoundException inner) {
-                Toast.makeText(this, "App not installed: " + packageName, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+    }
+
+    private void launchOttWithFallbacks(String pkg, String tvUrl, String webUrl) {
+        Uri tvUri = (tvUrl != null && !tvUrl.trim().isEmpty()) ? Uri.parse(tvUrl.trim()) : null;
+        Uri webUri = (webUrl != null && !webUrl.trim().isEmpty()) ? Uri.parse(webUrl.trim()) : null;
+        String resolvedPkg = null;
+        if (tvUri != null) {
+            String s = tvUri.getScheme() == null ? "" : tvUri.getScheme().toLowerCase(Locale.US);
+            String h = tvUri.getHost() == null ? "" : tvUri.getHost().toLowerCase(Locale.US);
+            resolvedPkg = resolveOttPackage(s, h);
+        }
+        if (resolvedPkg == null && webUri != null) {
+            String s = webUri.getScheme() == null ? "" : webUri.getScheme().toLowerCase(Locale.US);
+            String h = webUri.getHost() == null ? "" : webUri.getHost().toLowerCase(Locale.US);
+            resolvedPkg = resolveOttPackage(s, h);
+        }
+
+        List<String> candidates = candidatePackages(pkg, resolvedPkg);
+        for (String candidate : candidates) {
+            if (tvUri != null && tryStartViewIntent(tvUri, candidate)) {
+                return;
             }
+            if (webUri != null && !webUri.equals(tvUri) && tryStartViewIntent(webUri, candidate)) {
+                return;
+            }
+        }
+        if (webUri != null && "https".equalsIgnoreCase(webUri.getScheme()) && tryStartViewIntent(webUri, null)) {
+            return;
+        }
+        Toast.makeText(this, "Install OTT app to open this movie", Toast.LENGTH_SHORT).show();
+    }
+
+    private void launchExternalUri(Uri uri, String packageName) {
+        for (String candidate : candidatePackages(packageName, packageName)) {
+            if (tryStartViewIntent(uri, candidate)) {
+                return;
+            }
+        }
+        if (!tryStartViewIntent(uri, null)) {
+            Toast.makeText(this, "App not installed: " + packageName, Toast.LENGTH_SHORT).show();
         }
     }
 

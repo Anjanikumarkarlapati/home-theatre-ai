@@ -165,6 +165,30 @@ MOOD_SEEDS: dict[str, tuple[str, ...]] = {
         "Raju Gari Gadhi",
         "#Cult",
     ),
+    # Edge-of-seat: relentless-tension picks verified against OTTweek / NTV / Quizinema
+    # "best Telugu thrillers on OTT" roundups (Nov 2026).
+    "edge_of_seat": (
+        "Kshanam",
+        "Evaru",
+        "HIT: The First Case",
+        "HIT: The Second Case",
+        "HIT: The Third Case",
+        "Goodachari",
+        "Drushyam",
+        "Virupaksha",
+        "Anukokunda Oka Roju",
+        "Agent Sai Srinivasa Athreya",
+        "Awe!",
+        "PSV Garuda Vega",
+        "1: Nenokkadine",
+        "Mathu Vadalara 2",
+        "V",
+        "Ekkadiki Pothavu Chinnavada",
+        "418",
+        "Bhaagamathie",
+        "Ratsasan",
+        "Karthikeya",
+    ),
 }
 
 # Cross-platform X (#Tollywood / #TeluguOTT), Instagram Reels & Reddit sentiment/virality index

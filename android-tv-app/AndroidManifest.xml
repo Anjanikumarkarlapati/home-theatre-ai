@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hometheatre.ai.tv"
-    android:versionCode="4"
-    android:versionName="3.0">
+    android:versionCode="5"
+    android:versionName="3.1">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -21,12 +21,16 @@
     <queries>
         <package android:name="com.netflix.ninja" />
         <package android:name="com.amazon.amazonvideo.livingroom" />
+        <package android:name="com.amazon.avod.thirdpartyclient" />
         <package android:name="in.startv.hotstar" />
+        <package android:name="com.jio.media.stb.ondemand" />
         <package android:name="com.sonyliv" />
         <package android:name="ahaflix.tv" />
         <package android:name="com.graymatrix.did" />
+        <package android:name="com.zee5.aosp" />
         <package android:name="com.suntv.sunnxt" />
         <package android:name="com.etvwin.mobile" />
+        <package android:name="com.etvwin.tv" />
         <package android:name="com.google.android.youtube.tv" />
         <package android:name="com.mediatek.wwtv.tvcenter" />
         <package android:name="com.android.tv.settings" />

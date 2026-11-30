@@ -6,7 +6,6 @@ import html
 import json
 import os
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -256,10 +255,11 @@ def load_tmdb_key() -> str:
 def _make_session(api_key: str) -> requests.Session:
     session = requests.Session()
     retry = Retry(
-        total=3,
-        backoff_factor=0.4,
+        total=2,
+        backoff_factor=0.3,
         status_forcelist=(429, 500, 502, 503, 504),
         allowed_methods=frozenset({"GET", "POST"}),
+        respect_retry_after_header=False,
     )
     adapter = HTTPAdapter(max_retries=retry, pool_connections=16, pool_maxsize=16)
     session.mount("https://", adapter)
@@ -499,27 +499,18 @@ def resolve_deeplinks(
         "Origin": "https://www.justwatch.com",
         "Referer": "https://www.justwatch.com/",
     }
-    edges: list[dict[str, Any]] = []
-    for attempt in range(3):
-        try:
-            resp = session.post(
-                JUSTWATCH_GRAPHQL_URL,
-                json={"query": _JUSTWATCH_QUERY, "variables": {"search": title, "country": "IN"}},
-                headers=jw_headers,
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                edges = resp.json().get("data", {}).get("popularTitles", {}).get("edges") or []
-                break
-            if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                time.sleep(0.6 * (attempt + 1))
-                continue
+    try:
+        resp = session.post(
+            JUSTWATCH_GRAPHQL_URL,
+            json={"query": _JUSTWATCH_QUERY, "variables": {"search": title, "country": "IN"}},
+            headers=jw_headers,
+            timeout=8,
+        )
+        if resp.status_code != 200:
             return {}
-        except (requests.RequestException, ValueError):
-            if attempt < 2:
-                time.sleep(0.6 * (attempt + 1))
-                continue
-            return {}
+        edges = resp.json().get("data", {}).get("popularTitles", {}).get("edges") or []
+    except (requests.RequestException, ValueError):
+        return {}
     if not edges:
         return {}
 

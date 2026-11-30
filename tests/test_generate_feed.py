@@ -8,6 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from generate_feed import (
+    TMDB_BACKDROP_BASE,
+    TMDB_IMAGE_BASE,
     _choose_launch_url,
     _load_prior_direct_deeplinks,
     _make_session,
@@ -547,3 +549,26 @@ def test_load_prior_direct_deeplinks_filters_fallbacks_and_bad_hosts(tmp_path: P
     assert set(loaded.keys()) == {101}
     assert set(loaded[101].keys()) == {"Sun NXT"}
     assert loaded[101]["Sun NXT"]["tv_url"] == "sunnxt://deeplink/10645"
+
+
+def test_tv_lite_gpu_profile_and_lower_ram_images() -> None:
+    assert TMDB_IMAGE_BASE.endswith("/w342")
+    assert TMDB_BACKDROP_BASE.endswith("/w780")
+    html_out = render_html(
+        {
+            "year": 2026,
+            "current_month": 11,
+            "hero": None,
+            "fresh_ott": [],
+            "social_trending": [],
+            "classics_2000s": [],
+            "mood_rails": {k: [] for k in ("comedy", "thriller", "adventure", "romance", "family", "horror")},
+            "monthly": {"11": []},
+        },
+        updated_utc="2026-11-30 12:00 UTC",
+    )
+    assert "IS_LOW_RAM_TV" in html_out
+    assert "html.ht-tv .ht-header" in html_out
+    assert "content-visibility: auto;" in html_out
+    assert ".ht-card {\n  flex: 0 0 var(--card-w);\n  width: var(--card-w);\n  background: var(--bg-card);\n  border: 1px solid var(--line-subtle);\n  border-radius: var(--radius-md);\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n  cursor: pointer;\n  contain: layout style paint;" in html_out
+    assert "will-change: transform;" not in html_out

@@ -39,8 +39,8 @@ from telugu_classifier import (
 )
 
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
-TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
-TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/w1280"
+TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w342"
+TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 JUSTWATCH_GRAPHQL_URL = "https://apis.justwatch.com/graphql"
 
 OTT_PLATFORMS: dict[str, dict[str, Any]] = {
@@ -153,6 +153,7 @@ MOOD_ACCENTS: dict[str, str] = {
     "horror": "#9d6bff",
     "classics_2000s": "#e0b25c",
     "monthly_only": "#43c6ff",
+    "library": "#a3e635",
 }
 
 MOOD_CONFIG: dict[str, dict[str, Any]] = {
@@ -1869,6 +1870,15 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             ),
         },
         {
+            "key": "library",
+            "label": "My Library",
+            "color": "#a3e635",
+            "icon": (
+                '<path d="M7 4.5h10a1 1 0 011 1V20l-6-4.2L6 20V5.5a1 1 0 011-1z" stroke="currentColor" '
+                'stroke-width="2" stroke-linejoin="round"/>'
+            ),
+        },
+        {
             "key": "monthly_only",
             "label": f"Monthly ({MONTH_NAMES[current_month][:3]})",
             "color": "#43c6ff",
@@ -1954,6 +1964,26 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         )
     )
 
+    # My Library: populated on the TV from the local watch list (the build cannot know
+    # it), plus taste-based recommendations the classifier computes from that list.
+    rails_parts.append(f"""
+    <section class="ht-rail-section ht-library-section" id="section-my_library" data-mood-section="library" hidden>
+      <div class="ht-rail-header">
+        <div>
+          <h2>Your Library</h2>
+          <p class="ht-rail-sub">Everything you marked watched on this TV · taste picks below rebuild from the classifier's mood &amp; genre profile of that list</p>
+        </div>
+      </div>
+      <div class="ht-rail" id="rail-my_library" data-tv-row="rail"><div class="ht-empty">Nothing watched yet — press OK on any title and choose ✓ Mark Watched to start your library.</div></div>
+      <div class="ht-rail-header ht-library-subhead" id="ht-foryou-head" hidden>
+        <div>
+          <h2>Recommended for your taste</h2>
+          <p class="ht-rail-sub" id="ht-foryou-sub"></p>
+        </div>
+      </div>
+      <div class="ht-rail" id="rail-for_you" data-tv-row="rail"></div>
+    </section>""")
+
     # Monthly Telugu Releases Explorer (Current month first/active by default, all 12 months selectable)
     month_order = [current_month] + [m for m in range(current_month - 1, 0, -1)] + [
         m for m in range(current_month + 1, 13)
@@ -1998,16 +2028,22 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             f"</div>"
         )
 
-    # Escape `</` inside JSON so `<script type="application/json">` cannot be prematurely closed
-    safe_json_blob = json.dumps(modal_registry, ensure_ascii=False).replace("</", "<\\/")
-    safe_model_blob = json.dumps(catalog.get("classifier_model") or {}, ensure_ascii=False).replace("</", "<\\/")
-    safe_menu_blob = json.dumps(
-        [
-            {"key": e["key"], "label": e["label"], "color": e["color"]}
-            for e in menu_entries
-        ],
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
+    # Escape `</` and `<!--` inside JSON so `<script type="application/json">` cannot
+    # be prematurely closed or dropped into a script-data-escaped state.
+    def _script_safe(blob: str) -> str:
+        return blob.replace("</", "<\\/").replace("<!--", "<\\!--")
+
+    safe_json_blob = _script_safe(json.dumps(modal_registry, ensure_ascii=False))
+    safe_model_blob = _script_safe(json.dumps(catalog.get("classifier_model") or {}, ensure_ascii=False))
+    safe_menu_blob = _script_safe(
+        json.dumps(
+            [
+                {"key": e["key"], "label": e["label"], "color": e["color"]}
+                for e in menu_entries
+            ],
+            ensure_ascii=False,
+        )
+    )
 
     return f"""<!doctype html>
 <html lang="en">
@@ -2397,6 +2433,8 @@ h1 {{
 .ht-rail-section {{
   margin-bottom: 30px;
   scroll-margin-top: 150px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 390px;
 }}
 .ht-rail-header {{
   display: flex;
@@ -2468,8 +2506,8 @@ h1 {{
   display: flex;
   flex-direction: column;
   cursor: pointer;
+  contain: layout style paint;
   transform: translate3d(0, 0, 0) scale(1);
-  will-change: transform;
   transition: transform 220ms var(--ease-glide), background-color 220ms var(--ease-glide), border-color 220ms var(--ease-glide);
 }}
 .ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {{
@@ -2967,6 +3005,76 @@ a.ht-ott-chip:hover {{
   transform: translateY(-2px);
 }}
 
+/* Search trigger (always visible in the mood bar) + full-catalog search overlay.
+ * Gate: occasional action (tens of opens/day) -> standard animation. Purpose:
+ * spatial consistency + feedback. Tool: CSS transition/keyframes, transform+opacity only. */
+.ht-mood-bar {{ display: flex; align-items: center; gap: 10px; }}
+.ht-mood-pills {{ flex: 1 1 auto; min-width: 0; }}
+.ht-search-trigger {{
+  position: relative; z-index: 3; flex: 0 0 auto;
+  width: 46px; height: 46px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-primary); background: var(--bg-elevated);
+  border: 1px solid var(--line-subtle); cursor: pointer; padding: 0;
+  transition: transform 120ms var(--ease-glide), color 160ms ease,
+    border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}}
+.ht-search-trigger:active {{ transform: scale(0.94); }}
+.ht-search-trigger[aria-expanded="true"] {{
+  color: var(--accent-match); border-color: var(--accent-match);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-search-trigger:hover {{ color: var(--accent-match); border-color: var(--accent-match); transform: translateY(-2px); }}
+}}
+
+.ht-search-overlay {{
+  position: fixed; inset: 0; z-index: 110;
+  background: var(--scrim-modal);
+  backdrop-filter: blur(12px);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: clamp(24px, 6vh, 64px) clamp(16px, 4vw, 48px);
+  animation: htFadeIn 200ms var(--ease-glide);
+}}
+.ht-search-panel {{
+  width: min(1100px, 100%); max-height: 88vh; overflow-y: auto;
+  background: var(--bg-elevated); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
+  padding: 22px;
+  animation: htSearchIn 240ms var(--ease-glide);
+}}
+@keyframes htSearchIn {{ from {{ opacity: 0; transform: translateY(10px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
+.ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
+.ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
+.ht-search-top .ht-search-input {{ flex: 1 1 auto; min-width: 0; }}
+.ht-search-results {{
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
+  transition: opacity 200ms var(--ease-glide);
+}}
+.ht-search-hit {{
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
+  border-radius: 10px; background: var(--paper-a06); border: 1px solid var(--line-subtle);
+  color: var(--ink-primary); cursor: pointer; font: inherit; min-height: 0;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 160ms var(--ease-glide);
+}}
+.ht-search-hit img {{
+  width: 42px; height: 62px; object-fit: cover; border-radius: 6px;
+  flex: 0 0 42px; background: var(--bg-card);
+}}
+.ht-search-hit .ht-hit-meta {{ display: grid; gap: 3px; min-width: 0; font-size: 0.84rem; }}
+.ht-search-hit .ht-hit-meta b {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+.ht-search-hit .ht-hit-plat {{ font-size: 0.72rem; color: var(--ink-muted); }}
+.ht-search-hit:hover, .ht-search-hit:focus {{
+  border-color: var(--accent-match); background: var(--bg-card-hover); transform: translateY(-2px);
+}}
+.ht-search-hint {{ margin: 14px 0 0; font-size: 0.8rem; color: var(--ink-muted); }}
+
+/* My Library: watch list + classifier taste picks (client-populated) */
+.ht-library-section .ht-rail {{ min-height: 80px; }}
+.ht-library-subhead {{ margin-top: 26px; }}
+
+.ht-search-results:empty {{ display: none; }}
+
 /* Launch toast: feedback while the OTT app cold-starts on the TV */
 .ht-toast {{
   position: fixed; left: 50%; bottom: 34px; z-index: 130;
@@ -3009,6 +3117,42 @@ a.ht-ott-chip:hover {{
   *, *::before, *::after {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }}
   .ht-rail {{ scroll-behavior: auto; }}
 }}
+/* Low-RAM 10-foot Android TV GPU relief mode */
+html.ht-tv .ht-header,
+html.ht-tv .ht-modal-backdrop,
+html.ht-tv .ht-modal-card,
+html.ht-tv .ht-search-overlay,
+html.ht-tv .ht-search-panel {{
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(7, 10, 17, 0.97) !important;
+}}
+html.ht-tv .ht-mood-aurora,
+html.ht-tv .ht-menu-canvas {{
+  display: none !important;
+  animation: none !important;
+}}
+html.ht-tv :focus-visible,
+html.ht-tv .is-tv-focused {{
+  box-shadow: none !important;
+  outline: 3px solid var(--focus-ring) !important;
+  outline-offset: 2px;
+}}
+html.ht-tv .ht-card {{
+  transition: transform 120ms ease-out !important;
+}}
+html.ht-tv .ht-card:hover .ht-poster-frame img,
+html.ht-tv .ht-card:focus-visible .ht-poster-frame img {{
+  transform: none !important;
+}}
+html.ht-tv .ht-rail .ht-card,
+html.ht-tv #ht-rails-container.is-swapping .ht-rail-section,
+html.ht-tv .ht-card.is-revealing,
+html.ht-tv .ht-mood-pill.is-swapping,
+html.ht-tv .ht-ai-dot {{
+  animation: none !important;
+  filter: none !important;
+}}
   </style>
 </head>
 <body>
@@ -3030,6 +3174,9 @@ a.ht-ott-chip:hover {{
     <div class="ht-mood-bar" id="ht-mood-bar" role="tablist" aria-label="Telugu mood and genre categories" data-tv-row="controls">
       <div class="ht-mood-aurora" id="ht-mood-aurora" aria-hidden="true"></div>
       <canvas class="ht-menu-canvas" id="ht-menu-canvas" aria-hidden="true"></canvas>
+      <button type="button" class="ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search Telugu movies" aria-haspopup="dialog" aria-expanded="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
       <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
     </div>
 
@@ -3038,6 +3185,7 @@ a.ht-ott-chip:hover {{
       <button type="button" class="ht-profile-btn" data-profile-mode="family_telugu">Family (Telugu Focus)</button>
       {"".join(plat_buttons)}
       <button type="button" class="ht-chip" id="restore-watched">Restore Watched</button>
+      <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">⬆ Top</button>
     </div>
   </header>
 
@@ -3083,6 +3231,18 @@ a.ht-ott-chip:hover {{
     <span class="ht-footer-sep" aria-hidden="true">•</span>
     <span class="ht-footer-credit">Made by <strong>ANJANI KUMAR</strong></span>
   </footer>
+
+  <div class="ht-search-overlay" id="ht-search-overlay" hidden>
+    <div class="ht-search-panel" role="dialog" aria-modal="true" aria-label="Search Telugu cinema">
+      <div class="ht-search-top" data-tv-row="controls">
+        <svg class="ht-search-glyph" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input type="search" id="ht-global-search" class="ht-search-input" placeholder="Search titles, genres or moods (funny, edge of seat, family)…" autocomplete="off" spellcheck="false" aria-label="Search the full Telugu catalog">
+        <button type="button" class="ht-chip" id="ht-search-close">✕ Close</button>
+      </div>
+      <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
+      <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.</p>
+    </div>
+  </div>
 
   <div class="ht-modal-backdrop" id="ht-modal-backdrop" hidden>
     <div class="ht-modal" id="ht-modal" role="dialog" aria-modal="true" aria-labelledby="ht-modal-title">
@@ -3145,6 +3305,11 @@ a.ht-ott-chip:hover {{
   <script id="ht-classifier-model" type="application/json">{safe_model_blob}</script>
   <script>
     (function () {{
+      const IS_LOW_RAM_TV = Boolean(window.HTAndroidBridge)
+        || /HomeTheatreTV|SmartTV|Android TV|BRAVIA|AFT|SHIELD|Chromecast|AI PONT|MiBOX|Amlogic/i.test(navigator.userAgent || "")
+        || (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2);
+      if (IS_LOW_RAM_TV) document.documentElement.classList.add("ht-tv");
+
       const STORAGE_KEY = "ht_ai_watched_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
       const MENU = JSON.parse(document.getElementById("ht-menu-data").textContent || "[]");
@@ -3201,14 +3366,17 @@ a.ht-ott-chip:hover {{
           const cur = Math.round(read());
           const goal = st[posKey];
           const diff = goal - cur;
+          const maxFrames = IS_LOW_RAM_TV ? 16 : 120;
+          const snapPx = IS_LOW_RAM_TV ? 2 : 0;
+          const lerp = IS_LOW_RAM_TV ? 0.45 : 0.24;
           st[frameKey] += 1;
-          if (diff === 0 || st[frameKey] > 120) {{
+          if (Math.abs(diff) <= snapPx || st[frameKey] > maxFrames) {{
             write(goal);
             st[rafKey] = 0;
             st[frameKey] = 0;
             return;
           }}
-          let next = Math.round(cur + diff * 0.24);
+          let next = Math.round(cur + diff * lerp);
           if (next === cur) next = goal;
           write(next);
           st[rafKey] = requestAnimationFrame(step);
@@ -3257,10 +3425,26 @@ a.ht-ott-chip:hover {{
         glideScroll(window, "y", desiredY);
       }}
 
+      function compactHeaderHeight() {{
+        const header = document.querySelector(".ht-header");
+        const topbar = document.querySelector(".ht-topbar");
+        if (!header) return 152;
+        if (!topbar) return Math.round(header.getBoundingClientRect().height);
+        const mb = parseFloat(getComputedStyle(topbar).marginBottom || "0");
+        return Math.max(
+          0,
+          Math.round(header.getBoundingClientRect().height - topbar.getBoundingClientRect().height - mb)
+        );
+      }}
+
       function scrollToSection(sec) {{
         if (!sec) return;
-        const y = sec.getBoundingClientRect().top + window.scrollY - (stickyHeaderHeight() + 16);
-        glideScroll(window, "y", y);
+        const docTop = sec.getBoundingClientRect().top + window.scrollY;
+        // The brand row folds away once scrollY passes 150, so a jump that crosses
+        // that threshold must target the *folded* header height, not the current one.
+        const targetRaw = docTop - (stickyHeaderHeight() + 16);
+        const headerAfter = targetRaw > 150 ? compactHeaderHeight() : stickyHeaderHeight();
+        glideScroll(window, "y", docTop - (headerAfter + 16));
       }}
 
       /* ---------------------------------------------------------------
@@ -3585,6 +3769,7 @@ a.ht-ott-chip:hover {{
           set.add(Number(data.id));
           saveHidden(set);
           applyFilters();
+          renderLibrary();
           closeMovieModal();
         }});
         modalActions.appendChild(hideBtn);
@@ -3634,9 +3819,9 @@ a.ht-ott-chip:hover {{
         }}
 
         backdrop.hidden = false;
-        if (pushHash) {{
-          try {{ history.pushState({{ htModal: data.id }}, "", "#title-" + data.id); }} catch (_) {{}}
-        }}
+        // Note: no history.pushState for modals — the TV Back key is forwarded to
+        // window.htHandleBack() by the Android shell, so page history stays a single
+        // entry and Back can never walk stale modal states or exit the hub.
         const firstAction = modalActions.querySelector("a, button");
         if (firstAction) firstAction.focus({{ preventScroll: true }});
       }}
@@ -3677,6 +3862,7 @@ a.ht-ott-chip:hover {{
 
       function getVisibleRows() {{
         return Array.from(document.querySelectorAll("[data-tv-row]")).filter((row) => {{
+          if (searchOpen && !row.closest("#ht-search-overlay")) return false;
           if (!isVisible(row)) return false;
           return getFocusableInRow(row).length > 0;
         }});
@@ -3698,6 +3884,26 @@ a.ht-ott-chip:hover {{
 
       document.addEventListener("keydown", (e) => {{
         const key = e.key;
+
+        // Search overlay trap: Escape / Back (or Backspace on an empty field) closes;
+        // arrow keys fall through to the row navigator, which only sees overlay rows.
+        if (searchOpen && (!backdrop || backdrop.hidden)) {{
+          if (
+            key === "Escape"
+            || key === "GoBack"
+            || (key === "Backspace" && (!searchField || !searchField.value))
+          ) {{
+            e.preventDefault();
+            closeSearch();
+            return;
+          }}
+          if (key === "Enter" && searchField && document.activeElement === searchField) {{
+            e.preventDefault();
+            const firstHit = searchResults && searchResults.querySelector(".ht-search-hit");
+            if (firstHit) firstHit.focus({{ preventScroll: true }});
+            return;
+          }}
+        }}
 
         // Modal trap
         if (backdrop && !backdrop.hidden) {{
@@ -3898,6 +4104,9 @@ a.ht-ott-chip:hover {{
           );
           if (activeMood === "monthly_only") {{
             scrollToSection(document.getElementById("ht-monthly-explorer"));
+          }} else if (activeMood === "library") {{
+            renderLibrary();
+            scrollToSection(document.getElementById("section-my_library"));
           }} else if (activeMood !== "ALL") {{
             scrollToSection(document.querySelector('[data-mood-section="' + activeMood + '"]'));
           }} else {{
@@ -3951,8 +4160,27 @@ a.ht-ott-chip:hover {{
         restoreBtn.addEventListener("click", () => {{
           saveHidden(new Set());
           applyFilters();
+          renderLibrary();
         }});
       }}
+
+      // One-press way back to the top (TV remote: focus the chip, press OK)
+      const scrollTopBtn = document.getElementById("ht-scroll-top");
+      if (scrollTopBtn) {{
+        scrollTopBtn.addEventListener("click", () => {{
+          glideScroll(window, "y", 0);
+          const firstCard = document.querySelector('.ht-card:not([hidden])');
+          if (firstCard) firstCard.focus({{ preventScroll: true }});
+        }});
+      }}
+
+      // TV remote Back: close in-page layers (search overlay, movie modal) before the
+      // shell falls back to web history / backgrounding the app.
+      window.htHandleBack = function () {{
+        if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
+        if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
+        return false;
+      }};
 
       /* ---------------------------------------------------------------
        * 6. Free classifier on the TV: mood re-rank, query understanding,
@@ -4145,6 +4373,10 @@ a.ht-ott-chip:hover {{
       function announceMoodSwap(key, index, color) {{
         setMoodAccent(key);
         MENU_SCENE.active = Math.max(0, index | 0);
+        if (IS_LOW_RAM_TV) {{
+          if (color) document.documentElement.style.setProperty("--mood-accent", color);
+          return;
+        }}
         const pill = document.querySelector('[data-mood-filter="' + key + '"]');
         if (pill) {{
           pill.classList.remove("is-swapping");
@@ -4175,6 +4407,7 @@ a.ht-ott-chip:hover {{
        * is too old for import maps / WebGL, when offline, or with reduced motion —
        * the CSS spring menu above is fully animated on its own. */
       async function bootMenu3D() {{
+        if (IS_LOW_RAM_TV) return;
         const canvas = document.getElementById("ht-menu-canvas");
         if (!canvas || !MENU.length) return;
         const importMapOk = typeof HTMLScriptElement !== "undefined"
@@ -4303,7 +4536,306 @@ a.ht-ott-chip:hover {{
         onHeaderScroll();
       }}
 
+      /* ---------------------------------------------------------------
+       * 7. My Library (watch list) + classifier taste recommendations
+       * --------------------------------------------------------------- */
+      function cardFromCatalog(cand, sectionKey) {{
+        const card = document.createElement("article");
+        card.className = "ht-card";
+        card.tabIndex = 0;
+        card.setAttribute("role", "button");
+        const year = String(cand.release_date || "").slice(0, 4) || "2026";
+        card.setAttribute(
+          "aria-label",
+          (cand.title || "Untitled") + " (" + year + "), press OK for details and OTT options"
+        );
+        card.setAttribute("data-movie-id", String(cand.id));
+        card.setAttribute("data-section", sectionKey || "my_library");
+        const plats = (cand.actions || []).map((a) => a.platform);
+        card.setAttribute("data-platforms", plats.join(",") || "THEATRICAL");
+        card.setAttribute("data-moods", (cand.moods || []).join(","));
+        card.setAttribute("data-edge", String((cand.classifier && cand.classifier.edge_score) || 0));
+        card.setAttribute("data-telugu", String((cand.classifier && cand.classifier.telugu_conf) || 90));
+        const pickPlat = (cand.classifier && cand.classifier.ott_pick && cand.classifier.ott_pick.platform) || "";
+        card.setAttribute("data-ott", pickPlat);
+        card.setAttribute(
+          "data-family-safe",
+          (cand.genres || []).indexOf("Horror") === -1 ? "1" : "0"
+        );
+        card.setAttribute("data-title-search", (cand.title || "").toLowerCase());
+
+        const poster = document.createElement("div");
+        const posterUrl = cand.poster_url || cand.backdrop_url || "";
+        poster.className = posterUrl ? "ht-poster-frame" : "ht-poster-fallback";
+        if (posterUrl) {{
+          const img = document.createElement("img");
+          img.src = posterUrl;
+          img.alt = (cand.title || "Untitled") + " poster";
+          img.loading = "lazy";
+          img.decoding = "async";
+          poster.appendChild(img);
+        }} else {{
+          poster.style.setProperty(
+            "--fb-accent", MOOD_COLORS[(cand.moods || [])[0]] || "#9aa4ff"
+          );
+          const glyph = document.createElement("span");
+          glyph.className = "ht-poster-fallback-glyph";
+          glyph.textContent = (String(cand.title || "T")[0] || "T").toUpperCase();
+          poster.appendChild(glyph);
+          const t = document.createElement("div");
+          t.className = "ht-poster-fallback-title";
+          t.textContent = cand.title || "Untitled";
+          const mt = document.createElement("div");
+          mt.className = "ht-poster-fallback-meta";
+          mt.textContent = cand.release_date || year;
+          poster.appendChild(t);
+          poster.appendChild(mt);
+        }}
+        const match = document.createElement("span");
+        match.className = "ht-match-pill";
+        match.textContent = ((cand.social && cand.social.match_pct) || 80) + "% Match";
+        poster.appendChild(match);
+        card.appendChild(poster);
+
+        const body = document.createElement("div");
+        body.className = "ht-card-body";
+        const h3 = document.createElement("h3");
+        h3.className = "ht-movie-title";
+        h3.textContent = cand.title || "Untitled";
+        const meta = document.createElement("div");
+        meta.className = "ht-meta-row";
+        const badge = document.createElement("span");
+        badge.className = "ht-social-tag";
+        badge.textContent = (cand.social && cand.social.badge) || "Telugu Pick";
+        const score = document.createElement("span");
+        score.className = "ht-meta-score";
+        score.textContent =
+          cand.score && String(cand.score).indexOf("/") !== -1
+            ? "★ " + String(cand.score).split("/")[0].trim()
+            : "NEW";
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = cand.release_date || year;
+        meta.appendChild(badge);
+        meta.appendChild(score);
+        meta.appendChild(dateSpan);
+        body.appendChild(h3);
+        body.appendChild(meta);
+        if (cand.why) {{
+          const why = document.createElement("p");
+          why.className = "ht-why-line";
+          why.textContent = cand.why;
+          body.appendChild(why);
+        }}
+        const ottRow = document.createElement("div");
+        ottRow.className = "ht-ott-row";
+        plats.slice(0, 3).forEach((plat, i) => {{
+          const chip = document.createElement("span");
+          chip.className = "ht-ott-chip" + (i === 0 && plat === pickPlat ? " ht-ott-chip--best" : "");
+          chip.textContent = (i === 0 && plat === pickPlat ? "▶ " : "") + plat;
+          ottRow.appendChild(chip);
+        }});
+        body.appendChild(ottRow);
+        const act = resolvePreferredAction(String(cand.id));
+        if (act) {{
+          const play = document.createElement("a");
+          play.className = "ht-quick-play ht-ott-launch";
+          applyLaunchAttrs(play, cand.id, act);
+          play.textContent = "Play on " + act.platform;
+          body.appendChild(play);
+        }}
+        card.appendChild(body);
+        return card;
+      }}
+
+      function tasteProfile(watchedIds) {{
+        const moodW = {{}};
+        const genreW = {{}};
+        watchedIds.forEach((id) => {{
+          const cand = CATALOG[String(id)];
+          if (!cand) return;
+          (cand.moods || []).forEach((m, i) => {{
+            moodW[m] = (moodW[m] || 0) + (1.6 - i * 0.3);
+          }});
+          (cand.genres || []).forEach((g) => {{
+            genreW[g] = (genreW[g] || 0) + 1;
+          }});
+        }});
+        return {{ moodW: moodW, genreW: genreW }};
+      }}
+
+      function renderLibrary() {{
+        const libRail = document.getElementById("rail-my_library");
+        const youRail = document.getElementById("rail-for_you");
+        const foryouHead = document.getElementById("ht-foryou-head");
+        const foryouSub = document.getElementById("ht-foryou-sub");
+        if (!libRail || !youRail) return;
+
+        const watched = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
+        libRail.textContent = "";
+        watched.forEach((id) => libRail.appendChild(cardFromCatalog(CATALOG[String(id)], "my_library")));
+
+        if (foryouHead) foryouHead.hidden = watched.length === 0;
+        if (foryouSub) {{
+          foryouSub.textContent = watched.length
+            ? "Built from " + watched.length + " watched title" + (watched.length === 1 ? "" : "s")
+              + " — mood & genre profile scored by the classifier"
+            : "";
+        }}
+        youRail.textContent = "";
+        if (!watched.length) return;
+
+        const prof = tasteProfile(watched);
+        const rows = [];
+        Object.keys(CATALOG).forEach((id) => {{
+          if (watched.indexOf(Number(id)) !== -1) return;
+          const cand = CATALOG[id];
+          let score = 0;
+          (cand.moods || []).forEach((m, i) => {{
+            score += (prof.moodW[m] || 0) * (1.2 - i * 0.25);
+          }});
+          (cand.genres || []).forEach((g) => {{
+            score += (prof.genreW[g] || 0) * 0.55;
+          }});
+          if ((cand.actions || []).length) score += 0.4;
+          score += ((cand.social && cand.social.match_pct) || 70) / 300;
+          if (score > 0) rows.push({{ score: score, cand: cand }});
+        }});
+        rows.sort((a, b) => b.score - a.score);
+        const seenLead = new Set();
+        let added = 0;
+        for (const row of rows) {{
+          const lead = (row.cand.title || "").toLowerCase().split(/[\s:]+/)[0];
+          if (seenLead.has(lead)) continue;
+          seenLead.add(lead);
+          youRail.appendChild(cardFromCatalog(row.cand, "for_you"));
+          added += 1;
+          if (added >= 14) break;
+        }}
+      }}
+
+      /* ---------------------------------------------------------------
+       * 8. Search: icon trigger -> full-catalog overlay
+       * --------------------------------------------------------------- */
+      const searchOverlay = document.getElementById("ht-search-overlay");
+      const searchField = document.getElementById("ht-global-search");
+      const searchResults = document.getElementById("ht-search-results");
+      const searchHint = document.getElementById("ht-search-hint");
+      let searchOpen = false;
+      let searchDebounce = 0;
+
+      function globalSearch(rawQuery, limit) {{
+        const q = (rawQuery || "").trim();
+        const mood = moodForQuery(q);
+        const toks = tokenizeText(q).filter((t) => t.length >= 2);
+        if (!toks.length && !mood) return [];
+        const rows = [];
+        Object.keys(CATALOG).forEach((id) => {{
+          const cand = CATALOG[id];
+          const title = (cand.title || "").toLowerCase();
+          let score = 0;
+          toks.forEach((t) => {{
+            if (title.indexOf(t) === 0) score += 6;
+            else if (title.indexOf(t) !== -1) score += 4;
+            else if ((cand.genres || []).some((g) => String(g).toLowerCase().indexOf(t) !== -1)) score += 2.5;
+            else if (
+              String(cand.director || "").toLowerCase().indexOf(t) !== -1
+              || String(cand.cast || "").toLowerCase().indexOf(t) !== -1
+            ) score += 2;
+          }});
+          if (mood && (cand.moods || []).indexOf(mood) !== -1) score += 5;
+          if (score <= 0) return;
+          if ((cand.actions || []).length) score += 0.5;
+          score += ((cand.social && cand.social.match_pct) || 70) / 200;
+          rows.push({{ score: score, cand: cand }});
+        }});
+        rows.sort((a, b) => b.score - a.score);
+        return rows.slice(0, limit || 18).map((r) => r.cand);
+      }}
+
+      function renderResults(rawQuery) {{
+        if (!searchResults) return;
+        searchResults.textContent = "";
+        const hits = rawQuery.trim().length >= 2 ? globalSearch(rawQuery, 18) : [];
+        searchResults.hidden = hits.length === 0;
+        if (searchHint) {{
+          searchHint.textContent = hits.length
+            ? hits.length + " match" + (hits.length === 1 ? "" : "es")
+              + " — OK opens details · Play chip launches the OTT"
+            : 'Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.';
+        }}
+        hits.forEach((cand) => {{
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ht-search-hit";
+          btn.setAttribute("data-open-movie", String(cand.id));
+          const img = document.createElement("img");
+          img.src = cand.poster_url || cand.backdrop_url || "";
+          img.alt = "";
+          img.loading = "lazy";
+          img.hidden = !(cand.poster_url || cand.backdrop_url);
+          const meta = document.createElement("span");
+          meta.className = "ht-hit-meta";
+          const name = document.createElement("b");
+          name.textContent = cand.title || "Untitled";
+          const plat = document.createElement("span");
+          plat.className = "ht-hit-plat";
+          const acts = (cand.actions || []).map((a) => a.platform);
+          plat.textContent = [
+            acts.length ? "▶ " + acts[0] : "Theatrical / OTT soon",
+            cand.release_date || "",
+            (cand.genres || []).slice(0, 2).join(", "),
+          ].filter(Boolean).join("  ·  ");
+          meta.appendChild(name);
+          meta.appendChild(plat);
+          btn.appendChild(img);
+          btn.appendChild(meta);
+          searchResults.appendChild(btn);
+        }});
+      }}
+
+      function openSearch() {{
+        if (!searchOverlay || searchOpen) return;
+        searchOpen = true;
+        searchOverlay.hidden = false;
+        const trigger = document.getElementById("ht-search-trigger");
+        if (trigger) trigger.setAttribute("aria-expanded", "true");
+        renderResults(searchField ? searchField.value : "");
+        setTimeout(() => {{
+          if (searchField) searchField.focus({{ preventScroll: true }});
+        }}, 60);
+      }}
+
+      function closeSearch() {{
+        if (!searchOverlay || !searchOpen) return;
+        searchOpen = false;
+        searchOverlay.hidden = true;
+        const trigger = document.getElementById("ht-search-trigger");
+        if (trigger) {{
+          trigger.setAttribute("aria-expanded", "false");
+          trigger.focus({{ preventScroll: true }});
+        }}
+        if (searchField) searchField.value = "";
+        renderResults("");
+      }}
+
+      const searchTriggerEl = document.getElementById("ht-search-trigger");
+      if (searchTriggerEl) searchTriggerEl.addEventListener("click", openSearch);
+      const searchCloseEl = document.getElementById("ht-search-close");
+      if (searchCloseEl) searchCloseEl.addEventListener("click", closeSearch);
+      if (searchOverlay) {{
+        searchOverlay.addEventListener("click", (e) => {{
+          if (e.target === searchOverlay) closeSearch();
+        }});
+      }}
+      if (searchField) {{
+        searchField.addEventListener("input", () => {{
+          clearTimeout(searchDebounce);
+          searchDebounce = setTimeout(() => renderResults(searchField.value), 140);
+        }});
+      }}
+
       applyFilters();
+      renderLibrary();
 
       // 10-foot TV: land initial focus on the first card so the D-pad glow shows immediately
       if (/TV|SmartTV|Android;.*;.*(BRAVIA|AFT|SHIELD|Chromecast)/i.test(navigator.userAgent)) {{

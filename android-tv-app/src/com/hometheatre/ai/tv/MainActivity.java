@@ -55,7 +55,6 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#07090E"));
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
         webView.setVerticalScrollBarEnabled(false);
@@ -69,6 +68,14 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.2");
+        // Defense in depth: this app only ever loads the GitHub Pages hub.
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSafeBrowsingEnabled(true);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -117,6 +124,11 @@ public class MainActivity extends Activity {
 
         if ("https".equals(scheme) && PAGES_HOST.equals(host)) {
             return false;
+        }
+        // Never load cleartext or unknown-scheme content inside the WebView.
+        if ("http".equals(scheme)) {
+            Toast.makeText(this, "Blocked insecure link", Toast.LENGTH_SHORT).show();
+            return true;
         }
 
         if ("tvapp".equals(scheme)) {
@@ -284,13 +296,73 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (webView != null) {
+            webView.onPause();
+            webView.pauseTimers();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+            webView.requestFocus();
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW && webView != null) {
+            webView.clearCache(false);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.stopLoading();
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_MENU && webView != null) {
             webView.reload();
             return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK && webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (keyCode == KeyEvent.KEYCODE_BACK && webView != null) {
+            // 1. Let the page close its own layers (movie modal, search overlay).
+            // 2. Otherwise walk web history (external pages opened in the WebView).
+            // 3. Never silently finish the activity while the hub is on screen:
+            //    Back on the launcher is "go home", not "kill the app".
+            webView.evaluateJavascript(
+                "window.htHandleBack ? String(window.htHandleBack()) : 'false'",
+                new android.webkit.ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String handled) {
+                        if (handled != null && handled.contains("true")) {
+                            return;
+                        }
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (webView != null && webView.canGoBack()) {
+                                    webView.goBack();
+                                } else {
+                                    moveTaskToBack(true);
+                                }
+                            }
+                        });
+                    }
+                });
             return true;
         }
         return super.onKeyDown(keyCode, event);

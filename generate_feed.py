@@ -2727,10 +2727,10 @@ a.ht-ott-chip:hover {{
 .ht-monthly-top h2 {{ margin: 0; font-size: 1.6rem; }}
 .ht-search-input {{
   font: inherit;
-  font-size: 1.15rem;
+  font-size: 1.25rem;
   min-width: 260px;
-  min-height: 52px;
-  padding: 12px 18px;
+  min-height: 58px;
+  padding: 14px 20px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-subtle);
   background: var(--bg-canvas);
@@ -3073,12 +3073,12 @@ a.ht-ott-chip:hover {{
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
 .ht-search-top .ht-search-input {{
   flex: 1 1 auto; min-width: 0;
-  font-size: 1.4rem;
-  min-height: 62px;
-  padding: 14px 24px;
+  font-size: 1.5rem;
+  min-height: 68px;
+  padding: 16px 26px;
 }}
 .ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
-.ht-search-glyph svg {{ width: 30px; height: 30px; }}
+.ht-search-glyph svg {{ width: 32px; height: 32px; }}
 .ht-search-results {{
   display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
   transition: opacity 200ms var(--ease-glide);
@@ -3205,6 +3205,33 @@ html.ht-tv .ht-modal > div:last-child {{ display: flex; flex-direction: column; 
 html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 14px; }}
 html.ht-tv .ht-modal-actions {{ margin-top: 4px; }}
 html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
+/* --- TV smoothness: kill every continuously-composited effect, keep motion snappy --- */
+/* The drifting blurred aurora repaints every frame on weak GPUs: freeze it. */
+html.ht-tv .ht-mood-aurora {{
+  animation: none !important;
+  filter: blur(6px) !important;
+  opacity: 0.6 !important;
+  transform: none !important;
+}}
+/* Snappier, cheaper pill transitions; gold outline is the only focus affordance. */
+html.ht-tv .ht-mood-pill {{
+  transition-duration: 150ms !important;
+}}
+html.ht-tv .ht-mood-pill:focus,
+html.ht-tv .ht-mood-pill:hover {{
+  box-shadow: none !important;
+  transform: none !important;
+}}
+html.ht-tv .ht-mood-pill.is-swapping {{ animation: none !important; }}
+html.ht-tv .ht-search-trigger {{ transition: none !important; }}
+/* Containment: cards/rails/hero repaint only their own box on scroll & focus. */
+html.ht-tv .ht-card,
+html.ht-tv .ht-rail,
+html.ht-tv .ht-hero,
+html.ht-tv .ht-pulse-box,
+html.ht-tv .ht-ai-box,
+html.ht-tv .ht-insight-card,
+html.ht-tv .ht-monthly-grid {{ contain: layout style; }}
   </style>
 </head>
 <body>

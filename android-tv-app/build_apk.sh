@@ -38,15 +38,8 @@ done < <(find build/classes -name '*.class' -print0)
 (cd build/dex && zip -q -r ../unaligned.apk classes.dex)
 "$BUILD_TOOLS/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
 
-keytool -genkeypair -noprompt \
-  -keystore build/tv.keystore \
-  -alias hometheatre \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -storepass hometheatre -keypass hometheatre \
-  -dname "CN=Home Theatre AI, OU=TV, O=Personal, L=Local, S=TG, C=IN"
-
 "$BUILD_TOOLS/apksigner" sign \
-  --ks build/tv.keystore \
+  --ks tv-release.keystore \
   --ks-pass pass:hometheatre \
   --key-pass pass:hometheatre \
   --out HomeTheatreAI.apk \

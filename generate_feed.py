@@ -2122,8 +2122,8 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --radius-lg: 14px;
   --radius-pill: 999px;
   --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
-  --card-w: clamp(250px, 23vw, 340px);
-  --gutter: clamp(18px, 3.6vw, 52px);
+  --card-w: 340px;
+  --gutter: 52px;
   --font-sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
@@ -2134,7 +2134,7 @@ html {{
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: clamp(17px, 1.45vw, 24px);
+  font-size: 24px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   scrollbar-color: #334155 var(--bg-canvas);
@@ -2211,7 +2211,7 @@ body {{
 h1 {{
   margin: 0;
   text-wrap: balance;
-  font-size: clamp(1.25rem, 2vw, 1.65rem);
+  font-size: 1.65rem;
   font-weight: 600;
   letter-spacing: -0.02em;
 }}
@@ -2261,9 +2261,11 @@ h1 {{
 .ht-footer-sep {{ color: var(--ink-muted); }}
 /* 720p living-room TVs: drop header chrome, the rails are the product */
 @media (max-width: 1350px) and (min-width: 761px) {{
-  .ht-remote-hint {{ display: none; }}
-  .ht-updated {{ border: none; background: transparent; padding-inline: 0; }}
+  html:not(.is-tv) .ht-remote-hint {{ display: none; }}
+  html:not(.is-tv) .ht-updated {{ border: none; background: transparent; padding-inline: 0; }}
 }}
+/* Calibrated TV panels: fold the metadata chrome so the brand row stays one line */
+html.is-tv .ht-updated {{ display: none; }}
 
 /* Horizontal Scrollable Mood, Dock & Filter Bars (TV & Touch friendly) */
 .ht-dock, .ht-mood-bar, .ht-filter-bar {{
@@ -2333,7 +2335,7 @@ h1 {{
   min-height: 330px;
   display: flex;
   align-items: flex-end;
-  padding: clamp(22px, 3.5vw, 42px);
+  padding: 42px;
   transition: background-image 320ms ease;
 }}
 .ht-hero-content {{ max-width: 680px; }}
@@ -2362,7 +2364,7 @@ h1 {{
 }}
 .ht-hero-title {{
   margin: 0 0 8px;
-  font-size: clamp(1.75rem, 3.4vw, 2.75rem);
+  font-size: 2.75rem;
   font-weight: 700;
   line-height: 1.08;
   letter-spacing: -0.025em;
@@ -2447,7 +2449,7 @@ h1 {{
 .ht-rail-header h2 {{
   text-wrap: balance;
   margin: 0;
-  font-size: clamp(1.18rem, 1.7vw, 1.45rem);
+  font-size: 1.45rem;
   font-weight: 600;
   letter-spacing: -0.015em;
 }}
@@ -2720,7 +2722,7 @@ a.ht-ott-chip:hover {{
   gap: 16px;
   margin-bottom: 16px;
 }}
-.ht-monthly-top h2 {{ margin: 0; font-size: clamp(1.25rem, 2vw, 1.6rem); }}
+.ht-monthly-top h2 {{ margin: 0; font-size: 1.6rem; }}
 .ht-search-input {{
   font: inherit;
   font-size: 0.9rem;
@@ -2818,12 +2820,12 @@ a.ht-ott-chip:hover {{
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(16px, 4vw, 48px);
+  padding: 48px;
   animation: htFadeIn 180ms var(--ease-glide);
 }}
 .ht-modal {{
   width: min(980px, 100%);
-  max-height: 90vh;
+  max-height: calc(var(--vh-fit, 100vh) * 0.9);
   overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--line-strong);
@@ -2842,7 +2844,7 @@ a.ht-ott-chip:hover {{
   object-fit: cover;
   background: var(--bg-card);
 }}
-.ht-modal-title {{ margin: 0 0 6px; font-size: clamp(1.4rem, 2.5vw, 2rem); line-height: 1.15; }}
+.ht-modal-title {{ margin: 0 0 6px; font-size: 2rem; line-height: 1.15; }}
 .ht-modal-sub {{ display: flex; flex-wrap: wrap; gap: 10px; color: var(--ink-secondary); font-size: 0.9rem; margin-bottom: 12px; }}
 .ht-modal-overview {{ color: var(--ink-secondary); font-size: 0.96rem; line-height: 1.6; margin: 0 0 16px; }}
 .ht-modal-credits {{ font-size: 0.85rem; color: var(--ink-muted); margin-bottom: 16px; }}
@@ -2872,17 +2874,17 @@ a.ht-ott-chip:hover {{
 @keyframes htScaleIn {{ from {{ opacity: 0; transform: scale(0.96) translateY(8px); }} to {{ opacity: 1; transform: scale(1) translateY(0); }} }}
 
 @media (max-width: 760px) {{
-  :root {{ --card-w: 176px; }}
-  .ht-header {{ position: static; }}
-  .ht-modal {{ grid-template-columns: minmax(0, 1fr); padding: 18px; }}
-  .ht-modal-poster {{ max-width: 180px; }}
-  .ht-pulse-bars {{ grid-template-columns: minmax(0, 1fr); }}
+  html:not(.is-tv) :root {{ --card-w: 176px; }}
+  html:not(.is-tv) .ht-header {{ position: static; }}
+  html:not(.is-tv) .ht-modal {{ grid-template-columns: minmax(0, 1fr); padding: 18px; }}
+  html:not(.is-tv) .ht-modal-poster {{ max-width: 180px; }}
+  html:not(.is-tv) .ht-pulse-bars {{ grid-template-columns: minmax(0, 1fr); }}
 }}
 /* Short living-room viewports (720p/1080p TV windows): keep cards compact so
    each focused title fits cleanly between the sticky header and bottom fold,
    while keeping interactive OTT chips & Details accessible. */
 @media (max-height: 880px) and (min-width: 761px) {{
-  :root {{ --card-w: clamp(160px, 14.5vw, 190px); }}
+  html:not(.is-tv) :root {{ --card-w: clamp(160px, 14.5vw, 190px); }}
   .ht-card-body {{ padding: 10px; gap: 4px; }}
   .ht-why-line, .ht-quick-play, .ht-rail-sub {{ display: none; }}
   .ht-card-cta-row {{ margin-top: 4px; }}
@@ -3033,11 +3035,11 @@ a.ht-ott-chip:hover {{
   background: var(--scrim-modal);
   backdrop-filter: blur(12px);
   display: flex; align-items: flex-start; justify-content: center;
-  padding: clamp(24px, 6vh, 64px) clamp(16px, 4vw, 48px);
+  padding: 64px 48px;
   animation: htFadeIn 200ms var(--ease-glide);
 }}
 .ht-search-panel {{
-  width: min(1100px, 100%); max-height: 88vh; overflow-y: auto;
+  width: min(1100px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.88); overflow-y: auto;
   background: var(--bg-elevated); border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
   padding: 22px;
@@ -3110,8 +3112,8 @@ a.ht-ott-chip:hover {{
 .ht-month-tab .ht-live-dot {{ display: none; }}
 
 @media (max-width: 1350px) {{
-  .ht-ai-metric {{ grid-template-columns: 150px minmax(0, 1fr) 52px; }}
-  .ht-mood-pill {{ font-size: 0.88rem; padding: 7px 15px; }}
+  html:not(.is-tv) .ht-ai-metric {{ grid-template-columns: 150px minmax(0, 1fr) 52px; }}
+  html:not(.is-tv) .ht-mood-pill {{ font-size: 0.88rem; padding: 7px 15px; }}
 }}
 @media (prefers-reduced-motion: reduce) {{
   *, *::before, *::after {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }}
@@ -3127,8 +3129,12 @@ html.ht-tv .ht-search-panel {{
   -webkit-backdrop-filter: none !important;
   background: rgba(7, 10, 17, 0.97) !important;
 }}
-html.ht-tv .ht-mood-aurora,
-html.ht-tv .ht-menu-canvas {{
+html.ht-tv .ht-mood-aurora {{
+  filter: blur(10px) !important;
+  opacity: 0.75 !important;
+}}
+html.ht-reduce3d .ht-mood-aurora,
+html.ht-reduce3d .ht-menu-canvas {{
   display: none !important;
   animation: none !important;
 }}
@@ -3312,6 +3318,31 @@ html.ht-tv .ht-ai-dot {{
 
       const STORAGE_KEY = "ht_ai_watched_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
+
+      /* TV viewport calibration — MUST run before any layout-dependent code.
+       * The 10-foot design is calibrated for 1920x1080; panels reporting other
+       * logical sizes (720p TVs, 4K TVs, odd panels) get one uniform zoom so
+       * cards, chrome and text keep the same angular size on every screen.
+       * Users can fine-tune their own panel with localStorage "ht_tv_zoom". */
+      (function calibrateTvZoom() {{
+        try {{
+          const saved = parseFloat(localStorage.getItem("ht_tv_zoom") || "");
+          let scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+          if (!isFinite(scale) || scale <= 0) return;
+          scale = Math.min(2.4, Math.max(0.62, scale));
+          if (!isNaN(saved) && saved >= 0.5 && saved <= 3) scale = saved;
+          document.documentElement.style.zoom = String(scale);
+          // Calibrated panels keep the 1080p design: opt every viewport-dependent
+          // media query out for them (is-tv), and expose a zoom-safe viewport unit.
+          if (Math.abs(scale - 1) > 0.01) document.documentElement.classList.add("is-tv");
+          const setFit = () => {{
+            const z = parseFloat(document.documentElement.style.zoom) || 1;
+            document.documentElement.style.setProperty("--vh-fit", Math.round(window.innerHeight / z) + "px");
+          }};
+          setFit();
+          window.addEventListener("resize", setFit);
+        }} catch (err) {{ /* never block the app over calibration */ }}
+      }})();
       const MENU = JSON.parse(document.getElementById("ht-menu-data").textContent || "[]");
       const CLIENT_MODEL = JSON.parse(document.getElementById("ht-classifier-model").textContent || "{{}}");
       const MOOD_COLORS = {{}};
@@ -3413,12 +3444,15 @@ html.ht-tv .ht-ai-dot {{
         const cardBottomDoc = cardTopDoc + rect.height;
 
         let desiredY = sectionTopDoc - comfortTop;
-        if (rect.height > band) {{
+        if (rect.height > band || cardBottomDoc > desiredY + comfortBottom) {{
+          // Tall card, or the section-header framing would clip its bottom:
+          // frame the card itself so it stays inside the comfort band.
           desiredY = cardTopDoc - comfortTop;
+          if (cardBottomDoc > desiredY + comfortBottom) {{
+            desiredY = cardBottomDoc - comfortBottom;
+          }}
         }} else if (cardTopDoc < desiredY + comfortTop) {{
           desiredY = cardTopDoc - comfortTop;
-        }} else if (cardBottomDoc > desiredY + comfortBottom) {{
-          desiredY = cardBottomDoc - comfortBottom;
         }}
 
         if (Math.abs(desiredY - window.scrollY) < 1) return;
@@ -3439,12 +3473,24 @@ html.ht-tv .ht-ai-dot {{
 
       function scrollToSection(sec) {{
         if (!sec) return;
-        const docTop = sec.getBoundingClientRect().top + window.scrollY;
-        // The brand row folds away once scrollY passes 150, so a jump that crosses
-        // that threshold must target the *folded* header height, not the current one.
-        const targetRaw = docTop - (stickyHeaderHeight() + 16);
-        const headerAfter = targetRaw > 150 ? compactHeaderHeight() : stickyHeaderHeight();
-        glideScroll(window, "y", docTop - (headerAfter + 16));
+        // Re-pin the target for ~1s: the fold transition and lazy-loaded posters
+        // above the rail shift layout after the first jump, and a one-shot target
+        // would land the rail title under the sticky header. The loop stops as
+        // soon as the user navigates elsewhere.
+        const startMood = activeMood;
+        let ticks = 0;
+        const repin = () => {{
+          ticks += 1;
+          if (!sec.isConnected || activeMood !== startMood) return;
+          const docTop = sec.getBoundingClientRect().top + window.scrollY;
+          const targetRaw = docTop - (stickyHeaderHeight() + 16);
+          // The brand row folds away once scrollY passes 150, so a jump that crosses
+          // that threshold must target the *folded* header height, not the current one.
+          const headerAfter = targetRaw > 150 ? compactHeaderHeight() : stickyHeaderHeight();
+          glideScroll(window, "y", docTop - (headerAfter + 16));
+          if (ticks < 6) setTimeout(repin, 170);
+        }};
+        repin();
       }}
 
       /* ---------------------------------------------------------------
@@ -3869,6 +3915,7 @@ html.ht-tv .ht-ai-dot {{
       }}
 
       let reframeTimer = 0;
+      let reframeTimer2 = 0;
       function focusTarget(el, row) {{
         if (!el) return;
         if (row) rowMemory.set(row, el);
@@ -3876,10 +3923,14 @@ html.ht-tv .ht-ai-dot {{
         centerElementInRow(el);
         frameElementVertically(el);
         clearTimeout(reframeTimer);
+        clearTimeout(reframeTimer2);
         const target = el;
-        reframeTimer = setTimeout(() => {{
+        const reframe = () => {{
           if (document.activeElement === target) frameElementVertically(target);
-        }}, 360);
+        }};
+        reframeTimer = setTimeout(reframe, 360);
+        // Second pass: the header fold + lazy poster layout settle shortly after
+        reframeTimer2 = setTimeout(reframe, 850);
       }}
 
       document.addEventListener("keydown", (e) => {{
@@ -4169,8 +4220,12 @@ html.ht-tv .ht-ai-dot {{
       if (scrollTopBtn) {{
         scrollTopBtn.addEventListener("click", () => {{
           glideScroll(window, "y", 0);
-          const firstCard = document.querySelector('.ht-card:not([hidden])');
-          if (firstCard) firstCard.focus({{ preventScroll: true }});
+          // Exact snap after the glide settles so the chip always ends at y=0
+          setTimeout(() => {{
+            window.scrollTo(0, 0);
+            const firstCard = document.querySelector('.ht-card:not([hidden])');
+            if (firstCard) firstCard.focus({{ preventScroll: true }});
+          }}, 750);
         }});
       }}
 
@@ -4355,7 +4410,7 @@ html.ht-tv .ht-ai-dot {{
         const picked = [];
         const seenLead = new Set();
         for (const row of rows) {{
-          const lead = (row.cand.title || "").toLowerCase().split(/[\s:]+/)[0];
+          const lead = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
           if (seenLead.has(lead)) continue;
           seenLead.add(lead);
           picked.push(row.cand);
@@ -4420,7 +4475,8 @@ html.ht-tv .ht-ai-dot {{
           }} catch (err) {{ return false; }}
         }})();
         const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        if (!importMapOk || !webglOk || reduced) return;
+        const optOut = (() => {{ try {{ return localStorage.getItem("ht_reduce3d") === "1"; }} catch (_) {{ return false; }} }})();
+        if (!importMapOk || !webglOk || reduced || optOut) return;
 
         try {{
           const ReactMod = await import("react");
@@ -4704,7 +4760,7 @@ html.ht-tv .ht-ai-dot {{
         const seenLead = new Set();
         let added = 0;
         for (const row of rows) {{
-          const lead = (row.cand.title || "").toLowerCase().split(/[\s:]+/)[0];
+          const lead = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
           if (seenLead.has(lead)) continue;
           seenLead.add(lead);
           youRail.appendChild(cardFromCatalog(row.cand, "for_you"));

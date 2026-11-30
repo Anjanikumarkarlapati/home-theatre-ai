@@ -2727,9 +2727,10 @@ a.ht-ott-chip:hover {{
 .ht-monthly-top h2 {{ margin: 0; font-size: 1.6rem; }}
 .ht-search-input {{
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 1.15rem;
   min-width: 260px;
-  padding: 9px 14px;
+  min-height: 52px;
+  padding: 12px 18px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-subtle);
   background: var(--bg-canvas);
@@ -3035,13 +3036,14 @@ a.ht-ott-chip:hover {{
 .ht-mood-pills {{ flex: 1 1 auto; min-width: 0; }}
 .ht-search-trigger {{
   position: relative; z-index: 3; flex: 0 0 auto;
-  width: 46px; height: 46px; border-radius: 50%;
+  width: 56px; height: 56px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-primary); background: var(--bg-elevated);
   border: 1px solid var(--line-subtle); cursor: pointer; padding: 0;
   transition: transform 120ms var(--ease-glide), color 160ms ease,
     border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
 }}
+.ht-search-trigger svg {{ width: 26px; height: 26px; }}
 .ht-search-trigger:active {{ transform: scale(0.94); }}
 .ht-search-trigger[aria-expanded="true"] {{
   color: var(--accent-match); border-color: var(--accent-match);
@@ -3069,7 +3071,14 @@ a.ht-ott-chip:hover {{
 @keyframes htSearchIn {{ from {{ opacity: 0; transform: translateY(10px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
-.ht-search-top .ht-search-input {{ flex: 1 1 auto; min-width: 0; }}
+.ht-search-top .ht-search-input {{
+  flex: 1 1 auto; min-width: 0;
+  font-size: 1.4rem;
+  min-height: 62px;
+  padding: 14px 24px;
+}}
+.ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+.ht-search-glyph svg {{ width: 30px; height: 30px; }}
 .ht-search-results {{
   display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
   transition: opacity 200ms var(--ease-glide);

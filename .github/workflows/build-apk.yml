@@ -37,6 +37,6 @@ jobs:
       - name: Publish Release Asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1
-          name: Home Theatre AI TV v2.1
+          tag_name: v3.0
+          name: Home Theatre AI TV v3.0 (Telugu Cinema Edition)
           files: android-tv-app/HomeTheatreAI.apk

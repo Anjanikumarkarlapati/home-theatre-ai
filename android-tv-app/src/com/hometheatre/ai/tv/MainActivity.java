@@ -30,6 +30,9 @@ public class MainActivity extends Activity {
             "in.startv.hotstar",
             "com.sonyliv",
             "ahaflix.tv",
+            "com.graymatrix.did",
+            "com.suntv.sunnxt",
+            "com.etvwin.mobile",
             "com.google.android.youtube.tv",
             "com.mediatek.wwtv.tvcenter",
             "com.android.tv.settings",
@@ -40,19 +43,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().getDecorView().setBackgroundColor(Color.parseColor("#070B1A"));
+        getWindow().getDecorView().setBackgroundColor(Color.parseColor("#07090E"));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#070B1A"));
+        webView.setBackgroundColor(Color.parseColor("#07090E"));
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
-        webView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setLoadWithOverviewMode(true);
-        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(false);
+        settings.setUseWideViewPort(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -123,7 +130,8 @@ public class MainActivity extends Activity {
     }
 
     private String resolveOttPackage(String scheme, String host) {
-        if ("hotstar".equals(scheme) || "www.hotstar.com".equals(host) || "hotstar.com".equals(host)) {
+        if ("hotstar".equals(scheme) || "www.hotstar.com".equals(host) || "hotstar.com".equals(host)
+                || "www.jiohotstar.com".equals(host) || "jiohotstar.com".equals(host)) {
             return "in.startv.hotstar";
         }
         if ("www.netflix.com".equals(host) || "netflix.com".equals(host)) {
@@ -139,6 +147,18 @@ public class MainActivity extends Activity {
         if ("aha".equals(scheme) || "www.aha.video".equals(host) || "aha.video".equals(host)) {
             return "ahaflix.tv";
         }
+        if ("zee5".equals(scheme) || "www.zee5.com".equals(host) || "zee5.com".equals(host)) {
+            return "com.graymatrix.did";
+        }
+        if ("sunnxt".equals(scheme) || "www.sunnxt.com".equals(host) || "sunnxt.com".equals(host)) {
+            return "com.suntv.sunnxt";
+        }
+        if ("etvwin".equals(scheme) || "www.etvwin.com".equals(host) || "etvwin.com".equals(host)) {
+            return "com.etvwin.mobile";
+        }
+        if ("www.youtube.com".equals(host) || "youtube.com".equals(host) || "youtu.be".equals(host)) {
+            return "com.google.android.youtube.tv";
+        }
         return null;
     }
 
@@ -149,7 +169,13 @@ public class MainActivity extends Activity {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "App not installed: " + packageName, Toast.LENGTH_SHORT).show();
+            try {
+                Intent fallback = new Intent(Intent.ACTION_VIEW, uri);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(fallback);
+            } catch (ActivityNotFoundException inner) {
+                Toast.makeText(this, "App not installed: " + packageName, Toast.LENGTH_SHORT).show();
+            }
         }
     }
 

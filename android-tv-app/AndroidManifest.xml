@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hometheatre.ai.tv"
-    android:versionCode="3"
-    android:versionName="2.1">
+    android:versionCode="4"
+    android:versionName="3.0">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -24,6 +24,9 @@
         <package android:name="in.startv.hotstar" />
         <package android:name="com.sonyliv" />
         <package android:name="ahaflix.tv" />
+        <package android:name="com.graymatrix.did" />
+        <package android:name="com.suntv.sunnxt" />
+        <package android:name="com.etvwin.mobile" />
         <package android:name="com.google.android.youtube.tv" />
         <package android:name="com.mediatek.wwtv.tvcenter" />
         <package android:name="com.android.tv.settings" />
@@ -33,6 +36,7 @@
     <application
         android:allowBackup="false"
         android:banner="@drawable/tv_banner"
+        android:hardwareAccelerated="true"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
@@ -42,6 +46,7 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
             android:exported="true"
+            android:hardwareAccelerated="true"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

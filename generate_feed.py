@@ -4522,6 +4522,11 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           finished = true;
           backdrop.hidden = true;
           backdrop.classList.remove("is-closing");
+          // v3.3.1: restore focus only AFTER the modal is truly hidden — the
+          // pre-modal card may have been hidden by the action inside (e.g.
+          // "Mark Watched"), and while the exit animation runs the buttons are
+          // still visible, which would make recoverFocus() bail out early.
+          restoreFocusAfterModalClose();
         }};
         const onEnd = (e) => {{
           if (!finished && e.target === backdrop) {{
@@ -4534,12 +4539,16 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         if (!fromPopState && location.hash.startsWith("#title-")) {{
           try {{ history.back(); }} catch (_) {{}}
         }}
-        // v3.3.1: the card focused before the modal may have been hidden by the
-        // very action inside the modal (e.g. "Mark Watched") — restore focus to
-        // it only if it is still visible, else re-land on the nearest visible row.
+      }}
+
+      function restoreFocusAfterModalClose() {{
         const prevFocus = lastFocusedBeforeModal;
+        lastFocusedBeforeModal = null;
         if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.offsetParent !== null) {{
           prevFocus.focus({{ preventScroll: true }});
+          if (document.documentElement.classList.contains("ht-tv") && prevFocus.classList) {{
+            prevFocus.classList.add("is-tv-focused");
+          }}
         }} else {{
           recoverFocus();
         }}

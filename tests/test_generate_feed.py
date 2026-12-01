@@ -179,6 +179,35 @@ def test_v33_every_age_one_press_features_rendered() -> None:
     assert "is-overflowing" in output
 
 
+def test_search_overlay_motion_and_feedback() -> None:
+    """Search UI motion invariants (transform/opacity only, token-driven)."""
+    sample_feeds = {"my_taste": {"fresh": [], "picks": []}}
+    output = render_html(sample_feeds, updated_utc="2026-12-01 12:00 UTC")
+
+    # Open/close mirrors the modal: entrance keyframes + is-closing exit so
+    # Back/Clear never teleports the panel away.
+    assert "@keyframes htSearchIn" in output
+    assert ".ht-search-overlay.is-closing" in output
+    assert "@keyframes htSearchOut" in output
+    assert 'searchOverlay.classList.add("is-closing")' in output
+    assert 'searchOverlay.classList.remove("is-closing")' in output
+    # Results arrive as a 30ms cascade (JS sets the slot, capped at 8)
+    assert "@keyframes htHitIn" in output
+    assert 'btn.style.setProperty("--hit-i"' in output
+    assert 'String(Math.min(i, 8))' in output
+    # Input focus feedback: fast border/background transition + static halo
+    assert ".ht-search-input:focus" in output
+    # Hover lift is pointer-gated; D-pad focus always gets the lift
+    assert "@media (hover: hover) and (pointer: fine)" in output
+    assert ".ht-search-hit:focus" in output
+    # Reduced motion clears the stagger queue, not just the duration
+    assert ".ht-search-hit { animation-delay: 0ms !important; }" in output
+    # Monthly search typing is debounced (no per-keystroke grid repaint storm)
+    assert "monthlySearchDebounce" in output
+    # The dead opacity transition on the results grid is gone
+    assert "transition: opacity 200ms var(--ease-glide);\n}}" not in output
+
+
 def test_telugu_moods_monthly_explorer_2000s_and_tv_smooth_scroll() -> None:
     athadu = {
         "id": 37172,

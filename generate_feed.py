@@ -3234,6 +3234,8 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-pair-status.is-connected {{ color: var(--accent-match); font-weight: 700; }}
 .ht-pair-actions {{ display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }}
 .ht-pair-actions .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+.ht-pair-hotline {{ margin: 4px 0 8px; font-size: 1.08rem; color: var(--ink-secondary); }}
+.ht-pair-hotline strong {{ color: var(--ink-primary); letter-spacing: 0.06em; }}
 html.ht-tv .ht-pair-overlay,
 html.ht-tv .ht-pair-panel {{
   backdrop-filter: none !important;
@@ -3747,6 +3749,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         <button type="button" class="ht-chip" id="ht-pair-shuffle" title="Generate a fresh pairing code">Shuffle</button>
       </div>
       <div class="ht-pair-status" id="ht-pair-status" role="status">Waiting for a phone…</div>
+      <p class="ht-pair-hotline" id="ht-pair-hotline" hidden>📞 Or call <strong id="ht-pair-hotline-number"></strong> and just speak your search</p>
       <div class="ht-pair-actions" data-tv-row="controls">
         <button type="button" class="ht-chip" id="ht-pair-close">✕ Close</button>
       </div>
@@ -6089,12 +6092,32 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       if (pairCloseEl) pairCloseEl.addEventListener("click", closePairOverlayUi);
       const pairShuffleEl = document.getElementById("ht-pair-shuffle");
       if (pairShuffleEl) {{
+        // With a fixed hotline code, shuffling would break the edge function's
+        // HT_PAIRING_CODE secret — hide Shuffle in that mode.
+        if (VOICE_CFG && /^\\d{{4}}$/.test(String(VOICE_CFG.fixedCode || ""))) {{
+          pairShuffleEl.hidden = true;
+        }}
         pairShuffleEl.addEventListener("click", function () {{
           pairCode = newPairCode();
           pairRender();
           teardownPairChannel();
           pairSubscribe(pairCode);
           showToast("New pairing code: " + pairCode);
+        }});
+      }}
+      // Hotline (AgentPhone): show the call number in the pairing dialog.
+      const hotlineEl = document.getElementById("ht-pair-hotline");
+      const hotlineNumEl = document.getElementById("ht-pair-hotline-number");
+      if (hotlineEl && hotlineNumEl && VOICE_CFG && VOICE_CFG.hotlineNumber) {{
+        hotlineNumEl.textContent = VOICE_CFG.hotlineNumber;
+        hotlineEl.hidden = false;
+      }}
+      // Fixed hotline code: subscribe at page load so the call-the-TV relay
+      // lands in search even when the pairing overlay was never opened.
+      if (VOICE_CFG && /^\\d{{4}}$/.test(String(VOICE_CFG.fixedCode || ""))) {{
+        pairCode = String(VOICE_CFG.fixedCode);
+        loadScriptOnce("ht-supabase-js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2", function (ok) {{
+          if (ok) pairSubscribe(pairCode);
         }});
       }}
       // Shell hook (v3.3.2): the APK calls this when the RecognizerIntent

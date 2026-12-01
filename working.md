@@ -110,3 +110,10 @@ forever — and a `resize` event never arrived to correct it.
 - voice-config.js: Supabase URL + anon key (placeholders; Phone button hides until configured; no tables/RLS, broadcast only).
 - MainActivity: catches ActivityNotFoundException on startVoiceSearch and calls window.htVoiceUnavailable() (page offers phone pairing); version 3.3.2 (code 9), UA bumped.
 - tests/test_voice_pairing.py pins the contract across hub/companion/config; CI-safe (no network).
+
+## v3.3.2b — AgentPhone call-the-TV hotline (wired, awaiting credentials)
+- Design confirmed with user: AgentPhone number -> streaming STT -> Supabase Edge Function webhook -> same ht-voice-<code> broadcast channel the hub already listens on; voice webhook replies with spoken confirmation; SMS bodies relay too.
+- supabase/functions/agentphone-webhook/index.ts: shared-secret gate (?secret=), channel=voice/sms handling, 120-char + freshness gates, broadcast relay, JSON voice reply. Needs secrets: AGENTPHONE_WEBHOOK_SECRET, HT_PAIRING_CODE (matches fixedCode).
+- tools/setup_agentphone.py: guided setup, DRY-RUN by default, --execute to mutate, --buy-number requires interactive BUY confirmation; key only ever sent to api.agentphone.to, never printed.
+- Hub template: fixedCode -> subscribe at page load (hotline works with overlay never opened), Shuffle hidden in fixed-code mode, hotline number shown in pair overlay; \\d escape fix.
+- tests/test_agentphone_relay.py: 3 contract tests (edge function, setup-safety, hotline wiring) - 32 tests total pass, node --check clean.

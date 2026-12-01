@@ -53,11 +53,16 @@ public class MainActivity extends Activity {
             "com.tvlauncher"
     ));
     private WebView webView;
+    /** Computed once in onCreate: binder calls are not allowed on the JS-bridge
+     * thread (StrictMode), so voice availability is cached at startup. */
+    private boolean voiceAvailable;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().getDecorView().setBackgroundColor(Color.parseColor("#07090E"));
+
+        voiceAvailable = SpeechRecognizer.isRecognitionAvailable(this);
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#07090E"));
@@ -126,8 +131,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean hasVoiceSearch() {
-            if (!trusted()) return false;
-            return SpeechRecognizer.isRecognitionAvailable(MainActivity.this);
+            return voiceAvailable;
         }
 
         @JavascriptInterface

@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3");
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.1");
         // Defense in depth: this app only ever loads the GitHub Pages hub.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -126,6 +126,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean hasVoiceSearch() {
+            if (!trusted()) return false;
             return SpeechRecognizer.isRecognitionAvailable(MainActivity.this);
         }
 
@@ -154,7 +155,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (webView == null) return;
+                    if (webView == null || !trusted()) return;
                     int effect = "nav".equals(kind)
                             ? SoundEffectConstants.NAVIGATION_RIGHT
                             : SoundEffectConstants.CLICK;
@@ -192,6 +193,14 @@ public class MainActivity extends Activity {
         String targetPackage = resolveOttPackage(scheme, host);
         if (targetPackage != null) {
             launchExternalUri(uri, targetPackage);
+            return true;
+        }
+        // v3.3 hardening: the shell only ever renders the trusted hub. Any other
+        // https URL (from a stray link in remote data) must not navigate the
+        // WebView to a lookalike phishing page — OTT apps launch via their
+        // allowlisted deep links only.
+        if ("https".equals(scheme)) {
+            Toast.makeText(this, "Blocked external link", Toast.LENGTH_SHORT).show();
             return true;
         }
         return false;

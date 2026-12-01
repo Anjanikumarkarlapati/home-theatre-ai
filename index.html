@@ -75,6 +75,7 @@
   --radius-lg: 14px;
   --radius-pill: 999px;
   --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
   --card-w: 340px;
   --gutter: 52px;
   --font-sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -465,13 +466,23 @@ html.is-tv .ht-updated { display: none; }
   cursor: pointer;
   contain: layout style paint;
   transform: translate3d(0, 0, 0) scale(1);
-  transition: transform 220ms var(--ease-glide), background-color 220ms var(--ease-glide), border-color 220ms var(--ease-glide);
+  /* Reaction time: transform-only. Background/border flip instantly instead of
+     animating — paint properties repaint every frame of a transition and are the
+     main jank source on TV WebViews (web.dev rendering pipeline). 140ms with a
+     slight overshoot sits inside the ~100ms "instant feel" band for D-pad moves. */
+  transition: transform 140ms var(--ease-pop);
 }
 .ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {
   transform: translate3d(0, -8px, 0) scale(1.06);
   background: var(--bg-card-hover);
   border-color: var(--line-strong);
   z-index: 5;
+}
+/* Press microinteraction: a quick dip the instant OK/click lands, so the trigger
+   reads as "received" before the modal finishes opening (trigger→feedback pair). */
+.ht-card:active {
+  transform: translate3d(0, -3px, 0) scale(0.965);
+  transition-duration: 70ms;
 }
 .ht-poster-frame, .ht-poster-fallback {
   position: relative;
@@ -485,8 +496,29 @@ html.is-tv .ht-updated { display: none; }
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 320ms var(--ease-glide);
+  transition: transform 320ms var(--ease-glide), opacity 160ms ease;
 }
+/* System-status microinteraction (NN/g): while a lazy poster is on the wire the
+   frame shows a slow shimmer sweep, then the artwork fades in. GPU-only: the
+   sweep is one ::after layer translating, never a background-position repaint. */
+.ht-poster-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 42%, rgba(248, 250, 252, 0.09) 50%, transparent 58%);
+  transform: translateX(-120%);
+  opacity: 0;
+}
+.ht-poster-frame.is-loading::after {
+  opacity: 1;
+  animation: htShimmer 1.3s linear infinite;
+}
+.ht-poster-frame.is-loading img { opacity: 0; }
+@keyframes htShimmer { from { transform: translateX(-120%); } to { transform: translateX(120%); } }
+/* Relief mode: posters arrive as w185 thumbnails, the sweep is noise there. */
+html.ht-tv .ht-poster-frame::after { animation: none !important; opacity: 0 !important; }
 .ht-card:hover .ht-poster-frame img, .ht-card:focus-visible .ht-poster-frame img {
   transform: scale(1.04);
 }
@@ -677,6 +709,16 @@ a.ht-ott-chip:hover {
   border-color: var(--line-strong);
   color: var(--ink-primary);
 }
+/* Press microinteraction: instant scale dip on press for every row-level control.
+   90ms in/out keeps it inside the <100ms "immediate" band while still reading. */
+.ht-quick-play, .ht-info-btn {
+  transition: transform 90ms ease-out, background-color 140ms var(--ease-glide),
+    border-color 140ms var(--ease-glide), color 140ms var(--ease-glide);
+}
+.ht-quick-play:active, .ht-info-btn:active, .ht-ott-chip:active,
+.ht-search-hit:active, .ht-paddle:active, .ht-mood-pill:active, .ht-search-trigger:active {
+  transform: scale(0.94);
+}
 
 /* Monthly Telugu Releases Explorer */
 .ht-monthly-section {
@@ -811,8 +853,11 @@ a.ht-ott-chip:hover {
   grid-template-columns: 260px minmax(0, 1fr);
   gap: 28px;
   padding: 28px;
-  animation: htScaleIn 220ms var(--ease-glide);
+  animation: htModalPop 200ms var(--ease-pop);
 }
+/* One-shot spring entrance: the detail modal pops (transform+opacity only, no
+   blur) so the OK press visibly "registers" the same frame it happens. */
+@keyframes htModalPop { from { opacity: 0; transform: scale(0.955); } to { opacity: 1; transform: none; } }
 /* Poster column stays pinned while the modal scrolls (no blank half-screen);
  * align-self:start keeps the column short so sticky actually has room to travel */
 .ht-modal > div:first-child {
@@ -917,8 +962,7 @@ a.ht-ott-chip:hover {
   background: var(--bg-elevated); color: var(--ink-secondary);
   border-color: var(--line-subtle);
   transform: translateZ(0);
-  transition: transform 260ms cubic-bezier(0.22, 1.3, 0.36, 1), box-shadow 260ms ease,
-    background-color 260ms ease, color 200ms ease, border-color 200ms ease;
+  transition: transform 170ms cubic-bezier(0.22, 1.3, 0.36, 1);
 }
 .ht-mood-pill .ht-pill-glyph { display: inline-flex; color: var(--pill-color, currentColor); opacity: 0.92; transition: transform 320ms cubic-bezier(0.22, 1.5, 0.36, 1); }
 .ht-mood-pill .ht-pill-glyph svg { width: 24px; height: 24px; }
@@ -948,7 +992,7 @@ a.ht-ott-chip:hover {
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(4):not([hidden]) { animation-delay: 165ms; }
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(5):not([hidden]) { animation-delay: 220ms; }
 @keyframes htRailIn { from { opacity: 0; transform: translate3d(0, 22px, 0) scale(0.985); filter: blur(7px); } to { opacity: 1; transform: none; filter: none; } }
-.ht-card { transition: transform 220ms var(--ease-glide), box-shadow 220ms ease, opacity 200ms ease; }
+.ht-card { transition: transform 140ms var(--ease-pop); }
 .ht-card.is-revealing { animation: htCardIn 420ms var(--ease-glide) both; }
 @keyframes htCardIn { from { opacity: 0; transform: translateY(16px) scale(0.97); } to { opacity: 1; transform: none; } }
 
@@ -1092,7 +1136,7 @@ a.ht-ott-chip:hover {
   background: rgba(9, 13, 20, 0.93); border: 1px solid var(--accent-match);
   box-shadow: 0 20px 44px -20px rgba(0, 0, 0, 0.85);
   opacity: 0; pointer-events: none;
-  transition: opacity 220ms var(--ease-glide), transform 280ms var(--ease-glide);
+  transition: opacity 200ms var(--ease-glide), transform 240ms var(--ease-pop);
 }
 .ht-toast.is-visible { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -1229,6 +1273,11 @@ html.ht-tv .ht-insights-section {
 html.ht-tv .ht-footer {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
+}
+/* Press dip survives the relief path: OK-press feedback stays visible even
+   though the 120ms card transition replaces the 70ms desktop dip. */
+html.ht-tv .ht-card:active {
+  transform: translate3d(0, -2px, 0) scale(0.97) !important;
 }
   </style>
 </head>
@@ -2034,6 +2083,28 @@ html.ht-tv .ht-footer {
           }
         });
       }
+
+      /* Poster loading microinteraction: show the shimmer only while an image is
+       * actually on the wire, then fade the artwork in. Capture-phase load/error
+       * delegation covers images that arrive later (search hits, re-rendered rails). */
+      (function posterLoadState() {
+        const settle = (img) => {
+          const frame = img.closest && img.closest(".ht-poster-frame");
+          if (frame) frame.classList.remove("is-loading");
+        };
+        document.querySelectorAll(".ht-poster-frame img").forEach((img) => {
+          if (!(img.complete && img.naturalWidth > 0)) {
+            const frame = img.closest(".ht-poster-frame");
+            if (frame) frame.classList.add("is-loading");
+          }
+        });
+        document.addEventListener("load", (e) => {
+          if (e.target instanceof HTMLImageElement) settle(e.target);
+        }, true);
+        document.addEventListener("error", (e) => {
+          if (e.target instanceof HTMLImageElement) settle(e.target);
+        }, true);
+      })();
 
       /* TV viewport calibration — MUST run before any layout-dependent code.
        * The 10-foot design is calibrated for 1920x1080; panels reporting other

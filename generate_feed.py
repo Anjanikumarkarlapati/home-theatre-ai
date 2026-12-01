@@ -2143,7 +2143,21 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-pill: 999px;
-  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Motion tokens (Astryx Foundations · Motion). Fast band = high-frequency
+   * D-pad interactions (must never feel like it lags behind the remote);
+   * medium band = entrances and spatial rearrangement; exit follows fast. */
+  --duration-fast-min: 130ms;
+  --duration-fast: 175ms;
+  --duration-fast-max: 230ms;
+  --duration-medium-min: 310ms;
+  --duration-medium: 410ms;
+  --duration-medium-max: 550ms;
+  --duration-exit: var(--duration-fast);
+  --ease-standard: cubic-bezier(0.24, 1, 0.4, 1);
+  --ease-entrance: cubic-bezier(0.22, 1.3, 0.36, 1);
+  --ease-move: cubic-bezier(0.24, 1, 0.4, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.6, 0.6);
+  --ease-glide: var(--ease-standard);
   --card-w: 340px;
   --gutter: 52px;
   --font-sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -2205,7 +2219,7 @@ body {{
   /* Compact header: the brand row folds away once the rails take over the screen */
   max-height: 140px;
   overflow: hidden;
-  transition: max-height 280ms var(--ease-glide), opacity 220ms ease, margin-bottom 280ms var(--ease-glide);
+  transition: max-height var(--duration-medium-min) var(--ease-standard), opacity var(--duration-fast-max) var(--ease-standard), margin-bottom var(--duration-medium-min) var(--ease-standard);
 }}
 .ht-header.is-compact .ht-topbar {{
   max-height: 0;
@@ -2496,9 +2510,10 @@ html.is-tv .ht-updated {{ display: none; }}
   font-size: 1.25rem;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 160ms var(--ease-glide), transform 160ms var(--ease-glide);
+  transition: background-color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
 .ht-paddle:hover {{ background: var(--bg-card-hover); transform: scale(1.06); }}
+.ht-paddle:active {{ transform: scale(0.92); }}
 
 .ht-rail {{
   display: flex;
@@ -2514,7 +2529,7 @@ html.is-tv .ht-updated {{ display: none; }}
 }}
 .ht-rail::-webkit-scrollbar {{ display: none; }}
 /* Staggered rail reveal (GPU-only: opacity + transform, capped at the 6th card) */
-.ht-rail .ht-card {{ animation: htScaleIn 460ms var(--ease-glide) both; }}
+.ht-rail .ht-card {{ animation: htScaleIn var(--duration-medium) var(--ease-entrance) both; }}
 .ht-rail .ht-card:nth-child(2) {{ animation-delay: 60ms; }}
 .ht-rail .ht-card:nth-child(3) {{ animation-delay: 120ms; }}
 .ht-rail .ht-card:nth-child(4) {{ animation-delay: 180ms; }}
@@ -2534,7 +2549,8 @@ html.is-tv .ht-updated {{ display: none; }}
   cursor: pointer;
   contain: layout style paint;
   transform: translate3d(0, 0, 0) scale(1);
-  transition: transform 220ms var(--ease-glide), background-color 220ms var(--ease-glide), border-color 220ms var(--ease-glide);
+  /* Focus moves happen dozens of times a minute on a remote: fast band */
+  transition: transform var(--duration-fast) var(--ease-move), background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }}
 .ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {{
   transform: translate3d(0, -8px, 0) scale(1.06);
@@ -2542,6 +2558,8 @@ html.is-tv .ht-updated {{ display: none; }}
   border-color: var(--line-strong);
   z-index: 5;
 }}
+/* Press feedback: acknowledge the OK key with a quick settle */
+.ht-card:active {{ transform: translate3d(0, -4px, 0) scale(1.03); }}
 .ht-poster-frame, .ht-poster-fallback {{
   position: relative;
   width: 100%;
@@ -2554,7 +2572,7 @@ html.is-tv .ht-updated {{ display: none; }}
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 320ms var(--ease-glide);
+  transition: transform var(--duration-fast-max) var(--ease-move);
 }}
 .ht-card:hover .ht-poster-frame img, .ht-card:focus-visible .ht-poster-frame img {{
   transform: scale(1.04);
@@ -2775,6 +2793,16 @@ a.ht-ott-chip:hover {{
   border: 1px solid var(--line-subtle);
   background: var(--bg-canvas);
   color: var(--ink-primary);
+  /* Feedback: the field answers focus fast (175ms) via border/background only.
+   * The halo appears unanimated on :focus — one paint, no per-frame cost. */
+  transition: border-color var(--duration-fast-min) var(--ease-standard),
+    background-color var(--duration-fast-min) var(--ease-standard);
+}}
+.ht-search-input:focus {{
+  border-color: var(--accent-match);
+  background: var(--bg-card);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+  outline: none;
 }}
 .ht-month-tabs {{
   display: flex;
@@ -2866,7 +2894,7 @@ a.ht-ott-chip:hover {{
   align-items: center;
   justify-content: center;
   padding: 48px;
-  animation: htFadeIn 180ms var(--ease-glide);
+  animation: htFadeIn var(--duration-fast) var(--ease-standard);
 }}
 .ht-modal {{
   width: min(980px, 100%);
@@ -2880,7 +2908,7 @@ a.ht-ott-chip:hover {{
   grid-template-columns: 260px minmax(0, 1fr);
   gap: 28px;
   padding: 28px;
-  animation: htScaleIn 220ms var(--ease-glide);
+  animation: htScaleIn var(--duration-medium-min) var(--ease-entrance);
 }}
 /* Poster column stays pinned while the modal scrolls (no blank half-screen);
  * align-self:start keeps the column short so sticky actually has room to travel */
@@ -2929,6 +2957,12 @@ a.ht-ott-chip:hover {{
 
 @keyframes htFadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
 @keyframes htScaleIn {{ from {{ opacity: 0; transform: scale(0.96) translateY(8px); }} to {{ opacity: 1; transform: scale(1) translateY(0); }} }}
+/* Exit motion: modal leaves quickly and off to rest (Astryx --ease-exit) so
+ * Back always feels immediate — duration is capped at --duration-exit (fast). */
+.ht-modal-backdrop.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
+.ht-modal-backdrop.is-closing .ht-modal {{ animation: htScaleOut var(--duration-exit) var(--ease-exit) forwards; }}
+@keyframes htFadeOut {{ from {{ opacity: 1; }} to {{ opacity: 0; }} }}
+@keyframes htScaleOut {{ from {{ opacity: 1; transform: scale(1) translateY(0); }} to {{ opacity: 0; transform: scale(0.97) translateY(6px); }} }}
 
 @media (max-width: 760px) {{
   html:not(.is-tv) :root {{ --card-w: 176px; }}
@@ -2986,22 +3020,23 @@ a.ht-ott-chip:hover {{
   background: var(--bg-elevated); color: var(--ink-secondary);
   border-color: var(--line-subtle);
   transform: translateZ(0);
-  transition: transform 260ms cubic-bezier(0.22, 1.3, 0.36, 1), box-shadow 260ms ease,
-    background-color 260ms ease, color 200ms ease, border-color 200ms ease;
+  transition: transform var(--duration-fast-max) var(--ease-entrance), box-shadow var(--duration-fast-max) var(--ease-standard),
+    background-color var(--duration-fast-max) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }}
-.ht-mood-pill .ht-pill-glyph {{ display: inline-flex; color: var(--pill-color, currentColor); opacity: 0.92; transition: transform 320ms cubic-bezier(0.22, 1.5, 0.36, 1); }}
+.ht-mood-pill .ht-pill-glyph {{ display: inline-flex; color: var(--pill-color, currentColor); opacity: 0.92; transition: transform var(--duration-fast-max) var(--ease-entrance); }}
 .ht-mood-pill .ht-pill-glyph svg {{ width: 24px; height: 24px; }}
 .ht-mood-pill .ht-pill-label {{ white-space: nowrap; }}
 .ht-mood-pill .ht-pill-spark {{
   position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, #fff);
-  transform: scaleX(0); transform-origin: left center; transition: transform 380ms var(--ease-glide);
+  transform: scaleX(0); transform-origin: left center; transition: transform var(--duration-medium-min) var(--ease-move);
 }}
+.ht-mood-pill:active {{ transform: translateY(-1px) scale(1.01); }}
 .ht-mood-pill:hover, .ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, #000); }}
 .ht-mood-pill:focus {{ border-color: var(--pill-color, var(--line-strong)); box-shadow: 0 0 0 2px var(--pill-color, transparent), 0 14px 28px -18px var(--pill-color, #000); }}
 .ht-mood-pill.is-active {{ background: var(--pill-color, var(--accent-cinema)); color: #0b0d12; border-color: var(--pill-color, var(--accent-cinema)); transform: translateY(-2px) scale(1.06); box-shadow: 0 16px 32px -18px var(--pill-color, #000); }}
 .ht-mood-pill.is-active .ht-pill-glyph {{ color: #0b0d12; transform: rotate(-8deg) scale(1.14); }}
 .ht-mood-pill.is-active .ht-pill-spark {{ transform: scaleX(1); }}
-.ht-mood-pill.is-swapping {{ animation: htPillPop 480ms cubic-bezier(0.22, 1.4, 0.36, 1); }}
+.ht-mood-pill.is-swapping {{ animation: htPillPop var(--duration-medium) var(--ease-entrance); }}
 @keyframes htPillPop {{ 0% {{ transform: translateY(-2px) scale(1.06); }} 45% {{ transform: translateY(-6px) scale(1.16) rotate(-1.4deg); }} 100% {{ transform: translateY(-2px) scale(1.06); }} }}
 
 .ht-engine-chip {{
@@ -3011,14 +3046,14 @@ a.ht-ott-chip:hover {{
 }}
 
 /* Rail / menu swap motion: switching genre or mood re-enters the rails with a stagger */
-#ht-rails-container.is-swapping .ht-rail-section:not([hidden]) {{ animation: htRailIn 520ms var(--ease-glide) both; }}
+#ht-rails-container.is-swapping .ht-rail-section:not([hidden]) {{ animation: htRailIn var(--duration-medium) var(--ease-entrance) both; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(2):not([hidden]) {{ animation-delay: 55ms; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(3):not([hidden]) {{ animation-delay: 110ms; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(4):not([hidden]) {{ animation-delay: 165ms; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(5):not([hidden]) {{ animation-delay: 220ms; }}
 @keyframes htRailIn {{ from {{ opacity: 0; transform: translate3d(0, 22px, 0) scale(0.985); filter: blur(7px); }} to {{ opacity: 1; transform: none; filter: none; }} }}
-.ht-card {{ transition: transform 220ms var(--ease-glide), box-shadow 220ms ease, opacity 200ms ease; }}
-.ht-card.is-revealing {{ animation: htCardIn 420ms var(--ease-glide) both; }}
+.ht-card {{ transition: transform var(--duration-fast) var(--ease-move), box-shadow var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard); }}
+.ht-card.is-revealing {{ animation: htCardIn var(--duration-medium) var(--ease-entrance) both; }}
 @keyframes htCardIn {{ from {{ opacity: 0; transform: translateY(16px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
 
 /* Classifier panel in the title modal */
@@ -3027,7 +3062,7 @@ a.ht-ott-chip:hover {{
   background: linear-gradient(180deg, var(--mood-accent, #9aa4ff) 0%, var(--bg-card) 62%);
   background-blend-mode: soft-light;
   border: 1px solid var(--line-subtle);
-  animation: htScaleIn 260ms var(--ease-glide);
+  animation: htScaleIn var(--duration-fast-max) var(--ease-entrance);
 }}
 .ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-gold); background: rgba(8, 10, 16, 0.62); padding: 5px 12px; border-radius: 99px; width: fit-content; margin-bottom: 10px; }}
 .ht-ai-dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--accent-match); animation: htPulse 1.8s ease-in-out infinite; }}
@@ -3064,6 +3099,10 @@ a.ht-ott-chip:hover {{
 .ht-similar-btn .ht-similar-meta {{ display: grid; gap: 3px; min-width: 0; font-size: 0.84rem; }}
 .ht-similar-btn .ht-similar-meta b {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
 .ht-similar-btn .ht-similar-plat {{ font-size: 0.72rem; color: var(--ink-muted); }}
+.ht-similar-btn {{
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-move);
+}}
+.ht-similar-btn:active {{ transform: translateY(0); }}
 .ht-similar-btn:hover, .ht-similar-btn:focus {{
   border-color: var(--accent-match); background: var(--bg-card-hover);
   transform: translateY(-2px);
@@ -3071,7 +3110,11 @@ a.ht-ott-chip:hover {{
 
 /* Search trigger (always visible in the mood bar) + full-catalog search overlay.
  * Gate: occasional action (tens of opens/day) -> standard animation. Purpose:
- * spatial consistency + feedback. Tool: CSS transition/keyframes, transform+opacity only. */
+ * spatial consistency + feedback (panel in/out mirrors the movie modal), and
+ * per-keystroke feedback (a 30ms cascade when a new result set arrives).
+ * Tool: CSS transitions/keyframes, transform+opacity only; no will-change
+ * (animations are transient — permanent layer promotion wastes TV GPU memory).
+ * Typing itself is keyboard-initiated and high-frequency: no motion, ever. */
 .ht-mood-bar {{ display: flex; align-items: center; gap: 10px; }}
 .ht-mood-pills {{ flex: 1 1 auto; min-width: 0; }}
 .ht-search-trigger {{
@@ -3082,8 +3125,8 @@ a.ht-ott-chip:hover {{
   color: var(--ink-primary); background: var(--bg-elevated);
   border: 1px solid var(--line-subtle); cursor: pointer;
   font: inherit; font-size: 1.05rem; font-weight: 700;
-  transition: transform 120ms var(--ease-glide), color 160ms ease,
-    border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+  transition: transform var(--duration-fast-min) var(--ease-move), color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }}
 .ht-search-trigger svg {{ width: 24px; height: 24px; }}
 .ht-search-trigger:active {{ transform: scale(0.94); }}
@@ -3116,16 +3159,24 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
   backdrop-filter: blur(12px);
   display: flex; align-items: flex-start; justify-content: center;
   padding: 64px 48px;
-  animation: htFadeIn 200ms var(--ease-glide);
+  animation: htFadeIn var(--duration-fast) var(--ease-standard);
 }}
 .ht-search-panel {{
   width: min(1100px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.88); overflow-y: auto;
   background: var(--bg-elevated); border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
   padding: 22px;
-  animation: htSearchIn 240ms var(--ease-glide);
+  /* 230ms (was 310ms): a search overlay is read-first, not a ceremony —
+   * still a "dialog" duration, just one step snappier on the D-pad. */
+  animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
 }}
 @keyframes htSearchIn {{ from {{ opacity: 0; transform: translateY(10px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
+/* Exit mirrors the modal's is-closing pattern so Back/Clear feels immediate,
+ * not teleported: overlay fades, the panel leaves to rest (down + shrink,
+ * --ease-exit, capped at --duration-exit). Same animationend + timer fallback. */
+.ht-search-overlay.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
+.ht-search-overlay.is-closing .ht-search-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
+@keyframes htSearchOut {{ from {{ opacity: 1; transform: none; }} to {{ opacity: 0; transform: translateY(8px) scale(0.98); }} }}
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
 /* 10-foot sizing: the search field is a primary TV control */
@@ -3143,14 +3194,20 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-search-glyph svg {{ width: 32px; height: 32px; }}
 .ht-search-results {{
   display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
-  transition: opacity 200ms var(--ease-glide);
 }}
 .ht-search-hit {{
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
   border-radius: 10px; background: var(--paper-a06); border: 1px solid var(--line-subtle);
   color: var(--ink-primary); cursor: pointer; font: inherit; min-height: 0;
-  transition: border-color 160ms ease, background-color 160ms ease, transform 160ms var(--ease-glide);
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-move);
+  /* Feedback for a fresh result set: a 30ms cascade (JS sets --hit-i, capped
+   * at 8 -> max 240ms). fill:backwards holds the "from" frame while a hit
+   * queues its delay slot, then releases the transform to :focus/:active. */
+  animation: htHitIn var(--duration-fast) var(--ease-entrance) backwards;
+  animation-delay: calc(var(--hit-i, 0) * 30ms);
 }}
+@keyframes htHitIn {{ from {{ opacity: 0; transform: translateY(8px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
+.ht-search-hit:active {{ transform: scale(0.985); }}
 .ht-search-hit img {{
   width: 42px; height: 62px; object-fit: cover; border-radius: 6px;
   flex: 0 0 42px; background: var(--bg-card);
@@ -3158,8 +3215,13 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-search-hit .ht-hit-meta {{ display: grid; gap: 3px; min-width: 0; font-size: 0.84rem; }}
 .ht-search-hit .ht-hit-meta b {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
 .ht-search-hit .ht-hit-plat {{ font-size: 0.72rem; color: var(--ink-muted); }}
-.ht-search-hit:hover, .ht-search-hit:focus {{
+/* D-pad/keyboard focus: always give the lift (the TV has no hover). Mouse
+ * hover is gated so touch taps don't fire false hover lifts. */
+.ht-search-hit:focus {{
   border-color: var(--accent-match); background: var(--bg-card-hover); transform: translateY(-2px);
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-search-hit:hover {{ border-color: var(--accent-match); background: var(--bg-card-hover); transform: translateY(-2px); }}
 }}
 .ht-search-hint {{ margin: 14px 0 0; font-size: 0.8rem; color: var(--ink-muted); }}
 
@@ -3209,6 +3271,9 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 }}
 @media (prefers-reduced-motion: reduce) {{
   *, *::before, *::after {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }}
+  /* animation-delay survives the duration clamp above — a staggered hit would
+   * still pop in up to 240ms late, so clear its queue too. */
+  .ht-search-hit {{ animation-delay: 0ms !important; }}
   .ht-rail {{ scroll-behavior: auto; }}
 }}
 /* Low-RAM 10-foot Android TV GPU relief mode */
@@ -3696,24 +3761,43 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         * the launcher's job, not the design's.
         * Users can fine-tune their own panel with localStorage "ht_tv_zoom". */
       (function calibrateTvZoom() {{
-        try {{
-          const saved = parseFloat(localStorage.getItem("ht_tv_zoom") || "");
-          let scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-          if (!isFinite(scale) || scale <= 0) return;
-          scale = Math.min(2.4, Math.max(0.45, scale));
-          if (!isNaN(saved) && saved >= 0.5 && saved <= 3) scale = saved;
-          document.documentElement.style.zoom = String(scale);
-          // Calibrated panels keep the 1080p design: opt every viewport-dependent
-          // media query out for them (is-tv), and expose a zoom-safe viewport unit.
-          if (Math.abs(scale - 1) > 0.01) document.documentElement.classList.add("is-tv");
-          const setFit = () => {{
+        const saved = parseFloat((function () {{
+          try {{ return localStorage.getItem("ht_tv_zoom") || ""; }} catch (_) {{ return ""; }}
+        }})());
+        const hasUserZoom = !isNaN(saved) && saved >= 0.5 && saved <= 3;
+        function applyScale() {{
+          try {{
+            let scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+            if (!isFinite(scale) || scale <= 0) return;
+            scale = Math.min(2.4, Math.max(0.45, scale));
+            if (hasUserZoom) scale = saved;
+            document.documentElement.style.zoom = String(scale);
+            // Calibrated panels keep the 1080p design: opt every viewport-dependent
+            // media query out for them (is-tv), and expose a zoom-safe viewport unit.
+            if (Math.abs(scale - 1) > 0.01) document.documentElement.classList.add("is-tv");
             const z = parseFloat(document.documentElement.style.zoom) || 1;
             document.documentElement.style.setProperty("--vh-fit", Math.round(window.innerHeight / z) + "px");
             document.documentElement.style.setProperty("--vw-fit", Math.round(window.innerWidth / z) + "px");
-          }};
-          setFit();
-          window.addEventListener("resize", setFit);
-        }} catch (err) {{ /* never block the app over calibration */ }}
+          }} catch (err) {{ /* never block the app over calibration */ }}
+        }}
+        applyScale();
+        // Safety nets: some TV WebViews report stale metrics for the first
+        // moments after resume/install — re-measure shortly after startup.
+        setTimeout(applyScale, 1200);
+        setTimeout(applyScale, 3200);
+        // v3.3.1 fix: some TV firmwares report pre-resize viewport metrics during
+        // app install / resume transitions, which locked a wrong one-time zoom in.
+        // Recalibrate (debounced) whenever the viewport settles to a new size.
+        let lastW = -1, lastH = -1, resizeTimer = 0;
+        window.addEventListener("resize", () => {{
+          if (hasUserZoom) return; // a user-set zoom always wins
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => {{
+            if (window.innerWidth === lastW && window.innerHeight === lastH) return;
+            lastW = window.innerWidth; lastH = window.innerHeight;
+            applyScale();
+          }}, 250);
+        }}, {{ passive: true }});
       }})();
       const MENU = JSON.parse(document.getElementById("ht-menu-data").textContent || "[]");
       const CLIENT_MODEL = JSON.parse(document.getElementById("ht-classifier-model").textContent || "{{}}");
@@ -4372,6 +4456,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         }}
 
         backdrop.hidden = false;
+        backdrop.classList.remove("is-closing");
         // Note: no history.pushState for modals — the TV Back key is forwarded to
         // window.htHandleBack() by the Android shell, so page history stays a single
         // entry and Back can never walk stale modal states or exit the hub.
@@ -4384,7 +4469,25 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 
       function closeMovieModal(fromPopState = false) {{
         if (!backdrop || backdrop.hidden) return;
-        backdrop.hidden = true;
+        // Exit motion: play the closing animation once, then hide. Reduced-motion
+        // and old TV WebViews still fire animationend (immediately), and a
+        // fallback timer guarantees the modal always ends up hidden.
+        backdrop.classList.add("is-closing");
+        let finished = false;
+        const finish = () => {{
+          if (finished) return;
+          finished = true;
+          backdrop.hidden = true;
+          backdrop.classList.remove("is-closing");
+        }};
+        const onEnd = (e) => {{
+          if (!finished && e.target === backdrop) {{
+            backdrop.removeEventListener("animationend", onEnd);
+            finish();
+          }}
+        }};
+        backdrop.addEventListener("animationend", onEnd);
+        setTimeout(finish, 300);
         if (!fromPopState && location.hash.startsWith("#title-")) {{
           try {{ history.back(); }} catch (_) {{}}
         }}
@@ -4927,9 +5030,15 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 
       const searchInput = document.getElementById("ht-title-search");
       if (searchInput) {{
+        // Same 140ms debounce as the global overlay: each keystroke otherwise
+        // re-filters the 50-card monthly grid, a repaint storm while typing.
+        let monthlySearchDebounce = 0;
         searchInput.addEventListener("input", () => {{
-          searchQuery = searchInput.value.trim().toLowerCase();
-          applyFilters();
+          clearTimeout(monthlySearchDebounce);
+          monthlySearchDebounce = setTimeout(() => {{
+            searchQuery = searchInput.value.trim().toLowerCase();
+            applyFilters();
+          }}, 140);
         }});
       }}
 
@@ -5570,11 +5679,13 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
               + " — OK opens details · Play chip launches the OTT"
             : 'Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.';
         }}
-        hits.forEach((cand) => {{
+        hits.forEach((cand, i) => {{
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "ht-search-hit";
           btn.setAttribute("data-open-movie", String(cand.id));
+          // 30ms cascade slot, capped at 8 so the longest wait is 240ms.
+          btn.style.setProperty("--hit-i", String(Math.min(i, 8)));
           const img = document.createElement("img");
           img.src = cand.poster_url || cand.backdrop_url || "";
           img.alt = "";
@@ -5605,6 +5716,11 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         if (!searchOverlay || searchOpen) return;
         searchOpen = true;
         searchOverlay.hidden = false;
+        // A Back during the 175ms exit must not leave is-closing stuck on;
+        // clearing it here lets the entrance play instead.
+        searchOverlay.classList.remove("is-closing");
+        const panel = searchOverlay.querySelector(".ht-search-panel");
+        if (panel) panel.scrollTop = 0;
         const trigger = document.getElementById("ht-search-trigger");
         if (trigger) trigger.setAttribute("aria-expanded", "true");
         renderResults(searchField ? searchField.value : "");
@@ -5616,14 +5732,32 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       function closeSearch() {{
         if (!searchOverlay || !searchOpen) return;
         searchOpen = false;
-        searchOverlay.hidden = true;
+        // Exit motion mirrors closeMovieModal: play the closing animation once,
+        // then hide. animationend + a timer fallback guarantee it always ends
+        // up hidden (reduced motion fires animationend immediately).
+        searchOverlay.classList.add("is-closing");
+        let finished = false;
+        const finish = () => {{
+          if (finished) return;
+          finished = true;
+          searchOverlay.hidden = true;
+          searchOverlay.classList.remove("is-closing");
+        }};
+        const onEnd = (e) => {{
+          if (!finished && e.target === searchOverlay) {{
+            searchOverlay.removeEventListener("animationend", onEnd);
+            finish();
+          }}
+        }};
+        searchOverlay.addEventListener("animationend", onEnd);
+        setTimeout(finish, 300);
+        if (searchField) searchField.value = "";
+        renderResults("");
         const trigger = document.getElementById("ht-search-trigger");
         if (trigger) {{
           trigger.setAttribute("aria-expanded", "false");
           trigger.focus({{ preventScroll: true }});
         }}
-        if (searchField) searchField.value = "";
-        renderResults("");
       }}
 
       const searchTriggerEl = document.getElementById("ht-search-trigger");

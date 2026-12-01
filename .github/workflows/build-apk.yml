@@ -46,6 +46,10 @@ jobs:
           echo "Releasing as $TAG"
 
       - name: Compile and sign HomeTheatreAI.apk
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
         run: bash android-tv-app/build_apk.sh
 
       # Fail fast before publishing: the artifact must exist and carry dex code.

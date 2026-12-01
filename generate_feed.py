@@ -2345,6 +2345,8 @@ html.is-tv .ht-updated {{ display: none; }}
   color: var(--ink-primary);
   border-color: var(--line-strong);
 }}
+/* Press settle: fast, subtle — these fire dozens of times per session */
+.ht-dock-btn:active, .ht-chip:active, .ht-profile-btn:active {{ transform: scale(0.96); }}
 .ht-mood-pill.is-active {{
   background: var(--accent-cinema);
   color: var(--paper-bright);
@@ -2512,8 +2514,11 @@ html.is-tv .ht-updated {{ display: none; }}
   cursor: pointer;
   transition: background-color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
-.ht-paddle:hover {{ background: var(--bg-card-hover); transform: scale(1.06); }}
+.ht-paddle:hover {{ background: var(--bg-card-hover); }}
 .ht-paddle:active {{ transform: scale(0.92); }}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-paddle:hover {{ transform: scale(1.06); }}
+}}
 
 .ht-rail {{
   display: flex;
@@ -2552,11 +2557,21 @@ html.is-tv .ht-updated {{ display: none; }}
   /* Focus moves happen dozens of times a minute on a remote: fast band */
   transition: transform var(--duration-fast) var(--ease-move), background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }}
-.ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {{
+/* D-pad focus lifts are always live (the TV has no hover); mouse hover motion
+ * is pointer-gated so a touch tap can't fire a false hover lift. */
+.ht-card:focus-visible, .ht-card.is-tv-focused {{
   transform: translate3d(0, -8px, 0) scale(1.06);
   background: var(--bg-card-hover);
   border-color: var(--line-strong);
   z-index: 5;
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-card:hover {{
+    transform: translate3d(0, -8px, 0) scale(1.06);
+    background: var(--bg-card-hover);
+    border-color: var(--line-strong);
+    z-index: 5;
+  }}
 }}
 /* Press feedback: acknowledge the OK key with a quick settle */
 .ht-card:active {{ transform: translate3d(0, -4px, 0) scale(1.03); }}
@@ -2574,8 +2589,11 @@ html.is-tv .ht-updated {{ display: none; }}
   display: block;
   transition: transform var(--duration-fast-max) var(--ease-move);
 }}
-.ht-card:hover .ht-poster-frame img, .ht-card:focus-visible .ht-poster-frame img {{
+.ht-card:focus-visible .ht-poster-frame img, .ht-card.is-tv-focused .ht-poster-frame img {{
   transform: scale(1.04);
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-card:hover .ht-poster-frame img {{ transform: scale(1.04); }}
 }}
 .ht-poster-fallback {{
   position: relative;
@@ -2689,8 +2707,9 @@ html.is-tv .ht-updated {{ display: none; }}
   font-size: 0.7rem;
   font-weight: 600;
   border: 1px solid transparent;
-  transition: background-color 140ms var(--ease-glide), border-color 140ms var(--ease-glide), color 140ms var(--ease-glide);
+  transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
+a.ht-ott-chip:active {{ transform: scale(0.96); }}
 a.ht-ott-chip:hover {{
   background: var(--accent-cinema);
   border-color: var(--accent-cinema);
@@ -2745,8 +2764,10 @@ a.ht-ott-chip:hover {{
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: background-color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
 .ht-quick-play:hover {{ background: var(--accent-cinema); }}
+.ht-quick-play:active {{ transform: scale(0.97); }}
 .ht-info-btn {{
   flex: 0 0 auto;
   cursor: pointer;
@@ -2758,12 +2779,14 @@ a.ht-ott-chip:hover {{
   background: var(--paper-a06);
   border: 1px solid var(--line-subtle);
   color: var(--ink-secondary);
+  transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
 .ht-info-btn:hover {{
   background: var(--paper-a14);
   border-color: var(--line-strong);
   color: var(--ink-primary);
 }}
+.ht-info-btn:active {{ transform: scale(0.96); }}
 
 /* Monthly Telugu Releases Explorer */
 .ht-monthly-section {{
@@ -2826,7 +2849,9 @@ a.ht-ott-chip:hover {{
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
+.ht-month-tab:active {{ transform: scale(0.96); }}
 .ht-month-tab.is-active {{
   background: var(--accent-cinema);
   border-color: var(--accent-cinema);
@@ -2985,7 +3010,10 @@ a.ht-ott-chip:hover {{
   .ht-movie-title {{ font-size: 0.92rem; }}
   .ht-rail-header {{ margin-bottom: 6px; }}
   .ht-rail {{ padding-top: 8px; padding-bottom: 14px; }}
-  .ht-card:hover, .ht-card:focus-visible, .ht-card.is-tv-focused {{
+  @media (hover: hover) and (pointer: fine) {{
+    .ht-card:hover {{ transform: translate3d(0, -3px, 0) scale(1.02); }}
+  }}
+  .ht-card:focus-visible, .ht-card.is-tv-focused {{
     transform: translate3d(0, -3px, 0) scale(1.02);
   }}
 }}
@@ -3030,8 +3058,11 @@ a.ht-ott-chip:hover {{
   position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, #fff);
   transform: scaleX(0); transform-origin: left center; transition: transform var(--duration-medium-min) var(--ease-move);
 }}
-.ht-mood-pill:active {{ transform: translateY(-1px) scale(1.01); }}
-.ht-mood-pill:hover, .ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, #000); }}
+.ht-mood-pill:active {{ transform: translateY(-1px) scale(0.97); }}
+.ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, #000); }}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-mood-pill:hover {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, #000); }}
+}}
 .ht-mood-pill:focus {{ border-color: var(--pill-color, var(--line-strong)); box-shadow: 0 0 0 2px var(--pill-color, transparent), 0 14px 28px -18px var(--pill-color, #000); }}
 .ht-mood-pill.is-active {{ background: var(--pill-color, var(--accent-cinema)); color: #0b0d12; border-color: var(--pill-color, var(--accent-cinema)); transform: translateY(-2px) scale(1.06); box-shadow: 0 16px 32px -18px var(--pill-color, #000); }}
 .ht-mood-pill.is-active .ht-pill-glyph {{ color: #0b0d12; transform: rotate(-8deg) scale(1.14); }}
@@ -3103,9 +3134,15 @@ a.ht-ott-chip:hover {{
   transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-move);
 }}
 .ht-similar-btn:active {{ transform: translateY(0); }}
-.ht-similar-btn:hover, .ht-similar-btn:focus {{
+.ht-similar-btn:focus {{
   border-color: var(--accent-match); background: var(--bg-card-hover);
   transform: translateY(-2px);
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-similar-btn:hover {{
+    border-color: var(--accent-match); background: var(--bg-card-hover);
+    transform: translateY(-2px);
+  }}
 }}
 
 /* Search trigger (always visible in the mood bar) + full-catalog search overlay.

@@ -24,5 +24,13 @@ window.HT_VOICE_CONFIG = {
   supabaseKey: "",
   // Optional: full URL of the companion page if you host it elsewhere.
   // Defaults to remote.html next to index.html.
-  remoteUrl: ""
+  remoteUrl: "",
+  // Optional "call the TV" hotline (AgentPhone). Set the phone number and a
+  // FIXED 4-digit pairing code; the Supabase edge function
+  // (supabase/functions/agentphone-webhook) relays spoken queries onto the
+  // same channel. With fixedCode set, the TV subscribes at page load and the
+  // hotline works even when the pairing overlay was never opened. The code
+  // must match HT_PAIRING_CODE in the edge function's secrets.
+  hotlineNumber: "",
+  fixedCode: ""
 };

@@ -6,7 +6,8 @@ buys a phone number, and points the project webhook at the Supabase Edge
 Function relay (supabase/functions/agentphone-webhook/index.ts).
 
 Safety rules enforced here:
-- The API key is sent ONLY to https://api.agentphone.to and is never printed
+- The API key is sent ONLY to the AgentPhone API (the single BASE constant
+  below) and is never printed
   or logged.
 - NOTHING mutates your AgentPhone account (and no number is bought) unless
   you pass --execute. Without it, the script prints the exact plan.

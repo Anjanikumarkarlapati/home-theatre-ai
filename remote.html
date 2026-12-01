@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<!-- HomeTheatreAI · Phone companion (v3.3.2)
+     The TV's microphone hardware is dead on some panels; this page turns any
+     phone into the TV's mic + keyboard over a Supabase Realtime broadcast
+     channel. Push-to-talk only (never always-listening). Nothing is stored;
+     the channel is ephemeral and gated by a 4-digit pairing code shown on the TV. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07090e">
+<title>Home Theatre AI · Phone Remote</title>
+<script src="voice-config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; background: #07090e; color: #eef2f8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
+  }
+  h1 { font-size: 1.25rem; margin: 8px 0 2px; }
+  .sub { color: #8b97ab; font-size: 0.9rem; margin: 0 0 18px; text-align: center; }
+  .card {
+    width: 100%; max-width: 420px; background: #10151f;
+    border: 1px solid #232c3d; border-radius: 16px; padding: 18px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .row { display: flex; gap: 10px; }
+  input[type="text"], input[type="tel"], select {
+    flex: 1 1 auto; width: 100%; background: #0a0e16; color: #eef2f8;
+    border: 1px solid #2a3548; border-radius: 12px; padding: 14px;
+    font-size: 1.25rem; outline: none; min-height: 52px;
+  }
+  input:focus, select:focus { border-color: #4ea3ff; }
+  .code-input { letter-spacing: 0.4em; font-size: 1.7rem; text-align: center; font-weight: 800; }
+  button {
+    border: 1px solid #2a3548; background: #182234; color: #eef2f8;
+    border-radius: 12px; padding: 12px 16px; font-size: 1rem; min-height: 52px;
+    cursor: pointer; user-select: none; -webkit-user-select: none;
+  }
+  button:active { transform: scale(0.98); }
+  .primary { background: #1746d1; border-color: #1746d1; font-weight: 700; }
+  .send { background: #1746d1; border-color: #1746d1; font-weight: 700; flex: 0 0 auto; }
+  .mic {
+    width: 100%; min-height: 96px; font-size: 1.15rem; font-weight: 700;
+    background: #0f1b33; border-color: #2c4d8f; touch-action: none;
+  }
+  .mic.is-listening { background: #1746d1; border-color: #7fb2ff; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(23, 70, 209, 0.25); } }
+  .status { font-size: 0.92rem; color: #8b97ab; min-height: 1.2em; text-align: center; }
+  .status.ok { color: #59d98c; font-weight: 700; }
+  .status.err { color: #ff7d7d; }
+  .interim { min-height: 1.4em; color: #aebacd; font-size: 1rem; text-align: center; font-style: italic; }
+  .hint { color: #6b7890; font-size: 0.85rem; text-align: center; }
+  .hidden { display: none !important; }
+  .langs { display: flex; gap: 8px; }
+  select { flex: 1 1 auto; }
+  footer { margin-top: 18px; color: #55617a; font-size: 0.8rem; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>🏠 Home Theatre AI · Phone Remote</h1>
+  <p class="sub">Your phone becomes the TV's mic &amp; keyboard</p>
+
+  <div class="card" id="connect-card">
+    <label for="code" style="font-size:0.9rem;color:#8b97ab;">Pairing code (shown on the TV)</label>
+    <input type="tel" id="code" class="code-input" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="····">
+    <button type="button" class="primary" id="connect-btn">Connect to TV</button>
+    <div class="status" id="status" role="status">Enter the 4-digit code on the TV screen</div>
+  </div>
+
+  <div class="card hidden" id="input-card">
+    <div class="langs">
+      <select id="lang" aria-label="Speech language">
+        <option value="te-IN">తెలుగు (Telugu)</option>
+        <option value="en-IN">English (India)</option>
+        <option value="hi-IN">हिन्दी (Hindi)</option>
+      </select>
+    </div>
+    <button type="button" class="mic" id="mic-btn">🎤 Hold to speak</button>
+    <div class="interim" id="interim" aria-live="polite"></div>
+    <div class="row">
+      <input type="text" id="text" placeholder="…or type here and Send" autocomplete="off" enterkeyhint="send" aria-label="Type to search on TV">
+      <button type="button" class="send" id="send-btn">Send</button>
+    </div>
+    <div class="status ok" id="connected-status">Connected to the TV</div>
+  </div>
+
+  <footer>Push-to-talk only · nothing is recorded or stored · channel dies with the TV session</footer>
+
+<script>
+(function () {
+  "use strict";
+  var cfg = window.HT_VOICE_CONFIG || {};
+  var connectCard = document.getElementById("connect-card");
+  var inputCard = document.getElementById("input-card");
+  var codeInput = document.getElementById("code");
+  var connectBtn = document.getElementById("connect-btn");
+  var statusEl = document.getElementById("status");
+  var micBtn = document.getElementById("mic-btn");
+  var interimEl = document.getElementById("interim");
+  var textEl = document.getElementById("text");
+  var sendBtn = document.getElementById("send-btn");
+  var langSel = document.getElementById("lang");
+  var client = null, channel = null, connected = false, connecting = false;
+
+  function setStatus(msg, cls) {
+    statusEl.textContent = msg;
+    statusEl.className = "status" + (cls ? " " + cls : "");
+  }
+
+  // Pre-fill the code from the QR / shared link: remote.html#code=1234
+  var m = (location.hash || "").match(/code=(\d{4})/);
+  if (m) {
+    codeInput.value = m[1];
+    connect();
+  }
+
+  connectBtn.addEventListener("click", connect);
+  codeInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); connect(); }
+  });
+
+  function connect() {
+    var code = (codeInput.value || "").trim();
+    if (!/^\d{4}$/.test(code)) { setStatus("Enter the 4-digit code shown on the TV", "err"); return; }
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) {
+      setStatus("Relay not configured — ask the TV owner to fill voice-config.js", "err");
+      return;
+    }
+    if (!window.supabase || !window.supabase.createClient) {
+      setStatus("Relay library still loading…", "");
+      return;
+    }
+    if (connecting) return;
+    connecting = true;
+    connectBtn.textContent = "Connecting…";
+    if (client) { try { client.removeChannel(channel); } catch (_) {} }
+    client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey,
+      { realtime: { params: { eventsPerSecond: 8 } } });
+    channel = client.channel("ht-voice-" + code, {
+      config: { presence: { key: "phone-" + Math.random().toString(36).slice(2, 10) } }
+    });
+    channel.subscribe(function (s) {
+      if (s === "SUBSCRIBED") {
+        connected = true; connecting = false;
+        try { channel.track({ role: "phone" }); } catch (_) {}
+        connectCard.classList.add("hidden");
+        inputCard.classList.remove("hidden");
+        textEl.focus({ preventScroll: true });
+      } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
+        connecting = false;
+        connectBtn.textContent = "Connect to TV";
+        if (s === "TIMED_OUT") setStatus("No TV listening on code " + code + " — open Pair on the TV first", "err");
+        else setStatus("Connection lost — check internet, then retry", "err");
+      }
+    });
+  }
+
+  function send(type, text) {
+    if (!connected || !channel) return false;
+    var t = String(text || "").trim();
+    if (!t || t.length > 120) return false;
+    channel.send({ type: "broadcast", event: "msg", payload: {
+      type: type, text: t, lang: langSel.value, ts: Date.now()
+    }});
+    return true;
+  }
+
+  // --- Push-to-talk speech recognition (phone-side mic = the near-field
+  //     mic every TV voice setup really relies on). ---
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    micBtn.textContent = "🎤 Speech not supported — use typing below";
+    micBtn.disabled = true;
+  } else {
+    var rec = null, listening = false, finalText = "";
+    function startRec() {
+      if (listening) return;
+      finalText = "";
+      interimEl.textContent = "";
+      try {
+        rec = new SR();
+        rec.lang = langSel.value;
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        rec.onresult = function (ev) {
+          var interim = "", fin = "";
+          for (var i = ev.resultIndex; i < ev.results.length; i++) {
+            if (ev.results[i].isFinal) fin += ev.results[i][0].transcript;
+            else interim += ev.results[i][0].transcript;
+          }
+          finalText = fin || finalText;
+          interimEl.textContent = (fin || interim || "…");
+        };
+        rec.onend = function () {
+          listening = false;
+          micBtn.classList.remove("is-listening");
+          micBtn.textContent = "🎤 Hold to speak";
+          if (finalText && finalText.trim()) {
+            send("transcript", finalText);
+            interimEl.textContent = "";
+          }
+        };
+        rec.onerror = function (ev) {
+          if (ev.error === "not-allowed") {
+            micBtn.textContent = "🎤 Mic blocked — allow mic access";
+            setStatus("Allow microphone access in the browser settings", "err");
+          }
+        };
+        rec.start();
+        listening = true;
+        micBtn.classList.add("is-listening");
+        micBtn.textContent = "🔴 Listening… release to send";
+      } catch (_) {
+        setStatus("Could not start the mic — try again", "err");
+      }
+    }
+    function stopRec() {
+      if (!listening || !rec) return;
+      try { rec.stop(); } catch (_) {}
+    }
+    micBtn.addEventListener("pointerdown", function (e) { e.preventDefault(); startRec(); });
+    micBtn.addEventListener("pointerup", stopRec);
+    micBtn.addEventListener("pointercancel", stopRec);
+    micBtn.addEventListener("pointerleave", stopRec);
+  }
+
+  function submitTyped() {
+    if (send("text", textEl.value)) {
+      textEl.value = "";
+      interimEl.textContent = "";
+    }
+  }
+  sendBtn.addEventListener("click", submitTyped);
+  textEl.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); submitTyped(); }
+  });
+})();
+</script>
+</body>
+</html>

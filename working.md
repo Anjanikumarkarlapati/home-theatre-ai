@@ -1,7 +1,34 @@
 # Home Theatre AI — Working State
 
-- **Last Updated**: 2026-12-01 14:05 IST
-- **Active Goal**: v3.3.1 security-hardened shell live on the TV (versionCode 8) + full GitHub leak audit clean.
+- **Last Updated**: 2026-12-01 14:45 IST
+- **Active Goal**: v3.3.1 security-hardened + secrets-based CI signing + zoom self-recalibration — all live on the TV (versionCode 8).
+
+## Zoom-wedge root cause found & fixed (2026-12-01 14:45 IST)
+
+**Symptom**: after `adb install -r` + cold start (and after returning from Netflix),
+the hub rendered unzoomed (left half of the 1080p design, no dock/focus ring) and
+only a TV **reboot** fixed it.
+
+**Root cause**: `calibrateTvZoom()` measured the viewport **once** at page load.
+The AI PONT firmware reports pre-resize / stale viewport metrics during install
+and resume transitions (window animation window), so `zoom` locked in at 1.0
+forever — and a `resize` event never arrived to correct it.
+
+**Fix** (`4acf890`, live on the TV, `docs/shots/v332_recal_final.png`):
+- `calibrateTvZoom` → `applyScale()` re-measures on a **debounced resize** listener
+  (skipped when the user has set a `ht_tv_zoom` override).
+- Two startup re-measures at +1.2s and +3.2s catch stale first measurements even
+  if no resize event ever fires.
+- 23/23 tests pass; Pages deployed `4acf890`.
+
+## GitHub Actions signing via secrets (2026-12-01 14:00 IST)
+
+- GitHub secrets created: `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASS`, `SIGNING_KEY_PASS` (alongside `TMDB_API_KEY`, `GEMINI_API_KEY`).
+- `build_apk.sh` no longer contains any password — it reads the three env vars and fails with a clear message if unset (local builds: `export` the same vars).
+- `build-apk.yml` injects the secrets; verified end-to-end: CI built `HomeTheatreAI.apk` with the secrets (release `v3.3`, asset 08:59 UTC) → `adb install -r` **Success** on the TV (same stable signature, versionCode 8).
+- One CI failure en route: a duplicated `cd` block in `build_apk.sh` (my edit) — fixed in `41e7776`, run green.
+- `SECURITY.md` added documenting the full posture + local-build recipe.
+- **Residual**: the plaintext password remains in pre-2026-12-01 git history. Full remediation requires rotating the keystore + a history purge + one forced uninstall/reinstall on the TV — needs the parallel session to be idle; awaiting the go-ahead.
 
 ## Security Audit (2026-12-01, security-auditor pass)
 

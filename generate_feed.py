@@ -2554,8 +2554,9 @@ html.is-tv .ht-updated {{ display: none; }}
   cursor: pointer;
   contain: layout style paint;
   transform: translate3d(0, 0, 0) scale(1);
-  /* Focus moves happen dozens of times a minute on a remote: fast band */
-  transition: transform var(--duration-fast) var(--ease-move), background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  /* Selection motion: exactly ONE effect — the lift. Color states flip
+   * instantly; the poster stays still so the scales don't compound. */
+  transition: transform var(--duration-fast) var(--ease-move);
 }}
 /* D-pad focus lifts are always live (the TV has no hover); mouse hover motion
  * is pointer-gated so a touch tap can't fire a false hover lift. */
@@ -2573,8 +2574,6 @@ html.is-tv .ht-updated {{ display: none; }}
     z-index: 5;
   }}
 }}
-/* Press feedback: acknowledge the OK key with a quick settle */
-.ht-card:active {{ transform: translate3d(0, -4px, 0) scale(1.03); }}
 .ht-poster-frame, .ht-poster-fallback {{
   position: relative;
   width: 100%;
@@ -2587,13 +2586,6 @@ html.is-tv .ht-updated {{ display: none; }}
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform var(--duration-fast-max) var(--ease-move);
-}}
-.ht-card:focus-visible .ht-poster-frame img, .ht-card.is-tv-focused .ht-poster-frame img {{
-  transform: scale(1.04);
-}}
-@media (hover: hover) and (pointer: fine) {{
-  .ht-card:hover .ht-poster-frame img {{ transform: scale(1.04); }}
 }}
 .ht-poster-fallback {{
   position: relative;
@@ -2707,9 +2699,8 @@ html.is-tv .ht-updated {{ display: none; }}
   font-size: 0.7rem;
   font-weight: 600;
   border: 1px solid transparent;
-  transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
+  transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard);
 }}
-a.ht-ott-chip:active {{ transform: scale(0.96); }}
 a.ht-ott-chip:hover {{
   background: var(--accent-cinema);
   border-color: var(--accent-cinema);
@@ -2764,10 +2755,8 @@ a.ht-ott-chip:hover {{
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
 .ht-quick-play:hover {{ background: var(--accent-cinema); }}
-.ht-quick-play:active {{ transform: scale(0.97); }}
 .ht-info-btn {{
   flex: 0 0 auto;
   cursor: pointer;
@@ -2779,14 +2768,12 @@ a.ht-ott-chip:hover {{
   background: var(--paper-a06);
   border: 1px solid var(--line-subtle);
   color: var(--ink-secondary);
-  transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
 .ht-info-btn:hover {{
   background: var(--paper-a14);
   border-color: var(--line-strong);
   color: var(--ink-primary);
 }}
-.ht-info-btn:active {{ transform: scale(0.96); }}
 
 /* Monthly Telugu Releases Explorer */
 .ht-monthly-section {{
@@ -3083,7 +3070,7 @@ a.ht-ott-chip:hover {{
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(4):not([hidden]) {{ animation-delay: 165ms; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(5):not([hidden]) {{ animation-delay: 220ms; }}
 @keyframes htRailIn {{ from {{ opacity: 0; transform: translate3d(0, 22px, 0) scale(0.985); filter: blur(7px); }} to {{ opacity: 1; transform: none; filter: none; }} }}
-.ht-card {{ transition: transform var(--duration-fast) var(--ease-move), box-shadow var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard); }}
+.ht-card {{ transition: transform var(--duration-fast) var(--ease-move), opacity var(--duration-fast) var(--ease-standard); }}
 .ht-card.is-revealing {{ animation: htCardIn var(--duration-medium) var(--ease-entrance) both; }}
 @keyframes htCardIn {{ from {{ opacity: 0; transform: translateY(16px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
 

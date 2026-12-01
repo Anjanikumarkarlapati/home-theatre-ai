@@ -1550,7 +1550,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         fb_accent = MOOD_ACCENTS.get((moods[0] if moods else "family"), "#9aa4ff")
         fb_glyph = (title[:1] or "T").upper()
         poster_html = (
-            f'<div class="ht-poster-fallback" style="--fb-accent: {html.escape(fb_accent)}">'
+            f'<div class="ht-poster-fallback" style="--fb-accent: var(--mood-{html.escape(moods[0] if moods else "family")}, var(--mood-fallback))">'
             f'<span class="ht-match-pill">{match_pct}% Match</span>'
             f'<span class="ht-poster-fallback-glyph" aria-hidden="true">{html.escape(fb_glyph)}</span>'
             f'<div class="ht-poster-fallback-title">{html.escape(title)}</div>'
@@ -1775,7 +1775,6 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     <section class="ht-hero" id="ht-hero-banner" {hero_style}>
       <div class="ht-hero-content">
         <div class="ht-hero-eyebrow">
-          <span class="ht-live-dot"></span>
           <span>Telugu cinema spotlight: {int(h_social.get("match_pct") or 92)}% AI match</span>
           <span class="ht-hero-badge">{html.escape(str(h_social.get("badge") or "Trending on OTT"))}</span>
         </div>
@@ -1917,7 +1916,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         )
         mood_buttons.append(
             f'<button type="button" class="ht-mood-pill{active}" '
-            f'style="--pill-color: {html.escape(entry["color"])}" '
+            f'style="--pill-color: var(--mood-{html.escape(entry["key"])})" '
             f'data-mood-filter="{html.escape(entry["key"])}" data-mood-color="{html.escape(entry["color"])}" '
             f'data-mood-index="{idx}" data-mood-hotkey="{idx + 1 if idx < 9 else ""}" role="tab" aria-selected="{selected}">'
             f'<span class="ht-pill-glyph" aria-hidden="true">'
@@ -1951,8 +1950,8 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         _render_rail_section(
             "nov_spotlight",
             f"{MONTH_NAMES[current_month]} {year} Spotlight: Streaming Now & In Theatres",
-            f"{len(catalog.get('nov_spotlight') or [])} classifier-ranked titles from {MONTH_NAMES[current_month]} {year} · "
-            f"{len([m for m in (catalog.get('nov_spotlight') or []) if m.get('platforms')])} streaming today · pick any card for the right OTT",
+            f"{len(catalog.get('nov_spotlight') or [])} classifier-ranked titles from {MONTH_NAMES[current_month]} {year}, "
+            f"{len([m for m in (catalog.get('nov_spotlight') or []) if m.get('platforms')])} streaming today. Pick any card for the right OTT",
             catalog.get("nov_spotlight") or [],
             mood_tag="ALL",
         ),
@@ -1993,10 +1992,10 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
       <div class="ht-rail-header">
         <div>
           <h2>Your Library</h2>
-          <p class="ht-rail-sub">Everything you marked watched on this TV · taste picks below rebuild from the classifier's mood &amp; genre profile of that list</p>
+          <p class="ht-rail-sub">Everything you marked watched on this TV: taste picks below rebuild from the classifier’s mood &amp; genre profile of that list</p>
         </div>
       </div>
-      <div class="ht-rail" id="rail-my_library" data-tv-row="rail"><div class="ht-empty">Nothing watched yet — press OK on any title and choose ✓ Mark Watched to start your library.</div></div>
+      <div class="ht-rail" id="rail-my_library" data-tv-row="rail"><div class="ht-empty">Nothing watched yet: press OK on any title and choose ✓ Mark Watched to start your library.</div></div>
       <div class="ht-rail-header ht-library-subhead" id="ht-foryou-head" hidden>
         <div>
           <h2>Recommended for your taste</h2>
@@ -2091,7 +2090,25 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   <style>
 /* Hallmark · shape: app screen · genre: atmospheric · theme: Dark Cinema (by request, Telugu TV v3 r1)
  * axes: dark/grotesk-sans/cool · posture: committed · signature: hero billboard + D-pad OTT rails
- * sweep: sloplint post-migration · waived: 58 word count (movie catalog), F7 container repeats (rail system) */
+ * built: the project · redesign: polish (de-slop pass, layout and wiring kept)
+ * pre-emit critique: P5 H4 E5 S3 R4 V4 · weakest: E, the voice, pairing and hotline surfaces grew
+ * colour literals, tracked caps and emoji tells the older system never had;
+ * lifted into tokens, copy cleaned, motion and states finished
+ * sweep: sloplint post-migration
+ * waive 24b · polish keeps the built layout · the spacing scale belongs to the
+ * system this pass was told to leave standing, not to a re-space
+ * waive 10b · the topbar fold must change outer height · a collapsing brand row
+ * cannot fold by transform; it is a scroll state, not an entrance
+ * waive 29 · glass header over the hero billboard · the tv relief mode already
+ * swaps blur for solid paint on low-ram panels (html.ht-tv)
+ * waive 58 · word count (movie catalog) · the hub is an app screen of data
+ * rails, not a marketing page
+ * waive F7 · container repeats (rail system) · one chrome recipe per role is
+ * the tv system's own consistency, stamped by the earlier run
+ * copy: verbatim for the catalog · the film titles and one-line verdicts are
+ * the catalog's own data (real TMDB entries), carried as found
+ * dropped none · kept every link, field, handler, id and test hook
+ */
 :root {{
   color-scheme: dark;
   --bg-canvas: #07090e;
@@ -2099,9 +2116,9 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --bg-card: #141b29;
   --bg-card-hover: #1b2538;
   --bg-glass: rgba(10, 14, 22, 0.86);
-  --ink-primary: #f8fafc;
-  --ink-secondary: #cbd5e1;
-  --ink-muted: #94a3b8;
+  --ink-primary: #f7f9fc;
+  --ink-secondary: #cad4e0;
+  --ink-muted: #93a2b6;
   --line-subtle: rgba(148, 163, 184, 0.16);
   --line-strong: rgba(248, 250, 252, 0.34);
   --accent-cinema: #e50914;
@@ -2109,12 +2126,12 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --accent-gold: #f5c518;
   --accent-match: #22c55e;
   --focus-ring: #ffffff;
-  --paper-bright: #f2f6fb;
+  --paper-bright: #fdfdfe;
   --edge-fade: #000000;
   --bg-deep: #0b101b;
   --bg-deep-2: #090d16;
-  --bg-nav: #0f172a;
-  --bg-hero-fallback: #1e293b;
+  --bg-nav: #101a2b;
+  --bg-hero-fallback: #202b3d;
   --glow-cinema: rgba(229, 9, 20, 0.11);
   --glow-gold: rgba(245, 197, 24, 0.07);
   --focus-halo: rgba(229, 9, 20, 0.38);
@@ -2161,6 +2178,48 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --card-w: 340px;
   --gutter: 52px;
   --font-sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* Classifier mood accents (lifted from inline styles; the JS `data-mood-color`
+     attributes stay the single source for JS-driven surfaces) */
+  --mood-all: #9aa4ff;
+  --mood-comedy: #ffc44d;
+  --mood-thriller: #ff6b57;
+  --mood-edge_of_seat: #ff2d6f;
+  --mood-adventure: #ff8a3d;
+  --mood-romance: #ff7ab8;
+  --mood-family: #4dd6a1;
+  --mood-horror: #9d6bff;
+  --mood-classics_2000s: #e0b25c;
+  --mood-library: #a3e635;
+  --mood-monthly_only: #43c6ff;
+  --mood-fallback: #9aa4ff;
+  /* Chip + verdict accents lifted out of rules (gate 48) */
+  --accent-rose: #ff7aa8;
+  --accent-amber: #ffc44d;
+  --accent-ember: #ffb03a;
+  --accent-magenta: #ff2d6f;
+  --accent-mauve: #9aa4ff;
+  --accent-lime: #a3e635;
+  --ink-on-accent: #0b0d12;
+  --ink-on-match: #06231a;
+  --paper-scan: #fbfcff;
+  --key-gold: #ffd60a;  --gold-a16: rgba(255, 214, 10, 0.16);
+  --gold-a45: rgba(255, 214, 10, 0.45);
+  --gold-a55: rgba(255, 214, 10, 0.55);
+  --amber-a16: rgba(255, 176, 58, 0.16);
+  --amber-a40: rgba(255, 176, 58, 0.4);
+  --rose-a45: rgba(255, 122, 168, 0.45);
+  --magenta-a50: rgba(255, 45, 111, 0.5);
+  --match-glow: rgba(80, 220, 160, 0.55);
+  --scrim-poster: rgba(5, 8, 14, 0.82);
+  --scrim-ai-head: rgba(8, 10, 16, 0.62);
+  --scrim-ai-badge: rgba(8, 10, 16, 0.72);
+  --scrim-prompt: rgba(7, 9, 14, 0.92);
+  --scrim-dock: rgba(7, 9, 14, 0.94);
+  --scrim-toast: rgba(9, 13, 20, 0.93);
+  --scrim-tv-solid: rgba(7, 10, 17, 0.97);
+  --shadow-dock: rgba(0, 0, 0, 0.65);
+  --shadow-tv-focus: rgba(0, 0, 0, 0.9);
+  --shadow-poster-text: rgba(0, 0, 0, 0.6);
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
 html {{
@@ -2189,6 +2248,12 @@ body {{
   padding-bottom: 72px;
 }}
 [hidden] {{ display: none !important; }}
+/* Gate 26b: a consistent dead state — opacity alone is never the whole story */
+button:disabled, input:disabled, a[aria-disabled="true"] {{
+  opacity: 0.55;
+  cursor: not-allowed;
+}}
+button:disabled *, input:disabled * {{ pointer-events: none; }}
 
 /* High-visibility 10-foot TV D-pad focus ring (zero layout shift, GPU composited) */
 :focus {{ outline: none; }}
@@ -2293,7 +2358,7 @@ h1 {{
   font-size: 0.86rem;
   text-align: center;
 }}
-.ht-footer-credit strong {{ color: var(--accent-gold); font-weight: 700; letter-spacing: 0.04em; }}
+.ht-footer-credit strong {{ color: var(--accent-gold); font-weight: 700; }}
 .ht-footer-sep {{ color: var(--ink-muted); }}
 /* 720p living-room TVs: drop header chrome, the rails are the product */
 @media (max-width: 1350px) and (min-width: 761px) {{
@@ -2517,7 +2582,7 @@ html.is-tv .ht-updated {{ display: none; }}
 .ht-paddle:hover {{ background: var(--bg-card-hover); }}
 .ht-paddle:active {{ transform: scale(0.92); }}
 @media (hover: hover) and (pointer: fine) {{
-  .ht-paddle:hover {{ transform: scale(1.06); }}
+  .ht-paddle:hover {{ background: var(--bg-card-hover); }}
 }}
 
 .ht-rail {{
@@ -2546,6 +2611,7 @@ html.is-tv .ht-updated {{ display: none; }}
   flex: 0 0 var(--card-w);
   width: var(--card-w);
   background: var(--bg-card);
+  color: var(--ink-primary);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -2600,7 +2666,7 @@ html.is-tv .ht-updated {{ display: none; }}
   position: absolute;
   inset: auto 0 0 0;
   height: 62%;
-  background: linear-gradient(0deg, rgba(5, 8, 14, 0.82) 0%, transparent 100%);
+  background: linear-gradient(0deg, var(--scrim-poster) 0%, transparent 100%);
   pointer-events: none;
 }}
 .ht-poster-fallback-glyph {{
@@ -2611,7 +2677,7 @@ html.is-tv .ht-updated {{ display: none; }}
   font-size: 4.4rem;
   font-weight: 800;
   line-height: 1;
-  color: var(--fb-accent, #9aa4ff);
+  color: var(--fb-accent, var(--mood-fallback));
   opacity: 0.22;
   pointer-events: none;
 }}
@@ -2621,7 +2687,7 @@ html.is-tv .ht-updated {{ display: none; }}
   font-size: 1.05rem;
   font-weight: 700;
   line-height: 1.25;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 12px var(--shadow-poster-text);
 }}
 .ht-poster-fallback-meta {{
   position: relative;
@@ -2781,6 +2847,7 @@ a.ht-ott-chip:hover {{
   padding: 24px;
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
+  color: var(--ink-primary);
   border: 1px solid var(--line-subtle);
   scroll-margin-top: 150px;
 }}
@@ -2867,6 +2934,7 @@ a.ht-ott-chip:hover {{
   padding: 24px;
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
+  color: var(--ink-primary);
   border: 1px solid var(--line-subtle);
 }}
 .ht-insights-grid {{
@@ -2879,6 +2947,7 @@ a.ht-ott-chip:hover {{
   padding: 14px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
+  color: var(--ink-primary);
   border: 1px solid var(--line-subtle);
   font-size: 0.84rem;
   display: flex;
@@ -2913,20 +2982,21 @@ a.ht-ott-chip:hover {{
   max-height: calc(var(--vh-fit, 100vh) * 0.9);
   overflow-y: auto;
   background: var(--bg-elevated);
-  border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   box-shadow: 0 32px 64px var(--focus-shadow);
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   gap: 28px;
   padding: 28px;
-  animation: htScaleIn var(--duration-medium-min) var(--ease-entrance);
+  animation: htScaleIn var(--duration-medium-min) var(--ease-standard);
 }}
 /* Poster column stays pinned while the modal scrolls (no blank half-screen);
- * align-self:start keeps the column short so sticky actually has room to travel */
+ * align-self:start keeps the column short so sticky actually has room to travel.
+ * Gate 56: offset from the page header's sticky anchor — this one sticks 24px
+ * into the modal's own scroll container. */
 .ht-modal > div:first-child {{
   position: sticky;
-  top: 0;
+  top: 24px;
   align-self: start;
 }}
 .ht-modal-poster {{
@@ -2964,8 +3034,8 @@ a.ht-ott-chip:hover {{
 .ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
 .ht-empty {{ padding: 24px; color: var(--ink-muted); background: var(--bg-card); border-radius: var(--radius-md); }}
 .ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; }}
-.ht-why-line::before {{ content: "\\201C"; color: var(--accent-gold); font-weight: 700; }}
-.ht-why-line::after {{ content: "\\201D"; color: var(--accent-gold); font-weight: 700; }}
+.ht-why-line::before {{ content: "\201C"; color: var(--accent-gold); font-weight: 700; }}
+.ht-why-line::after {{ content: "\201D"; color: var(--accent-gold); font-weight: 700; }}
 
 @keyframes htFadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
 @keyframes htScaleIn {{ from {{ opacity: 0; transform: scale(0.96) translateY(8px); }} to {{ opacity: 1; transform: scale(1) translateY(0); }} }}
@@ -3015,8 +3085,8 @@ a.ht-ott-chip:hover {{
 .ht-mood-aurora {{
   position: absolute; inset: -46% -4% -46% -4%; z-index: 0; pointer-events: none; opacity: 0.95;
   background:
-    radial-gradient(58% 150% at 10% 50%, var(--mood-accent, #9aa4ff) 0%, transparent 68%),
-    radial-gradient(46% 130% at 74% 34%, var(--mood-accent, #9aa4ff) 0%, transparent 70%);
+    radial-gradient(58% 150% at 10% 50%, var(--mood-accent, var(--mood-fallback)) 0%, transparent 68%),
+    radial-gradient(46% 130% at 74% 34%, var(--mood-accent, var(--mood-fallback)) 0%, transparent 70%);
   filter: blur(22px);
   mix-blend-mode: screen;
   transition: opacity 420ms var(--ease-glide), background 700ms var(--ease-glide);
@@ -3035,24 +3105,24 @@ a.ht-ott-chip:hover {{
   background: var(--bg-elevated); color: var(--ink-secondary);
   border-color: var(--line-subtle);
   transform: translateZ(0);
-  transition: transform var(--duration-fast-max) var(--ease-entrance), box-shadow var(--duration-fast-max) var(--ease-standard),
+  transition: transform var(--duration-fast-max) var(--ease-entrance),
     background-color var(--duration-fast-max) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }}
 .ht-mood-pill .ht-pill-glyph {{ display: inline-flex; color: var(--pill-color, currentColor); opacity: 0.92; transition: transform var(--duration-fast-max) var(--ease-entrance); }}
 .ht-mood-pill .ht-pill-glyph svg {{ width: 24px; height: 24px; }}
 .ht-mood-pill .ht-pill-label {{ white-space: nowrap; }}
 .ht-mood-pill .ht-pill-spark {{
-  position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, #fff);
+  position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, var(--accent-mauve));
   transform: scaleX(0); transform-origin: left center; transition: transform var(--duration-medium-min) var(--ease-move);
 }}
 .ht-mood-pill:active {{ transform: translateY(-1px) scale(0.97); }}
-.ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, #000); }}
+.ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, var(--mood-fallback)); }}
 @media (hover: hover) and (pointer: fine) {{
-  .ht-mood-pill:hover {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, #000); }}
+  .ht-mood-pill:hover {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, var(--mood-fallback)); }}
 }}
-.ht-mood-pill:focus {{ border-color: var(--pill-color, var(--line-strong)); box-shadow: 0 0 0 2px var(--pill-color, transparent), 0 14px 28px -18px var(--pill-color, #000); }}
-.ht-mood-pill.is-active {{ background: var(--pill-color, var(--accent-cinema)); color: #0b0d12; border-color: var(--pill-color, var(--accent-cinema)); transform: translateY(-2px) scale(1.06); box-shadow: 0 16px 32px -18px var(--pill-color, #000); }}
-.ht-mood-pill.is-active .ht-pill-glyph {{ color: #0b0d12; transform: rotate(-8deg) scale(1.14); }}
+.ht-mood-pill:focus {{ border-color: var(--pill-color, var(--line-strong)); box-shadow: 0 0 0 2px var(--pill-color, transparent), 0 14px 28px -18px var(--pill-color, var(--mood-fallback)); }}
+.ht-mood-pill.is-active {{ background: var(--pill-color, var(--accent-cinema)); color: var(--ink-on-accent); border-color: var(--pill-color, var(--accent-cinema)); transform: translateY(-2px) scale(1.06); box-shadow: 0 16px 32px -18px var(--pill-color, var(--mood-fallback)); }}
+.ht-mood-pill.is-active .ht-pill-glyph {{ color: var(--ink-on-accent); transform: rotate(-8deg) scale(1.14); }}
 .ht-mood-pill.is-active .ht-pill-spark {{ transform: scaleX(1); }}
 .ht-mood-pill.is-swapping {{ animation: htPillPop var(--duration-medium) var(--ease-entrance); }}
 @keyframes htPillPop {{ 0% {{ transform: translateY(-2px) scale(1.06); }} 45% {{ transform: translateY(-6px) scale(1.16) rotate(-1.4deg); }} 100% {{ transform: translateY(-2px) scale(1.06); }} }}
@@ -3077,25 +3147,27 @@ a.ht-ott-chip:hover {{
 /* Classifier panel in the title modal */
 .ht-ai-box {{
   padding: 14px; border-radius: var(--radius-md); margin-bottom: 18px;
-  background: linear-gradient(180deg, var(--mood-accent, #9aa4ff) 0%, var(--bg-card) 62%);
+  background: linear-gradient(180deg, var(--mood-accent, var(--mood-fallback)) 0%, var(--bg-card) 62%);
   background-blend-mode: soft-light;
   border: 1px solid var(--line-subtle);
   animation: htScaleIn var(--duration-fast-max) var(--ease-entrance);
 }}
-.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-gold); background: rgba(8, 10, 16, 0.62); padding: 5px 12px; border-radius: 99px; width: fit-content; margin-bottom: 10px; }}
-.ht-ai-dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--accent-match); animation: htPulse 1.8s ease-in-out infinite; }}
-@keyframes htPulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 rgba(80, 220, 160, 0.55); }} 70% {{ box-shadow: 0 0 0 7px rgba(80, 220, 160, 0); }} }}
-.ht-ai-badge {{ margin-left: auto; padding: 2px 9px; border-radius: var(--radius-pill); background: rgba(8, 10, 16, 0.72); color: #ff7aa8; border: 1px solid rgba(255, 122, 168, 0.45); text-transform: none; letter-spacing: 0; }}
+.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; color: var(--accent-gold); background: var(--scrim-ai-head); padding: 5px 12px; border-radius: var(--radius-pill); width: fit-content; margin-bottom: 10px; }}
+@keyframes htPulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 var(--match-glow); }} 70% {{ box-shadow: 0 0 0 7px transparent; }} }}
+.ht-ai-badge {{ margin-left: auto; padding: 2px 9px; border-radius: var(--radius-pill); background: var(--scrim-ai-badge); color: var(--accent-rose); border: 1px solid var(--rose-a45); text-transform: none; letter-spacing: 0; }}
 .ht-ai-moods {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }}
 .ht-mood-chip {{
   min-width: 104px; padding: 7px 10px; border-radius: 10px; font-size: 0.75rem;
   background: var(--paper-a06); border: 1px solid var(--line-subtle); display: grid; gap: 5px;
 }}
 .ht-mood-chip b {{ font-size: 0.95rem; color: var(--ink-primary); }}
-.ht-mood-chip .ht-bar-fill {{ background: var(--chip-color, var(--accent-match)); transition: width 620ms var(--ease-glide); }}
+.ht-mood-chip .ht-bar-fill {{ background: var(--chip-color, var(--accent-match)); transition: transform 620ms var(--ease-glide); transform-origin: left center; }}
 .ht-ai-metric {{ display: grid; grid-template-columns: 190px minmax(0, 1fr) 58px; gap: 10px; align-items: center; font-size: 0.8rem; color: var(--ink-secondary); margin-bottom: 8px; }}
 .ht-ai-metric strong {{ text-align: right; color: var(--ink-primary); }}
-.ht-bar-fill--edge {{ background: linear-gradient(90deg, #ffb03a, #ff2d6f); }}
+/* Bar fills animate transform only (gate 10a): the resting width comes from
+   the markup, the fill animation is a scaleX with a left origin. */
+.ht-bar-fill {{ transform-origin: left center; transition: transform 620ms var(--ease-glide); }}
+.ht-bar-fill--edge {{ background: linear-gradient(90deg, var(--accent-ember), var(--accent-magenta)); }}
 .ht-ai-ott {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--paper-a06); border: 1px dashed var(--line-strong); font-size: 0.84rem; }}
 .ht-ai-ott strong {{ color: var(--ink-primary); }}
 .ht-ai-verdict {{ margin: 8px 0 0; font-size: 0.78rem; color: var(--ink-muted); }}
@@ -3103,7 +3175,7 @@ a.ht-ott-chip:hover {{
 /* "More like this" — classifier similarity row inside the modal */
 .ht-similar-head {{
   flex-basis: 100%; margin-top: 8px; font-size: 0.75rem; font-weight: 700;
-  letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-gold);
+  color: var(--accent-gold);
 }}
 .ht-similar-btn {{
   flex: 1 1 250px; display: flex; align-items: center; gap: 10px; padding: 8px 10px;
@@ -3150,7 +3222,7 @@ a.ht-ott-chip:hover {{
   border: 1px solid var(--line-subtle); cursor: pointer;
   font: inherit; font-size: 1.05rem; font-weight: 700;
   transition: transform var(--duration-fast-min) var(--ease-move), color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+    border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }}
 .ht-search-trigger svg {{ width: 24px; height: 24px; }}
 .ht-search-trigger:active {{ transform: scale(0.94); }}
@@ -3158,19 +3230,21 @@ a.ht-ott-chip:hover {{
   color: var(--accent-match); border-color: var(--accent-match);
   box-shadow: 0 0 0 3px var(--focus-halo);
 }}
-/* Labeled Search pill + Voice button + A+ Easy toggle (v3.3) */
-.ht-voice-btn {{ color: var(--ink-primary); }}
+/* Labeled Search pill + Voice button + A+ Easy toggle (v3.3). One filled
+   primary per screen: the Search pill is the page's primary; Voice and Phone
+   stay outlined siblings (F4). */
+.ht-voice-btn {{ color: var(--ink-primary); background: transparent; border-color: var(--line-strong); }}
 .ht-voice-btn[hidden] {{ display: none; }}
-.ht-phone-btn {{ color: var(--ink-primary); }}
+.ht-phone-btn {{ color: var(--ink-primary); background: transparent; border-color: var(--line-strong); }}
 .ht-phone-btn[hidden] {{ display: none; }}
 .ht-key-badge {{
   flex: 0 0 auto;
   min-width: 22px; height: 22px;
   margin-left: 6px;
   border-radius: 6px;
-  background: rgba(255, 214, 10, 0.16);
-  border: 1px solid rgba(255, 214, 10, 0.45);
-  color: #ffd60a;
+  background: var(--gold-a16);
+  border: 1px solid var(--gold-a45);
+  color: var(--key-gold);
   font-size: 0.72rem; font-weight: 800;
   display: inline-flex; align-items: center; justify-content: center;
 }}
@@ -3189,7 +3263,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 }}
 .ht-search-panel {{
   width: min(1100px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.88); overflow-y: auto;
-  background: var(--bg-elevated); border: 1px solid var(--line-strong);
+  background: var(--bg-elevated); color: var(--ink-primary);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
   padding: 22px;
   /* 230ms (was 310ms): a search overlay is read-first, not a ceremony —
@@ -3217,7 +3291,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-pair-overlay.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
 .ht-pair-panel {{
   width: min(720px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.9); overflow-y: auto;
-  background: var(--bg-elevated); border: 1px solid var(--line-strong);
+  background: var(--bg-elevated); color: var(--ink-primary);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
   padding: 26px 30px; text-align: center;
   animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
@@ -3225,7 +3299,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-pair-overlay.is-closing .ht-pair-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
 .ht-pair-title {{ margin: 0 0 6px; font-size: 2rem; }}
 .ht-pair-sub {{ margin: 0 0 14px; color: var(--ink-secondary); font-size: 1.05rem; }}
-.ht-pair-qr {{ background: #ffffff; padding: 14px; border-radius: var(--radius-md); display: inline-block; min-height: 200px; min-width: 200px; }}
+.ht-pair-qr {{ background: var(--paper-scan); padding: 14px; border-radius: var(--radius-md); display: inline-block; min-height: 200px; min-width: 200px; }}
 .ht-pair-qr canvas {{ display: block; width: 220px; height: 220px; }}
 .ht-pair-url {{ margin: 12px 0 4px; font-size: 1rem; word-break: break-all; color: var(--ink-secondary); }}
 .ht-pair-code-row {{ display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0 10px; flex-wrap: wrap; }}
@@ -3235,12 +3309,12 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-pair-actions {{ display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }}
 .ht-pair-actions .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
 .ht-pair-hotline {{ margin: 4px 0 8px; font-size: 1.08rem; color: var(--ink-secondary); }}
-.ht-pair-hotline strong {{ color: var(--ink-primary); letter-spacing: 0.06em; }}
+.ht-pair-hotline strong {{ color: var(--ink-primary); }}
 html.ht-tv .ht-pair-overlay,
 html.ht-tv .ht-pair-panel {{
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  background: rgba(7, 10, 17, 0.97) !important;
+  background: var(--scrim-tv-solid) !important;
 }}
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
@@ -3302,8 +3376,7 @@ html.ht-tv .ht-pair-panel {{
   transform: translateX(-50%) translateY(16px);
   padding: 12px 22px; border-radius: 999px;
   font-size: 0.95rem; font-weight: 600; color: var(--paper-bright);
-  background: rgba(9, 13, 20, 0.93); border: 1px solid var(--accent-match);
-  box-shadow: 0 20px 44px -20px rgba(0, 0, 0, 0.85);
+  background: var(--scrim-toast); border: 1px solid var(--accent-match);
   opacity: 0; pointer-events: none;
   transition: opacity 220ms var(--ease-glide), transform 280ms var(--ease-glide);
 }}
@@ -3313,21 +3386,21 @@ html.ht-tv .ht-pair-panel {{
 .ht-search-count {{ display: block; margin-top: 8px; font-size: 0.8rem; font-weight: 600; color: var(--accent-match); }}
 
 /* Card chips: classifier verdicts straight on the poster */
-.ht-ott-chip--best {{ background: var(--accent-match); color: #06231a; border-color: var(--accent-match); font-weight: 700; }}
+.ht-ott-chip--best {{ background: var(--accent-match); color: var(--ink-on-match); border-color: var(--accent-match); font-weight: 700; }}
 .ht-edge-chip {{
   font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: var(--radius-pill);
   background: var(--paper-a12); color: var(--ink-primary); border: 1px solid var(--line-subtle);
 }}
-.ht-edge-chip.is-hot {{ background: linear-gradient(90deg, #ff8a3d, #ff2d6f); color: #fff; border-color: transparent; }}
-.ht-dub-chip {{ font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: var(--radius-pill); background: rgba(255, 176, 58, 0.16); color: #ffc44d; border: 1px solid rgba(255, 176, 58, 0.4); }}
+.ht-edge-chip.is-hot {{ background: linear-gradient(90deg, var(--mood-adventure), var(--accent-magenta)); color: var(--paper-bright); border-color: transparent; }}
+.ht-dub-chip {{ font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: var(--radius-pill); background: var(--amber-a16); color: var(--accent-amber); border: 1px solid var(--amber-a40); }}
 
 /* Monthly stats strip + live month tab */
 .ht-month-stats {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
 .ht-stat-chip {{ font-size: 0.76rem; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--paper-a08); border: 1px solid var(--line-subtle); color: var(--ink-secondary); }}
 .ht-stat-chip strong {{ color: var(--ink-primary); }}
-.ht-stat-chip.is-live {{ border-color: rgba(255, 45, 111, 0.5); color: #ff7aa8; }}
-.ht-stat-chip.is-live strong {{ color: #ff2d6f; }}
-.ht-month-tab.is-live .ht-live-dot {{ display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #ff2d6f; animation: htPulse 1.9s ease-in-out infinite; }}
+.ht-stat-chip.is-live {{ border-color: var(--magenta-a50); color: var(--accent-rose); }}
+.ht-stat-chip.is-live strong {{ color: var(--accent-magenta); }}
+.ht-month-tab.is-live .ht-live-dot {{ display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent-magenta); animation: htPulse 1.9s ease-in-out infinite; }}
 .ht-month-tab .ht-live-dot {{ display: none; }}
 
 @media (max-width: 1350px) {{
@@ -3349,7 +3422,7 @@ html.ht-tv .ht-search-overlay,
 html.ht-tv .ht-search-panel {{
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  background: rgba(7, 10, 17, 0.97) !important;
+  background: var(--scrim-tv-solid) !important;
 }}
 html.ht-tv .ht-mood-aurora {{
   filter: blur(10px) !important;
@@ -3364,9 +3437,9 @@ html.ht-reduce3d .ht-menu-canvas {{
    dark inner contrast rim + elevation. All static, zero GPU blur. */
 html.ht-tv :focus-visible,
 html.ht-tv .is-tv-focused {{
-  outline: 4px solid #ffd60a !important;
+  outline: 4px solid var(--key-gold) !important;
   outline-offset: 2px;
-  box-shadow: inset 0 0 0 2px #07090e, 0 10px 26px -10px rgba(0, 0, 0, 0.9) !important;
+  box-shadow: inset 0 0 0 2px var(--bg-canvas), 0 10px 26px -10px var(--shadow-tv-focus) !important;
 }}
 /* Tactile pressed state + edge-bump: instant feedback that the OK press landed */
 html.ht-tv .is-tv-pressed {{
@@ -3386,8 +3459,7 @@ html.ht-tv .ht-card:focus-visible .ht-poster-frame img {{
 html.ht-tv .ht-rail .ht-card,
 html.ht-tv #ht-rails-container.is-swapping .ht-rail-section,
 html.ht-tv .ht-card.is-revealing,
-html.ht-tv .ht-mood-pill.is-swapping,
-html.ht-tv .ht-ai-dot {{
+html.ht-tv .ht-mood-pill.is-swapping {{
   animation: none !important;
   filter: none !important;
 }}
@@ -3396,8 +3468,8 @@ html.ht-tv .ht-ai-dot {{
    TV focus ring is gold on every interactive control. */
 html.ht-tv :focus-visible,
 html.ht-tv .is-tv-focused {{
-  outline-color: #ffd60a !important;
-  box-shadow: inset 0 0 0 2px #07090e, 0 10px 26px -10px rgba(0, 0, 0, 0.9) !important;
+  outline-color: var(--key-gold) !important;
+  box-shadow: inset 0 0 0 2px var(--bg-canvas), 0 10px 26px -10px var(--shadow-tv-focus) !important;
 }}
 /* One-screen zero-scroll modal: the action row (Play / Trailer / Watched /
    Close) sits above the fold right under the title; buzz + classifier panels
@@ -3406,7 +3478,8 @@ html.ht-tv .ht-modal-backdrop {{ padding: 24px; }}
 html.ht-tv .ht-modal {{
   /* Wide 10-foot presentation: 980px caps into a half-width strip on big panels.
      --vw-fit is the zoom-safe viewport width (plain vw double-scales under zoom). */
-  width: min(1560px, calc(var(--vw-fit, 100vw) * 0.94));
+  width: 100%;
+  max-width: min(1560px, calc(var(--vw-fit, 100vw) * 0.94));
   grid-template-columns: 380px minmax(0, 1fr);
   max-height: calc(var(--vh-fit, 100vh) - 48px);
   gap: 24px;
@@ -3494,8 +3567,8 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
   max-width: calc(100% - 20px);
   padding: 7px 12px;
   border-radius: var(--radius-pill);
-  background: rgba(7, 9, 14, 0.92);
-  border: 1px solid rgba(255, 214, 10, 0.55);
+  background: var(--scrim-prompt);
+  border: 1px solid var(--gold-a55);
   color: var(--paper-bright);
   font-size: 0.82rem;
   font-weight: 600;
@@ -3509,8 +3582,8 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
   font: inherit;
   padding: 1px 8px;
   border-radius: 5px;
-  background: #ffd60a;
-  color: #07090e;
+  background: var(--key-gold);
+  color: var(--bg-canvas);
   font-weight: 800;
 }}
 .ht-card {{ position: relative; }}
@@ -3529,32 +3602,35 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
   position: fixed;
   left: 50%;
   bottom: max(18px, 5vh);
-  transform: translateX(-50%) translateY(8px);
+  transform: translateX(-50%);
   z-index: 60;
   display: none;
   align-items: center;
   gap: 10px;
   padding: 10px 18px;
   border-radius: var(--radius-pill);
-  background: rgba(7, 9, 14, 0.94);
-  border: 1px solid rgba(255, 214, 10, 0.45);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+  background: var(--scrim-dock);
+  border: 1px solid var(--gold-a45);
+  box-shadow: 0 14px 34px var(--shadow-dock);
   max-width: calc(100% - 10vw);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.95rem;
   color: var(--ink-primary);
-  opacity: 0;
   transition: opacity 180ms var(--ease-glide), transform 220ms var(--ease-glide);
 }}
+/* Gate 62: the dock is visible with scripting off; the script-scoped class
+   is what hides it for the entrance. `html.ht-js` is added by the first
+   inline script, so a failed script can never ship a blank page. */
+html.has-js .ht-helper-dock:not(.is-visible) {{ opacity: 0; transform: translateX(-50%) translateY(8px); }}
 .ht-helper-dock.is-visible {{ display: inline-flex; opacity: 1; transform: translateX(-50%) translateY(0); }}
 .ht-helper-dock kbd {{
   font: inherit;
   padding: 2px 9px;
   border-radius: 5px;
-  background: #ffd60a;
-  color: #07090e;
+  background: var(--key-gold);
+  color: var(--bg-canvas);
   font-weight: 800;
   flex: 0 0 auto;
 }}
@@ -3599,8 +3675,8 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 .ht-mood-pills, .ht-filter-bar {{ overflow-x: auto; scrollbar-width: none; }}
 .ht-mood-pills::-webkit-scrollbar, .ht-filter-bar::-webkit-scrollbar {{ display: none; }}
 .ht-mood-pills.is-overflowing, .ht-filter-bar.is-overflowing {{
-  -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent);
-  mask-image: linear-gradient(90deg, #000 90%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, var(--edge-fade) 90%, transparent);
+  mask-image: linear-gradient(90deg, var(--edge-fade) 90%, transparent);
 }}
   </style>
 </head>
@@ -3613,7 +3689,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         </div>
       </div>
       <div class="ht-header-meta">
-        <span class="ht-remote-hint">TV remote: D-pad to glide · OK opens title details · Play chip launches the OTT · Back closes</span>
+        <span class="ht-remote-hint">TV remote: D-pad to glide, OK opens title details, the Play chip launches the OTT, Back closes</span>
         <span class="ht-engine-chip" title="Free classifier ensemble: mood buckets, edge-of-seat tension, Telugu-original check, best-OTT routing">Classifier · {html.escape(str(classifier_engine))}</span>
         <span class="ht-updated">Updated {html.escape(stamp_date)}</span>
         <span class="ht-credit">Made by <strong>ANJANI KUMAR</strong></span>
@@ -3730,7 +3806,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         <button type="button" class="ht-chip ht-quick-search" data-quick-search="ZEE5">ZEE5</button>
       </div>
       <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
-      <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.</p>
+      <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog: try “thriller”, “family comedy” or a title.</p>
     </div>
   </div>
 
@@ -3740,7 +3816,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
   <div class="ht-pair-overlay" id="ht-pair-overlay" hidden>
     <div class="ht-pair-panel" role="dialog" aria-modal="true" aria-label="Pair your phone">
       <h2 class="ht-pair-title">Pair your phone</h2>
-      <p class="ht-pair-sub">Scan with any phone — or open the link and enter the code. The phone becomes the TV's mic &amp; keyboard.</p>
+      <p class="ht-pair-sub">Scan with any phone, or open the link and enter the code. The phone becomes the TV’s mic &amp; keyboard.</p>
       <div class="ht-pair-qr" id="ht-pair-qr" aria-hidden="true"></div>
       <p class="ht-pair-url" id="ht-pair-url"></p>
       <div class="ht-pair-code-row">
@@ -3749,7 +3825,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         <button type="button" class="ht-chip" id="ht-pair-shuffle" title="Generate a fresh pairing code">Shuffle</button>
       </div>
       <div class="ht-pair-status" id="ht-pair-status" role="status">Waiting for a phone…</div>
-      <p class="ht-pair-hotline" id="ht-pair-hotline" hidden>📞 Or call <strong id="ht-pair-hotline-number"></strong> and just speak your search</p>
+      <p class="ht-pair-hotline" id="ht-pair-hotline" hidden>Or call <strong id="ht-pair-hotline-number"></strong> and just speak your search</p>
       <div class="ht-pair-actions" data-tv-row="controls">
         <button type="button" class="ht-chip" id="ht-pair-close">✕ Close</button>
       </div>
@@ -3796,7 +3872,6 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 
         <div class="ht-ai-box" id="ht-ai-box">
           <div class="ht-ai-head">
-            <span class="ht-ai-dot" aria-hidden="true"></span>
             <span id="ht-ai-engine">Classifier</span>
             <span class="ht-ai-badge" id="ht-ai-edge-badge"></span>
           </div>
@@ -3829,6 +3904,9 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       const IS_LOW_RAM_TV = Boolean(window.HTAndroidBridge)
         || /HomeTheatreTV|SmartTV|Android TV|BRAVIA|AFT|SHIELD|Chromecast|AI PONT|MiBOX|Amlogic/i.test(navigator.userAgent || "")
         || (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2);
+      // Script present: gate 62's hidden-at-rest states (helper dock entrance)
+      // only apply from here on, so a failed script can never ship a blank page.
+      document.documentElement.classList.add("has-js");
       if (IS_LOW_RAM_TV) document.documentElement.classList.add("ht-tv");
 
       const STORAGE_KEY = "ht_ai_watched_v1";
@@ -4431,7 +4509,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         posterEl.hidden = !(data.poster_url || data.backdrop_url);
 
         document.getElementById("ht-modal-badge").textContent =
-          (data.social.match_pct || 88) + "% AI Match · " + (data.social.badge || "Telugu Cinema");
+          (data.social.match_pct || 88) + "% AI match: " + (data.social.badge || "Telugu Cinema");
         document.getElementById("ht-modal-title").textContent = data.title;
         document.getElementById("ht-modal-sub").textContent = [
           data.score,
@@ -4458,12 +4536,15 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         const xVal = data.social.x_buzz || 82;
         const igVal = data.social.ig_buzz || 86;
         const rdVal = data.social.reddit_wom || 85;
-        document.getElementById("ht-pulse-x-lbl").textContent = "X (#TeluguOTT) Buzz · " + xVal + "%";
-        document.getElementById("ht-pulse-ig-lbl").textContent = "Instagram Reels Rewatch · " + igVal + "%";
-        document.getElementById("ht-pulse-rd-lbl").textContent = "Reddit Word-of-Mouth · " + rdVal + "%";
-        document.getElementById("ht-pulse-x-bar").style.width = xVal + "%";
-        document.getElementById("ht-pulse-ig-bar").style.width = igVal + "%";
-        document.getElementById("ht-pulse-rd-bar").style.width = rdVal + "%";
+        document.getElementById("ht-pulse-x-lbl").textContent = "X (#TeluguOTT) buzz: " + xVal + "%";
+        document.getElementById("ht-pulse-ig-lbl").textContent = "Instagram Reels rewatch: " + igVal + "%";
+        document.getElementById("ht-pulse-rd-lbl").textContent = "Reddit word-of-mouth: " + rdVal + "%";
+        document.getElementById("ht-pulse-x-bar").style.width = "100%";
+        document.getElementById("ht-pulse-x-bar").style.transform = "scaleX(" + (xVal / 100) + ")";
+        document.getElementById("ht-pulse-ig-bar").style.width = "100%";
+        document.getElementById("ht-pulse-ig-bar").style.transform = "scaleX(" + (igVal / 100) + ")";
+        document.getElementById("ht-pulse-rd-bar").style.width = "100%";
+        document.getElementById("ht-pulse-rd-bar").style.transform = "scaleX(" + (rdVal / 100) + ")";
         document.getElementById("ht-pulse-note").textContent = data.social.note || "";
 
         renderClassifierPanel(data);
@@ -5303,14 +5384,15 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           (cls.top_moods || []).forEach((m) => {{
             const chip = document.createElement("div");
             chip.className = "ht-mood-chip";
-            chip.style.setProperty("--chip-color", MOOD_COLORS[m.key] || "#7c8cff");
+            chip.style.setProperty("--chip-color", "var(--mood-" + m.key + ")");
             const name = document.createElement("b");
             name.textContent = MOOD_COLORS[m.key + "_label"] || m.key;
             const track = document.createElement("div");
             track.className = "ht-bar-track";
             const fill = document.createElement("div");
             fill.className = "ht-bar-fill";
-            fill.style.width = m.pct + "%";
+            fill.style.width = "100%";
+            fill.style.transform = "scaleX(" + (m.pct / 100) + ")";
             const pct = document.createElement("span");
             pct.textContent = m.pct + "% match";
             track.appendChild(fill);
@@ -5321,11 +5403,11 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           }});
         }}
         const telBar = document.getElementById("ht-ai-telugu-bar");
-        if (telBar) telBar.style.width = tel + "%";
+        if (telBar) {{ telBar.style.width = "100%"; telBar.style.transform = "scaleX(" + (tel / 100) + ")"; }}
         const telVal = document.getElementById("ht-ai-telugu-val");
         if (telVal) telVal.textContent = tel + "%";
         const edgeBar = document.getElementById("ht-ai-edge-bar");
-        if (edgeBar) edgeBar.style.width = edge + "%";
+        if (edgeBar) {{ edgeBar.style.width = "100%"; edgeBar.style.transform = "scaleX(" + (edge / 100) + ")"; }}
         const edgeVal = document.getElementById("ht-ai-edge-val");
         if (edgeVal) edgeVal.textContent = String(edge);
 
@@ -5616,7 +5698,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           poster.appendChild(img);
         }} else {{
           poster.style.setProperty(
-            "--fb-accent", MOOD_COLORS[(cand.moods || [])[0]] || "#9aa4ff"
+            "--fb-accent", (cand.moods && cand.moods[0]) ? ("var(--mood-" + cand.moods[0] + ")") : "var(--mood-fallback)"
           );
           const glyph = document.createElement("span");
           glyph.className = "ht-poster-fallback-glyph";
@@ -5804,7 +5886,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           searchHint.textContent = hits.length
             ? hits.length + " match" + (hits.length === 1 ? "" : "es")
               + " — OK opens details · Play chip launches the OTT"
-            : 'Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.';
+            : 'Type to search the full Telugu catalog: try “thriller”, “family comedy” or a title.';
         }}
         hits.forEach((cand, i) => {{
           const btn = document.createElement("button");

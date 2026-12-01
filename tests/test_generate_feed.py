@@ -681,5 +681,5 @@ def test_tv_lite_gpu_profile_and_lower_ram_images() -> None:
     assert "IS_LOW_RAM_TV" in html_out
     assert "html.ht-tv .ht-header" in html_out
     assert "content-visibility: auto;" in html_out
-    assert ".ht-card {\n  flex: 0 0 var(--card-w);\n  width: var(--card-w);\n  background: var(--bg-card);\n  border: 1px solid var(--line-subtle);\n  border-radius: var(--radius-md);\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n  cursor: pointer;\n  contain: layout style paint;" in html_out
+    assert ".ht-card {\n  flex: 0 0 var(--card-w);\n  width: var(--card-w);\n  background: var(--bg-card);\n  color: var(--ink-primary);\n  border: 1px solid var(--line-subtle);\n  border-radius: var(--radius-md);\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n  cursor: pointer;\n  contain: layout style paint;" in html_out
     assert "will-change: transform;" not in html_out

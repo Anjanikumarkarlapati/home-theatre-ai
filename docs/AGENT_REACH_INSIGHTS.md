@@ -1,5 +1,37 @@
 # Agent Reach Research Plan & Recommendation System Upgrade Report
 
+## 0. v3.3 "Every-Age One-Press" Button & Navigation Upgrade (2026-12-01)
+
+Research re-run via agent-reach (public web/Exa+Jina, GitHub search; no authenticated
+channels) across Android TV Developers (design-for-tv, focus-system, components/buttons,
+RecognizerIntent, navigation-on-tv), Apple tvOS HIG, Netflix TechBlog, BBC GEL TV &
+Focus, Smashing Magazine "Designing For TV" (Sep 2025), YouTube TV Engineering, Mercury
+nav survey, Ofcom UK inclusivity study, DTG U-Book 4.0, GitHub spatial-nav libraries
+(Norigin, js-spatial-navigation, WICG/spatial-navigation), and Reddit (r/AndroidTV,
+r/ShieldAndroidTV, r/accessibility, r/dementia).
+
+### 7 defects → v3.3 fixes (all shipped in `generate_feed.py` + `MainActivity.java`)
+
+| # | Defect (codebase) | Source-driven fix |
+|---|---|---|
+| 1 | Modal ArrowRight teleported to the last "More like this" card; ArrowLeft jumped to items[0] | **2D visual-row modal navigation**: rows grouped by measured top; L/R steps within a row, U/D between rows, Left at Row 0 scrolls the panel to the top (BBC GEL focus order rule) |
+| 2 | Only Enter mapped; Select/Accept/Space/DPAD_CENTER, Play-Pause, Search, Ch±, 1-9 dropped; held OK double-fired | **Key normalizer** (keys 13/23/66/160 + Space), `e.repeat` guard, 350ms double-launch guard; Play/Pause = 1-tap direct OTT launch; Search opens the overlay; Ch± = rail jump; 1-9 = mood shortcuts, 0 = top (Ofcom: trick keys + number keys are the top remote patterns for older viewers) |
+| 3 | Monthly search unreachable by D-pad; no voice input; D-pad typing is the #1 pain point | Monthly search + Clear wrapped in `data-tv-row="controls"`, ArrowRight at input end → Clear; 1-tap quick-search chips (Comedy/Family/Thriller/Action/2000s/Netflix/Prime/ZEE5); native `RecognizerIntent` voice search via `HTAndroidBridge.startVoiceSearch()` → `window.htOnVoiceResult()` (Ofcom: voice 60% unprompted success vs <25% menus) |
+| 4 | 24+ ungrouped pills spilled off-screen; Back 6 rails down exited the app | Function grouping with `.ht-filter-sep` divider; OTT brand logos stamped on filter pills; Restore Watched renamed "My Library · Restore"; overflow edge-fades only when a row actually overflows; **3-tier Smart Back** (overlay → top menu + "Back again to exit" → background app) |
+| 5 | Focus dropped to `document.body` after mark-watched/filter changes; lost after returning from an OTT app | `recoverFocus()` appended to `applyFilters()`; `window.htRestoreFocus()` called from `MainActivity.onResume()` + `visibilitychange` |
+| 6 | Flat 3px ring; 3 unfocusable inner buttons per card; <44px pointer targets; no pressed/audio feedback | **3-cue focus**: 4px `#FFD60A` outline + 2px `#07090e` inner rim + elevation (zero GPU blur); `.is-tv-pressed`/`.is-edge-bump`; native `playClickSound()`; input-modality tracker `ht-input-dpad` (clean "OK · Open & Play" prompt chip, inner buttons hidden) vs `ht-input-pointer` (≥44px targets, 48px on touch) |
+| 7 | Tech jargon + dense AI/social charts; remote hint hid on scroll | **A+ Easy Mode** (`html.ht-easy`, persisted `localStorage("ht_easy_mode")`): ≥62px buttons, 5px ring, larger print, AI/social charts hidden, simplified modal; **live Bottom Remote Helper Dock** ("OK · Open & Play on ZEE5") fixed inside the 5% overscan safe zone, updated on every focusin |
+
+### Mood-pill activation (approved UX decision)
+OK on a mood pill lands focus **straight on the first card** of that mood rail
+(saves 2 D-pad presses); Back/Up returns via row memory.
+
+### OTT logo sizing (user request)
+Card chips 24px, quick-play/modal buttons 26px, modal primary 30px, header filter
+pills 26px — all inline SVG (no network fetch, low-RAM safe), scaled ×1.25 in Easy Mode.
+
+---
+
 ## 1. User-Benefit Plan (Agent Reach + Scrapling + Astryx Architecture)
 
 Using **Agent Reach** (`Panniantong/Agent-Reach`), **Scrapling** (`D4Vinci/Scrapling`), and **Astryx** (`meta/astryx`) design principles, we audited developer forums (Hacker News RecSys discussions, Android TV D-pad spatial navigation guides, WebView ScrollView issue trackers) alongside Telugu cinema communities across **Reddit** (`r/tollywood`, `r/MoviesTelugu`), **X** (`#Tollywood`, `#TeluguOTT`), and **Instagram Reels**.

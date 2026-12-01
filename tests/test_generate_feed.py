@@ -97,6 +97,88 @@ def test_render_html_escapes_xss_and_includes_profiles() -> None:
     assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in output
 
 
+def test_v33_every_age_one_press_features_rendered() -> None:
+    """v3.3 upgrade: helper dock, Easy Mode, voice, quick chips, key badges,
+    OTT logo stamps, monthly-search D-pad row, Smart Back, key normalizer,
+    focus recovery, launch guard and 2D modal navigation all ship."""
+    sample_feeds = {
+        "family_telugu": {
+            "fresh": [
+                {
+                    "id": 1,
+                    "title": "Hi Nanna",
+                    "original_language": "te",
+                    "release_date": "2023-12-07",
+                    "vote_average": 8.0,
+                    "genre_ids": [18],
+                    "overview": "Family drama.",
+                    "platforms": ["Netflix"],
+                    "poster_url": "",
+                    "deeplinks": {
+                        "Netflix": {
+                            "platform": "Netflix",
+                            "package": "com.netflix.ninja",
+                            "launch_url": "https://www.netflix.com/title/81753407",
+                            "web_url": "https://www.netflix.com/title/81753407",
+                        }
+                    },
+                }
+            ],
+            "picks": [],
+        },
+        "my_taste": {"fresh": [], "picks": []},
+    }
+    output = render_html(sample_feeds, updated_utc="2026-11-30 12:00 UTC")
+
+    # Remote helper dock inside the 5% overscan safe zone
+    assert 'id="ht-helper-dock"' in output
+    assert "ht-helper-dock" in output and "ht-dock-text" in output
+    # A+ Easy Mode toggle + persisted mode
+    assert 'id="ht-easy-toggle"' in output
+    assert "ht_easy_mode" in output
+    # Labeled Search pill + Voice buttons (hidden until the bridge confirms support)
+    assert "ht-search-trigger-label" in output
+    assert 'id="ht-voice-btn"' in output and 'id="ht-voice-btn-overlay"' in output
+    assert "htOnVoiceResult" in output and "startVoiceSearch" in output
+    assert "hasVoiceSearch" in output
+    # Key normalizer covers Select/Accept/Space/DPAD_CENTER + trick keys
+    assert 'OK_CODES' in output
+    assert '85: "MediaPlayPause"' in output
+    assert "84: \"Search\"" in output
+    assert "166: \"ChannelUp\"" in output
+    assert "167: \"ChannelDown\"" in output
+    assert "window.htHandleRemoteKey" in output
+    # 350ms double-launch guard on OTT launches
+    assert "lastLaunchAt < 350" in output
+    # Mood pill [1]-[9] hotkey badges
+    assert "ht-key-badge" in output
+    assert 'data-mood-hotkey="' in output
+    # Monthly search + Clear wrapped in a D-pad row + quick chips
+    assert 'id="ht-month-search-clear"' in output
+    assert "ht-quick-search" in output
+    assert 'data-quick-search="comedy"' in output
+    # 3-tier Smart Back with "Back again to exit"
+    assert "Back again to exit" in output
+    # Focus recovery exposed to the Android shell
+    assert "window.htRestoreFocus" in output
+    assert "recoverFocus" in output
+    # 2D visual-row modal navigation (no bottom teleport on ArrowRight)
+    assert "rowGroups" in output
+    # D-pad card prompt (OK - Open & Play) + pointer-target floors
+    assert "ht-prompt" in output
+    assert "min-height: 44px" in output
+    # Bigger OTT brand logos (user request)
+    assert ".ht-card .ht-ott-ico" in output
+    assert "width: 26px" in output or "width: 30px" in output
+    # Easy Mode CSS: >=62px buttons + simplified modal (charts hidden)
+    assert "html.ht-easy" in output
+    assert "62px" in output
+    # Filter grouping separator between audience and OTT app groups
+    assert "ht-filter-sep" in output
+    # Header overflow spill-off cue
+    assert "is-overflowing" in output
+
+
 def test_telugu_moods_monthly_explorer_2000s_and_tv_smooth_scroll() -> None:
     athadu = {
         "id": 37172,

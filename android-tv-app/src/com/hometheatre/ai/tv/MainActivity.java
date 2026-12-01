@@ -8,7 +8,10 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.view.KeyEvent;
+import android.view.SoundEffectConstants;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -16,6 +19,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,6 +31,7 @@ import java.util.Locale;
 import java.util.Set;
 
 public class MainActivity extends Activity {
+    private static final int REQ_VOICE_SEARCH = 4001;
     private static final String START_URL = "https://anjanikumarkarlapati.github.io/home-theatre-ai/";
     private static final String PAGES_HOST = "anjanikumarkarlapati.github.io";
     private static final Set<String> ALLOWED_TV_APPS = new HashSet<String>(Arrays.asList(
@@ -68,7 +74,7 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3");
         // Defense in depth: this app only ever loads the GitHub Pages hub.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -97,19 +103,62 @@ public class MainActivity extends Activity {
     }
 
     private final class OttBridge {
+        /** Trusted-origin gate: every bridge method must only fire while the
+         * WebView is showing the official GitHub Pages hub. */
+        private boolean trusted() {
+            String currentUrl = webView != null ? webView.getUrl() : null;
+            Uri curUri = currentUrl == null ? null : Uri.parse(currentUrl);
+            return curUri != null
+                    && "https".equalsIgnoreCase(curUri.getScheme())
+                    && PAGES_HOST.equalsIgnoreCase(curUri.getHost());
+        }
+
         @JavascriptInterface
         public void launchOtt(final String platform, final String pkg, final String tvUrl, final String webUrl) {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    String currentUrl = webView != null ? webView.getUrl() : null;
-                    Uri curUri = currentUrl == null ? null : Uri.parse(currentUrl);
-                    if (curUri == null
-                            || !"https".equalsIgnoreCase(curUri.getScheme())
-                            || !PAGES_HOST.equalsIgnoreCase(curUri.getHost())) {
-                        return;
-                    }
+                    if (!trusted()) return;
                     launchOttWithFallbacks(pkg, tvUrl, webUrl);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean hasVoiceSearch() {
+            return SpeechRecognizer.isRecognitionAvailable(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void startVoiceSearch() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (!trusted()) return;
+                    Intent voice = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    voice.putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    voice.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
+                    try {
+                        startActivityForResult(voice, REQ_VOICE_SEARCH);
+                    } catch (ActivityNotFoundException e) {
+                        Toast.makeText(MainActivity.this, "Voice search unavailable on this TV", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void playClickSound(final String kind) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (webView == null) return;
+                    int effect = "nav".equals(kind)
+                            ? SoundEffectConstants.NAVIGATION_RIGHT
+                            : SoundEffectConstants.CLICK;
+                    webView.playSoundEffect(effect);
                 }
             });
         }
@@ -311,6 +360,28 @@ public class MainActivity extends Activity {
             webView.onResume();
             webView.resumeTimers();
             webView.requestFocus();
+            // v3.3: returning from Netflix / Prime / ZEE5 must restore the
+            // visible D-pad focus on the hub (Netflix TechBlog focus rule).
+            webView.evaluateJavascript(
+                    "window.htRestoreFocus && window.htRestoreFocus();", null);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_SEARCH && data != null) {
+            ArrayList<String> results =
+                    data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (results != null && !results.isEmpty()) {
+                String query = results.get(0);
+                String quoted = JSONObject.quote(query);
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "window.htOnVoiceResult && window.htOnVoiceResult(" + quoted + ");",
+                            null);
+                }
+            }
         }
     }
 
@@ -336,6 +407,21 @@ public class MainActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_MENU && webView != null) {
             webView.reload();
+            return true;
+        }
+        // v3.3 trick keys: forward Search / Media Play / Play-Pause / Channel +/- to
+        // the hub's window.htHandleRemoteKey() so the JS engine can direct-launch,
+        // open voice search, or rail-jump. D-pad + Back stay native below.
+        if (webView != null
+                && (keyCode == KeyEvent.KEYCODE_SEARCH
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_UP
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+            webView.evaluateJavascript(
+                    "window.htHandleRemoteKey && window.htHandleRemoteKey(" + keyCode + ");",
+                    null);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && webView != null) {

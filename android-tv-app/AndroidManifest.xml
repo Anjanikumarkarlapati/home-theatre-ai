@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hometheatre.ai.tv"
-    android:versionCode="6"
-    android:versionName="3.2">
+    android:versionCode="7"
+    android:versionName="3.3">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -35,6 +35,10 @@
         <package android:name="com.mediatek.wwtv.tvcenter" />
         <package android:name="com.android.tv.settings" />
         <package android:name="com.tvlauncher" />
+        <!-- Voice search: RecognizerIntent visibility on targetSdk 34 (no RECORD_AUDIO needed) -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
     </queries>
 
     <application

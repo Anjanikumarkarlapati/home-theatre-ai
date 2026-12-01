@@ -1618,6 +1618,17 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         f'aria-label="Details and all OTT options for {html.escape(title)}">Details</button>'
         f"</div>"
     )
+    # D-pad mode prompt: a clean "OK · Open & Play on ZEE5" chip shown only while
+    # the card is focused (the pointer CTA row is hidden in D-pad modality).
+    prompt_label = (
+        f"Open &amp; Play on {html.escape(ordered_platforms[0])}"
+        if ordered_platforms
+        else "View details &amp; trailer"
+    )
+    prompt_html = (
+        f'<span class="ht-prompt" aria-hidden="true">'
+        f'<kbd>OK</kbd><span>{prompt_label}</span></span>'
+    )
 
     plats_attr = ",".join(platforms) if platforms else "THEATRICAL"
     moods_attr = ",".join(moods)
@@ -1649,6 +1660,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         + (f'<p class="ht-why-line">{html.escape(why_line)}</p>' if why_line else "")
         + f'<div class="ht-ott-row">{ott_chips}</div>'
         f"{cta_row_html}"
+        f"{prompt_html}"
         f"</div>"
         f"</article>"
     )
@@ -1896,25 +1908,35 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     for idx, entry in enumerate(menu_entries):
         active = " is-active" if idx == 0 else ""
         selected = "true" if idx == 0 else "false"
+        # Ofcom finding: number keys 1-9 are the most successful remote pattern
+        # for older/novice viewers — badge the first 9 mood pills with their key.
+        key_badge = (
+            f'<span class="ht-key-badge" aria-hidden="true">{idx + 1}</span>'
+            if idx < 9
+            else ""
+        )
         mood_buttons.append(
             f'<button type="button" class="ht-mood-pill{active}" '
             f'style="--pill-color: {html.escape(entry["color"])}" '
             f'data-mood-filter="{html.escape(entry["key"])}" data-mood-color="{html.escape(entry["color"])}" '
-            f'data-mood-index="{idx}" role="tab" aria-selected="{selected}">'
+            f'data-mood-index="{idx}" data-mood-hotkey="{idx + 1 if idx < 9 else ""}" role="tab" aria-selected="{selected}">'
             f'<span class="ht-pill-glyph" aria-hidden="true">'
             f'<svg width="17" height="17" viewBox="0 0 24 24" fill="none">{entry["icon"]}</svg></span>'
             f'<span class="ht-pill-label">{html.escape(entry["label"])}</span>'
+            f'{key_badge}'
             f'<span class="ht-pill-spark" aria-hidden="true"></span>'
             f"</button>"
         )
 
     # Platform filter buttons + Family Safe profile toggle (keeps Family (Telugu Focus) & My Taste accessible!)
+    # data-platform is stamped on each pill so injectOttIcon draws the brand logo.
     plat_buttons = [
         '<button type="button" class="ht-chip is-active" data-filter-plat="ALL">All OTTs</button>'
     ]
     for plat in OTT_PLATFORMS:
         plat_buttons.append(
-            f'<button type="button" class="ht-chip" data-filter-plat="{html.escape(plat)}">{html.escape(plat)}</button>'
+            f'<button type="button" class="ht-chip" data-filter-plat="{html.escape(plat)}" '
+            f'data-platform="{html.escape(plat)}" aria-label="Filter {html.escape(plat)} titles">{html.escape(plat)}</button>'
         )
 
     # Rails HTML
@@ -3054,19 +3076,36 @@ a.ht-ott-chip:hover {{
 .ht-mood-pills {{ flex: 1 1 auto; min-width: 0; }}
 .ht-search-trigger {{
   position: relative; z-index: 3; flex: 0 0 auto;
-  width: 56px; height: 56px; border-radius: 50%;
+  height: 56px; min-height: 56px; border-radius: 999px;
   display: inline-flex; align-items: center; justify-content: center;
+  gap: 8px; padding: 0 20px;
   color: var(--ink-primary); background: var(--bg-elevated);
-  border: 1px solid var(--line-subtle); cursor: pointer; padding: 0;
+  border: 1px solid var(--line-subtle); cursor: pointer;
+  font: inherit; font-size: 1.05rem; font-weight: 700;
   transition: transform 120ms var(--ease-glide), color 160ms ease,
     border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
 }}
-.ht-search-trigger svg {{ width: 26px; height: 26px; }}
+.ht-search-trigger svg {{ width: 24px; height: 24px; }}
 .ht-search-trigger:active {{ transform: scale(0.94); }}
 .ht-search-trigger[aria-expanded="true"] {{
   color: var(--accent-match); border-color: var(--accent-match);
   box-shadow: 0 0 0 3px var(--focus-halo);
 }}
+/* Labeled Search pill + Voice button + A+ Easy toggle (v3.3) */
+.ht-voice-btn {{ color: var(--ink-primary); }}
+.ht-voice-btn[hidden] {{ display: none; }}
+.ht-key-badge {{
+  flex: 0 0 auto;
+  min-width: 22px; height: 22px;
+  margin-left: 6px;
+  border-radius: 6px;
+  background: rgba(255, 214, 10, 0.16);
+  border: 1px solid rgba(255, 214, 10, 0.45);
+  color: #ffd60a;
+  font-size: 0.72rem; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center;
+}}
+html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem; }}
 @media (hover: hover) and (pointer: fine) {{
   .ht-search-trigger:hover {{ color: var(--accent-match); border-color: var(--accent-match); transform: translateY(-2px); }}
 }}
@@ -3191,11 +3230,21 @@ html.ht-reduce3d .ht-menu-canvas {{
   display: none !important;
   animation: none !important;
 }}
+/* v3.3 3-cue focus system (Android TV focus guide): thick gold outline +
+   dark inner contrast rim + elevation. All static, zero GPU blur. */
 html.ht-tv :focus-visible,
 html.ht-tv .is-tv-focused {{
-  box-shadow: none !important;
-  outline: 3px solid var(--focus-ring) !important;
+  outline: 4px solid #ffd60a !important;
   outline-offset: 2px;
+  box-shadow: inset 0 0 0 2px #07090e, 0 10px 26px -10px rgba(0, 0, 0, 0.9) !important;
+}}
+/* Tactile pressed state + edge-bump: instant feedback that the OK press landed */
+html.ht-tv .is-tv-pressed {{
+  outline-width: 6px !important;
+  filter: brightness(1.14);
+}}
+html.ht-tv .is-edge-bump {{
+  transform: scale(1.02) !important;
 }}
 html.ht-tv .ht-card {{
   transition: transform 120ms ease-out !important;
@@ -3218,6 +3267,7 @@ html.ht-tv .ht-ai-dot {{
 html.ht-tv :focus-visible,
 html.ht-tv .is-tv-focused {{
   outline-color: #ffd60a !important;
+  box-shadow: inset 0 0 0 2px #07090e, 0 10px 26px -10px rgba(0, 0, 0, 0.9) !important;
 }}
 /* One-screen zero-scroll modal: the action row (Play / Trailer / Watched /
    Close) sits above the fold right under the title; buzz + classifier panels
@@ -3277,6 +3327,151 @@ html.ht-tv .ht-footer {{
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }}
+
+/* =================================================================
+ * v3.3 "Every-Age One-Press" upgrades
+ * ================================================================= */
+
+/* --- Bigger OTT brand logos on every launch surface (user request) --- */
+.ht-card .ht-ott-ico {{ width: 1.45em; height: 1.45em; border-radius: 4px; }}
+.ht-quick-play .ht-ott-ico {{ width: 20px; height: 20px; }}
+html.ht-tv .ht-btn .ht-ott-ico,
+html.ht-tv .ht-quick-play .ht-ott-ico {{ width: 26px; height: 26px; }}
+html.ht-tv .ht-card .ht-ott-ico {{ width: 24px; height: 24px; }}
+html.ht-tv .ht-chip .ht-ott-ico {{ width: 26px; height: 26px; }}
+html.ht-tv .ht-modal-primary .ht-ott-ico {{ width: 30px; height: 30px; }}
+
+/* --- Pointer/touch targets >= 44px (WCAG 2.5.8; 48px on touch devices) --- */
+.ht-quick-play, .ht-info-btn {{ min-height: 44px; padding: 8px 12px; }}
+a.ht-ott-chip {{ min-height: 44px; padding: 4px 10px; font-size: 0.78rem; }}
+.ht-paddle {{ width: 44px; height: 44px; }}
+@media (hover: none) and (pointer: coarse) {{
+  .ht-quick-play, .ht-info-btn, a.ht-ott-chip {{ min-height: 48px; }}
+  .ht-paddle {{ width: 48px; height: 48px; }}
+}}
+
+/* --- D-pad modality: clean card prompt, hide unreachable inner buttons --- */
+html.ht-input-dpad .ht-card .ht-card-cta-row {{ display: none; }}
+html.ht-input-dpad .ht-card .ht-prompt {{ display: none; }}
+html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
+.ht-prompt {{
+  display: none;
+  align-items: center;
+  gap: 8px;
+  position: absolute;
+  left: 50%; bottom: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 20px);
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(7, 9, 14, 0.92);
+  border: 1px solid rgba(255, 214, 10, 0.55);
+  color: var(--paper-bright);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 3;
+}}
+.ht-prompt kbd {{
+  font: inherit;
+  padding: 1px 8px;
+  border-radius: 5px;
+  background: #ffd60a;
+  color: #07090e;
+  font-weight: 800;
+}}
+.ht-card {{ position: relative; }}
+
+/* --- Header filter grouping: audience vs OTT apps divider --- */
+.ht-filter-sep {{
+  flex: 0 0 2px;
+  align-self: stretch;
+  margin: 4px 10px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, transparent, var(--line-strong), transparent);
+}}
+
+/* --- Bottom Remote Helper Dock: fixed live key hints inside the 5% safe zone --- */
+.ht-helper-dock {{
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, 5vh);
+  transform: translateX(-50%) translateY(8px);
+  z-index: 60;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  background: rgba(7, 9, 14, 0.94);
+  border: 1px solid rgba(255, 214, 10, 0.45);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+  max-width: calc(100% - 10vw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.95rem;
+  color: var(--ink-primary);
+  opacity: 0;
+  transition: opacity 180ms var(--ease-glide), transform 220ms var(--ease-glide);
+}}
+.ht-helper-dock.is-visible {{ display: inline-flex; opacity: 1; transform: translateX(-50%) translateY(0); }}
+.ht-helper-dock kbd {{
+  font: inherit;
+  padding: 2px 9px;
+  border-radius: 5px;
+  background: #ffd60a;
+  color: #07090e;
+  font-weight: 800;
+  flex: 0 0 auto;
+}}
+html.ht-tv .ht-helper-dock {{ display: inline-flex; opacity: 1; transform: translateX(-50%); }}
+html:not(.ht-tv) .ht-helper-dock {{ display: none !important; }}
+
+/* --- A+ Easy Mode: large print, giant buttons, simplified screens --- */
+html.ht-easy {{ font-size: 23px; }}
+html.ht-easy .ht-mood-pill,
+html.ht-easy .ht-profile-btn,
+html.ht-easy .ht-chip {{ min-height: 62px; font-size: 1.18rem; padding: 10px 24px; }}
+html.ht-easy .ht-quick-play,
+html.ht-easy .ht-info-btn {{ min-height: 56px; font-size: 1rem; }}
+html.ht-easy a.ht-ott-chip {{ min-height: 52px; font-size: 0.95rem; }}
+html.ht-easy .ht-btn {{ min-height: 56px; font-size: 1.1rem; }}
+html.ht-easy .ht-modal-primary .ht-btn {{ min-height: 62px; }}
+html.ht-easy .ht-card {{ --card-w: 430px; }}
+html.ht-easy :focus-visible,
+html.ht-easy .is-tv-focused {{ outline-width: 5px !important; }}
+html.ht-easy .ht-pulse-box,
+html.ht-easy .ht-ai-box {{ display: none !important; }}
+html.ht-easy .ht-insights-section {{ display: none !important; }}
+html.ht-easy .ht-meta-row {{ font-size: 1rem; }}
+html.ht-easy .ht-movie-title {{ font-size: 1.45rem; }}
+html.ht-easy .ht-ott-ico {{ transform: scale(1.25); transform-origin: left center; }}
+html.ht-easy .ht-helper-dock {{ font-size: 1.1rem; }}
+html.ht-easy.is-tv {{ font-size: 26px; }}
+
+/* --- Quick-search chips row (monthly + global overlays) --- */
+.ht-quick-chips {{
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 10px;
+}}
+.ht-quick-chips-label {{ font-size: 0.85rem; font-weight: 700; color: var(--ink-muted); }}
+.ht-quick-search {{ font-size: 0.95rem; }}
+html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
+.ht-month-search-row {{ display: flex; align-items: center; gap: 10px; min-width: 0; }}
+.ht-month-search-row .ht-search-input {{ flex: 1 1 auto; min-width: 0; }}
+
+/* --- Header horizontal scroll fades (spill-off cue, only when overflowing) --- */
+.ht-mood-bar, .ht-filter-bar {{ position: relative; min-width: 0; }}
+.ht-mood-pills, .ht-filter-bar {{ overflow-x: auto; scrollbar-width: none; }}
+.ht-mood-pills::-webkit-scrollbar, .ht-filter-bar::-webkit-scrollbar {{ display: none; }}
+.ht-mood-pills.is-overflowing, .ht-filter-bar.is-overflowing {{
+  -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent);
+  mask-image: linear-gradient(90deg, #000 90%, transparent);
+}}
   </style>
 </head>
 <body>
@@ -3298,8 +3493,13 @@ html.ht-tv .ht-footer {{
     <div class="ht-mood-bar" id="ht-mood-bar" role="tablist" aria-label="Telugu mood and genre categories" data-tv-row="controls">
       <div class="ht-mood-aurora" id="ht-mood-aurora" aria-hidden="true"></div>
       <canvas class="ht-menu-canvas" id="ht-menu-canvas" aria-hidden="true"></canvas>
-      <button type="button" class="ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search Telugu movies" aria-haspopup="dialog" aria-expanded="false">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <button type="button" class="ht-chip ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search Telugu movies" aria-haspopup="dialog" aria-expanded="false">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span class="ht-search-trigger-label">Search</span>
+      </button>
+      <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn" title="Search by voice with the TV remote mic" aria-label="Search Telugu movies by voice" hidden>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Voice</span>
       </button>
       <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
     </div>
@@ -3307,8 +3507,10 @@ html.ht-tv .ht-footer {{
     <div class="ht-filter-bar" aria-label="Viewer profile and OTT filter" data-tv-row="controls">
       <button type="button" class="ht-profile-btn is-active" data-profile-mode="all_telugu">My Taste (All Telugu)</button>
       <button type="button" class="ht-profile-btn" data-profile-mode="family_telugu">Family (Telugu Focus)</button>
+      <button type="button" class="ht-chip" id="ht-easy-toggle" title="A+ Easy Mode: larger buttons, simpler screens" aria-pressed="false">A+ Easy</button>
+      <div class="ht-filter-sep" role="separator" aria-label="OTT apps filter group"></div>
       {"".join(plat_buttons)}
-      <button type="button" class="ht-chip" id="restore-watched">Restore Watched</button>
+      <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">My Library · Restore</button>
       <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">⬆ Top</button>
     </div>
   </header>
@@ -3333,7 +3535,18 @@ html.ht-tv .ht-footer {{
           </div>
           <span class="ht-search-count" id="ht-search-count" hidden aria-live="polite"></span>
         </div>
-        <input type="search" id="ht-title-search" class="ht-search-input" placeholder="Search title or mood (funny, thriller, family)…" aria-label="Search Telugu movie title or mood">
+        <div class="ht-month-search-row" data-tv-row="controls" aria-label="Monthly release search controls">
+          <input type="search" id="ht-title-search" class="ht-search-input" placeholder="Search title or mood (funny, thriller, family)…" aria-label="Search Telugu movie title or mood">
+          <button type="button" class="ht-chip" id="ht-month-search-clear" title="Clear the monthly search">✕ Clear</button>
+        </div>
+        <div class="ht-quick-chips" data-tv-row="controls" aria-label="One-tap quick search chips">
+          <span class="ht-quick-chips-label" aria-hidden="true">Quick search:</span>
+          <button type="button" class="ht-chip ht-quick-search" data-quick-search="comedy">Comedy</button>
+          <button type="button" class="ht-chip ht-quick-search" data-quick-search="family">Family</button>
+          <button type="button" class="ht-chip ht-quick-search" data-quick-search="thriller">Thriller</button>
+          <button type="button" class="ht-chip ht-quick-search" data-quick-search="edge of seat">Edge of Seat</button>
+          <button type="button" class="ht-chip ht-quick-search" data-quick-search="classic">2000s Classics</button>
+        </div>
       </div>
       <div class="ht-month-tabs" role="tablist" aria-label="Release month selector" data-tv-row="controls">
         {"".join(month_tabs_html)}
@@ -3361,11 +3574,32 @@ html.ht-tv .ht-footer {{
       <div class="ht-search-top" data-tv-row="controls">
         <svg class="ht-search-glyph" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <input type="search" id="ht-global-search" class="ht-search-input" placeholder="Search titles, genres or moods (funny, edge of seat, family)…" autocomplete="off" spellcheck="false" aria-label="Search the full Telugu catalog">
+        <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn-overlay" aria-label="Search by voice with the TV remote mic" hidden>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>Speak</span>
+        </button>
         <button type="button" class="ht-chip" id="ht-search-close">✕ Close</button>
+      </div>
+      <div class="ht-quick-chips" data-tv-row="controls" aria-label="One-tap quick search chips">
+        <span class="ht-quick-chips-label" aria-hidden="true">Try:</span>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="comedy">Comedy</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="family">Family</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="thriller">Thriller</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="action">Action</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="classic">2000s Classics</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="Netflix">Netflix</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="Amazon Prime Video">Prime Video</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="ZEE5">ZEE5</button>
       </div>
       <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
       <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.</p>
     </div>
+  </div>
+
+  <!-- Live contextual remote helper: shows exactly what OK will do, always visible in the 5% safe zone -->
+  <div class="ht-helper-dock" id="ht-helper-dock" aria-live="polite" role="status">
+    <kbd id="ht-dock-key">OK</kbd>
+    <span id="ht-dock-text">Open title</span>
   </div>
 
   <div class="ht-modal-backdrop" id="ht-modal-backdrop" hidden>
@@ -3776,6 +4010,9 @@ html.ht-tv .ht-footer {{
           }}
           return;
         }}
+        // v3.3 350ms double-launch guard: chattering remotes / held OK never
+        // fire the OTT intent twice.
+        if (!launchGuardOk()) return;
         showToast("▶ Opening " + (act.platform || "OTT app") + "…");
         const webUrl = isSafeHttpsUrl(act.web_url) ? act.web_url : (isSafeHttpsUrl(act.launch_url) ? act.launch_url : "");
         const tvUrl = isSafeTvUrl(act.tv_url) ? act.tv_url : (isSafeTvUrl(act.launch_url) ? act.launch_url : webUrl);
@@ -3953,7 +4190,49 @@ html.ht-tv .ht-footer {{
             if (hid && CATALOG[hid]) syncHeroToMovie(CATALOG[hid]);
           }}
         }}
+
+        // v3.3 Focus must NEVER vanish on a D-pad device (Netflix TechBlog rule):
+        // after watched/filter changes hide cards, re-land focus on the nearest
+        // visible sibling in the same row, else the first visible card on screen.
+        recoverFocus();
       }}
+
+      function recoverFocus() {{
+        if (typeof searchOpen !== "undefined" && searchOpen) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement
+            && active.offsetParent !== null) {{
+          return; // focus is still on a visible element — nothing to recover
+        }}
+        // Walk up from the last remembered row and re-focus its remembered item.
+        let candidates = [];
+        document.querySelectorAll("[data-tv-row]").forEach((row) => {{
+          if (!isVisible(row)) return;
+          candidates = candidates.concat(getFocusableInRow(row));
+        }});
+        const visibleCards = candidates.filter((el) => !el.hidden && el.offsetParent !== null);
+        const next = visibleCards[0];
+        if (next) {{
+          next.focus({{ preventScroll: true }});
+          if (document.documentElement.classList.contains("ht-tv")) next.classList.add("is-tv-focused");
+          centerElementInRow(next);
+          frameElementVertically(next);
+        }}
+      }}
+
+      // Exposed to the Android shell: called from MainActivity.onResume() when
+      // the user returns from Netflix / Prime / ZEE5 so focus is visible again.
+      window.htRestoreFocus = function () {{
+        const wasFocused = document.querySelector(".is-tv-focused");
+        if (wasFocused && wasFocused.offsetParent !== null) {{
+          wasFocused.focus({{ preventScroll: true }});
+          return;
+        }}
+        recoverFocus();
+      }};
+      document.addEventListener("visibilitychange", () => {{
+        if (!document.hidden) window.htRestoreFocus();
+      }});
 
       /* ---------------------------------------------------------------
        * 3. Selectable Movie Detail Modal + TV Back Button Integration
@@ -4164,15 +4443,77 @@ html.ht-tv .ht-footer {{
         reframeTimer2 = setTimeout(reframe, 850);
       }}
 
-      document.addEventListener("keydown", (e) => {{
-        const rawKey = e.key;
-        let key = rawKey;
+      /* v3.3 remote-key normalizer: one table maps every TV remote select /
+       * trick key to a semantic action so navigation never dies on a firmware
+       * that remaps keys (Nine/9Now + BBC GEL practice). */
+      const OK_KEYS = new Set(["Enter", "Select", "Accept", " "]);
+      const OK_CODES = new Set([13, 23, 66, 160]);
+      function normalizeRemoteKey(e) {{
+        let key = e.key || "";
         if (!key && e.keyCode) {{
-          // Some TV firmwares (realme/Hisense/Vu etc.) deliver remapped D-pad events
-          // with an empty key name — fall back to keyCode so navigation never dies.
           const map = {{ 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 13: "Enter", 27: "Escape" }};
           key = map[e.keyCode] || "";
         }}
+        if (OK_KEYS.has(key) || OK_CODES.has(e.keyCode)) return "Enter";
+        if (key === "MediaPlayPause" || e.keyCode === 85) return "MediaPlayPause";
+        if (key === "MediaPlay" || e.keyCode === 126) return "MediaPlay";
+        if (key === "MediaPause" || e.keyCode === 127) return "MediaPause";
+        if (key === "Search" || e.keyCode === 84) return "Search";
+        if (key === "ChannelUp" || e.keyCode === 166) return "ChannelUp";
+        if (key === "ChannelDown" || e.keyCode === 167) return "ChannelDown";
+        return key;
+      }}
+      /* Input modality tracker: pointer mode shows the >=44px CTA rows and
+       * paddles; D-pad mode swaps them for the clean OK prompt chip. */
+      function setPointerModality(isPointer) {{
+        document.documentElement.classList.toggle("ht-input-pointer", isPointer);
+        document.documentElement.classList.toggle("ht-input-dpad", !isPointer);
+      }}
+      setPointerModality(false);
+      window.addEventListener("mousemove", () => setPointerModality(true), {{ passive: true }});
+      window.addEventListener("mousedown", () => setPointerModality(true), {{ passive: true }});
+
+      /* Native click feedback via the shell (respects the TV's system sound;
+       * zero audio assets, zero GPU cost). */
+      function playRemoteSound(kind) {{
+        try {{
+          if (window.HTAndroidBridge && typeof window.HTAndroidBridge.playClickSound === "function") {{
+            window.HTAndroidBridge.playClickSound(kind === "nav" ? "nav" : "click");
+          }}
+        }} catch (_) {{ /* sound is best-effort */ }}
+      }}
+
+      /* 350ms double-tap guard on OTT launches: holding OK or a chattering
+       * remote must never double-launch Netflix/Prime (launch intent races). */
+      let lastLaunchAt = 0;
+      function launchGuardOk() {{
+        const now = Date.now();
+        if (now - lastLaunchAt < 350) return false;
+        lastLaunchAt = now;
+        return true;
+      }}
+
+      /* Native shell forwarding: WebView may consume Media/Search/Channel keys
+       * before they reach JS, so MainActivity forwards their keyCodes here and
+       * we re-dispatch a synthetic event through the same keydown engine. */
+      window.htHandleRemoteKey = function (keyCode) {{
+        const codeMap = {{
+          84: "Search", 85: "MediaPlayPause", 126: "MediaPlay",
+          127: "MediaPause", 166: "ChannelUp", 167: "ChannelDown"
+        }};
+        const key = codeMap[keyCode];
+        if (!key) return;
+        document.dispatchEvent(new KeyboardEvent("keydown", {{
+          key: key, bubbles: true, cancelable: true
+        }}));
+      }};
+
+      document.addEventListener("keydown", (e) => {{
+        window.__htLastKeyEvent = e;
+        const key = normalizeRemoteKey(e);
+        // Held/repeated OK must not fire launches twice (Nine/9Now key-repeat guard)
+        const isRepeat = Boolean(e.repeat);
+        if (key === "Enter" && !isRepeat) playRemoteSound("click");
 
         // Search overlay trap: Escape / Back (or Backspace on an empty field) closes;
         // arrow keys fall through to the row navigator, which only sees overlay rows.
@@ -4208,58 +4549,127 @@ html.ht-tv .ht-footer {{
             if (!items.length) return;
             e.preventDefault();
             const modalPanel = document.getElementById("ht-modal");
-            let idx = items.indexOf(document.activeElement);
-            if (idx === -1) idx = 0;
-            let nextIdx;
-            if (key === "ArrowLeft") {{
-              // TV affordance: Left = top of the modal. One keypress returns a
-              // scrolled-down panel to the title, poster and overview.
-              if (modalPanel) modalPanel.scrollTop = 0;
-              items[0].focus();
+            // v3.3 2D visual-row navigation (BBC GEL: focus order must match the
+            // 2D layout). Group the primary row + "More like this" grid into
+            // visual rows by their measured top offset, then:
+            //   Left/Right = step within the current visual row
+            //   Up/Down    = move between visual rows (never teleports)
+            //   Left at Row 0 = scroll back to the top of the panel
+            const rowGroups = [];
+            items.forEach((el) => {{
+              const top = Math.round(el.getBoundingClientRect().top);
+              const last = rowGroups[rowGroups.length - 1];
+              if (last && Math.abs(last.top - top) < 24) last.items.push(el);
+              else rowGroups.push({{ top: top, items: [el] }});
+            }});
+            let rowIdx = rowGroups.findIndex((g) => g.items.indexOf(document.activeElement) !== -1);
+            let itemIdx = rowIdx === -1 ? -1 : rowGroups[rowIdx].items.indexOf(document.activeElement);
+            if (rowIdx === -1) {{ rowIdx = 0; itemIdx = 0; }}
+            const focusInModal = (el) => {{
+              el.focus();
               try {{
-                items[0].scrollIntoView({{ block: "nearest", inline: "nearest" }});
+                el.scrollIntoView({{ block: "nearest", inline: "nearest" }});
               }} catch (_) {{
-                items[0].scrollIntoView();
+                el.scrollIntoView();
+              }}
+            }};
+            if (key === "ArrowLeft") {{
+              if (rowIdx === 0) {{
+                // TV affordance: Left at the action row returns a scrolled-down
+                // panel to the title, poster and overview.
+                if (modalPanel) modalPanel.scrollTop = 0;
+                focusInModal(rowGroups[0].items[0]);
+              }} else {{
+                focusInModal(rowGroups[rowIdx].items[Math.max(0, itemIdx - 1)]);
               }}
               return;
-            }} else if (key === "ArrowRight") {{
-              nextIdx = items.length - 1;
-            }} else {{
-              // Up/Down walk the actions WITHOUT wrap: pressing Up at the top stays
-              // put instead of teleporting to the bottom of "More like this".
-              nextIdx = Math.min(items.length - 1, Math.max(0, idx + (key === "ArrowDown" ? 1 : -1)));
-              if (nextIdx === idx) {{
-                // Clamped: honor the intent anyway. Up at the first action rolls the
-                // panel back to the title; the panel otherwise stays scrolled down.
-                if (key === "ArrowUp" && modalPanel) modalPanel.scrollTop = 0;
-                return;
-              }}
             }}
-            const next = items[nextIdx];
-            // Plain focus() lets the modal panel scroll the target into view —
-            // the standard TV-WebView pattern (never pair focus with preventScroll
-            // and expect the panel to follow). Always scroll, even when the index
-            // is clamped: the panel may have been scrolled while this action kept
-            // focus, and the user must be able to walk the panel back up.
-            next.focus();
-            try {{
-              next.scrollIntoView({{ block: "nearest", inline: "nearest" }});
-            }} catch (_) {{
-              next.scrollIntoView();
+            if (key === "ArrowRight") {{
+              focusInModal(rowGroups[rowIdx].items[Math.min(rowGroups[rowIdx].items.length - 1, itemIdx + 1)]);
+              return;
             }}
+            const nextRowIdx = Math.max(0, Math.min(rowGroups.length - 1, rowIdx + (key === "ArrowDown" ? 1 : -1)));
+            if (nextRowIdx === rowIdx) {{
+              // Clamped at the top: roll the panel back to the title so the
+              // user can always get home without pressing Back.
+              if (key === "ArrowUp" && modalPanel) modalPanel.scrollTop = 0;
+              return;
+            }}
+            const targetItems = rowGroups[nextRowIdx].items;
+            focusInModal(targetItems[Math.min(itemIdx, targetItems.length - 1)]);
+            return;
           }}
           return;
         }}
 
-        // Activate focused card: Enter / OK opens directly in OTT platform (or modal if theatrical-only);
+        // ---- v3.3 trick keys (Ofcom: trick keys + number keys are the highest
+        // success-rate remote patterns for older/novice viewers) ----
+        // Search key opens the search overlay.
+        if (key === "Search") {{
+          e.preventDefault();
+          openSearch();
+          return;
+        }}
+        // Media Play/Pause = instant 1-tap launch of the best OTT action for the
+        // focused card (or the Hero title when no card is focused).
+        if (key === "MediaPlayPause" || key === "MediaPlay") {{
+          e.preventDefault();
+          if (isRepeat || !launchGuardOk()) return;
+          let playData = null;
+          if (document.activeElement && document.activeElement.classList.contains("ht-card")) {{
+            playData = CATALOG[String(document.activeElement.getAttribute("data-movie-id"))];
+          }} else if (currentHeroId && CATALOG[currentHeroId]) {{
+            playData = CATALOG[currentHeroId];
+          }} else {{
+            const heroBtn = document.getElementById("ht-hero-play-btn");
+            if (heroBtn) {{ heroBtn.click(); return; }}
+          }}
+          if (playData && (playData.actions || []).length) {{
+            const act = resolvePreferredAction(String(playData.id)) || playData.actions[0];
+            launchMovieAction(act, playData.trailer_url);
+          }}
+          return;
+        }}
+        // Channel +/− jumps between content rails (fast rail skipping).
+        if (key === "ChannelUp" || key === "ChannelDown") {{
+          e.preventDefault();
+          const rails = Array.from(document.querySelectorAll('[data-tv-row="rail"]')).filter((r) => isVisible(r));
+          if (!rails.length) return;
+          const activeRail = document.activeElement && document.activeElement.closest('[data-tv-row="rail"]');
+          let railIdx = rails.indexOf(activeRail);
+          if (railIdx === -1) railIdx = 0;
+          else railIdx = Math.max(0, Math.min(rails.length - 1, railIdx + (key === "ChannelUp" ? 1 : -1)));
+          scrollToSection(rails[railIdx].closest(".ht-rail-section") || rails[railIdx]);
+          const firstCard = rails[railIdx].querySelector(".ht-card:not([hidden])");
+          if (firstCard) focusTarget(firstCard, rails[railIdx]);
+          return;
+        }}
+        // Number keys 1-9 focus-and-activate mood pills; 0 = jump to top.
+        if (/^[0-9]$/.test(key)) {{
+          e.preventDefault();
+          if (key === "0") {{
+            sectionPinToken += 1;
+            glideScroll(window, "y", 0);
+            const topRow = document.querySelector("#ht-mood-bar");
+            const topPill = topRow && topRow.querySelector(".ht-mood-pill");
+            if (topPill) focusTarget(topPill, topRow);
+            return;
+          }}
+          const pill = document.querySelector('.ht-mood-pill[data-mood-hotkey="' + key + '"]');
+          if (pill) {{
+            pill.focus({{ preventScroll: true }});
+            pill.click();
+          }}
+          return;
+        }}
+        // Activate focused card: Enter / OK opens the detail modal (Easy Mode:
+        // simplified modal; standard: full modal) with ▶ Play on [OTT] focused.
         // Info / I opens detail modal.
         if (document.activeElement && document.activeElement.classList.contains("ht-card")) {{
           const mid = document.activeElement.getAttribute("data-movie-id");
           if (key === "Enter") {{
             e.preventDefault();
-            // OK selects the title: open the detail modal (trailer, genre chips,
-            // classifier panel) with ▶ Play on [OTT] focused — one more press
-            // launches playback through the HTAndroidBridge.
+            if (isRepeat) return; // held OK never double-fires the modal
             openMovieModal(mid);
             return;
           }}
@@ -4271,6 +4681,9 @@ html.ht-tv .ht-footer {{
         }}
 
         if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(key)) return;
+        // D-pad press: switch back to remote modality + audible feedback.
+        setPointerModality(false);
+        playRemoteSound("nav");
         sectionPinToken += 1; // D-pad movement always wins over a pending section re-pin
         if (document.activeElement && document.activeElement.tagName === "INPUT" && (key === "ArrowLeft" || key === "ArrowRight")) {{
           return;
@@ -4413,6 +4826,8 @@ html.ht-tv .ht-footer {{
             e.target.classList.add("is-tv-focused");
           }}
         }}
+        // v3.3: live "what will OK do" helper dock + D-pad card prompt refresh
+        if (typeof updateHelperDock === "function") updateHelperDock(e.target);
         const card = e.target.closest && e.target.closest(".ht-card");
         if (!card) return;
         centerElementInRow(card);
@@ -4444,15 +4859,36 @@ html.ht-tv .ht-footer {{
             Number(btn.getAttribute("data-mood-index") || 0),
             btn.getAttribute("data-mood-color") || ""
           );
+          // v3.3 approved UX: OK on a mood pill lands focus straight on the
+          // first movie card of that rail (saves 2 D-pad presses); Back/Up
+          // returns to the mood pill via row memory.
+          const landFocus = (moodKey) => {{
+            const section =
+              moodKey === "monthly_only"
+                ? document.getElementById("ht-monthly-explorer")
+                : moodKey === "library"
+                  ? document.getElementById("section-my_library")
+                  : document.querySelector('[data-mood-section="' + moodKey + '"]');
+            const scope = section || document;
+            const firstCard = Array.from(scope.querySelectorAll(".ht-card")).find((c) => !c.hidden);
+            if (firstCard) {{
+              const rail = firstCard.closest('[data-tv-row]');
+              focusTarget(firstCard, rail || null);
+            }}
+          }};
           if (activeMood === "monthly_only") {{
             scrollToSection(document.getElementById("ht-monthly-explorer"));
+            setTimeout(() => landFocus(activeMood), 420);
           }} else if (activeMood === "library") {{
             renderLibrary();
             scrollToSection(document.getElementById("section-my_library"));
+            setTimeout(() => landFocus(activeMood), 420);
           }} else if (activeMood !== "ALL") {{
             scrollToSection(document.querySelector('[data-mood-section="' + activeMood + '"]'));
+            setTimeout(() => landFocus(activeMood), 420);
           }} else {{
             scrollToSection(document.getElementById("section-fresh_ott"));
+            setTimeout(() => landFocus("fresh_ott"), 420);
           }}
         }});
       }});
@@ -4524,11 +4960,25 @@ html.ht-tv .ht-footer {{
         }});
       }}
 
-      // TV remote Back: close in-page layers (search overlay, movie modal) before the
-      // shell falls back to web history / backgrounding the app.
+      // TV remote Back — v3.3 3-tier Smart Back (DTG U-Book: pressing Back 6 rails
+      // deep must return to the menu, not exit the app):
+      //   Tier 1: close the search overlay
+      //   Tier 2: close the movie modal & recover focus
+      //   Tier 3: scrolled deep → jump to the top mood bar + "Back again to exit"
+      //   else: return false → the shell backgrounds the app (go home, not kill).
       window.htHandleBack = function () {{
         if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
         if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
+        const scrolledDeep = (window.scrollY || 0) > 480;
+        if (scrolledDeep) {{
+          sectionPinToken += 1;
+          glideScroll(window, "y", 0);
+          const topRow = document.getElementById("ht-mood-bar");
+          const topPill = topRow && topRow.querySelector(".ht-mood-pill");
+          if (topPill) focusTarget(topPill, topRow);
+          showToast("Back again to exit");
+          return true;
+        }}
         return false;
       }};
 
@@ -5188,6 +5638,151 @@ html.ht-tv .ht-footer {{
           searchDebounce = setTimeout(() => renderResults(searchField.value), 140);
         }});
       }}
+
+      /* ---------------------------------------------------------------
+       * v3.3 Every-Age One-Press: Easy Mode, Voice, Quick chips, Helper dock
+       * --------------------------------------------------------------- */
+      // A+ Easy Mode: large print + giant buttons + simplified modal (no AI /
+      // social charts). Persisted so the household keeps it after reload.
+      const easyToggleBtn = document.getElementById("ht-easy-toggle");
+      function setEasyMode(on) {{
+        document.documentElement.classList.toggle("ht-easy", Boolean(on));
+        if (easyToggleBtn) easyToggleBtn.setAttribute("aria-pressed", on ? "true" : "false");
+        try {{ localStorage.setItem("ht_easy_mode", on ? "1" : "0"); }} catch (_) {{}}
+      }}
+      try {{
+        if (localStorage.getItem("ht_easy_mode") === "1") setEasyMode(true);
+      }} catch (_) {{}}
+      if (easyToggleBtn) {{
+        easyToggleBtn.addEventListener("click", () => {{
+          setEasyMode(!document.documentElement.classList.contains("ht-easy"));
+          showToast(document.documentElement.classList.contains("ht-easy") ? "A+ Easy Mode ON" : "A+ Easy Mode OFF");
+        }});
+      }}
+
+      // Voice search: bridge-registered mic button (RecognizerIntent via the
+      // shell; the transcript returns through window.htOnVoiceResult).
+      const HAS_VOICE = Boolean(
+        window.HTAndroidBridge && typeof window.HTAndroidBridge.startVoiceSearch === "function"
+        && (typeof window.HTAndroidBridge.hasVoiceSearch !== "function" || window.HTAndroidBridge.hasVoiceSearch())
+      );
+      document.querySelectorAll(".ht-voice-btn").forEach((btn) => {{
+        if (HAS_VOICE) btn.hidden = false;
+        btn.addEventListener("click", () => {{
+          try {{ window.HTAndroidBridge.startVoiceSearch(); }} catch (_) {{}}
+        }});
+      }});
+      window.htOnVoiceResult = function (rawQuery) {{
+        const q = String(rawQuery || "").trim();
+        if (!q) return;
+        openSearch();
+        if (searchField) {{
+          searchField.value = q;
+          renderResults(q);
+        }}
+      }};
+
+      // One-tap quick-search chips: monthly search + global overlay search.
+      document.querySelectorAll(".ht-quick-search").forEach((chip) => {{
+        chip.addEventListener("click", () => {{
+          const q = chip.getAttribute("data-quick-search") || "";
+          const isOverlay = Boolean(chip.closest("#ht-search-overlay"));
+          if (isOverlay) {{
+            if (searchField) {{
+              searchField.value = q;
+              renderResults(q);
+              const firstHit = searchResults && searchResults.querySelector(".ht-search-hit");
+              if (firstHit) firstHit.focus({{ preventScroll: true }});
+            }}
+          }} else {{
+            const monthlyInput = document.getElementById("ht-title-search");
+            if (monthlyInput) {{
+              monthlyInput.value = q;
+              searchQuery = q.toLowerCase();
+              applyFilters();
+              scrollToSection(document.getElementById("ht-monthly-explorer"));
+              const firstMatch = Array.from(
+                document.querySelectorAll('[data-month-panel="' + activeMonth + '"] .ht-card')
+              ).find((c) => !c.hidden);
+              if (firstMatch) {{
+                const rail = firstMatch.closest('[data-tv-row]');
+                focusTarget(firstMatch, rail || null);
+              }}
+            }}
+          }}
+        }});
+      }});
+      const monthSearchClear = document.getElementById("ht-month-search-clear");
+      if (monthSearchClear) {{
+        monthSearchClear.addEventListener("click", () => {{
+          const monthlyInput = document.getElementById("ht-title-search");
+          if (monthlyInput) {{
+            monthlyInput.value = "";
+            searchQuery = "";
+            applyFilters();
+            monthlyInput.focus({{ preventScroll: true }});
+          }}
+        }});
+      }}
+      // Monthly search + Clear must be reachable by the D-pad (wrap row exists;
+      // ArrowRight at the field end moves to Clear instead of leaving the row).
+      const monthlySearchInput = document.getElementById("ht-title-search");
+      if (monthlySearchInput) {{
+        monthlySearchInput.addEventListener("keydown", (e) => {{
+          const k = normalizeRemoteKey(e);
+          if (k === "ArrowRight" && monthlySearchInput.selectionStart === monthlySearchInput.value.length) {{
+            e.preventDefault();
+            if (monthSearchClear) monthSearchClear.focus({{ preventScroll: true }});
+          }}
+        }});
+      }}
+
+      // Live contextual helper dock: what will OK do, always visible on TV.
+      const dockEl = document.getElementById("ht-helper-dock");
+      const dockText = document.getElementById("ht-dock-text");
+      const dockKey = document.getElementById("ht-dock-key");
+      function updateHelperDock(target) {{
+        if (!dockEl || !dockText) return;
+        let label = "";
+        let okKey = "OK";
+        if (!target) label = "Home Theatre AI";
+        else if (target.classList && target.classList.contains("ht-card")) {{
+          const data = CATALOG[String(target.getAttribute("data-movie-id"))];
+          const plat = data && (data.actions || []).length ? data.actions[0].platform : "";
+          label = (data ? data.title + " — " : "") + (plat ? "Open & Play on " + plat : "View details");
+        }}
+        else if (target.id === "ht-scroll-top") {{ okKey = "OK"; label = "Jump back to the top"; }}
+        else if (target.classList && target.classList.contains("ht-mood-pill")) {{
+          label = "Show " + (target.textContent || "").replace(/\\s+/g, " ").trim() + " rail";
+        }}
+        else if (target.classList && (target.classList.contains("ht-profile-btn") || target.classList.contains("ht-chip"))) {{
+          label = "Filter: " + (target.textContent || "").replace(/\\s+/g, " ").trim();
+        }}
+        else if (target.id === "ht-voice-btn" || target.id === "ht-voice-btn-overlay") {{ label = "Search by voice"; }}
+        else if (target.classList && target.classList.contains("ht-ott-launch")) {{
+          label = "Launch " + (target.getAttribute("data-platform") || "OTT app");
+        }}
+        else if (target.classList && target.classList.contains("ht-quick-play")) {{ label = "Play on " + (target.getAttribute("data-platform") || "OTT"); }}
+        else if (target.classList && target.classList.contains("ht-info-btn")) {{ label = "Open details"; }}
+        else if (target.tagName === "INPUT") {{ okKey = "Type"; label = "Search title or mood"; }}
+        else if (target.classList && target.classList.contains("ht-paddle")) {{ label = "Scroll this rail"; }}
+        else {{ label = (target.textContent || "Select").replace(/\\s+/g, " ").trim().slice(0, 60); }}
+        dockKey.textContent = okKey;
+        dockText.textContent = label;
+      }}
+
+      // Header spill-off cue: fade the row edge only when it actually overflows.
+      const overflowRows = document.querySelectorAll(".ht-mood-pills, .ht-filter-bar");
+      function refreshOverflow() {{
+        overflowRows.forEach((row) => {{
+          row.classList.toggle(
+            "is-overflowing",
+            row.scrollWidth > row.clientWidth + 8
+          );
+        }});
+      }}
+      window.addEventListener("resize", refreshOverflow, {{ passive: true }});
+      refreshOverflow();
 
       applyFilters();
       renderLibrary();

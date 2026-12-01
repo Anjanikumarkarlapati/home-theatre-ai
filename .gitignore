@@ -13,3 +13,6 @@ android-tv-app/build/
 *.idsig
 HomeTheatreAI.apk
 HomeTheatreAI*.apk
+
+# Local Hallmark tool cache (parallel session workbench)
+.hallmark/

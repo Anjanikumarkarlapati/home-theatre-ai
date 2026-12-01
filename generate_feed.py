@@ -4969,7 +4969,10 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       window.htHandleBack = function () {{
         if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
         if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
-        const scrolledDeep = (window.scrollY || 0) > 480;
+        // Zoom-safe: CSS zoom on <html> scales scrollY, so "scrolled deep" is
+        // measured relative to the viewport, not a fixed pixel threshold.
+        const scrollPos = window.scrollY || document.documentElement.scrollTop || 0;
+        const scrolledDeep = scrollPos > window.innerHeight * 0.5;
         if (scrolledDeep) {{
           sectionPinToken += 1;
           glideScroll(window, "y", 0);

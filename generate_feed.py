@@ -3686,6 +3686,10 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <span>Speak</span>
         </button>
+        <button type="button" class="ht-chip ht-phone-btn" id="ht-phone-btn-overlay" aria-label="Pair your phone for voice and typing" hidden>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>Phone</span>
+        </button>
         <button type="button" class="ht-chip" id="ht-search-close">✕ Close</button>
       </div>
       <div class="ht-quick-chips" data-tv-row="controls" aria-label="One-tap quick search chips">
@@ -3701,6 +3705,27 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       </div>
       <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
       <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog — try "thriller", "family comedy" or a title.</p>
+    </div>
+  </div>
+
+  <!-- v3.3.2 Phone-as-mic pairing: QR + 4-digit code; the phone companion
+       page (remote.html) sends speech/typed text over an ephemeral Supabase
+       broadcast channel, which lands in the same htOnVoiceResult path. -->
+  <div class="ht-pair-overlay" id="ht-pair-overlay" hidden>
+    <div class="ht-pair-panel" role="dialog" aria-modal="true" aria-label="Pair your phone">
+      <h2 class="ht-pair-title">Pair your phone</h2>
+      <p class="ht-pair-sub">Scan with any phone — or open the link and enter the code. The phone becomes the TV's mic &amp; keyboard.</p>
+      <div class="ht-pair-qr" id="ht-pair-qr" aria-hidden="true"></div>
+      <p class="ht-pair-url" id="ht-pair-url"></p>
+      <div class="ht-pair-code-row">
+        <span aria-hidden="true">Code</span>
+        <strong class="ht-pair-code" id="ht-pair-code">—</strong>
+        <button type="button" class="ht-chip" id="ht-pair-shuffle" title="Generate a fresh pairing code">Shuffle</button>
+      </div>
+      <div class="ht-pair-status" id="ht-pair-status" role="status">Waiting for a phone…</div>
+      <div class="ht-pair-actions" data-tv-row="controls">
+        <button type="button" class="ht-chip" id="ht-pair-close">✕ Close</button>
+      </div>
     </div>
   </div>
 
@@ -3771,6 +3796,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
   <script id="ht-catalog-data" type="application/json">{safe_json_blob}</script>
   <script id="ht-menu-data" type="application/json">{safe_menu_blob}</script>
   <script id="ht-classifier-model" type="application/json">{safe_model_blob}</script>
+  <script src="voice-config.js"></script>
   <script>
     (function () {{
       const IS_LOW_RAM_TV = Boolean(window.HTAndroidBridge)
@@ -4549,9 +4575,24 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           if (document.documentElement.classList.contains("ht-tv") && prevFocus.classList) {{
             prevFocus.classList.add("is-tv-focused");
           }}
-        }} else {{
-          recoverFocus();
+          return;
         }}
+        // Prefer re-landing inside the same rail the user was browsing (the next
+        // visible card there) instead of teleporting to the header controls.
+        if (prevFocus && prevFocus.closest) {{
+          const row = prevFocus.closest("[data-tv-row]");
+          if (row && isVisible(row)) {{
+            const items = getFocusableInRow(row).filter((el) => !el.hidden && el.offsetParent !== null);
+            if (items.length) {{
+              items[0].focus({{ preventScroll: true }});
+              if (document.documentElement.classList.contains("ht-tv")) items[0].classList.add("is-tv-focused");
+              centerElementInRow(items[0]);
+              frameElementVertically(items[0]);
+              return;
+            }}
+          }}
+        }}
+        recoverFocus();
       }}
 
       window.addEventListener("popstate", () => {{

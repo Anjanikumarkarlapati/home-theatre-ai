@@ -57,6 +57,18 @@ public class MainActivity extends Activity {
      * thread (StrictMode), so voice availability is cached at startup. */
     private boolean voiceAvailable;
 
+    /** Start URL with a per-release cache-buster: WebView LOAD_DEFAULT serves
+     * stale 10-minute-cached copies otherwise, so a fresh install/resume could
+     * show an outdated hub. Same origin → localStorage is preserved. */
+    private String startUrl() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return START_URL + "?v=" + v;
+        } catch (Exception e) {
+            return START_URL;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -104,7 +116,7 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new OttBridge(), "HTAndroidBridge");
         setContentView(webView);
         webView.requestFocus();
-        webView.loadUrl(START_URL);
+        webView.loadUrl(startUrl());
     }
 
     private final class OttBridge {

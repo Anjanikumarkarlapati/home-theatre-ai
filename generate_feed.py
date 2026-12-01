@@ -3034,7 +3034,7 @@ a.ht-ott-chip:hover {{
 .ht-bar-fill {{ height: 100%; border-radius: 99px; background: var(--accent-match); }}
 .ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
 .ht-empty {{ padding: 24px; color: var(--ink-muted); background: var(--bg-card); border-radius: var(--radius-md); }}
-.ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; }}
+.ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
 .ht-why-line::before {{ content: "C"; color: var(--accent-gold); font-weight: 700; }}
 .ht-why-line::after {{ content: "D"; color: var(--accent-gold); font-weight: 700; }}
 

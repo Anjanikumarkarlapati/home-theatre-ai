@@ -84,3 +84,11 @@ forever — and a `resize` event never arrived to correct it.
   - Easy-Mode card OK keeps the simplified modal (approved); Play/Pause key is the zero-modal 1-tap path.
   - Weekly cron refreshes the catalog; the current `index.html` includes the December 2026 catalog (rules engine in CI, `Classifier · rules`).
   - Consider a Playwright E2E suite codifying the live-verified flows (modal 2D nav, Smart Back, Easy Mode) into CI.
+
+## v3.3.2 — Phone-as-mic voice search (TV mic hardware is dead)
+- Root cause: this TV's mic hardware (remote/far-field) never captures audio; the existing RecognizerIntent path can hear nothing. Fix follows the industry pattern (Sony/Google companion-app answer + Wispr Flow near-mic principle): the phone is the mic, the TV renders the result.
+- remote.html: phone companion — 4-digit pairing code, push-to-talk webkitSpeechRecognition (te-IN/en-IN/hi-IN), typed-text fallback, presence to the TV status dot.
+- Hub (generate_feed.py template): ht-pair-overlay (QR + code + Shuffle), Phone buttons beside both Voice buttons, Supabase Realtime broadcast client (lazy-loaded), incoming msg -> window.htOnVoiceResult, stale>15min guard, Back-key closes overlay, shell hook htVoiceUnavailable when RecognizerIntent cannot run.
+- voice-config.js: Supabase URL + anon key (placeholders; Phone button hides until configured; no tables/RLS, broadcast only).
+- MainActivity: catches ActivityNotFoundException on startVoiceSearch and calls window.htVoiceUnavailable() (page offers phone pairing); version 3.3.2 (code 9), UA bumped.
+- tests/test_voice_pairing.py pins the contract across hub/companion/config; CI-safe (no network).

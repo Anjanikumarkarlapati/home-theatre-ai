@@ -3137,6 +3137,8 @@ a.ht-ott-chip:hover {{
 /* Labeled Search pill + Voice button + A+ Easy toggle (v3.3) */
 .ht-voice-btn {{ color: var(--ink-primary); }}
 .ht-voice-btn[hidden] {{ display: none; }}
+.ht-phone-btn {{ color: var(--ink-primary); }}
+.ht-phone-btn[hidden] {{ display: none; }}
 .ht-key-badge {{
   flex: 0 0 auto;
   min-width: 22px; height: 22px;
@@ -3177,6 +3179,43 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-search-overlay.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
 .ht-search-overlay.is-closing .ht-search-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
 @keyframes htSearchOut {{ from {{ opacity: 1; transform: none; }} to {{ opacity: 0; transform: translateY(8px) scale(0.98); }} }}
+/* Phone-as-mic pairing overlay (v3.3.2): the TV's microphone hardware can be
+ * dead on some panels — the phone becomes the mic + keyboard over an ephemeral
+ * Supabase Realtime broadcast channel. 10-foot safe: giant code digits. */
+.ht-pair-overlay {{
+  position: fixed; inset: 0; z-index: 120;
+  background: var(--scrim-modal);
+  backdrop-filter: blur(12px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 48px;
+  animation: htFadeIn var(--duration-fast) var(--ease-standard);
+}}
+.ht-pair-overlay.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
+.ht-pair-panel {{
+  width: min(720px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.9); overflow-y: auto;
+  background: var(--bg-elevated); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
+  padding: 26px 30px; text-align: center;
+  animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
+}}
+.ht-pair-overlay.is-closing .ht-pair-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
+.ht-pair-title {{ margin: 0 0 6px; font-size: 2rem; }}
+.ht-pair-sub {{ margin: 0 0 14px; color: var(--ink-secondary); font-size: 1.05rem; }}
+.ht-pair-qr {{ background: #ffffff; padding: 14px; border-radius: var(--radius-md); display: inline-block; min-height: 200px; min-width: 200px; }}
+.ht-pair-qr canvas {{ display: block; width: 220px; height: 220px; }}
+.ht-pair-url {{ margin: 12px 0 4px; font-size: 1rem; word-break: break-all; color: var(--ink-secondary); }}
+.ht-pair-code-row {{ display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0 10px; flex-wrap: wrap; }}
+.ht-pair-code {{ font-size: 3.2rem; letter-spacing: 0.35em; font-weight: 800; color: var(--accent-match); }}
+.ht-pair-status {{ min-height: 32px; font-size: 1.1rem; color: var(--ink-secondary); margin-bottom: 8px; }}
+.ht-pair-status.is-connected {{ color: var(--accent-match); font-weight: 700; }}
+.ht-pair-actions {{ display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }}
+.ht-pair-actions .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+html.ht-tv .ht-pair-overlay,
+html.ht-tv .ht-pair-panel {{
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(7, 10, 17, 0.97) !important;
+}}
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
 /* 10-foot sizing: the search field is a primary TV control */
@@ -3565,6 +3604,10 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn" title="Search by voice with the TV remote mic" aria-label="Search Telugu movies by voice" hidden>
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <span>Voice</span>
+      </button>
+      <button type="button" class="ht-chip ht-phone-btn" id="ht-phone-btn" title="Use your phone as the mic and keyboard" aria-label="Pair your phone for voice and typing" hidden>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Phone</span>
       </button>
       <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
     </div>
@@ -4491,8 +4534,14 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         if (!fromPopState && location.hash.startsWith("#title-")) {{
           try {{ history.back(); }} catch (_) {{}}
         }}
-        if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {{
-          lastFocusedBeforeModal.focus({{ preventScroll: true }});
+        // v3.3.1: the card focused before the modal may have been hidden by the
+        // very action inside the modal (e.g. "Mark Watched") — restore focus to
+        // it only if it is still visible, else re-land on the nearest visible row.
+        const prevFocus = lastFocusedBeforeModal;
+        if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.offsetParent !== null) {{
+          prevFocus.focus({{ preventScroll: true }});
+        }} else {{
+          recoverFocus();
         }}
       }}
 
@@ -5076,6 +5125,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       //   Tier 3: scrolled deep → jump to the top mood bar + "Back again to exit"
       //   else: return false → the shell backgrounds the app (go home, not kill).
       window.htHandleBack = function () {{
+        if (pairOverlayOpen) {{ closePairOverlayUi(); return true; }}
         if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
         if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
         // Zoom-safe: CSS zoom on <html> scales scrollY, so "scrolled deep" is
@@ -5819,6 +5869,168 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         }}
       }};
 
+      /* ---------------------------------------------------------------
+       * v3.3.2 Phone-as-mic pairing (Supabase Realtime broadcast relay).
+       * Root cause fix for TVs whose microphone hardware is dead: the
+       * phone near the user becomes the mic + keyboard; its transcript
+       * arrives over an ephemeral channel and flows through the same
+       * window.htOnVoiceResult() path as the remote mic. Push-to-talk
+       * only on the phone; nothing is stored; the 4-digit code rotates
+       * per session and stale messages are dropped.
+       * Config lives in voice-config.js (Supabase URL + anon key).
+       * --------------------------------------------------------------- */
+      const VOICE_CFG = (window.HT_VOICE_CONFIG && window.HT_VOICE_CONFIG.supabaseUrl && window.HT_VOICE_CONFIG.supabaseKey)
+        ? window.HT_VOICE_CONFIG : null;
+      const pairClientId = "tv-" + Math.random().toString(36).slice(2, 10);
+      const HT_PAIR_REMOTE_URL = (VOICE_CFG && VOICE_CFG.remoteUrl) ||
+        (location.origin + location.pathname.replace(/[^/]*$/, "") + "remote.html");
+      let pairOverlayOpen = false;
+      let pairCode = "";
+      let pairClient = null;
+      let pairChannel = null;
+
+      function loadScriptOnce(id, src, cb) {{
+        const old = document.getElementById(id);
+        if (old) {{ cb(old.getAttribute("data-ok") === "1"); return; }}
+        const s = document.createElement("script");
+        s.id = id; s.src = src; s.async = true;
+        s.onload = function () {{ s.setAttribute("data-ok", "1"); cb(true); }};
+        s.onerror = function () {{ cb(false); }};
+        document.head.appendChild(s);
+      }}
+      function pairSetStatus(text, connected) {{
+        const el = document.getElementById("ht-pair-status");
+        if (!el) return;
+        el.textContent = text;
+        el.classList.toggle("is-connected", !!connected);
+      }}
+      function newPairCode() {{
+        let s = "";
+        for (let i = 0; i < 4; i++) s += String(Math.floor(Math.random() * 10));
+        return s;
+      }}
+      function teardownPairChannel() {{
+        if (pairChannel && pairClient) {{
+          try {{ pairClient.removeChannel(pairChannel); }} catch (_) {{}}
+        }}
+        pairChannel = null;
+      }}
+      function pairRender() {{
+        const codeEl = document.getElementById("ht-pair-code");
+        const urlEl = document.getElementById("ht-pair-url");
+        if (codeEl) codeEl.textContent = pairCode;
+        const link = HT_PAIR_REMOTE_URL + "#code=" + pairCode;
+        if (urlEl) {{
+          urlEl.textContent = link;
+          urlEl.setAttribute("title", link);
+        }}
+        const qrWrap = document.getElementById("ht-pair-qr");
+        if (qrWrap) {{
+          qrWrap.innerHTML = "";
+          loadScriptOnce("ht-qr-js", "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js", function (ok) {{
+            if (!ok || !window.QRCode || !window.QRCode.toCanvas || !pairCode) return;
+            try {{
+              const canvas = document.createElement("canvas");
+              window.QRCode.toCanvas(canvas, link, {{ width: 220, margin: 1 }}, function () {{}});
+              qrWrap.appendChild(canvas);
+            }} catch (_) {{}}
+          }});
+        }}
+      }}
+      function pairSubscribe(code) {{
+        if (!VOICE_CFG || !window.supabase || !window.supabase.createClient) return;
+        if (!pairClient) {{
+          pairClient = window.supabase.createClient(VOICE_CFG.supabaseUrl, VOICE_CFG.supabaseKey,
+            {{ realtime: {{ params: {{ eventsPerSecond: 8 }} }} }});
+        }}
+        teardownPairChannel();
+        const ch = pairClient.channel("ht-voice-" + code, {{ config: {{ presence: {{ key: pairClientId }} }} }});
+        ch.on("broadcast", {{ event: "msg" }}, function (m) {{
+          const p = (m && m.payload) || {{}};
+          // Freshness + sanity gate: stale codes (>15 min) and oversized
+          // payloads are dropped — the channel is public-by-code.
+          if (!p.ts || (Date.now() - Number(p.ts)) > 15 * 60 * 1000) return;
+          const text = String(p.text || "").trim();
+          if (!text || text.length > 120) return;
+          if (p.type === "transcript" || p.type === "text") {{
+            pairOverlayOpen = false;
+            closePairOverlayUi();
+            window.htOnVoiceResult(text);
+            showToast("Phone → search: " + text);
+          }}
+        }});
+        ch.on("presence", {{ event: "sync" }}, function () {{
+          const n = Object.keys(ch.presenceState() || {{}}).filter(function (k) {{ return k !== pairClientId; }}).length;
+          pairSetStatus(n > 0 ? "Phone connected — speak or type on the phone" : "Waiting for a phone…", n > 0);
+        }});
+        ch.subscribe(function (status) {{
+          if (status === "SUBSCRIBED") pairSetStatus("Waiting for a phone…", false);
+          else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") pairSetStatus("Relay unreachable — check internet", false);
+        }});
+        pairChannel = ch;
+        try {{ ch.track({{ role: "tv" }}); }} catch (_) {{}}
+      }}
+      function openPairOverlay() {{
+        if (!VOICE_CFG) return;
+        const overlay = document.getElementById("ht-pair-overlay");
+        if (!overlay) return;
+        pairOverlayOpen = true;
+        overlay.hidden = false;
+        overlay.classList.remove("is-closing");
+        if (!pairCode) {{
+          pairCode = newPairCode();
+          pairRender();
+        }}
+        loadScriptOnce("ht-supabase-js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2", function (ok) {{
+          if (ok) pairSubscribe(pairCode);
+          else pairSetStatus("Relay library failed to load — open the typed link instead", false);
+        }});
+        const closeBtn = document.getElementById("ht-pair-close");
+        if (closeBtn) closeBtn.focus({{ preventScroll: true }});
+      }}
+      function closePairOverlayUi() {{
+        const overlay = document.getElementById("ht-pair-overlay");
+        if (!overlay || overlay.hidden) return;
+        let finished = false;
+        const finish = function () {{
+          if (finished) return;
+          finished = true;
+          overlay.hidden = true;
+          overlay.classList.remove("is-closing");
+          // Keep the channel subscribed so later phone messages still land;
+          // only the overlay hides. Focus returns to the Phone button.
+          const btn = document.getElementById("ht-phone-btn");
+          if (btn && !btn.hidden) btn.focus({{ preventScroll: true }});
+        }};
+        overlay.classList.add("is-closing");
+        setTimeout(finish, 300);
+      }}
+      document.querySelectorAll(".ht-phone-btn").forEach(function (btn) {{
+        if (VOICE_CFG) btn.hidden = false;
+        btn.addEventListener("click", function () {{
+          openPairOverlay();
+        }});
+      }});
+      const pairCloseEl = document.getElementById("ht-pair-close");
+      if (pairCloseEl) pairCloseEl.addEventListener("click", closePairOverlayUi);
+      const pairShuffleEl = document.getElementById("ht-pair-shuffle");
+      if (pairShuffleEl) {{
+        pairShuffleEl.addEventListener("click", function () {{
+          pairCode = newPairCode();
+          pairRender();
+          teardownPairChannel();
+          pairSubscribe(pairCode);
+          showToast("New pairing code: " + pairCode);
+        }});
+      }}
+      // Shell hook (v3.3.2): the APK calls this when the RecognizerIntent
+      // cannot run at all (dead TV mic, no recognizer service) so the page
+      // can offer the phone pairing instead of dead-ending in a toast.
+      window.htVoiceUnavailable = function () {{
+        showToast("TV mic unavailable — pair your phone");
+        if (VOICE_CFG) openPairOverlay();
+      }};
+
       // One-tap quick-search chips: monthly search + global overlay search.
       document.querySelectorAll(".ht-quick-search").forEach((chip) => {{
         chip.addEventListener("click", () => {{
@@ -5896,6 +6108,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           label = "Filter: " + (target.textContent || "").replace(/\\s+/g, " ").trim();
         }}
         else if (target.id === "ht-voice-btn" || target.id === "ht-voice-btn-overlay") {{ label = "Search by voice"; }}
+        else if (target.id === "ht-phone-btn" || target.id === "ht-phone-btn-overlay") {{ label = "Pair phone: use it as mic & keyboard"; }}
         else if (target.classList && target.classList.contains("ht-ott-launch")) {{
           label = "Launch " + (target.getAttribute("data-platform") || "OTT app");
         }}

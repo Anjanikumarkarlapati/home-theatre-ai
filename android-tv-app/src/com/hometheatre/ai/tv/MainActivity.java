@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.2");
         // Defense in depth: this app only ever loads the GitHub Pages hub.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -149,6 +149,10 @@ public class MainActivity extends Activity {
                         startActivityForResult(voice, REQ_VOICE_SEARCH);
                     } catch (ActivityNotFoundException e) {
                         Toast.makeText(MainActivity.this, "Voice search unavailable on this TV", Toast.LENGTH_SHORT).show();
+                        // v3.3.2: dead mic / no recognizer service — let the page
+                        // offer the phone-as-mic pairing instead of dead-ending.
+                        webView.evaluateJavascript(
+                                "window.htVoiceUnavailable && window.htVoiceUnavailable();", null);
                     }
                 }
             });

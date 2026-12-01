@@ -11,6 +11,7 @@ Ad-free, Netflix-style **100% Telugu OTT cinema hub** hosted on GitHub Pages wit
 - **Monthly Telugu Releases Explorer (`Scrapling` + `TMDB`)**: Scrapes all 12 months of current-year Telugu releases (highlighting the current month) and merges with TMDB & JustWatch India so users can browse every month and select any title.
 - **X, Instagram & Reddit Social Pulse (`Agent Reach` + `social_pulse.py`)**: Combines Bayesian vote shrinkage (preventing Day-1 PR/fan-brigading distortion) with X (`#TeluguOTT`) buzz, Instagram Reels rewatchability, and Reddit (`r/tollywood`, `r/MoviesTelugu`) word-of-mouth. See [docs/AGENT_REACH_INSIGHTS.md](docs/AGENT_REACH_INSIGHTS.md).
 - **Standalone Android TV App (`android-tv-app/`)**: Hardware-accelerated WebView TV app that launches movies directly in **Netflix, Amazon Prime Video, JioHotstar, aha, SonyLIV, ZEE5, Sun NXT, ETV Win, and YouTube TV**.
+- **Phone-as-Mic Voice & Keyboard (v3.3.2)**: On TVs whose microphone hardware is dead (broken remote mic, no far-field array), any phone becomes the TV's mic + keyboard — scan the QR on the TV's **Phone** button, push-to-talk (`te-IN`/`en-IN`) or type, and the text lands in the hub search via the same `htOnVoiceResult` path. Relay: ephemeral Supabase Realtime broadcast channel (push-to-talk only, nothing stored, 4-digit pairing code rotates per session). Setup: fill `voice-config.js` with your Supabase URL + anon key; page: `remote.html`.
 
 ## Build, test & iterate
 

@@ -215,9 +215,28 @@ def movie_text(movie: dict[str, Any]) -> str:
         str(movie.get("director") or ""),
         str(movie.get("cast") or ""),
         " ".join(genres),
-        str(movie.get("release_date") or "")[:4],
     ]
     return " ".join(p for p in parts if p)
+
+
+_STUDENT_SKIP_RE = re.compile(r"^[0-9]+$")
+
+
+def _student_tokens(text: str) -> list[str]:
+    """Tokens the Bernoulli student may learn from.
+
+    Drops pure-number tokens (release years let the student memorize *era*, not
+    mood) and Telugu-script tokens (unlearnable at this corpus size, and they
+    bloat the exported client model).
+    """
+    out: list[str] = []
+    for t in _TOK_RE.findall((text or "").lower()):
+        if _STUDENT_SKIP_RE.match(t):
+            continue
+        if _TELUGU_SCRIPT_RE.match(t):
+            continue
+        out.append(t)
+    return out
 
 
 def _seed_keys(mood: str) -> set[str]:
@@ -328,8 +347,8 @@ class TeluguClassifier:
     @staticmethod
     def _train_doc(movie: dict[str, Any]) -> list[str]:
         """Title words are repeated: short Telugu titles carry most of the signal."""
-        toks = _tokens(movie_text(movie))
-        title_toks = _tokens(str(movie.get("title") or ""))
+        toks = _student_tokens(movie_text(movie))
+        title_toks = _student_tokens(str(movie.get("title") or ""))
         return toks + title_toks + title_toks
 
     @staticmethod
@@ -400,7 +419,7 @@ class TeluguClassifier:
     def text_scores(self, text: str) -> dict[str, float]:
         if not self.vocab:
             return {m: 0.0 for m in MOODS}
-        vec = self._vectorize(_tokens(text))
+        vec = self._vectorize(_student_tokens(text))
         return {m: self._sigmoid(self._logit(vec, m)) for m in MOODS}
 
     def classify(self, movie: dict[str, Any], *, text_only: bool = False) -> dict[str, float]:
@@ -419,7 +438,13 @@ class TeluguClassifier:
                 # Cold start (tiny corpus / offline CI): structural prior only.
                 score = 0.62 * g + 0.38 * k
             else:
-                score = 0.45 * text_scores.get(mood, 0.0) + 0.35 * g + 0.20 * k
+                # Evidence-gated student: when neither the genre prior nor the
+                # lexicon sees any signal for a mood, a saturated student (a
+                # small-corpus overfit) must not promote that mood on its own —
+                # its weight shrinks to a floor instead of the full 0.45.
+                evidence = min(1.0, g + k)
+                text_weight = 0.45 * (0.30 + 0.70 * evidence)
+                score = text_weight * text_scores.get(mood, 0.0) + 0.35 * g + 0.20 * k
             if key and key in _seed_keys(mood):
                 score = max(score, 0.93)
             out[mood] = round(min(0.99, max(0.01, score)), 3)
@@ -632,6 +657,60 @@ class OTTRouter:
 
 
 # ------------------------------------------------------------------------- helpers
+def _coherent_moods(moods: list[str], rail_mood: str, scores: dict[str, float]) -> list[str]:
+    """Ensure a title carries its rail's mood among its final chips (top-3 kept).
+
+    The classifier is multi-label and often right — a whodunit comedy *is* also
+    a thriller — but the menu must never show a Comedy-rail card whose mood
+    chips read Thriller/Horror only. The rail mood is the strongest user-visible
+    promise, so it wins a slot: dropped is the lowest-scored unrelated mood.
+    """
+    moods = [m for m in (moods or []) if m in MOODS and m != rail_mood]
+    if rail_mood not in MOODS:
+        return (moods[:3] or ["family"])
+    if rail_mood == "edge_of_seat":
+        moods.insert(0, rail_mood)
+    elif len(moods) >= 3:
+        weakest = min(moods, key=lambda m: scores.get(m, 0.0))
+        moods = [m for m in moods if m != weakest]
+        moods.append(rail_mood)
+    else:
+        moods.append(rail_mood)
+    return moods[:3] or ["family"]
+
+
+def stamp_rail_moods(catalog: dict[str, Any]) -> int:
+    """Stamp each mood rail's mood onto its titles' final ``moods`` chips.
+
+    Called by ``classify_catalog`` after per-title classification so the menu is
+    self-consistent: every card inside ``mood_rails[mood]`` advertises ``mood``.
+    Adjustments propagate to every duplicate copy of the same movie id (the
+    monthly merge stores copies of rail dicts), and the number of adjusted
+    titles is returned.
+    """
+    adjustments: dict[int, list[str]] = {}
+    for rail_mood, rail in (catalog.get("mood_rails") or {}).items():
+        if rail_mood not in MOODS:
+            continue
+        for m in rail or []:
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            before = list(m.get("moods") or [])
+            after = _coherent_moods(before, rail_mood, m.get("mood_scores") or {})
+            if after != before:
+                m["moods"] = after
+                adjustments[int(m["id"])] = after
+    if not adjustments:
+        return 0
+    # Propagate to every other object sharing an adjusted id (duplicates live in
+    # fresh_ott / social_trending / monthly copies).
+    for m in _all_catalog_movies(catalog):
+        mid = int(m.get("id") or 0)
+        if mid in adjustments and m.get("moods") != adjustments[mid]:
+            m["moods"] = list(adjustments[mid])
+    return len(adjustments)
+
+
 def _iter_catalog_movies(catalog: dict[str, Any]) -> list[dict[str, Any]]:
     seen: dict[int, dict[str, Any]] = {}
 
@@ -757,6 +836,12 @@ def classify_catalog(
     for m in movies:
         classify_movie(m, classifier, None)
         m["classifier_engine"] = str(m.get("classifier_engine") or classifier.tier)
+
+    # Menu coherence: a card presented in mood_rails[mood] must advertise that
+    # mood among its chips (a whodunit comedy keeps Thriller but also keeps the
+    # Comedy rail promise). Runs before routing so OTT affinity learns the
+    # corrected buckets.
+    stats["rail_stamped"] = stamp_rail_moods(catalog)
 
     # Route only after every title carries its final moods: platform affinity is
     # learned from the classifier's buckets, not from the pre-classification labels.

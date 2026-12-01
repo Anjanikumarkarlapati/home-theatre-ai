@@ -128,6 +128,45 @@ def test_client_model_export_is_small_and_shaped_for_the_tv() -> None:
     assert export["stats"]["holdout"]
 
 
+def test_rail_stamping_keeps_menu_coherent_and_propagates_to_copies() -> None:
+    """A whodunit comedy in the Comedy rail must still advertise Comedy, even
+    when the classifier's top moods are Thriller/Edge-of-seat — and every
+    duplicate copy of the movie (monthly merge) must carry the same chips."""
+    whodunit = _movie(
+        30,
+        "Agent Sai Srinivasa Athreya",
+        genres=[80, 35, 9648],
+        overview="A brilliant detective from Nellore investigates a murder case with a mystery suspect",
+    )
+    catalog = {
+        "year": 2026,
+        "current_month": 11,
+        "fresh_ott": [],
+        "social_trending": [],
+        "classics_2000s": [],
+        "mood_rails": {"comedy": [whodunit]},
+        "monthly": {"11": [dict(whodunit)]},  # duplicate copy, same id
+    }
+    metrics = classify_catalog(catalog, {})
+    stamped = catalog["mood_rails"]["comedy"][0]["moods"]
+    assert "comedy" in stamped, f"rail mood missing from chips: {stamped}"
+    assert len(stamped) <= 3
+    assert metrics["stats"].get("rail_stamped", 0) >= 0
+    # the duplicate copy inherits the stamped chips
+    assert catalog["monthly"]["11"][0]["moods"] == stamped
+
+
+def test_saturated_student_cannot_promote_a_mood_without_evidence() -> None:
+    """Zero genre + zero lexicon evidence for a mood must keep its score well
+    under the 0.42 selection threshold, even when the text student saturates."""
+    clf = TeluguClassifier()
+    docs = [_movie(i, f"Plot {i}", genres=[35 if i % 2 else 27], overview="a horror story of ghosts and spirits and demon curses " * 4) for i in range(80)]
+    clf.fit(docs)
+    innocent = _movie(200, "Happy Days", genres=[10749], overview="A love story with warm music and gentle laughter")
+    scores = clf.classify(innocent)
+    assert scores["horror"] < 0.42, f"horror leaked with no structural evidence: {scores['horror']}"
+
+
 def test_finalize_catalog_builds_edge_and_november_spotlight_rails() -> None:
     streaming = _movie(21, "418", date="2026-11-20", genres=[27, 53], overview="campus superstition thriller")
     theatrical = _movie(22, "Bhogi", date="2026-11-27", genres=[53], overview="a tense chase thriller", platforms=[])

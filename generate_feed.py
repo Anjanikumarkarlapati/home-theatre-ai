@@ -3115,7 +3115,8 @@ a.ht-ott-chip:hover {{
   position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, var(--accent-mauve));
   transform: scaleX(0); transform-origin: left center; transition: transform var(--duration-medium-min) var(--ease-move);
 }}
-.ht-mood-pill:active {{ transform: translateY(-1px) scale(0.97); }}
+/* Press-settle removed: the :focus lift below covers the same gesture, so the
+ * :active scale was a second, compounding motion (motion restraint). */
 .ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, var(--mood-fallback)); }}
 @media (hover: hover) and (pointer: fine) {{
   .ht-mood-pill:hover {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, var(--mood-fallback)); }}

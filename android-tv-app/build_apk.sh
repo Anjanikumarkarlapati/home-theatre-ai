@@ -20,9 +20,6 @@ elif [[ ! -f tv-release.keystore ]]; then
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
-
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 BUILD_TOOLS="$(ls -1d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
 PLATFORM="$(ls -1d "$SDK_ROOT"/platforms/android-* | sort -V | tail -n 1)"

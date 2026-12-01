@@ -12,3 +12,4 @@ android-tv-app/build/
 *.jks
 *.idsig
 HomeTheatreAI.apk
+HomeTheatreAI_v*.apk

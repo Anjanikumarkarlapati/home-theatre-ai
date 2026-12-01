@@ -167,6 +167,46 @@ def test_saturated_student_cannot_promote_a_mood_without_evidence() -> None:
     assert scores["horror"] < 0.42, f"horror leaked with no structural evidence: {scores['horror']}"
 
 
+def test_social_gold_holdout_fixture_is_loadable_and_labelled() -> None:
+    """The community-sourced XY fixture (Reddit/X/Instagram) must stay loadable
+    with valid mood labels and rating bands — the audit gate depends on it."""
+    import json
+    from pathlib import Path
+
+    fixture = Path(__file__).resolve().parent.parent / "tests" / "data" / "social_mood_gold.json"
+    assert fixture.exists(), "social mood gold fixture missing"
+    data = json.loads(fixture.read_text(encoding="utf-8"))
+    items = data.get("items") or []
+    assert items, "fixture has no gold mentions"
+    for it in items:
+        assert it["mood"] in MOODS
+        assert it["rating_band"] in {"high", "mid", "low"}
+        assert it["platform"] in {"reddit", "x", "instagram", "web"}
+
+
+def test_ott_pick_always_names_a_streaming_platform() -> None:
+    """The chosen menu (Netflix, Amazon Prime, ...) must match reality: for every
+    catalog title, ott_pick.platform is one of the title's own platforms."""
+    import json
+    from pathlib import Path
+
+    cache = Path(__file__).resolve().parent.parent / ".catalog_cache.json"
+    if not cache.exists():
+        return  # CI feeds build their own cache; nothing to check offline
+    catalog = json.loads(cache.read_text(encoding="utf-8"))
+    checked = 0
+    for rail in (catalog.get("mood_rails") or {}).values():
+        for m in rail or []:
+            platforms = [str(p) for p in (m.get("platforms") or [])]
+            pick = str((m.get("ott_pick") or {}).get("platform") or "")
+            if not platforms:
+                assert not pick, f"{m.get('title')} picked '{pick}' with no platforms"
+                continue
+            assert pick in platforms, f"{m.get('title')}: pick '{pick}' not in {platforms}"
+            checked += 1
+    assert checked > 0
+
+
 def test_finalize_catalog_builds_edge_and_november_spotlight_rails() -> None:
     streaming = _movie(21, "418", date="2026-11-20", genres=[27, 53], overview="campus superstition thriller")
     theatrical = _movie(22, "Bhogi", date="2026-11-27", genres=[53], overview="a tense chase thriller", platforms=[])

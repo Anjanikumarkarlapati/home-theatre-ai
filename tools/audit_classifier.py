@@ -32,6 +32,7 @@ import argparse
 import json
 import os
 import sys
+from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,8 +48,10 @@ from telugu_classifier import (  # noqa: E402
     _coherent_moods,
     norm_key,
 )
+from collections import defaultdict  # noqa: E402
 
 DEFAULT_LABEL_F1 = 0.60         # fresh rebuild vs cached build labels
+DEFAULT_GOLD_F1 = 0.50          # community-sourced XY holdout floor (small fixture; tightened as it grows)
 DEFAULT_SEED_KEEP = 0.75        # >= 75% of curated anchors land in their bucket
 MIN_RAIL_SIZE = 5
 
@@ -125,7 +128,73 @@ def fresh_pipeline(catalog: dict) -> tuple[TeluguClassifier, dict[int, dict], di
     return clf, probes, raw, stamped
 
 
-def audit(catalog: dict, label_f1: float, seed_keep: float) -> tuple[bool, dict]:
+def social_gold_holdout(catalog: dict, raw_labels: dict[int, list[str]]) -> dict | None:
+    """XY holdout against community-sourced gold labels (Reddit/X/Instagram).
+
+    X = the catalog's own movie features; Y = real community mood tags mined
+    from recommendation threads (tests/data/social_mood_gold.json, grouped by
+    mood and rating band). The classifier must recover the community's mood
+    labels from features alone. Returns None when no fixture exists.
+    """
+    gold_path = ROOT / "tests" / "data" / "social_mood_gold.json"
+    if not gold_path.exists():
+        return None
+    data = json.loads(gold_path.read_text(encoding="utf-8"))
+    cached_all = all_movies(catalog)
+    title_key = {}
+    for mid, m in cached_all.items():
+        title_key[norm_key(str(m.get("title") or ""))] = mid
+
+    community: dict[int, set[str]] = defaultdict(set)
+    ratings: dict[int, float] = {}
+    for it in data.get("items") or []:
+        mid = title_key.get(norm_key(str(it.get("title") or "")))
+        if mid and it.get("mood") in MOODS:
+            community[mid].add(it["mood"])
+            ratings[mid] = float(it.get("rating") or 0.0)
+
+    if not community:
+        return None
+    stats = {m: {"tp": 0, "fp": 0, "fn": 0} for m in MOODS}
+    for mid, y in community.items():
+        pred = set(raw_labels.get(mid, []))
+        for mood in MOODS:
+            if mood in pred and mood in y:
+                stats[mood]["tp"] += 1
+            elif mood in pred:
+                stats[mood]["fp"] += 1
+            elif mood in y:
+                stats[mood]["fn"] += 1
+    f1s: dict[str, float] = {}
+    for mood, s in stats.items():
+        p = s["tp"] / (s["tp"] + s["fp"]) if s["tp"] + s["fp"] else 0.0
+        r = s["tp"] / (s["tp"] + s["fn"]) if s["tp"] + s["fn"] else 0.0
+        f1s[mood] = round(2 * p * r / (p + r) if p + r else 0.0, 3)
+    evaluated = {m: s for m, s in stats.items() if s["tp"] + s["fp"] + s["fn"]}
+    macro_f1 = round(sum(f1s[m] for m in evaluated) / len(evaluated), 3) if evaluated else 0.0
+    bands: Counter[str] = Counter(rating_band(ratings[mid]) for mid in community)
+    return {
+        "n_titles": len(community),
+        "rating_bands": dict(sorted(bands.items())),
+        "per_mood": {m: f1s[m] for m in sorted(evaluated)},
+        "macro_f1": macro_f1,
+        "misses": {
+            str(cached_all[mid].get("title")): sorted(y - set(raw_labels.get(mid, [])))
+            for mid, y in sorted(community.items())
+            if y - set(raw_labels.get(mid, []))
+        },
+    }
+
+
+def rating_band(vote: float) -> str:
+    if vote >= 7.5:
+        return "high"
+    if vote >= 6.0:
+        return "mid"
+    return "low"
+
+
+def audit(catalog: dict, label_f1: float, seed_keep: float, gold_f1: float) -> tuple[bool, dict]:
     clf, probes, raw_labels, stamped_labels = fresh_pipeline(catalog)
     rails = rail_membership(catalog)
     cached_all = all_movies(catalog)
@@ -211,7 +280,26 @@ def audit(catalog: dict, label_f1: float, seed_keep: float) -> tuple[bool, dict]
     if anchor_total and ratio < seed_keep:
         fails.append(f"seed anchors: only {anchor_total - anchor_fails}/{anchor_total} landed in their own bucket (min {seed_keep:.0%})")
 
-    # 4. structural (hard gate) ------------------------------------------------
+    # 4. OTT menu alignment (hard gate): the classifier's ott_pick must name a
+    #    platform the title actually streams on, so tapping a mood card opens
+    #    the right menu (Netflix, Amazon Prime, ...) and never a dead app.
+    routing: list[str] = []
+    for mid, m in cached_all.items():
+        pick = m.get("ott_pick") or {}
+        platform = str(pick.get("platform") or "")
+        platforms = [str(p) for p in (m.get("platforms") or [])]
+        if not platforms:
+            if platform:
+                routing.append(f"{m.get('title')}: ott_pick '{platform}' but no platforms listed")
+            continue
+        if not platform:
+            routing.append(f"{m.get('title')}: {len(platforms)} platform(s) but empty ott_pick")
+        elif platform not in platforms:
+            routing.append(f"{m.get('title')}: ott_pick '{platform}' not in platforms {platforms}")
+    report["platform_alignment"] = {"issues": routing, "ok": not routing}
+    fails.extend(routing)
+
+    # 5. structural (hard gate) ------------------------------------------------
     structural: list[str] = []
     for mood, rail in rails.items():
         if len(rail) < MIN_RAIL_SIZE:
@@ -229,6 +317,13 @@ def audit(catalog: dict, label_f1: float, seed_keep: float) -> tuple[bool, dict]
     report["structural"] = {"issues": structural, "ok": not structural}
     fails.extend(structural)
 
+    # 6. social-gold XY holdout (community labels as the external Y) ----------
+    gold = social_gold_holdout(catalog, raw_labels)
+    if gold:
+        report["social_gold"] = gold
+        if gold["macro_f1"] < gold_f1:
+            fails.append(f"social-gold holdout macro F1 {gold['macro_f1']} below {gold_f1} ({gold['n_titles']} community titles)")
+
     report["passed"] = not fails
     report["failures"] = fails
     return not fails, report
@@ -238,12 +333,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--catalog", default=str(ROOT / ".catalog_cache.json"))
     ap.add_argument("--label-f1", type=float, default=DEFAULT_LABEL_F1)
+    ap.add_argument("--gold-f1", type=float, default=DEFAULT_GOLD_F1)
     ap.add_argument("--seed-keep", type=float, default=DEFAULT_SEED_KEEP)
     ap.add_argument("--json", action="store_true", help="print the full JSON report")
     args = ap.parse_args()
 
     catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8"))
-    ok, report = audit(catalog, args.label_f1, args.seed_keep)
+    ok, report = audit(catalog, args.label_f1, args.seed_keep, args.gold_f1)
 
     print(f"Classifier audit | engine={report['engine']} | movies={report['movies']}")
     for mood, r in report["rails"].items():
@@ -255,6 +351,14 @@ def main() -> int:
     print(f"  seed anchors {sa['in_bucket']}/{sa['checked']} in bucket ({sa['ratio']:.0%})")
     st = report["structural"]
     print(f"  structural: {'OK' if st['ok'] else f'{len(st['issues'])} issue(s)'}")
+    pa = report.get("platform_alignment") or {}
+    print(f"  OTT alignment: {'OK' if pa.get('ok', True) else f'{len(pa['issues'])} issue(s)'}")
+    # social-gold holdout results, when the fixture exists
+    sg = report.get("social_gold")
+    if sg:
+        print(f"  social gold ({sg['n_titles']} titles, bands {sg['rating_bands']}): macro F1 {sg['macro_f1']}")
+        for title, miss in sg["misses"].items():
+            print(f"      miss: {title} <- community {miss}")
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     print("RESULT: " + ("PASS" if ok else "FAIL"))

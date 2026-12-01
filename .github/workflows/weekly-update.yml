@@ -1,4 +1,4 @@
-name: Weekly India OTT Feed Update
+name: India OTT Feed Update (daily, weekly & monthly)
 
 on:
   push:
@@ -14,7 +14,12 @@ on:
       - "tests/**"
       - ".github/workflows/weekly-update.yml"
   schedule:
+    # Daily: every movie gets refreshed metadata, live Reddit pulse & re-ranked
+    # mood rails each morning.
+    - cron: "30 2 * * *"
+    # Weekly: full catalog rebuild with Gemini enrichment & link verification.
     - cron: "0 18 * * 0,3"
+    # Monthly: month rollover — the Telugu releases calendar resets on the 1st.
     - cron: "0 6 1 * *"
   workflow_dispatch:
 
@@ -55,10 +60,12 @@ jobs:
       # Accuracy gate: the freshly built catalog must classify coherently with
       # the menu (every mood-rail card advertises its rail mood, cold-rebuild
       # labels agree with the build that curated the menu, curated anchors land
-      # in their own bucket). A failing gate blocks the commit, so the TV never
-      # gets a feed whose mood rails contradict their cards.
+      # in their own bucket, ott_pick names a platform the title streams on,
+      # and the community-sourced Reddit/X/Instagram mood holdout holds).
+      # A failing gate blocks the commit, so the TV never gets a feed whose
+      # mood rails contradict their cards.
       - name: Classifier accuracy gate (menu coherence)
-        run: python tools/audit_classifier.py --label-f1 0.60 --seed-keep 0.75
+        run: python tools/audit_classifier.py --label-f1 0.60 --seed-keep 0.75 --gold-f1 0.50
 
       - name: Commit and push updated index.html
         run: |

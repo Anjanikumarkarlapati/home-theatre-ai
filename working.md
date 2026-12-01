@@ -14,7 +14,7 @@
 - Local TV IP (`192.168.1.12:5555`) appears only in `working.md`/shots — RFC1918 private address, harmless outside the home LAN.
 
 **Accepted risks (documented, optional hardening):**
-- `tv-release.keystore` + plaintext password (`pass:hometheatre` in `build_apk.sh`) are committed on purpose for signature-stable sideload updates. Trade-off: anyone can clone-and-sign. Recommended future step: move keystore (base64) + password into GitHub Secrets and strip the plaintext from the script.
+- ~~`tv-release.keystore` + plaintext password~~ **(fixed 2026-12-01)**: keystore passwords moved to GitHub Secrets (`SIGNING_STORE_PASS` / `SIGNING_KEY_PASS` / `SIGNING_KEYSTORE_B64`); `build_apk.sh` no longer contains any password. Residual: the plaintext password remains in **old git history** (pre-2026-12-01 commits) — see "history purge decision" below.
 - Commit author email is the personal Gmail; switching to a GitHub noreply address would reduce metadata exposure.
 
 **TV app hardening shipped (v3.3.1, versionCode 8):**

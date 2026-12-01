@@ -1540,18 +1540,20 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
     why_line = str(m.get("why") or "").strip()
 
     if poster_url:
+        match_html = f'<span class="ht-match-pill">{match_pct}% Match</span>' if match_pct >= 75 else ""
         poster_html = (
             f'<div class="ht-poster-frame">'
             f'<img src="{html.escape(poster_url)}" alt="{html.escape(title)} poster" loading="lazy" decoding="async">'
-            f'<span class="ht-match-pill">{match_pct}% Match</span>'
+            f"{match_html}"
             f"</div>"
         )
     else:
         fb_accent = MOOD_ACCENTS.get((moods[0] if moods else "family"), "#9aa4ff")
         fb_glyph = (title[:1] or "T").upper()
+        match_html = f'<span class="ht-match-pill">{match_pct}% Match</span>' if match_pct >= 75 else ""
         poster_html = (
             f'<div class="ht-poster-fallback" style="--fb-accent: var(--mood-{html.escape(moods[0] if moods else "family")}, var(--mood-fallback))">'
-            f'<span class="ht-match-pill">{match_pct}% Match</span>'
+            f"{match_html}"
             f'<span class="ht-poster-fallback-glyph" aria-hidden="true">{html.escape(fb_glyph)}</span>'
             f'<div class="ht-poster-fallback-title">{html.escape(title)}</div>'
             f'<div class="ht-poster-fallback-meta">{html.escape(lang_label)} · {html.escape(rdate or year)}</div>'
@@ -1650,9 +1652,8 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         f'<div class="ht-card-body">'
         f'<h3 class="ht-movie-title">{html.escape(title)}</h3>'
         f'<div class="ht-meta-row">'
-        f'<span class="ht-social-tag">{html.escape(social_badge)}</span>'
         f'<span class="ht-meta-score">{html.escape(score_txt)}</span>'
-        f"<span>{html.escape(rdate if section_key.startswith('month_') and rdate else year)}</span>"
+        f"<span>{html.escape(year)}</span>"
         f"<span>{html.escape(lang_label)}</span>"
         + (f"<span>{html.escape(genres)}</span>" if genres else "")
         + lang_badge
@@ -3034,8 +3035,8 @@ a.ht-ott-chip:hover {{
 .ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
 .ht-empty {{ padding: 24px; color: var(--ink-muted); background: var(--bg-card); border-radius: var(--radius-md); }}
 .ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; }}
-.ht-why-line::before {{ content: "\201C"; color: var(--accent-gold); font-weight: 700; }}
-.ht-why-line::after {{ content: "\201D"; color: var(--accent-gold); font-weight: 700; }}
+.ht-why-line::before {{ content: "C"; color: var(--accent-gold); font-weight: 700; }}
+.ht-why-line::after {{ content: "D"; color: var(--accent-gold); font-weight: 700; }}
 
 @keyframes htFadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
 @keyframes htScaleIn {{ from {{ opacity: 0; transform: scale(0.96) translateY(8px); }} to {{ opacity: 1; transform: scale(1) translateY(0); }} }}

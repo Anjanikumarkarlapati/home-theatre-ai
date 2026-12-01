@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.3");
         // Defense in depth: this app only ever loads the GitHub Pages hub.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);

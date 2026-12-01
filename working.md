@@ -1,7 +1,34 @@
 # Home Theatre AI — Working State
 
-- **Last Updated**: 2026-12-01 13:35 IST
-- **Active Goal**: v3.3 "Every-Age One-Press" shipped, CI-built, installed on the real TV (192.168.1.12), and live-verified with screencaps.
+- **Last Updated**: 2026-12-01 14:05 IST
+- **Active Goal**: v3.3.1 security-hardened shell live on the TV (versionCode 8) + full GitHub leak audit clean.
+
+## Security Audit (2026-12-01, security-auditor pass)
+
+**GitHub leak check — CLEAN:**
+- Full git history (all branches): no TMDB keys (32-hex), no Google/Gemini `AIza…` keys, no `sk-` tokens ever committed.
+- `.env` (TMDB + GEMINI keys) is gitignored and was never committed; CI reads them from GitHub encrypted secrets (`secrets.TMDB_API_KEY` / `secrets.GEMINI_API_KEY`).
+- Deployed GitHub Pages page scanned: no embedded keys or tokens.
+- Workflows use default `contents: write` (needed for release commits); no `pull_request_target`, no secret echoing.
+- Tracked files: no personal emails/phones; "Made by ANJANI KUMAR" is intentional branding; commit author email is standard git metadata.
+- Local TV IP (`192.168.1.12:5555`) appears only in `working.md`/shots — RFC1918 private address, harmless outside the home LAN.
+
+**Accepted risks (documented, optional hardening):**
+- `tv-release.keystore` + plaintext password (`pass:hometheatre` in `build_apk.sh`) are committed on purpose for signature-stable sideload updates. Trade-off: anyone can clone-and-sign. Recommended future step: move keystore (base64) + password into GitHub Secrets and strip the plaintext from the script.
+- Commit author email is the personal Gmail; switching to a GitHub noreply address would reduce metadata exposure.
+
+**TV app hardening shipped (v3.3.1, versionCode 8):**
+- `handleUri()`: unknown HTTPS links no longer navigate the WebView to off-site pages (phishing surface closed) — blocked with a toast; OTT launches only via the allowlisted package/deep-link table; `http` blocked; `tvapp://` package allowlist.
+- All `@JavascriptInterface` methods origin-gated: `launchOtt`, `startVoiceSearch`, `playClickSound` enforce `trusted()` (https + PAGES_HOST); `hasVoiceSearch` returns a startup-cached boolean (StrictMode: no binder calls on the JS-bridge thread).
+- Voice transcript injected via `JSONObject.quote()` (no eval path).
+- Existing defenses verified in code: HTTPS-only pinned start URL, cleartext blocked (manifest + `MIXED_CONTENT_NEVER_ALLOW`), file/content access off, SafeBrowsing on, `allowBackup=false`, minSdk 24 (no `addJavascriptInterface` pre-17 RCE), localStorage holds only watch-list IDs + UI prefs (no PII).
+- Live-verified on 192.168.1.12: cold launch, Voice button visible, no StrictMode/FATAL in logcat; evidence `docs/shots/v331b_final.png`.
+
+**Race notes for future sessions:** the weekly CI commits `chore: update Telugu OTT moods…` can land between your push and CI's — if a push is rejected, `git pull --rebase --autostash origin main` then push again (autostash preserves the parallel session's unstaged work).
+
+---
+
+# Previous: v3.3 Every-Age One-Press (13:35 IST)
 
 - **Commits on `origin/main`** (this session):
   - `2961849`: **feat(tv v3.3): Every-Age One-Press** — 2D visual-row modal navigation (ArrowRight no longer teleports to the bottom of "More like this"); remote-key normalizer (Enter/Select/Accept/Space/DPAD_CENTER = keys 13/23/66/160, Play/Pause = 1-tap direct OTT launch, Search key, Ch± rail jump, 0–9 mood shortcuts with `[1]–[9]` badges); 350ms double-launch guard + `e.repeat` guard; native `RecognizerIntent` voice search (`HTAndroidBridge.startVoiceSearch()` → `window.htOnVoiceResult()`; Voice buttons auto-shown when the shell confirms `hasVoiceSearch()`); 3-tier Smart Back (overlay → top menu + "Back again to exit" → background app); `recoverFocus()` on every filter/watch transition + `window.htRestoreFocus()` from `onResume()`; 3-cue focus (4px gold outline + 2px dark inner rim + elevation, zero GPU blur); `ht-input-dpad` vs `ht-input-pointer` modality (D-pad mode shows the clean "OK · Open & Play on [OTT]" card prompt, pointer mode gets ≥44px (48px touch) targets); **A+ Easy Mode** (`html.ht-easy`, persisted `ht_easy_mode`: ≥62px buttons, larger print, AI/social charts hidden, simplified modal); live Bottom Remote Helper Dock inside the 5% overscan safe zone; labeled Search pill; monthly search + Clear wrapped in `data-tv-row="controls"` with ArrowRight→Clear and 1-tap quick-search chips (Comedy/Family/Thriller/Edge/2000s/Netflix/Prime/ZEE5); mood-pill OK lands focus straight on the first card of that rail; bigger OTT brand logos (card chips 24px, buttons 26px, modal primary 30px, ×1.25 in Easy Mode); header overflow edge-fades only when a row actually overflows.

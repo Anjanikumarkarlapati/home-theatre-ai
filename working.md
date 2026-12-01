@@ -1,9 +1,27 @@
 # Home Theatre AI — Working State
 
-- **Last Updated**: 2026-12-01 14:45 IST
-- **Active Goal**: v3.3.1 security-hardened + secrets-based CI signing + zoom self-recalibration — all live on the TV (versionCode 8).
+- **Last Updated**: 2026-12-01 10:05 IST
+- **Active Goal**: v3.3.2 (versionCode 9) live on the TV — full live-test suite passed, mark-watched focus flow fixed end-to-end.
 
-## Zoom-wedge root cause found & fixed (2026-12-01 14:45 IST)
+## Live Test Suite (2026-12-01, real TV 192.168.1.12, evidence in docs/shots/LT*.png + FIN*.png)
+
+| # | Test | Result |
+|---|---|---|
+| LT1 | Cold launch: initial focus on Hero Play, helper dock, grid fit, Voice button, `[1]–[9]` badges, OTT logos | ✅ `LT1_cold` |
+| LT2a | Rail card OK → movie modal opens | ✅ `LT2a_modal` |
+| LT2b | Modal ArrowRight: Play → Watch Trailer (no bottom teleport, 2D visual-row nav) | ✅ `LT2b_right` |
+| LT2c | Modal ArrowDown: enters "More like this" preserving the column | ✅ `LT2c_down` |
+| LT3 | **Mark Watched → focus recovery** — two live-found bugs fixed: (1) hidden pre-modal card couldn't take focus back → `restoreFocusAfterModalClose()`; (2) restore ran during the 300ms exit animation while modal buttons were still visible → deferred into `finish()`; (3) re-landing preferred the header controls → now prefers the **same rail** | ✅ `FIN2_markwatched_focus` (focus on next card in the same rail) |
+| LT4 | A+ Easy Mode toggle via D-pad (My Taste → A+ Easy) + enlarged UI | ✅ `LT4e_easy_on` |
+| LT5 | Number key `3` → Thriller rail + first-card focus + prompt | ✅ `LT5_thriller_jump` |
+| LT6 | Smart Back tier-3 (deep scroll → top) — verified; the TV firmware then auto-launched Netflix (its own OTT-source watcher, documented quirk) | ✅ `LT7_return` |
+| LT7 | Return from Netflix → `htRestoreFocus` restores visible focus | ✅ `LT7_return` |
+
+**New root cause fixed during testing**: TV WebView serves a 10-minute-cached hub (`LOAD_DEFAULT`), so mid-test deploys were invisible. Permanent fix: the shell now loads `START_URL?v=<versionName>` (per-release cache-buster, same origin → localStorage preserved). v3.3.2/versionCode 9 built by CI from `cb3b1a3`, installed `Success`.
+
+**Also noted**: parallel session's `test_voice_pairing.py` briefly failed asserting `service_role` not in the hub JS — verified **zero** occurrences in local + deployed hub (no leak); their tests now pass (29/29).
+
+## GitHub Actions signing via secrets (2026-12-01 14:00 IST)
 
 **Symptom**: after `adb install -r` + cold start (and after returning from Netflix),
 the hub rendered unzoomed (left half of the 1080p design, no dock/focus ring) and

@@ -2997,7 +2997,6 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   display: flex;
   align-items: flex-end;
   padding: 42px;
-  transition: background-image 320ms ease;
 }}
 .ht-hero-content {{ max-width: 680px; }}
 .ht-hero-eyebrow {{
@@ -3152,12 +3151,10 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   scrollbar-width: none;
   overscroll-behavior-x: contain;
   scroll-behavior: auto;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, var(--edge-fade) var(--gutter), var(--edge-fade) calc(100% - 56px), transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0, var(--edge-fade) var(--gutter), var(--edge-fade) calc(100% - 56px), transparent 100%);
 }}
 .ht-rail::-webkit-scrollbar {{ display: none; }}
 /* Staggered rail reveal (GPU-only: opacity + transform, capped at the 6th card) */
-.ht-rail .ht-card {{ animation: htScaleIn var(--duration-medium) var(--ease-entrance) both; }}
+.ht-rail .ht-card {{ animation: htScaleIn var(--duration-medium) var(--ease-entrance) forwards; }}
 .ht-rail .ht-card:nth-child(2) {{ animation-delay: 60ms; }}
 .ht-rail .ht-card:nth-child(3) {{ animation-delay: 120ms; }}
 .ht-rail .ht-card:nth-child(4) {{ animation-delay: 180ms; }}
@@ -3804,6 +3801,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 }}
 .ht-search-panel {{
   width: min(1100px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.88); overflow-y: auto;
+  scroll-padding-top: 72px;
   background: var(--bg-elevated); color: var(--ink-primary);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
   padding: 22px;
@@ -4279,6 +4277,7 @@ html.ht-easy .ht-viewall-card {{ flex: 0 0 220px; width: 220px; }}
 .ht-viewall-overlay.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
 .ht-viewall-panel {{
   width: min(1280px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.9); overflow-y: auto;
+  scroll-padding-top: 72px;
   background: var(--bg-elevated); color: var(--ink-primary);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
@@ -4580,7 +4579,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             // Calibrated panels keep the 1080p design: opt every viewport-dependent
             // media query out for them (is-tv), and expose a zoom-safe viewport unit.
             if (Math.abs(scale - 1) > 0.01) document.documentElement.classList.add("is-tv");
-            const z = parseFloat(document.documentElement.style.zoom) || 1;
+            const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
             document.documentElement.style.setProperty("--vh-fit", Math.round(window.innerHeight / z) + "px");
             document.documentElement.style.setProperty("--vw-fit", Math.round(window.innerWidth / z) + "px");
           }} catch (err) {{ /* never block the app over calibration */ }}
@@ -4685,7 +4684,18 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
        * --------------------------------------------------------------- */
       const scrollAnimState = new WeakMap();
 
-      function glideScroll(el, axis, targetRaw) {{
+      function getGlideTarget(el, axis) {{
+        const isWin = el === window;
+        const keyObj = isWin ? document.documentElement : el;
+        const st = scrollAnimState.get(keyObj);
+        const isX = axis === "x";
+        if (st && (isX ? st.rafX : st.rafY) && st[isX ? "x" : "y"] !== null) {{
+          return st[isX ? "x" : "y"];
+        }}
+        return isX ? el.scrollLeft : (isWin ? window.scrollY : el.scrollTop);
+      }}
+
+      function glideScroll(el, axis, targetRaw, instant = false) {{
         const isWin = el === window;
         const maxScroll = isWin
           ? Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
@@ -4695,20 +4705,16 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
         let st = scrollAnimState.get(keyObj);
         if (!st) {{
-          st = {{ x: null, y: null, rafX: 0, rafY: 0, fx: 0, fy: 0 }};
+          st = {{ x: null, y: null, rafX: 0, rafY: 0, sx: 0, sy: 0, tx: 0, ty: 0, dx: 220, dy: 220 }};
           scrollAnimState.set(keyObj, st);
         }}
 
         const isX = axis === "x";
         const posKey = isX ? "x" : "y";
         const rafKey = isX ? "rafX" : "rafY";
-        const frameKey = isX ? "fx" : "fy";
-
-        if (st[posKey] !== target) {{
-          st[posKey] = target;
-          st[frameKey] = 0;
-        }}
-        if (st[rafKey]) return;
+        const startKey = isX ? "sx" : "sy";
+        const t0Key = isX ? "tx" : "ty";
+        const durKey = isX ? "dx" : "dy";
 
         const read = () => (isX ? el.scrollLeft : isWin ? window.scrollY : el.scrollTop);
         const write = (v) => {{
@@ -4717,23 +4723,34 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           else el.scrollTop = v;
         }};
 
-        const step = () => {{
-          const cur = Math.round(read());
+        if (instant) {{
+          if (st[rafKey]) {{ cancelAnimationFrame(st[rafKey]); st[rafKey] = 0; }}
+          st[posKey] = target;
+          write(target);
+          return;
+        }}
+
+        const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        st[startKey] = Math.round(read());
+        st[t0Key] = now;
+        st[durKey] = 220;
+        st[posKey] = target;
+        if (st[rafKey]) return;
+
+        const step = (ts) => {{
+          const curTs = ts || ((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now());
           const goal = st[posKey];
-          const diff = goal - cur;
-          const maxFrames = IS_LOW_RAM_TV ? 9 : 120;
-          const snapPx = IS_LOW_RAM_TV ? 3 : 0;
-          const lerp = IS_LOW_RAM_TV ? 0.55 : 0.24;
-          st[frameKey] += 1;
-          if (Math.abs(diff) <= snapPx || st[frameKey] > maxFrames) {{
-            write(goal);
+          const start = st[startKey];
+          const dur = st[durKey] || 220;
+          const elapsed = Math.max(0, curTs - st[t0Key]);
+          const t = dur <= 0 ? 1 : Math.min(1, elapsed / dur);
+          const eased = 1 - Math.pow(1 - t, 3);
+          const next = t >= 1 ? goal : Math.round(start + (goal - start) * eased);
+          write(next);
+          if (t >= 1 || next === goal) {{
             st[rafKey] = 0;
-            st[frameKey] = 0;
             return;
           }}
-          let next = Math.round(cur + diff * lerp);
-          if (next === cur) next = goal;
-          write(next);
           st[rafKey] = requestAnimationFrame(step);
         }};
         st[rafKey] = requestAnimationFrame(step);
@@ -4754,31 +4771,57 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
       function frameElementVertically(el) {{
         if (el.closest(".ht-header") || el.closest("#ht-modal")) return;
-        const headerH = stickyHeaderHeight();
-        const comfortTop = headerH + 16;
-        const comfortBottom = window.innerHeight - 20;
+        const scroller = el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel");
+        if (scroller) {{
+          const sRect = scroller.getBoundingClientRect();
+          const eRect = el.getBoundingClientRect();
+          const z = (scroller.clientHeight && sRect.height)
+            ? (sRect.height / scroller.clientHeight)
+            : (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
+          const padTopV = 72 * z;
+          const padBottomV = 24 * z;
+          const relTop = eRect.top - sRect.top;
+          const relBottom = eRect.bottom - sRect.top;
+          if (relTop < padTopV || relBottom > sRect.height - padBottomV) {{
+            let targetRelTop = Math.max(padTopV, Math.round(sRect.height * 0.3));
+            if (targetRelTop + eRect.height > sRect.height - padBottomV) {{
+              targetRelTop = Math.max(padTopV, sRect.height - padBottomV - eRect.height);
+            }}
+            const desiredTop = scroller.scrollTop + (relTop - targetRelTop) / z;
+            const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            const clamped = Math.max(0, Math.min(maxTop, desiredTop));
+            if (Math.abs(clamped - scroller.scrollTop) >= 1) {{
+              glideScroll(scroller, "y", clamped);
+            }}
+          }}
+          return;
+        }}
+        const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+        const headerEl = document.querySelector(".ht-header");
+        const headerBottom = headerEl ? Math.round(headerEl.getBoundingClientRect().bottom) : stickyHeaderHeight();
+        const comfortTop = Math.max(0, headerBottom) + 16 * z;
+        const comfortBottom = window.innerHeight - 20 * z;
         const band = comfortBottom - comfortTop;
 
         const rect = el.getBoundingClientRect();
         if (rect.top >= comfortTop && rect.bottom <= comfortBottom) return;
 
         const section = el.closest(".ht-rail-section, .ht-monthly-section, .ht-hero") || el;
-        const sectionTopDoc = section.getBoundingClientRect().top + window.scrollY;
-        const cardTopDoc = rect.top + window.scrollY;
-        const cardBottomDoc = cardTopDoc + rect.height;
+        const secTop = section.getBoundingClientRect().top;
 
-        let desiredY = sectionTopDoc - comfortTop;
-        if (rect.height > band || cardBottomDoc > desiredY + comfortBottom) {{
+        let deltaV = secTop - comfortTop;
+        if (rect.height > band || (rect.bottom - deltaV) > comfortBottom) {{
           // Tall card, or the section-header framing would clip its bottom:
           // frame the card itself so it stays inside the comfort band.
-          desiredY = cardTopDoc - comfortTop;
-          if (cardBottomDoc > desiredY + comfortBottom) {{
-            desiredY = cardBottomDoc - comfortBottom;
+          deltaV = rect.top - comfortTop;
+          if ((rect.bottom - deltaV) > comfortBottom) {{
+            deltaV = rect.bottom - comfortBottom;
           }}
-        }} else if (cardTopDoc < desiredY + comfortTop) {{
-          desiredY = cardTopDoc - comfortTop;
+        }} else if ((rect.top - deltaV) < comfortTop) {{
+          deltaV = rect.top - comfortTop;
         }}
 
+        const desiredY = Math.max(0, window.scrollY + deltaV);
         if (Math.abs(desiredY - window.scrollY) < 1) return;
         glideScroll(window, "y", desiredY);
       }}
@@ -5958,11 +6001,18 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             let itemIdx = rowIdx === -1 ? -1 : rowGroups[rowIdx].items.indexOf(document.activeElement);
             if (rowIdx === -1) {{ rowIdx = 0; itemIdx = 0; }}
             const focusInModal = (el) => {{
-              el.focus();
-              try {{
-                el.scrollIntoView({{ block: "nearest", inline: "nearest" }});
-              }} catch (_) {{
-                el.scrollIntoView();
+              el.focus({{ preventScroll: true }});
+              if (!modalPanel) return;
+              const mRect = modalPanel.getBoundingClientRect();
+              const eRect = el.getBoundingClientRect();
+              const pad = 20;
+              const relTop = eRect.top - mRect.top;
+              const relBottom = eRect.bottom - mRect.top;
+              if (relTop < pad) {{
+                glideScroll(modalPanel, "y", Math.max(0, modalPanel.scrollTop + relTop - pad));
+              }} else if (relBottom > modalPanel.clientHeight - pad) {{
+                const maxTop = Math.max(0, modalPanel.scrollHeight - modalPanel.clientHeight);
+                glideScroll(modalPanel, "y", Math.min(maxTop, modalPanel.scrollTop + (relBottom - (modalPanel.clientHeight - pad))));
               }}
             }};
             if (key === "ArrowLeft") {{
@@ -6025,6 +6075,21 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         // Channel +/− jumps between content rails (fast rail skipping).
         if (key === "ChannelUp" || key === "ChannelDown") {{
           e.preventDefault();
+          if ((backdrop && !backdrop.hidden) || searchOpen) return;
+          if (typeof viewAllOpen !== "undefined" && viewAllOpen && viewAllOverlay) {{
+            const vaPanel = viewAllOverlay.querySelector(".ht-viewall-panel");
+            const items = viewAllGrid ? getFocusableInRow(viewAllGrid) : [];
+            if (vaPanel && items.length) {{
+              const firstTop = items[0].offsetTop;
+              let cols = 1;
+              while (cols < items.length && Math.abs(items[cols].offsetTop - firstTop) < 12) cols++;
+              const curIdx = Math.max(0, items.indexOf(document.activeElement));
+              const step = (key === "ChannelUp" ? 2 : -2) * cols;
+              const nextIdx = Math.max(0, Math.min(items.length - 1, curIdx + step));
+              focusTarget(items[nextIdx], viewAllGrid);
+            }}
+            return;
+          }}
           const rails = Array.from(document.querySelectorAll('[data-tv-row="rail"]')).filter((r) => isVisible(r));
           if (!rails.length) return;
           const activeRail = document.activeElement && document.activeElement.closest('[data-tv-row="rail"]');
@@ -6106,16 +6171,26 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           return;
         }}
 
-        // Multi-row grid (Monthly releases) internal vertical navigation before leaving grid
+        // Multi-row grid (View All & Monthly releases) internal vertical navigation
         if (rowType === "grid" && curIdx !== -1 && items.length > 1) {{
           const firstTop = items[0].offsetTop;
           let cols = 1;
           while (cols < items.length && Math.abs(items[cols].offsetTop - firstTop) < 12) cols++;
-          const targetGridIdx = curIdx + (key === "ArrowDown" ? cols : -cols);
-          if (targetGridIdx >= 0 && targetGridIdx < items.length) {{
-            e.preventDefault();
-            focusTarget(items[targetGridIdx], currentRow);
-            return;
+          if (key === "ArrowDown") {{
+            const curRow = Math.floor(curIdx / cols);
+            const lastRow = Math.floor((items.length - 1) / cols);
+            if (curRow < lastRow) {{
+              e.preventDefault();
+              focusTarget(items[Math.min(items.length - 1, curIdx + cols)], currentRow);
+              return;
+            }}
+          }} else {{
+            const targetGridIdx = curIdx - cols;
+            if (targetGridIdx >= 0) {{
+              e.preventDefault();
+              focusTarget(items[targetGridIdx], currentRow);
+              return;
+            }}
           }}
         }}
 
@@ -6178,7 +6253,10 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (paddle) {{
           const dir = Number(paddle.getAttribute("data-rail-scroll"));
           const rail = document.getElementById(paddle.getAttribute("data-target-rail"));
-          if (rail) glideScroll(rail, "x", rail.scrollLeft + dir * Math.max(480, rail.clientWidth * 0.78));
+          if (rail) {{
+            const baseLeft = getGlideTarget(rail, "x");
+            glideScroll(rail, "x", baseLeft + dir * Math.max(480, rail.clientWidth * 0.78));
+          }}
           return;
         }}
 
@@ -6531,42 +6609,86 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         return ((text || "").toLowerCase().match(/[a-z0-9]+/g) || []);
       }}
 
+      const SIMILAR_STOPWORDS = new Set([
+        "the", "and", "for", "with", "that", "this", "from", "his", "her", "their",
+        "into", "who", "when", "where", "after", "before", "while", "about", "are",
+        "was", "were", "has", "have", "had", "not", "but", "you", "she", "him", "its"
+      ]);
       function findSimilar(movieId, maxResults) {{
         const data = CATALOG[String(movieId)];
         if (!data) return [];
         const max = maxResults || 6;
+        const seedLang = String(data.lang_code || "te").toLowerCase();
+        const seedIsDub = Boolean(data.is_dub);
+        const hiddenIds = getHidden();
+        const seedGenres = new Set(
+          (data.genre_ids && data.genre_ids.length ? data.genre_ids : (data.genres || []))
+            .map((g) => String(g).toLowerCase())
+        );
+        const seedDirector = String(data.director || "").trim().toLowerCase();
+        const seedCast = new Set(
+          String(data.cast || "").split(",").map((c) => c.trim().toLowerCase()).filter(Boolean)
+        );
+        const seedYear = Number(data.year || String(data.release_date || "").slice(0, 4) || 0);
         const moodWeights = {{}};
         (data.moods || []).forEach((m, i) => {{
-          moodWeights[m] = (moodWeights[m] || 0) + (2.2 - i * 0.6);
+          moodWeights[m] = (moodWeights[m] || 0) + (i === 0 ? 0.4 : 0.2);
         }});
-        const seedGenres = new Set((data.genres || []).map((g) => String(g).toLowerCase()));
         const seedToks = new Set(
-          tokenizeText((data.title || "") + " " + (data.genres || []).join(" ") + " " + (data.overview || ""))
+          tokenizeText((data.title || "") + " " + (data.overview || ""))
+            .filter((t) => t.length >= 3 && !SIMILAR_STOPWORDS.has(t))
         );
 
         const rows = [];
         Object.keys(CATALOG).forEach((id) => {{
           if (id === String(data.id)) return;
           const cand = CATALOG[id];
+          if (!cand || hiddenIds.has(Number(cand.id))) return;
+          const candLang = String(cand.lang_code || "te").toLowerCase();
+          if (candLang !== seedLang) return;
+          if (seedLang === "te" && cand.is_dub && !seedIsDub) return;
+
           let score = 0;
-          (cand.moods || []).forEach((m) => {{
-            if (moodWeights[m]) score += moodWeights[m];
-          }});
+          const candGenres = (cand.genre_ids && cand.genre_ids.length ? cand.genre_ids : (cand.genres || []));
           let genreOverlap = 0;
-          (cand.genres || []).forEach((g) => {{
+          candGenres.forEach((g) => {{
             if (seedGenres.has(String(g).toLowerCase())) genreOverlap += 1;
           }});
-          score += genreOverlap * 0.9;
-          const watchable = Boolean(cand.actions && cand.actions.length);
-          if (genreOverlap && watchable) score += 0.3;
-          if (!(data.actions && data.actions.length) && watchable) score += 0.5;
+          if (genreOverlap) {{
+            score += (genreOverlap * 1.6) / Math.sqrt(Math.max(1, seedGenres.size));
+          }}
+
+          const candDirector = String(cand.director || "").trim().toLowerCase();
+          if (seedDirector && candDirector && candDirector === seedDirector) score += 2.0;
+
+          if (seedCast.size && cand.cast) {{
+            let castHits = 0;
+            String(cand.cast).split(",").forEach((c) => {{
+              const nm = c.trim().toLowerCase();
+              if (nm && seedCast.has(nm)) castHits += 1;
+            }});
+            score += Math.min(castHits, 3) * 0.8;
+          }}
+
+          let moodScore = 0;
+          (cand.moods || []).forEach((m) => {{
+            if (moodWeights[m]) moodScore += moodWeights[m];
+          }});
+          score += Math.min(0.6, moodScore);
+
           let tokHits = 0;
           tokenizeText((cand.title || "") + " " + (cand.overview || "")).forEach((t) => {{
-            if (seedToks.has(t)) tokHits += 1;
+            if (t.length >= 3 && !SIMILAR_STOPWORDS.has(t) && seedToks.has(t)) tokHits += 1;
           }});
-          score += Math.min(tokHits, 4) * 0.25;
+          score += Math.min(tokHits, 5) * 0.3;
+
+          const candYear = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
+          if (seedYear && candYear && Math.abs(seedYear - candYear) <= 5) score += 0.6;
+
+          const watchable = Boolean(cand.actions && cand.actions.length);
+          if (genreOverlap && watchable) score += 0.25;
           score += ((cand.social && cand.social.match_pct) || 70) / 500;
-          if (score > 0) rows.push({{ id: id, score: score, cand: cand }});
+          if (score > 0.3) rows.push({{ id: id, score: score, cand: cand }});
         }});
         rows.sort((a, b) => b.score - a.score);
 
@@ -6976,8 +7098,10 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       const viewAllTitle = document.getElementById("ht-viewall-title");
       const viewAllMeta = document.getElementById("ht-viewall-meta");
       const viewAllCloseBtn = document.getElementById("ht-viewall-close");
+      let viewAllRenderToken = 0;
       function openViewAll(railId, title, triggerEl) {{
         if (!viewAllOverlay || !viewAllGrid) return;
+        const token = ++viewAllRenderToken;
         viewAllReturnFocus = triggerEl || document.activeElement;
         viewAllGrid.innerHTML = "";
         const hiddenIds = getHidden();
@@ -6991,9 +7115,14 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             }});
           }}
         }}
-        movies.forEach((cand) => {{
-          viewAllGrid.appendChild(cardFromCatalog(cand, railId || "viewall"));
+        const INITIAL_BATCH = 36;
+        const CHUNK_SIZE = 32;
+        const firstSlice = movies.slice(0, INITIAL_BATCH);
+        const frag = document.createDocumentFragment();
+        firstSlice.forEach((cand) => {{
+          frag.appendChild(cardFromCatalog(cand, railId || "viewall"));
         }});
+        viewAllGrid.appendChild(frag);
         const langLbl = LANG_LABELS[activeMovieLang] || "";
         const fullTitle = (title || "All Titles") + (activeMovieLang !== "ALL" && langLbl ? " · " + langLbl : "");
         if (viewAllTitle) viewAllTitle.textContent = fullTitle;
@@ -7001,12 +7130,36 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         viewAllOpen = true;
         viewAllOverlay.classList.remove("is-closing");
         viewAllOverlay.hidden = false;
+        const vaPanel = viewAllOverlay.querySelector(".ht-viewall-panel");
+        if (vaPanel) vaPanel.scrollTop = 0;
         invalidateTvNavCache();
         const first = viewAllGrid.querySelector(".ht-card") || viewAllCloseBtn;
         if (first) focusTarget(first, viewAllGrid);
+
+        if (movies.length > INITIAL_BATCH) {{
+          let offset = INITIAL_BATCH;
+          const appendChunk = () => {{
+            if (token !== viewAllRenderToken || !viewAllOpen) return;
+            const end = Math.min(movies.length, offset + CHUNK_SIZE);
+            const batchFrag = document.createDocumentFragment();
+            for (let i = offset; i < end; i++) {{
+              batchFrag.appendChild(cardFromCatalog(movies[i], railId || "viewall"));
+            }}
+            viewAllGrid.appendChild(batchFrag);
+            offset = end;
+            invalidateTvNavCache();
+            if (offset < movies.length) {{
+              if (typeof requestAnimationFrame === "function") requestAnimationFrame(appendChunk);
+              else setTimeout(appendChunk, 16);
+            }}
+          }};
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(appendChunk);
+          else setTimeout(appendChunk, 16);
+        }}
       }}
       function closeViewAll() {{
         if (!viewAllOverlay || !viewAllOpen) return;
+        viewAllRenderToken += 1;
         viewAllOpen = false;
         invalidateTvNavCache();
         viewAllOverlay.classList.add("is-closing");
@@ -7015,6 +7168,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           if (done) return; done = true;
           viewAllOverlay.hidden = true;
           viewAllOverlay.classList.remove("is-closing");
+          if (viewAllGrid) viewAllGrid.innerHTML = "";
           if (viewAllReturnFocus && viewAllReturnFocus.isConnected) {{
             focusTarget(viewAllReturnFocus, viewAllReturnFocus.closest("[data-tv-row]") || null);
           }}

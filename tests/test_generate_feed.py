@@ -977,6 +977,35 @@ def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
     assert 'row.closest("[hidden]")' in html_out
     assert "OTT_ICON_TEMPLATES" in html_out
     assert "invalidateTvNavCache" in html_out
+
+    # 5. View All & secondary surface scrolling fixes
+    assert 'el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel")' in html_out
+    assert "scroll-padding-top: 72px;" in html_out
+    assert "viewAllRenderToken" in html_out
+    assert "const INITIAL_BATCH = 36;" in html_out
+    assert 'if (viewAllGrid) viewAllGrid.innerHTML = "";' in html_out
+    assert "curRow < lastRow" in html_out
+    assert "el.focus({ preventScroll: true });" in html_out
+    assert "if ((backdrop && !backdrop.hidden) || searchOpen) return;" in html_out
+
+    # 6. Strict language-specific findSimilar & smooth horizontal scrolling
+    assert "SIMILAR_STOPWORDS" in html_out
+    assert "if (candLang !== seedLang) return;" in html_out
+    assert "if (seedLang === \"te\" && cand.is_dub && !seedIsDub) return;" in html_out
+    assert "function getGlideTarget(el, axis)" in html_out
+    assert "const baseLeft = getGlideTarget(rail, \"x\");" in html_out
+    assert "Math.pow(1 - t, 3)" in html_out
+    assert "transition: background-image" not in html_out
+    assert "animation: htScaleIn var(--duration-medium) var(--ease-entrance) forwards;" in html_out
+
+    # 7. Zoom-safe vertical framing in overlay & window scrollers
+    assert "sRect.height / scroller.clientHeight" in html_out
+    assert "getComputedStyle(document.documentElement).zoom" in html_out
+    assert "window.scrollY + deltaV)" in html_out
+    assert "headerEl.getBoundingClientRect().bottom" in html_out
+
+
+
     assert "filter: blur(6px)" not in html_out
     assert 'media="print" onload="this.media=\'all\'"' in html_out
 

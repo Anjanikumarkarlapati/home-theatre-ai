@@ -19,6 +19,8 @@ from urllib3.util.retry import Retry
 
 from social_pulse import (
     CLASSIC_2000S_SEEDS,
+    EXTRA_LANG_CLASSIC_2000S_SEEDS,
+    EXTRA_LANG_MOOD_SEEDS,
     MONTH_NAMES,
     MOOD_SEEDS,
     SHORTCOMINGS_REPORT,
@@ -35,6 +37,7 @@ from telugu_classifier import (
     TeluguClassifier,
     classify_catalog,
     classify_movie,
+    stamp_rail_moods,
     zero_shot_scores,
 )
 
@@ -417,16 +420,25 @@ def _score_justwatch_offer(
     platform: str,
     web_url: str,
     deeplink_url: str,
+    lang: str = "te",
 ) -> int:
-    """Rank offers per platform so Telugu originals beat Tamil/Malayalam/Hindi dubs."""
+    """Rank offers per platform so originals beat dubbed versions."""
     combined_url = f"{web_url} {deeplink_url}".lower()
-    url_tokens = {
-        tok
-        for tok in re.findall(r"[a-z0-9]+", combined_url)
-        if tok not in _SLUG_STOP_WORDS
-    }
+    raw_tokens = set(re.findall(r"[a-z0-9]+", combined_url))
+    url_tokens = raw_tokens - _SLUG_STOP_WORDS
+    lang_code = (lang or "te").strip().lower()
+    if lang_code == "hi":
+        target_tag = "hindi"
+        dub_tags = (_NON_TELUGU_DUB_TAGS - {"hindi"}) | {"telugu"}
+    elif lang_code == "en":
+        target_tag = "english"
+        dub_tags = _NON_TELUGU_DUB_TAGS | {"telugu"}
+    else:
+        target_tag = "telugu"
+        dub_tags = _NON_TELUGU_DUB_TAGS
+
     score = 0
-    if "telugu" in url_tokens:
+    if target_tag in raw_tokens:
         score += 50
 
     expected_tokens = _title_tokens(title) | _title_tokens(original_title)
@@ -438,7 +450,7 @@ def _score_justwatch_offer(
             # Dubs are often retitled (e.g. Manam->Dayaalu, Race Gurram->Main Hoon Lucky The Racer)
             score -= 45
 
-    if url_tokens & _NON_TELUGU_DUB_TAGS:
+    if raw_tokens & dub_tags:
         score -= 80
     return score
 
@@ -493,6 +505,7 @@ def resolve_deeplinks(
     title: str,
     release_year: int | None,
     original_title: str = "",
+    lang: str = "te",
 ) -> dict[str, dict[str, Any]]:
     jw_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -558,7 +571,7 @@ def resolve_deeplinks(
         tv_url, safe_web = _build_urls_for_offer(canon, title, web_url, raw_dl)
         if not safe_web or not _is_host_allowed_for_platform(canon, safe_web):
             continue
-        score = _score_justwatch_offer(title, original_title, canon, web_url, raw_dl)
+        score = _score_justwatch_offer(title, original_title, canon, web_url, raw_dl, lang=lang)
         candidates_by_platform.setdefault(canon, []).append(
             (
                 score,
@@ -808,17 +821,23 @@ class CatalogEnricher:
         self.search_cache: dict[str, dict[str, Any] | None] = {}
         self.prior_direct_deeplinks = _load_prior_direct_deeplinks()
 
-    def search_telugu_title(self, title: str, year: int | None = None) -> dict[str, Any] | None:
-        cache_key = f"{norm_title_key(title)}:{year or ''}"
+    def search_title(
+        self,
+        title: str,
+        year: int | None = None,
+        languages: tuple[str, ...] = ("te", "ta"),
+    ) -> dict[str, Any] | None:
+        lang_set = tuple(languages)
+        cache_key = f"{norm_title_key(title)}:{year or ''}:{','.join(lang_set)}"
         if cache_key in self.search_cache:
             return self.search_cache[cache_key]
         params: dict[str, Any] = {"query": title.strip(), "region": "IN", "include_adult": "false"}
         if year:
             params["primary_release_year"] = year
         results = _tmdb_get(self.session, self.api_key, "/search/movie", params).get("results") or []
-        # TMDB mis-tags Telugu films as Tamil (and vice versa) — accept both, Gemini corrects labels later.
-        te_matches = [m for m in results if m.get("original_language") in ("te", "ta") and m.get("id")]
-        if not te_matches and year:
+        # TMDB mis-tags Telugu films as Tamil (and vice versa) — accept requested languages, Gemini corrects labels later.
+        matches = [m for m in results if m.get("original_language") in lang_set and m.get("id")]
+        if not matches and year:
             # Retry without strict year in case theatrical/OTT year shifted by 1
             results2 = _tmdb_get(
                 self.session,
@@ -827,13 +846,16 @@ class CatalogEnricher:
                 {"query": title.strip(), "region": "IN", "include_adult": "false"},
             ).get("results") or []
             for m in results2:
-                if m.get("original_language") in ("te", "ta") and m.get("id"):
+                if m.get("original_language") in lang_set and m.get("id"):
                     ry = str(m.get("release_date") or "")[:4]
                     if not ry.isdigit() or abs(int(ry) - year) <= 1:
-                        te_matches.append(m)
-        chosen = dict(te_matches[0]) if te_matches else None
+                        matches.append(m)
+        chosen = dict(matches[0]) if matches else None
         self.search_cache[cache_key] = chosen
         return chosen
+
+    def search_telugu_title(self, title: str, year: int | None = None) -> dict[str, Any] | None:
+        return self.search_title(title, year, ("te", "ta"))
 
     def enrich_batch(
         self,
@@ -897,6 +919,7 @@ class CatalogEnricher:
                             str(item.get("title") or ""),
                             int(yr) if yr.isdigit() else None,
                             str(item.get("original_title") or ""),
+                            str(item.get("original_language") or "te").lower(),
                         )
                     ] = mid
                 for fut in as_completed(dl_futs):
@@ -973,7 +996,15 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
         str(pid) for meta in OTT_PLATFORMS.values() for pid in meta["provider_ids"]
     )
 
-    # 1. Fresh Telugu OTT Drops (widening 30 -> 75 -> 150 days so rail is always vibrant)
+    def _append_deduped(target: list[dict[str, Any]], items: list[dict[str, Any]]) -> None:
+        seen = {int(x["id"]) for x in target if x.get("id")}
+        for item in items:
+            mid = int(item.get("id") or 0)
+            if mid and mid not in seen:
+                seen.add(mid)
+                target.append(item)
+
+    # 1. Fresh OTT Drops: Telugu first, then English & Hindi
     fresh_pool: dict[int, dict[str, Any]] = {}
     for days in (30, 75, 150):
         since = (today - timedelta(days=days)).isoformat()
@@ -1007,7 +1038,40 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     )
     fresh_ott = enricher.enrich_batch(fresh_sorted, limit=14, require_ott=True)
 
-    # 2. 2000s Golden Telugu Classics (2000-2009)
+    for lang in ("en", "hi"):
+        lang_fresh_pool: dict[int, dict[str, Any]] = {}
+        for days in (45, 120, 240):
+            since = (today - timedelta(days=days)).isoformat()
+            for page in (1, 2):
+                payload = _tmdb_get(
+                    session,
+                    api_key,
+                    "/discover/movie",
+                    {
+                        "watch_region": "IN",
+                        "with_watch_monetization_types": "flatrate|free|ads",
+                        "with_watch_providers": all_provider_ids,
+                        "with_original_language": lang,
+                        "primary_release_date.gte": since,
+                        "primary_release_date.lte": today.isoformat(),
+                        "sort_by": "primary_release_date.desc",
+                        "include_adult": "false",
+                        "page": page,
+                    },
+                )
+                for m in payload.get("results") or []:
+                    if m.get("id") and m.get("original_language") == lang:
+                        lang_fresh_pool.setdefault(int(m["id"]), dict(m))
+            if len(lang_fresh_pool) >= 18:
+                break
+        lang_fresh_sorted = sorted(
+            lang_fresh_pool.values(),
+            key=lambda m: (str(m.get("release_date") or ""), _rank_score(m)),
+            reverse=True,
+        )
+        _append_deduped(fresh_ott, enricher.enrich_batch(lang_fresh_sorted, limit=10, require_ott=True))
+
+    # 2. 2000s Golden Classics (2000-2009): Telugu first, then English & Hindi
     classic_pool: dict[int, dict[str, Any]] = {}
     classic_seed_ids: set[int] = set()
     with ThreadPoolExecutor(max_workers=8) as ex:
@@ -1051,7 +1115,52 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     )
     classics_2000s = enricher.enrich_batch(classic_ranked, limit=18, require_ott=True)
 
-    # 3. Netflix-Style Telugu Mood Rails (Comedy, Thriller, Adventure, Romance, Family, Horror)
+    for lang in ("en", "hi"):
+        lang_classic_pool: dict[int, dict[str, Any]] = {}
+        lang_classic_seeds: set[int] = set()
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            seed_futs = {
+                ex.submit(enricher.search_title, s, None, (lang,)): s
+                for s in EXTRA_LANG_CLASSIC_2000S_SEEDS.get(lang, ())
+            }
+            for fut in as_completed(seed_futs):
+                found = fut.result()
+                if found and found.get("id"):
+                    ry = str(found.get("release_date") or "")[:4]
+                    if not ry.isdigit() or 1999 <= int(ry) <= 2010:
+                        mid = int(found["id"])
+                        lang_classic_pool[mid] = found
+                        lang_classic_seeds.add(mid)
+        for sort_by in ("popularity.desc", "vote_average.desc"):
+            for page in (1, 2):
+                res = _tmdb_get(
+                    session,
+                    api_key,
+                    "/discover/movie",
+                    {
+                        "watch_region": "IN",
+                        "with_watch_monetization_types": "flatrate|free|ads",
+                        "with_watch_providers": all_provider_ids,
+                        "with_original_language": lang,
+                        "primary_release_date.gte": "2000-01-01",
+                        "primary_release_date.lte": "2009-12-31",
+                        "vote_count.gte": 50 if sort_by == "vote_average.desc" else 10,
+                        "sort_by": sort_by,
+                        "include_adult": "false",
+                        "page": page,
+                    },
+                )
+                for m in res.get("results") or []:
+                    if m.get("id") and m.get("original_language") == lang:
+                        lang_classic_pool.setdefault(int(m["id"]), dict(m))
+        lang_classic_ranked = sorted(
+            lang_classic_pool.values(),
+            key=lambda m: _rank_score(m, seed_boost=2.4 if int(m["id"]) in lang_classic_seeds else 0.0),
+            reverse=True,
+        )
+        _append_deduped(classics_2000s, enricher.enrich_batch(lang_classic_ranked, limit=10, require_ott=True))
+
+    # 3. Netflix-Style Mood Rails (all 7 moods across Telugu, English & Hindi)
     mood_rails: dict[str, list[dict[str, Any]]] = {}
     for mood_key, cfg in MOOD_CONFIG.items():
         m_pool: dict[int, dict[str, Any]] = {}
@@ -1091,22 +1200,78 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
             key=lambda m: _rank_score(m, seed_boost=2.2 if int(m["id"]) in m_seed_ids else 0.0),
             reverse=True,
         )
-        mood_rails[mood_key] = enricher.enrich_batch(m_ranked, limit=15, require_ott=True)
+        rail_items = enricher.enrich_batch(m_ranked, limit=15, require_ott=True)
 
-    # 4. Social Pulse Rail: Trending Across X, Instagram Reels & Reddit (r/tollywood)
+        for lang in ("en", "hi"):
+            lm_pool: dict[int, dict[str, Any]] = {}
+            lm_seed_ids: set[int] = set()
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                s_futs = {
+                    ex.submit(enricher.search_title, s, None, (lang,)): s
+                    for s in (EXTRA_LANG_MOOD_SEEDS.get(lang) or {}).get(mood_key, ())
+                }
+                for fut in as_completed(s_futs):
+                    found = fut.result()
+                    if found and found.get("id"):
+                        mid = int(found["id"])
+                        lm_pool[mid] = found
+                        lm_seed_ids.add(mid)
+            for sort_by in ("popularity.desc", "vote_average.desc"):
+                q_params = {
+                    "watch_region": "IN",
+                    "with_watch_monetization_types": "flatrate|free|ads",
+                    "with_watch_providers": all_provider_ids,
+                    "with_original_language": lang,
+                    "with_genres": cfg["tmdb_genres"],
+                    "vote_count.gte": 50 if sort_by == "vote_average.desc" else 10,
+                    "sort_by": sort_by,
+                    "include_adult": "false",
+                    "page": 1,
+                }
+                if cfg["without_genres"]:
+                    q_params["without_genres"] = cfg["without_genres"]
+                res = _tmdb_get(session, api_key, "/discover/movie", q_params)
+                for m in res.get("results") or []:
+                    if m.get("id") and m.get("original_language") == lang:
+                        lm_pool.setdefault(int(m["id"]), dict(m))
+            lm_ranked = sorted(
+                lm_pool.values(),
+                key=lambda m: _rank_score(m, seed_boost=2.2 if int(m["id"]) in lm_seed_ids else 0.0),
+                reverse=True,
+            )
+            _append_deduped(rail_items, enricher.enrich_batch(lm_ranked, limit=10, require_ott=True))
+
+        mood_rails[mood_key] = rail_items
+
+    # 4. Social Pulse Rail: Trending Across X, Instagram Reels & Reddit (te + en + hi)
     all_verified_by_id: dict[int, dict[str, Any]] = {}
     for bucket in [fresh_ott, classics_2000s, *mood_rails.values()]:
         for item in bucket:
             all_verified_by_id.setdefault(int(item["id"]), item)
 
-    social_trending = sorted(
-        all_verified_by_id.values(),
-        key=lambda m: (
+    def _trend_key(m: dict[str, Any]) -> tuple[float, float]:
+        return (
             float((m.get("social") or {}).get("social_score") or 0.0),
             float((m.get("social") or {}).get("bayesian") or 0.0),
-        ),
+        )
+
+    verified_vals = list(all_verified_by_id.values())
+    te_trend = sorted(
+        [m for m in verified_vals if str(m.get("original_language") or "te").lower() not in ("en", "hi")],
+        key=_trend_key,
         reverse=True,
     )[:15]
+    en_trend = sorted(
+        [m for m in verified_vals if str(m.get("original_language") or "").lower() == "en"],
+        key=_trend_key,
+        reverse=True,
+    )[:8]
+    hi_trend = sorted(
+        [m for m in verified_vals if str(m.get("original_language") or "").lower() == "hi"],
+        key=_trend_key,
+        reverse=True,
+    )[:8]
+    social_trending = sorted([*te_trend, *en_trend, *hi_trend], key=_trend_key, reverse=True)
 
     # 5. Monthly Telugu Movies Calendar (Scrapling 12-month Wikipedia + TMDB Year Discover)
     scraped_months = scrape_monthly_telugu_releases(current_year)
@@ -1150,7 +1315,11 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     )
     tmdb_by_norm: dict[str, dict[str, Any]] = {}
     monthly_buckets: dict[int, list[dict[str, Any]]] = {m: [] for m in range(1, 13)}
-    seen_month_keys: dict[int, set[str]] = {m: set() for m in range(1, 13)}
+    seen_month_keys: dict[int, set[tuple[str, str]]] = {m: set() for m in range(1, 13)}
+
+    def _month_lang_group(raw_lang: Any) -> str:
+        lc = str(raw_lang or "te").lower()
+        return "te" if lc in ("te", "ta", "") else lc
 
     for item in enriched_year_movies:
         tmdb_by_norm.setdefault(norm_title_key(str(item.get("title") or "")), item)
@@ -1160,9 +1329,10 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     for m_num in range(1, 13):
         for w_entry in scraped_months.get(m_num, []):
             nkey = norm_title_key(w_entry["title"])
-            if not nkey or nkey in seen_month_keys[m_num]:
+            mkey = (nkey, "te")
+            if not nkey or mkey in seen_month_keys[m_num]:
                 continue
-            seen_month_keys[m_num].add(nkey)
+            seen_month_keys[m_num].add(mkey)
             matched_tmdb = tmdb_by_norm.get(nkey)
             if matched_tmdb:
                 merged = dict(matched_tmdb)
@@ -1218,6 +1388,8 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
                     int(item["id"]),
                     str(item.get("title") or ""),
                     current_year,
+                    "",
+                    str(item.get("original_language") or "te").lower(),
                 ): item
                 for item in synth_released
             }
@@ -1241,9 +1413,54 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
             m_num = int(rdate[5:7])
             if 1 <= m_num <= 12:
                 nkey = norm_title_key(str(item.get("title") or ""))
-                if nkey and nkey not in seen_month_keys[m_num]:
-                    seen_month_keys[m_num].add(nkey)
+                mkey = (nkey, _month_lang_group(item.get("original_language")))
+                if nkey and mkey not in seen_month_keys[m_num]:
+                    seen_month_keys[m_num].add(mkey)
                     monthly_buckets[m_num].append(item)
+
+    # Fetch & merge English and Hindi India-OTT releases for the year
+    for lang in ("en", "hi"):
+        lang_year_pool: dict[int, dict[str, Any]] = {}
+        for sort_by in ("popularity.desc", "primary_release_date.desc"):
+            for page in (1, 2):
+                res = _tmdb_get(
+                    session,
+                    api_key,
+                    "/discover/movie",
+                    {
+                        "watch_region": "IN",
+                        "with_watch_monetization_types": "flatrate|free|ads",
+                        "with_watch_providers": all_provider_ids,
+                        "with_original_language": lang,
+                        "primary_release_year": current_year,
+                        "sort_by": sort_by,
+                        "include_adult": "false",
+                        "page": page,
+                    },
+                )
+                for m in res.get("results") or []:
+                    if m.get("id") and m.get("original_language") == lang:
+                        lang_year_pool.setdefault(int(m["id"]), dict(m))
+        lang_year_sorted = sorted(
+            lang_year_pool.values(),
+            key=lambda m: (float(m.get("popularity") or 0.0), str(m.get("release_date") or "")),
+            reverse=True,
+        )[:60]
+        enriched_lang_year = enricher.enrich_batch(
+            lang_year_sorted,
+            limit=len(lang_year_sorted),
+            require_ott=False,
+        )
+        for item in enriched_lang_year:
+            rdate = str(item.get("release_date") or "")
+            if len(rdate) >= 7 and rdate[:4] == str(current_year) and rdate[5:7].isdigit():
+                m_num = int(rdate[5:7])
+                if 1 <= m_num <= 12:
+                    nkey = norm_title_key(str(item.get("title") or ""))
+                    mkey = (nkey, lang)
+                    if nkey and mkey not in seen_month_keys[m_num]:
+                        seen_month_keys[m_num].add(mkey)
+                        monthly_buckets[m_num].append(item)
 
     for m_num in range(1, 13):
         monthly_buckets[m_num].sort(
@@ -1290,6 +1507,11 @@ def finalize_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
     def is_telugu(m: dict[str, Any]) -> bool:
         return int(m.get("telugu_conf") or 0) >= 50
 
+    def is_catalog_original(m: dict[str, Any]) -> bool:
+        return is_telugu(m) or (
+            str(m.get("original_language") or "").lower() in ("en", "hi") and not m.get("is_dub")
+        )
+
     # 1. Re-rank each mood rail with the classifier score that defines it.
     for mood, rail in list(mood_rails.items()):
         def key(m: dict[str, Any], _mood: str = mood) -> tuple[float, float]:
@@ -1298,36 +1520,61 @@ def finalize_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
             edge = float(m.get("edge_score") or 0) / 100.0 if _mood == "edge_of_seat" else 0.5
             return (0.60 * mood_score + 0.30 * social + 0.10 * edge, float(m.get("edge_score") or 0))
 
-        ranked = sorted([m for m in rail if is_telugu(m)], key=key, reverse=True)
+        ranked = sorted([m for m in rail if is_catalog_original(m)], key=key, reverse=True)
         if len(ranked) < 8:  # never empty a rail because of a language re-tag
             ranked = sorted(rail, key=key, reverse=True)
         mood_rails[mood] = ranked
 
     # 2. Edge-of-seat rail: highest classifier tension across the whole catalog, with a
-    #    deliberate anti-overlap rule so it does not read as a copy of the Thriller rail.
+    #    deliberate anti-overlap rule per language so it does not read as a copy of Thriller.
     edge_pool: dict[int, dict[str, Any]] = {}
     for bucket in (catalog.get("fresh_ott") or [], catalog.get("social_trending") or [],
                    catalog.get("classics_2000s") or [], *mood_rails.values()):
         for m in bucket:
-            if m.get("id") and is_telugu(m) and (m.get("platforms") or []):
+            if m.get("id") and is_catalog_original(m) and (m.get("platforms") or []):
                 edge_pool.setdefault(int(m["id"]), m)
-    edge_ranked = sorted(
-        edge_pool.values(),
-        key=lambda m: (
+
+    def _edge_sort_key(m: dict[str, Any]) -> tuple[int, float, float]:
+        return (
             int(m.get("edge_score") or 0),
             float((m.get("social") or {}).get("social_score") or 0.0),
             float(m.get("vote_average") or 0.0),
-        ),
-        reverse=True,
+        )
+
+    def _pick_edge_lang(cands: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
+        ordered = sorted(cands, key=_edge_sort_key, reverse=True)
+        picked: list[dict[str, Any]] = []
+        deferred: list[dict[str, Any]] = []
+        thriller_cap = 6 if cap >= 15 else 4
+        for m in ordered:
+            if int(m["id"]) in thriller_ids and len(picked) >= thriller_cap:
+                deferred.append(m)
+                continue
+            picked.append(m)
+            if len(picked) >= cap:
+                break
+        if len(picked) < cap and deferred:
+            for m in deferred:
+                picked.append(m)
+                if len(picked) >= cap:
+                    break
+        return picked
+
+    te_edge = _pick_edge_lang([m for m in edge_pool.values() if is_telugu(m)], 15)
+    en_edge = _pick_edge_lang(
+        [m for m in edge_pool.values() if not is_telugu(m) and str(m.get("original_language") or "").lower() == "en"],
+        10,
     )
-    edge_rail: list[dict[str, Any]] = []
-    for m in edge_ranked:
-        if int(m["id"]) in thriller_ids and len(edge_rail) >= 6:
-            continue
-        edge_rail.append(m)
-        if len(edge_rail) >= 15:
-            break
+    hi_edge = _pick_edge_lang(
+        [m for m in edge_pool.values() if not is_telugu(m) and str(m.get("original_language") or "").lower() == "hi"],
+        10,
+    )
+    edge_rail = sorted([*te_edge, *en_edge, *hi_edge], key=_edge_sort_key, reverse=True)
     catalog["edge_of_seat"] = edge_rail
+    if edge_rail:
+        mood_rails["edge_of_seat"] = list(edge_rail)
+        catalog["mood_rails"] = mood_rails
+        stamp_rail_moods(catalog)
 
     # 3. {Month} Spotlight rail: the current month's titles, streaming ones first.
     month = int(catalog.get("current_month") or 1)
@@ -1362,7 +1609,19 @@ def finalize_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
     spotlight = sorted(spotlight_pool.values(), key=spotlight_key, reverse=True)
     streaming = [m for m in spotlight if m.get("platforms")]
     theatrical = [m for m in spotlight if not m.get("platforms")]
-    catalog["nov_spotlight"] = spotlight[:16]
+    te_spot = [m for m in spotlight if is_telugu(m) or str(m.get("original_language") or "").lower() not in ("en", "hi")]
+    en_spot = [m for m in streaming if not is_telugu(m) and str(m.get("original_language") or "").lower() == "en" and not m.get("is_dub")][:6]
+    hi_spot = [m for m in streaming if not is_telugu(m) and str(m.get("original_language") or "").lower() == "hi" and not m.get("is_dub")][:6]
+    seen_spot: set[int] = set()
+    final_spotlight: list[dict[str, Any]] = []
+    for m in [*te_spot[:16], *en_spot, *hi_spot]:
+        mid = int(m["id"])
+        if mid not in seen_spot:
+            seen_spot.add(mid)
+            final_spotlight.append(m)
+            if len(final_spotlight) >= 28:
+                break
+    catalog["nov_spotlight"] = final_spotlight
     catalog["nov_stats"] = {
         "month": month,
         "year": year,
@@ -1475,7 +1734,9 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
             )
     title = str(m.get("title") or "Untitled")
     year = str(m.get("release_date") or "")[:4] or "2026"
-    yt_query = quote_plus(f"{title} {year} Telugu trailer")
+    lang_code = str(m.get("original_language") or "te").lower()
+    lang_label = GEMINI_LANGUAGE_LABELS.get(lang_code, "Telugu")
+    yt_query = quote_plus(f"{title} {year} {lang_label} trailer")
     mood_scores = dict(m.get("mood_scores") or {})
     ott_pick = dict(m.get("ott_pick") or {})
     classifier_view = {
@@ -1502,14 +1763,15 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "score": f"{vote:.1f} / 10" if vote > 0 else "New Release",
         "genres": genres,
         "moods": list(m.get("moods") or []),
-        "overview": str(m.get("overview") or "Telugu feature film."),
+        "overview": str(m.get("overview") or f"{lang_label} feature film."),
         "director": str(m.get("director") or ""),
         "cast": str(m.get("cast") or ""),
         "poster_url": str(m.get("poster_url") or ""),
         "backdrop_url": str(m.get("backdrop_url") or m.get("poster_url") or ""),
         "platforms": platforms,
         "actions": actions,
-        "language": GEMINI_LANGUAGE_LABELS.get(str(m.get("original_language") or "te"), "Telugu"),
+        "language": lang_label,
+        "lang_code": lang_code,
         "is_dub": bool(m.get("is_dub")),
         "trailer_url": f"https://www.youtube.com/results?search_query={yt_query}",
         "social": social,
@@ -1533,10 +1795,9 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
     match_pct = int(social.get("match_pct") or 85)
     social_badge = str(social.get("badge") or "Telugu Pick")
     is_family_safe = "1" if 27 not in (m.get("genre_ids") or []) else "0"
-    lang_code = str(m.get("original_language") or "te")
-    lang_label = GEMINI_LANGUAGE_LABELS.get(lang_code, "Telugu")
-    if m.get("is_dub"):
-        lang_label = f"{lang_label} (Dub)"
+    lang_code = str(m.get("original_language") or "te").lower()
+    base_lang_label = GEMINI_LANGUAGE_LABELS.get(lang_code, "Telugu")
+    lang_label = f"{base_lang_label} (Dub)" if m.get("is_dub") else base_lang_label
     why_line = str(m.get("why") or "").strip()
 
     if poster_url:
@@ -1590,7 +1851,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
     telugu_conf = int(m.get("telugu_conf") or 90)
     is_dub = bool(m.get("is_dub"))
     lang_badge = f'<span class="ht-edge-chip{" is-hot" if edge_score >= 80 else ""}">{edge_score} edge</span>' if edge_score >= 78 else ""
-    if is_dub or telugu_conf < 50:
+    if is_dub or (lang_code not in ("en", "hi") and telugu_conf < 50):
         lang_badge += '<span class="ht-dub-chip">Dub / Non-Telugu</span>'
 
     if ordered_platforms:
@@ -1606,7 +1867,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
             f"Play on {html.escape(p0)}</a>"
         )
     else:
-        yt_q = quote_plus(f"{title} {year} Telugu trailer")
+        yt_q = quote_plus(f"{title} {year} {base_lang_label} trailer")
         trailer_href = f"https://www.youtube.com/results?search_query={yt_q}"
         primary_cta = (
             f'<a class="ht-quick-play" href="{html.escape(trailer_href)}" '
@@ -1645,6 +1906,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         f'aria-label="{html.escape(title)} ({html.escape(year)}), press OK to {html.escape(aria_action)}" '
         f'data-movie-id="{mid}" data-section="{html.escape(section_key)}" '
         f'data-platforms="{html.escape(plats_attr)}" data-moods="{html.escape(moods_attr)}" '
+        f'data-lang="{html.escape(lang_code)}" '
         f'data-edge="{edge_score}" data-telugu="{telugu_conf}" '
         f'data-ott="{html.escape(best_platform)}" '
         f'data-family-safe="{is_family_safe}" data-title-search="{html.escape(title.lower())}">'
@@ -1693,6 +1955,11 @@ def _render_rail_section(
       </div>
       <div class="ht-rail" id="rail-{html.escape(rail_id)}" data-tv-row="rail">
         {cards_html}
+        <button type="button" class="ht-viewall-card" data-viewall-rail="{html.escape(rail_id)}" data-viewall-title="{html.escape(title)}" aria-label="View all {len(movies)} titles in {html.escape(title)}">
+          <span class="ht-viewall-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg></span>
+          <span class="ht-viewall-label">View All</span>
+          <span class="ht-viewall-count">{len(movies)} titles</span>
+        </button>
       </div>
     </section>"""
 
@@ -1752,7 +2019,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
                 f'data-movie-id="{h_id}" data-platform="{html.escape(hp)}" '
                 f'data-pkg="{html.escape(h_info["package"])}" '
                 f'data-tv-url="{html.escape(h_info["tv_url"])}" '
-                f'data-web="{html.escape(h_info["web_url"])}">▶ Play on {html.escape(hp)}</a>'
+                f'data-web="{html.escape(h_info["web_url"])}">Play on {html.escape(hp)}</a>'
             )
         else:
             h_yt_q = quote_plus(f"{h_title} {h_year} Telugu trailer")
@@ -1760,7 +2027,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
                 f'<a class="ht-btn ht-btn--primary" id="ht-hero-play-btn" '
                 f'href="https://www.youtube.com/results?search_query={html.escape(h_yt_q)}" '
                 f'target="_blank" rel="noopener noreferrer" '
-                f'data-movie-id="{h_id}">🎬 Watch Trailer</a>'
+                f'data-movie-id="{h_id}">Watch Trailer</a>'
             )
 
         hero_style = (
@@ -1776,7 +2043,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     <section class="ht-hero" id="ht-hero-banner" {hero_style}>
       <div class="ht-hero-content">
         <div class="ht-hero-eyebrow">
-          <span>Telugu cinema spotlight: {int(h_social.get("match_pct") or 92)}% AI match</span>
+          <span>Spotlight · {int(h_social.get("match_pct") or 92)}% match</span>
           <span class="ht-hero-badge">{html.escape(str(h_social.get("badge") or "Trending on OTT"))}</span>
         </div>
         <h2 class="ht-hero-title" id="ht-hero-title">{html.escape(h_title)}</h2>
@@ -1789,8 +2056,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         <p class="ht-hero-overview" id="ht-hero-overview">{html.escape(h_overview)}</p>
         <div class="ht-hero-actions" data-tv-row="controls">
           {hero_cta}
-          <button type="button" class="ht-btn ht-btn--secondary" id="ht-hero-more-btn" data-open-movie="{h_id}">Details &amp; social pulse</button>
-          <button type="button" class="ht-btn ht-btn--ghost" data-jump-section="ht-monthly-explorer">{html.escape(MONTH_NAMES[current_month])} {year} releases</button>
+          <button type="button" class="ht-btn ht-btn--secondary" id="ht-hero-more-btn" data-open-movie="{h_id}">Details</button>
         </div>
       </div>
     </section>"""
@@ -1921,7 +2187,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             f'data-mood-filter="{html.escape(entry["key"])}" data-mood-color="{html.escape(entry["color"])}" '
             f'data-mood-index="{idx}" data-mood-hotkey="{idx + 1 if idx < 9 else ""}" role="tab" aria-selected="{selected}">'
             f'<span class="ht-pill-glyph" aria-hidden="true">'
-            f'<svg width="17" height="17" viewBox="0 0 24 24" fill="none">{entry["icon"]}</svg></span>'
+            f'<svg width="18" height="18" viewBox="0 0 24 24" fill="none">{entry["icon"].replace('stroke-width="2"', 'stroke-width="1.5"').replace('stroke-width="2.4"', 'stroke-width="1.8"')}</svg></span>'
             f'<span class="ht-pill-label">{html.escape(entry["label"])}</span>'
             f'{key_badge}'
             f'<span class="ht-pill-spark" aria-hidden="true"></span>'
@@ -2076,7 +2342,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   <title>Home Theatre AI · Telugu Cinema TV</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;100,600;100,700;125,600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- 3D genre menu (react-three-fiber). Ignored by WebViews that predate import maps,
        in which case the CSS spring menu still animates on its own. -->
   <script type="importmap">
@@ -2112,30 +2378,30 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
  */
 :root {{
   color-scheme: dark;
-  --bg-canvas: #07090e;
-  --bg-elevated: #0e131d;
-  --bg-card: #141b29;
-  --bg-card-hover: #1b2538;
-  --bg-glass: rgba(10, 14, 22, 0.86);
-  --ink-primary: #f7f9fc;
-  --ink-secondary: #cad4e0;
-  --ink-muted: #93a2b6;
-  --line-subtle: rgba(148, 163, 184, 0.16);
-  --line-strong: rgba(248, 250, 252, 0.34);
-  --accent-cinema: #e50914;
-  --accent-cinema-hover: #ff1f2a;
-  --accent-gold: #f5c518;
-  --accent-match: #22c55e;
-  --focus-ring: #ffffff;
-  --paper-bright: #fdfdfe;
+  --bg-canvas: #0b0d12;
+  --bg-elevated: #12161f;
+  --bg-card: #161b26;
+  --bg-card-hover: #1e2534;
+  --bg-glass: rgba(11, 13, 18, 0.92);
+  --ink-primary: #eef0f5;
+  --ink-secondary: #a3a9b8;
+  --ink-muted: #7a8296;
+  --line-subtle: rgba(238, 240, 245, 0.08);
+  --line-strong: rgba(238, 240, 245, 0.22);
+  --accent-cinema: #e5a93c;
+  --accent-cinema-hover: #eeb954;
+  --accent-gold: #e5a93c;
+  --accent-match: #4cc38a;
+  --focus-ring: #eef0f5;
+  --paper-bright: #eef0f5;
   --edge-fade: #000000;
-  --bg-deep: #0b101b;
-  --bg-deep-2: #090d16;
-  --bg-nav: #101a2b;
-  --bg-hero-fallback: #202b3d;
-  --glow-cinema: rgba(229, 9, 20, 0.11);
-  --glow-gold: rgba(245, 197, 24, 0.07);
-  --focus-halo: rgba(229, 9, 20, 0.38);
+  --bg-deep: #07080d;
+  --bg-deep-2: #0b0d12;
+  --bg-nav: #12161f;
+  --bg-hero-fallback: #1a1e28;
+  --glow-cinema: transparent;
+  --glow-gold: transparent;
+  --focus-halo: rgba(229, 169, 60, 0.28);
   --focus-shadow: rgba(0, 0, 0, 0.85);
   --glass-header: rgba(10, 14, 22, 0.86);
   --glass-dock: rgba(14, 19, 29, 0.75);
@@ -2160,25 +2426,23 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --radius-pill: 999px;
-  /* Motion tokens (Astryx Foundations · Motion). Fast band = high-frequency
-   * D-pad interactions (must never feel like it lags behind the remote);
-   * medium band = entrances and spatial rearrangement; exit follows fast. */
-  --duration-fast-min: 130ms;
-  --duration-fast: 175ms;
-  --duration-fast-max: 230ms;
-  --duration-medium-min: 310ms;
-  --duration-medium: 410ms;
-  --duration-medium-max: 550ms;
+  --radius-pill: 10px;
+  --duration-fast-min: 120ms;
+  --duration-fast: 160ms;
+  --duration-fast-max: 200ms;
+  --duration-medium-min: 280ms;
+  --duration-medium: 360ms;
+  --duration-medium-max: 440ms;
   --duration-exit: var(--duration-fast);
-  --ease-standard: cubic-bezier(0.24, 1, 0.4, 1);
-  --ease-entrance: cubic-bezier(0.22, 1.3, 0.36, 1);
-  --ease-move: cubic-bezier(0.24, 1, 0.4, 1);
-  --ease-exit: cubic-bezier(0.3, 0, 0.6, 0.6);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-entrance: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-move: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-glide: var(--ease-standard);
   --card-w: 340px;
-  --gutter: 52px;
-  --font-sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --gutter: 48px;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   /* Classifier mood accents (lifted from inline styles; the JS `data-mood-color`
      attributes stay the single source for JS-driven surfaces) */
   --mood-all: #9aa4ff;
@@ -2242,10 +2506,7 @@ html {{
 body {{
   margin: 0;
   overflow-x: clip;
-  background:
-    radial-gradient(circle at 18% 0%, var(--glow-cinema), transparent 38%),
-    radial-gradient(circle at 85% 8%, var(--glow-gold), transparent 34%),
-    var(--bg-canvas);
+  background: var(--bg-canvas);
   padding-bottom: 72px;
 }}
 [hidden] {{ display: none !important; }}
@@ -2259,9 +2520,9 @@ button:disabled *, input:disabled * {{ pointer-events: none; }}
 /* High-visibility 10-foot TV D-pad focus ring (zero layout shift, GPU composited) */
 :focus {{ outline: none; }}
 :focus-visible, .is-tv-focused {{
-  outline: 3px solid var(--focus-ring) !important;
-  outline-offset: 3px;
-  box-shadow: 0 0 0 6px var(--focus-halo), 0 22px 44px -12px var(--focus-shadow) !important;
+  outline: 3px solid var(--accent-cinema) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--bg-canvas) !important;
 }}
 
 /* Sticky Cinema Navigation Header */
@@ -2304,17 +2565,17 @@ button:disabled *, input:disabled * {{ pointer-events: none; }}
   justify-content: center;
   padding: 4px 10px;
   background: var(--accent-cinema);
-  color: var(--paper-bright);
-  font-weight: 700;
+  color: var(--ink-on-accent);
+  font-weight: 600;
   font-size: 0.82rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
   border-radius: var(--radius-sm);
 }}
 h1 {{
   margin: 0;
   text-wrap: balance;
-  font-size: 1.65rem;
-  font-weight: 600;
+  font-size: 1.5rem;
+  font-weight: 500;
   letter-spacing: -0.02em;
 }}
 .ht-header-meta {{
@@ -2333,21 +2594,16 @@ h1 {{
   color: var(--ink-secondary);
 }}
 .ht-updated {{
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  border: 1px solid var(--line-subtle);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
 }}
 .ht-credit {{
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--paper-a12);
-  border: 1px solid var(--line-subtle);
-  color: var(--ink-primary);
-  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  font-size: 0.76rem;
 }}
-.ht-credit strong {{ color: var(--accent-gold); font-weight: 700; }}
+.ht-credit strong {{ color: var(--ink-secondary); font-weight: 500; }}
 .ht-footer {{
   display: flex;
   flex-wrap: wrap;
@@ -2391,17 +2647,34 @@ html.is-tv .ht-updated {{ display: none; }}
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   font: inherit;
-  font-size: 0.92rem;
-  font-weight: 600;
-  padding: 8px 18px;
-  min-height: 42px;
-  border-radius: var(--radius-pill);
+  font-size: 0.88rem;
+  font-weight: 500;
+  padding: 8px 16px;
+  min-height: 44px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   color: var(--ink-secondary);
   border: 1px solid var(--line-subtle);
-  transition: transform 180ms var(--ease-glide), background-color 180ms var(--ease-glide), color 180ms var(--ease-glide), border-color 180ms var(--ease-glide);
+  transition: transform 160ms var(--ease-glide), background-color 160ms var(--ease-glide), color 160ms var(--ease-glide), border-color 160ms var(--ease-glide);
 }}
+.ht-lang-select {{
+  flex: 0 0 auto;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 500;
+  padding: 8px 16px;
+  min-height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  border: 1px solid var(--line-strong);
+  transition: background-color 160ms var(--ease-glide), border-color 160ms var(--ease-glide);
+}}
+.ht-lang-select:hover {{ background: var(--bg-card-hover); }}
+html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 10px 20px; }}
 .ht-dock-btn {{
   background: var(--paper-a06);
   color: var(--ink-primary);
@@ -2427,6 +2700,7 @@ html.is-tv .ht-updated {{ display: none; }}
 /* Hero Spotlight Billboard */
 .ht-hero {{
   position: relative;
+  scroll-margin-top: 190px;
   margin: 20px var(--gutter) 28px;
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -2469,8 +2743,8 @@ html.is-tv .ht-updated {{ display: none; }}
 }}
 .ht-hero-title {{
   margin: 0 0 8px;
-  font-size: 2.75rem;
-  font-weight: 700;
+  font-size: 2.65rem;
+  font-weight: 600;
   line-height: 1.08;
   letter-spacing: -0.025em;
 }}
@@ -2517,13 +2791,14 @@ html.is-tv .ht-updated {{ display: none; }}
   transition: transform 180ms var(--ease-glide), background-color 180ms var(--ease-glide), border-color 180ms var(--ease-glide);
 }}
 .ht-btn--primary {{
-  background: var(--accent-cinema);
-  color: var(--paper-bright);
-  border-color: var(--accent-cinema);
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  border-color: var(--ink-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }}
 .ht-btn--primary:hover {{
-  background: var(--accent-cinema-hover);
-  border-color: var(--accent-cinema-hover);
+  background: #ffffff;
+  border-color: #ffffff;
 }}
 .ht-btn--secondary {{
   background: var(--paper-a14);
@@ -2539,8 +2814,8 @@ html.is-tv .ht-updated {{ display: none; }}
 
 /* Horizontal Netflix-Style Movie Rails */
 .ht-rail-section {{
-  margin-bottom: 30px;
-  scroll-margin-top: 150px;
+  margin-bottom: 32px;
+  scroll-margin-top: 190px;
   content-visibility: auto;
   contain-intrinsic-size: auto 390px;
 }}
@@ -2555,8 +2830,8 @@ html.is-tv .ht-updated {{ display: none; }}
 .ht-rail-header h2 {{
   text-wrap: balance;
   margin: 0;
-  font-size: 1.45rem;
-  font-weight: 600;
+  font-size: 1.35rem;
+  font-weight: 500;
   letter-spacing: -0.015em;
 }}
 .ht-rail-sub {{
@@ -3035,8 +3310,7 @@ a.ht-ott-chip:hover {{
 .ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
 .ht-empty {{ padding: 24px; color: var(--ink-muted); background: var(--bg-card); border-radius: var(--radius-md); }}
 .ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
-.ht-why-line::before {{ content: "C"; color: var(--accent-gold); font-weight: 700; }}
-.ht-why-line::after {{ content: "D"; color: var(--accent-gold); font-weight: 700; }}
+
 
 @keyframes htFadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
 @keyframes htScaleIn {{ from {{ opacity: 0; transform: scale(0.96) translateY(8px); }} to {{ opacity: 1; transform: scale(1) translateY(0); }} }}
@@ -3083,51 +3357,30 @@ a.ht-ott-chip:hover {{
 .ht-mood-bar {{ position: relative; display: block; overflow: hidden; padding: 8px 2px 6px; isolation: isolate; border-radius: var(--radius-lg); }}
 .ht-mood-pills {{ position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 2px; }}
 .ht-mood-pills::-webkit-scrollbar {{ display: none; }}
-.ht-mood-aurora {{
-  position: absolute; inset: -46% -4% -46% -4%; z-index: 0; pointer-events: none; opacity: 0.95;
-  background:
-    radial-gradient(58% 150% at 10% 50%, var(--mood-accent, var(--mood-fallback)) 0%, transparent 68%),
-    radial-gradient(46% 130% at 74% 34%, var(--mood-accent, var(--mood-fallback)) 0%, transparent 70%);
-  filter: blur(22px);
-  mix-blend-mode: screen;
-  transition: opacity 420ms var(--ease-glide), background 700ms var(--ease-glide);
-  animation: htAuroraDrift 15s ease-in-out infinite alternate;
-}}
-@keyframes htAuroraDrift {{ from {{ transform: translate3d(-3%, 0, 0) scale(1); }} to {{ transform: translate3d(4%, -7%, 0) scale(1.1); }} }}
-.ht-menu-canvas {{ position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; opacity: 0; transition: opacity 800ms ease; }}
-.ht-menu-canvas.is-live {{ opacity: 0.9; }}
+.ht-mood-aurora {{ display: none; }}
+.ht-menu-canvas {{ display: none !important; }}
 
 .ht-mood-pill {{
-  position: relative; overflow: hidden; gap: 9px;
-  font-size: 1.3rem;
-  font-weight: 700;
-  padding: 11px 26px;
-  min-height: 52px;
+  position: relative; overflow: hidden; gap: 8px;
+  font-size: 1.08rem;
+  font-weight: 500;
+  padding: 10px 20px;
+  min-height: 48px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated); color: var(--ink-secondary);
   border-color: var(--line-subtle);
-  transform: translateZ(0);
-  transition: transform var(--duration-fast-max) var(--ease-entrance),
-    background-color var(--duration-fast-max) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }}
-.ht-mood-pill .ht-pill-glyph {{ display: inline-flex; color: var(--pill-color, currentColor); opacity: 0.92; transition: transform var(--duration-fast-max) var(--ease-entrance); }}
-.ht-mood-pill .ht-pill-glyph svg {{ width: 24px; height: 24px; }}
+.ht-mood-pill .ht-pill-glyph {{ display: inline-flex; color: var(--ink-muted); }}
+.ht-mood-pill .ht-pill-glyph svg {{ width: 18px; height: 18px; }}
 .ht-mood-pill .ht-pill-label {{ white-space: nowrap; }}
-.ht-mood-pill .ht-pill-spark {{
-  position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--pill-color, var(--accent-mauve));
-  transform: scaleX(0); transform-origin: left center; transition: transform var(--duration-medium-min) var(--ease-move);
-}}
-/* Press-settle removed: the :focus lift below covers the same gesture, so the
- * :active scale was a second, compounding motion (motion restraint). */
-.ht-mood-pill:focus {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, var(--mood-fallback)); }}
+.ht-mood-pill .ht-pill-spark {{ display: none; }}
+.ht-mood-pill:focus {{ color: var(--ink-primary); background: var(--bg-card-hover); border-color: var(--accent-cinema); }}
 @media (hover: hover) and (pointer: fine) {{
-  .ht-mood-pill:hover {{ transform: translateY(-3px) scale(1.05); color: var(--ink-primary); outline: none; box-shadow: 0 12px 26px -16px var(--pill-color, var(--mood-fallback)); }}
+  .ht-mood-pill:hover {{ color: var(--ink-primary); background: var(--bg-card-hover); border-color: var(--line-strong); }}
 }}
-.ht-mood-pill:focus {{ border-color: var(--pill-color, var(--line-strong)); box-shadow: 0 0 0 2px var(--pill-color, transparent), 0 14px 28px -18px var(--pill-color, var(--mood-fallback)); }}
-.ht-mood-pill.is-active {{ background: var(--pill-color, var(--accent-cinema)); color: var(--ink-on-accent); border-color: var(--pill-color, var(--accent-cinema)); transform: translateY(-2px) scale(1.06); box-shadow: 0 16px 32px -18px var(--pill-color, var(--mood-fallback)); }}
-.ht-mood-pill.is-active .ht-pill-glyph {{ color: var(--ink-on-accent); transform: rotate(-8deg) scale(1.14); }}
-.ht-mood-pill.is-active .ht-pill-spark {{ transform: scaleX(1); }}
-.ht-mood-pill.is-swapping {{ animation: htPillPop var(--duration-medium) var(--ease-entrance); }}
-@keyframes htPillPop {{ 0% {{ transform: translateY(-2px) scale(1.06); }} 45% {{ transform: translateY(-6px) scale(1.16) rotate(-1.4deg); }} 100% {{ transform: translateY(-2px) scale(1.06); }} }}
+.ht-mood-pill.is-active {{ background: var(--ink-primary); color: var(--bg-canvas); border-color: var(--ink-primary); }}
+.ht-mood-pill.is-active .ht-pill-glyph {{ color: var(--bg-canvas); }}
 
 .ht-engine-chip {{
   font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em; padding: 3px 9px;
@@ -3141,16 +3394,15 @@ a.ht-ott-chip:hover {{
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(3):not([hidden]) {{ animation-delay: 110ms; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(4):not([hidden]) {{ animation-delay: 165ms; }}
 #ht-rails-container.is-swapping .ht-rail-section:nth-child(5):not([hidden]) {{ animation-delay: 220ms; }}
-@keyframes htRailIn {{ from {{ opacity: 0; transform: translate3d(0, 22px, 0) scale(0.985); filter: blur(7px); }} to {{ opacity: 1; transform: none; filter: none; }} }}
+@keyframes htRailIn {{ from {{ opacity: 0; transform: translate3d(0, 10px, 0); }} to {{ opacity: 1; transform: none; }} }}
 .ht-card {{ transition: transform var(--duration-fast) var(--ease-move), opacity var(--duration-fast) var(--ease-standard); }}
 .ht-card.is-revealing {{ animation: htCardIn var(--duration-medium) var(--ease-entrance) both; }}
 @keyframes htCardIn {{ from {{ opacity: 0; transform: translateY(16px) scale(0.97); }} to {{ opacity: 1; transform: none; }} }}
 
 /* Classifier panel in the title modal */
 .ht-ai-box {{
-  padding: 14px; border-radius: var(--radius-md); margin-bottom: 18px;
-  background: linear-gradient(180deg, var(--mood-accent, var(--mood-fallback)) 0%, var(--bg-card) 62%);
-  background-blend-mode: soft-light;
+  padding: 16px; border-radius: var(--radius-md); margin-bottom: 16px;
+  background: var(--bg-card);
   border: 1px solid var(--line-subtle);
   animation: htScaleIn var(--duration-fast-max) var(--ease-entrance);
 }}
@@ -3169,7 +3421,7 @@ a.ht-ott-chip:hover {{
 /* Bar fills animate transform only (gate 10a): the resting width comes from
    the markup, the fill animation is a scaleX with a left origin. */
 .ht-bar-fill {{ transform-origin: left center; transition: transform 620ms var(--ease-glide); }}
-.ht-bar-fill--edge {{ background: linear-gradient(90deg, var(--accent-ember), var(--accent-magenta)); }}
+.ht-bar-fill--edge {{ background: var(--accent-cinema); }}
 .ht-ai-ott {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--paper-a06); border: 1px dashed var(--line-strong); font-size: 0.84rem; }}
 .ht-ai-ott strong {{ color: var(--ink-primary); }}
 .ht-ai-verdict {{ margin: 8px 0 0; font-size: 0.78rem; color: var(--ink-muted); }}
@@ -3217,12 +3469,12 @@ a.ht-ott-chip:hover {{
 .ht-mood-pills {{ flex: 1 1 auto; min-width: 0; }}
 .ht-search-trigger {{
   position: relative; z-index: 3; flex: 0 0 auto;
-  height: 56px; min-height: 56px; border-radius: 999px;
+  height: 48px; min-height: 48px; border-radius: var(--radius-md);
   display: inline-flex; align-items: center; justify-content: center;
-  gap: 8px; padding: 0 20px;
+  gap: 8px; padding: 0 18px;
   color: var(--ink-primary); background: var(--bg-elevated);
   border: 1px solid var(--line-subtle); cursor: pointer;
-  font: inherit; font-size: 1.05rem; font-weight: 700;
+  font: inherit; font-size: 0.96rem; font-weight: 500;
   transition: transform var(--duration-fast-min) var(--ease-move), color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }}
@@ -3242,14 +3494,16 @@ a.ht-ott-chip:hover {{
 .ht-key-badge {{
   flex: 0 0 auto;
   min-width: 22px; height: 22px;
-  margin-left: 6px;
-  border-radius: 6px;
-  background: var(--gold-a16);
-  border: 1px solid var(--gold-a45);
-  color: var(--key-gold);
-  font-size: 0.72rem; font-weight: 800;
+  margin-left: 4px;
+  border-radius: 4px;
+  background: var(--paper-a09);
+  border: 1px solid var(--line-subtle);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem; font-weight: 500;
   display: inline-flex; align-items: center; justify-content: center;
 }}
+.ht-mood-pill.is-active .ht-key-badge {{ background: rgba(11, 13, 18, 0.14); border-color: rgba(11, 13, 18, 0.25); color: var(--bg-canvas); }}
 html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem; }}
 @media (hover: hover) and (pointer: fine) {{
   .ht-search-trigger:hover {{ color: var(--accent-match); border-color: var(--accent-match); transform: translateY(-2px); }}
@@ -3393,8 +3647,8 @@ html.ht-tv .ht-pair-panel {{
   font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: var(--radius-pill);
   background: var(--paper-a12); color: var(--ink-primary); border: 1px solid var(--line-subtle);
 }}
-.ht-edge-chip.is-hot {{ background: linear-gradient(90deg, var(--mood-adventure), var(--accent-magenta)); color: var(--paper-bright); border-color: transparent; }}
-.ht-dub-chip {{ font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: var(--radius-pill); background: var(--amber-a16); color: var(--accent-amber); border: 1px solid var(--amber-a40); }}
+.ht-edge-chip.is-hot {{ background: rgba(229, 169, 60, 0.14); color: var(--accent-cinema); border-color: rgba(229, 169, 60, 0.35); }}
+.ht-dub-chip {{ font-size: 0.7rem; font-weight: 500; padding: 2px 7px; border-radius: var(--radius-sm); background: var(--paper-a06); color: var(--ink-secondary); border: 1px solid var(--line-subtle); }}
 
 /* Monthly stats strip + live month tab */
 .ht-month-stats {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
@@ -3402,7 +3656,7 @@ html.ht-tv .ht-pair-panel {{
 .ht-stat-chip strong {{ color: var(--ink-primary); }}
 .ht-stat-chip.is-live {{ border-color: var(--magenta-a50); color: var(--accent-rose); }}
 .ht-stat-chip.is-live strong {{ color: var(--accent-magenta); }}
-.ht-month-tab.is-live .ht-live-dot {{ display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent-magenta); animation: htPulse 1.9s ease-in-out infinite; }}
+.ht-month-tab.is-live .ht-live-dot {{ display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent-match); }}
 .ht-month-tab .ht-live-dot {{ display: none; }}
 
 @media (max-width: 1350px) {{
@@ -3540,6 +3794,7 @@ html.ht-tv .ht-footer {{
 /* --- Bigger OTT brand logos on every launch surface (user request) --- */
 .ht-card .ht-ott-ico {{ width: 1.45em; height: 1.45em; border-radius: 4px; }}
 .ht-quick-play .ht-ott-ico {{ width: 20px; height: 20px; }}
+.ht-btn .ht-ott-ico {{ margin-right: 4px; }}
 html.ht-tv .ht-btn .ht-ott-ico,
 html.ht-tv .ht-quick-play .ht-ott-ico {{ width: 26px; height: 26px; }}
 html.ht-tv .ht-card .ht-ott-ico {{ width: 24px; height: 24px; }}
@@ -3680,6 +3935,67 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
   -webkit-mask-image: linear-gradient(90deg, var(--edge-fade) 90%, transparent);
   mask-image: linear-gradient(90deg, var(--edge-fade) 90%, transparent);
 }}
+/* View All card at end of every rail sequence + View All grid overlay */
+.ht-viewall-card {{
+  flex: 0 0 180px;
+  width: 180px;
+  min-height: 280px;
+  align-self: stretch;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-move);
+}}
+.ht-viewall-card:focus-visible, .ht-viewall-card.is-tv-focused {{
+  background: var(--bg-card-hover);
+  border-style: solid;
+  border-color: var(--accent-cinema);
+  transform: translate3d(0, -4px, 0);
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .ht-viewall-card:hover {{
+    background: var(--bg-card-hover);
+    border-style: solid;
+    border-color: var(--line-strong);
+  }}
+}}
+.ht-viewall-icon {{ color: var(--ink-secondary); display: inline-flex; }}
+.ht-viewall-label {{ font-size: 1rem; font-weight: 500; }}
+.ht-viewall-count {{ font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink-muted); }}
+html.ht-easy .ht-viewall-card {{ flex: 0 0 220px; width: 220px; }}
+.ht-viewall-overlay {{
+  position: fixed; inset: 0; z-index: 110;
+  background: var(--scrim-modal);
+  backdrop-filter: blur(12px);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 48px;
+  animation: htFadeIn var(--duration-fast) var(--ease-standard);
+}}
+.ht-viewall-overlay.is-closing {{ animation: htFadeOut var(--duration-exit) var(--ease-exit) forwards; pointer-events: none; }}
+.ht-viewall-panel {{
+  width: min(1280px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.9); overflow-y: auto;
+  background: var(--bg-elevated); color: var(--ink-primary);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
+  padding: 24px;
+  animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
+}}
+.ht-viewall-overlay.is-closing .ht-viewall-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
+.ht-viewall-head {{ display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }}
+.ht-viewall-head h2 {{ margin: 0; font-size: 1.4rem; font-weight: 500; }}
+.ht-viewall-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }}
+.ht-viewall-grid .ht-card {{ width: 100%; flex: initial; }}
+html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--scrim-tv-solid) !important; }}
   </style>
 </head>
 <body>
@@ -3691,26 +4007,23 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         </div>
       </div>
       <div class="ht-header-meta">
-        <span class="ht-remote-hint">TV remote: D-pad to glide, OK opens title details, the Play chip launches the OTT, Back closes</span>
-        <span class="ht-engine-chip" title="Free classifier ensemble: mood buckets, edge-of-seat tension, Telugu-original check, best-OTT routing">Classifier · {html.escape(str(classifier_engine))}</span>
         <span class="ht-updated">Updated {html.escape(stamp_date)}</span>
-        <span class="ht-credit">Made by <strong>ANJANI KUMAR</strong></span>
+        <span class="ht-credit">Curated by <strong>Anjani Kumar</strong></span>
       </div>
     </div>
 
-    <div class="ht-mood-bar" id="ht-mood-bar" role="tablist" aria-label="Telugu mood and genre categories" data-tv-row="controls">
-      <div class="ht-mood-aurora" id="ht-mood-aurora" aria-hidden="true"></div>
+    <div class="ht-mood-bar" id="ht-mood-bar" role="tablist" aria-label="Mood and genre categories" data-tv-row="controls">
       <canvas class="ht-menu-canvas" id="ht-menu-canvas" aria-hidden="true"></canvas>
-      <button type="button" class="ht-chip ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search Telugu movies" aria-haspopup="dialog" aria-expanded="false">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <button type="button" class="ht-chip ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search movies" aria-haspopup="dialog" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span class="ht-search-trigger-label">Search</span>
       </button>
-      <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn" title="Search by voice with the TV remote mic" aria-label="Search Telugu movies by voice" hidden>
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn" title="Search by voice with the TV remote mic" aria-label="Search movies by voice" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Voice</span>
       </button>
       <button type="button" class="ht-chip ht-phone-btn" id="ht-phone-btn" title="Use your phone as the mic and keyboard" aria-label="Pair your phone for voice and typing" hidden>
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Phone</span>
       </button>
       <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
@@ -3719,11 +4032,17 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
     <div class="ht-filter-bar" aria-label="Viewer profile and OTT filter" data-tv-row="controls">
       <button type="button" class="ht-profile-btn is-active" data-profile-mode="all_telugu">My Taste (All Telugu)</button>
       <button type="button" class="ht-profile-btn" data-profile-mode="family_telugu">Family (Telugu Focus)</button>
+      <select id="ht-movie-lang" class="ht-lang-select" aria-label="Preferred movie language">
+        <option value="ALL">All Languages</option>
+        <option value="te">Telugu</option>
+        <option value="en">English</option>
+        <option value="hi">Hindi</option>
+      </select>
       <button type="button" class="ht-chip" id="ht-easy-toggle" title="A+ Easy Mode: larger buttons, simpler screens" aria-pressed="false">A+ Easy</button>
       <div class="ht-filter-sep" role="separator" aria-label="OTT apps filter group"></div>
       {"".join(plat_buttons)}
-      <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">My Library · Restore</button>
-      <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">⬆ Top</button>
+      <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
+      <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">Top</button>
     </div>
   </header>
 
@@ -3748,8 +4067,8 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           <span class="ht-search-count" id="ht-search-count" hidden aria-live="polite"></span>
         </div>
         <div class="ht-month-search-row" data-tv-row="controls" aria-label="Monthly release search controls">
-          <input type="search" id="ht-title-search" class="ht-search-input" placeholder="Search title or mood (funny, thriller, family)…" aria-label="Search Telugu movie title or mood">
-          <button type="button" class="ht-chip" id="ht-month-search-clear" title="Clear the monthly search">✕ Clear</button>
+          <input type="search" id="ht-title-search" class="ht-search-input" placeholder="Search movies or moods" aria-label="Search movie title or mood">
+          <button type="button" class="ht-chip" id="ht-month-search-clear" title="Clear the monthly search">Clear</button>
         </div>
         <div class="ht-quick-chips" data-tv-row="controls" aria-label="One-tap quick search chips">
           <span class="ht-quick-chips-label" aria-hidden="true">Quick search:</span>
@@ -3809,6 +4128,19 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       </div>
       <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
       <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog: try “thriller”, “family comedy” or a title.</p>
+    </div>
+  </div>
+
+  <div class="ht-viewall-overlay" id="ht-viewall-overlay" hidden>
+    <div class="ht-viewall-panel" role="dialog" aria-modal="true" aria-labelledby="ht-viewall-title">
+      <div class="ht-viewall-head" data-tv-row="controls">
+        <div>
+          <h2 id="ht-viewall-title">All Titles</h2>
+          <span class="ht-updated" id="ht-viewall-meta"></span>
+        </div>
+        <button type="button" class="ht-chip" id="ht-viewall-close">Close</button>
+      </div>
+      <div class="ht-viewall-grid" id="ht-viewall-grid" data-tv-row="grid"></div>
     </div>
   </div>
 
@@ -4036,6 +4368,8 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       let activeMood = "ALL";
       let activeProfile = "all_telugu";
       let activePlatform = "ALL";
+      let activeMovieLang = "ALL";
+      try {{ activeMovieLang = localStorage.getItem("ht_movie_lang") || "ALL"; }} catch (e) {{}}
       let activeMonth = "{current_month}";
       let searchQuery = "";
       let lastFocusedBeforeModal = null;
@@ -4355,7 +4689,12 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           const platsTxt = (data.platforms && data.platforms.length) ? data.platforms.join(" · ") : "Theatrical / OTT Soon";
           metaEl.innerHTML = "";
           const teluguConf = data.classifier ? Number(data.classifier.telugu_conf || 90) : 90;
-          const langTxt = teluguConf < 50 ? "Dub / Non-Telugu" : "Telugu Original";
+          const langCode = String(data.lang_code || "te").toLowerCase();
+          const langTxt = data.is_dub
+            ? (data.language || "Telugu") + " (Dub)"
+            : (langCode === "en" || langCode === "hi")
+              ? (data.language || "Original") + " Original"
+              : (teluguConf < 50 ? "Dub / Non-Telugu" : "Telugu Original");
           [scoreTxt, data.year || "", langTxt, platsTxt].filter(Boolean).forEach((part, idx) => {{
             const sp = document.createElement("span");
             if (idx === 0) sp.className = "ht-meta-score";
@@ -4368,7 +4707,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           if (act) {{
             playBtn.classList.add("ht-ott-launch");
             applyLaunchAttrs(playBtn, data.id, act);
-            setLaunchText(playBtn, "▶ Play on " + act.platform);
+            setLaunchText(playBtn, "Play on " + act.platform);
           }} else {{
             playBtn.classList.remove("ht-ott-launch");
             playBtn.removeAttribute("data-platform");
@@ -4377,7 +4716,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
             playBtn.removeAttribute("data-web");
             playBtn.setAttribute("data-movie-id", String(data.id));
             playBtn.href = data.trailer_url || "#";
-            playBtn.textContent = "🎬 Watch Trailer";
+            playBtn.textContent = "Watch Trailer";
           }}
         }}
       }}
@@ -4403,11 +4742,13 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           const plats = (card.getAttribute("data-platforms") || "").split(",");
           const moods = (card.getAttribute("data-moods") || "").split(",");
           const famSafe = card.getAttribute("data-family-safe") !== "0";
+          const cardLang = card.getAttribute("data-lang") || "te";
           const titleStr = card.getAttribute("data-title-search") || "";
           const inMonthly = Boolean(card.closest("[data-month-panel]"));
 
           const platOk = activePlatform === "ALL" || plats.includes(activePlatform);
           const famOk = activeProfile !== "family_telugu" || famSafe;
+          const langOk = activeMovieLang === "ALL" || cardLang === activeMovieLang;
           // Free-text search doubles as a mood query: "thriller", "funny family" etc.
           // are classified by the exported student model and matched on data-moods.
           const queryMood = searchQuery ? moodForQuery(searchQuery) : null;
@@ -4416,7 +4757,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
           const searchOk = !inMonthly || titleOk || moodQueryOk;
           const moodOk = !inMonthly || activeMood === "ALL" || activeMood === "monthly_only" || moods.includes(activeMood);
 
-          card.hidden = hiddenIds.has(id) || !platOk || !famOk || !searchOk || !moodOk;
+          card.hidden = hiddenIds.has(id) || !platOk || !famOk || !langOk || !searchOk || !moodOk;
 
           const quickPlay = card.querySelector(".ht-quick-play.ht-ott-launch");
           if (quickPlay) {{
@@ -4425,6 +4766,16 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
               applyLaunchAttrs(quickPlay, id, prefAct);
               setLaunchText(quickPlay, "Play on " + prefAct.platform);
             }}
+          }}
+        }});
+
+        document.querySelectorAll(".ht-rail").forEach((rail) => {{
+          const vaBtn = rail.querySelector(".ht-viewall-card");
+          if (vaBtn) {{
+            const visCount = rail.querySelectorAll(".ht-card:not([hidden])").length;
+            const cntEl = vaBtn.querySelector(".ht-viewall-count");
+            if (cntEl) cntEl.textContent = visCount + " titles";
+            vaBtn.hidden = visCount === 0;
           }}
         }});
 
@@ -4459,6 +4810,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 
       function recoverFocus() {{
         if (typeof searchOpen !== "undefined" && searchOpen) return;
+        if (typeof viewAllOpen !== "undefined" && viewAllOpen) return;
         const active = document.activeElement;
         if (active && active !== document.body && active !== document.documentElement
             && active.offsetParent !== null) {{
@@ -4724,13 +5076,14 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 
       function getFocusableInRow(row) {{
         return Array.from(
-          row.querySelectorAll(".ht-card, button:not([tabindex='-1']), a:not([tabindex='-1']), input")
+          row.querySelectorAll(".ht-card, button:not([tabindex='-1']), a:not([tabindex='-1']), input, select:not([tabindex='-1'])")
         ).filter(isVisible);
       }}
 
       function getVisibleRows() {{
         return Array.from(document.querySelectorAll("[data-tv-row]")).filter((row) => {{
           if (searchOpen && !row.closest("#ht-search-overlay")) return false;
+          if (typeof viewAllOpen !== "undefined" && viewAllOpen && !row.closest("#ht-viewall-overlay")) return false;
           if (!isVisible(row)) return false;
           return getFocusableInRow(row).length > 0;
         }});
@@ -4827,6 +5180,13 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         const isRepeat = Boolean(e.repeat);
         if (key === "Enter" && !isRepeat) playRemoteSound("click");
 
+        if (typeof viewAllOpen !== "undefined" && viewAllOpen && (!backdrop || backdrop.hidden)) {{
+          if (key === "Escape" || key === "GoBack" || key === "Backspace") {{
+            e.preventDefault();
+            closeViewAll();
+            return;
+          }}
+        }}
         // Search overlay trap: Escape / Back (or Backspace on an empty field) closes;
         // arrow keys fall through to the row navigator, which only sees overlay rows.
         if (searchOpen && (!backdrop || backdrop.hidden)) {{
@@ -5215,6 +5575,16 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         }});
       }});
 
+      const movieLangSelect = document.getElementById("ht-movie-lang");
+      if (movieLangSelect) {{
+        movieLangSelect.value = activeMovieLang;
+        movieLangSelect.addEventListener("change", () => {{
+          activeMovieLang = movieLangSelect.value || "ALL";
+          try {{ localStorage.setItem("ht_movie_lang", activeMovieLang); }} catch (e) {{}}
+          applyFilters();
+        }});
+      }}
+
       document.querySelectorAll("[data-filter-plat]").forEach((btn) => {{
         btn.addEventListener("click", () => {{
           activePlatform = btn.getAttribute("data-filter-plat");
@@ -5286,6 +5656,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       //   else: return false → the shell backgrounds the app (go home, not kill).
       window.htHandleBack = function () {{
         if (pairOverlayOpen) {{ closePairOverlayUi(); return true; }}
+        if (typeof viewAllOpen !== "undefined" && viewAllOpen) {{ closeViewAll(); return true; }}
         if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
         if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
         // Zoom-safe: CSS zoom on <html> scales scrollY, so "scrolled deep" is
@@ -5848,6 +6219,57 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
       const searchResults = document.getElementById("ht-search-results");
       const searchHint = document.getElementById("ht-search-hint");
       let searchOpen = false;
+      let viewAllOpen = false;
+      let viewAllReturnFocus = null;
+      const viewAllOverlay = document.getElementById("ht-viewall-overlay");
+      const viewAllGrid = document.getElementById("ht-viewall-grid");
+      const viewAllTitle = document.getElementById("ht-viewall-title");
+      const viewAllMeta = document.getElementById("ht-viewall-meta");
+      const viewAllCloseBtn = document.getElementById("ht-viewall-close");
+      function openViewAll(railId, title, triggerEl) {{
+        if (!viewAllOverlay || !viewAllGrid) return;
+        const rail = document.getElementById("rail-" + railId);
+        if (!rail) return;
+        viewAllReturnFocus = triggerEl || document.activeElement;
+        viewAllGrid.innerHTML = "";
+        const cards = Array.from(rail.querySelectorAll(".ht-card:not([hidden])"));
+        cards.forEach((c) => {{
+          const clone = c.cloneNode(true);
+          clone.classList.remove("is-tv-focused");
+          viewAllGrid.appendChild(clone);
+        }});
+        if (viewAllTitle) viewAllTitle.textContent = title || "All Titles";
+        if (viewAllMeta) viewAllMeta.textContent = cards.length + " titles";
+        viewAllOpen = true;
+        viewAllOverlay.classList.remove("is-closing");
+        viewAllOverlay.hidden = false;
+        const first = viewAllGrid.querySelector(".ht-card") || viewAllCloseBtn;
+        if (first) focusTarget(first, viewAllGrid);
+      }}
+      function closeViewAll() {{
+        if (!viewAllOverlay || !viewAllOpen) return;
+        viewAllOpen = false;
+        viewAllOverlay.classList.add("is-closing");
+        let done = false;
+        const finish = () => {{
+          if (done) return; done = true;
+          viewAllOverlay.hidden = true;
+          viewAllOverlay.classList.remove("is-closing");
+          if (viewAllReturnFocus && viewAllReturnFocus.isConnected) {{
+            focusTarget(viewAllReturnFocus, viewAllReturnFocus.closest("[data-tv-row]") || null);
+          }}
+        }};
+        viewAllOverlay.addEventListener("animationend", finish, {{ once: true }});
+        setTimeout(finish, 220);
+      }}
+      if (viewAllCloseBtn) viewAllCloseBtn.addEventListener("click", closeViewAll);
+      if (viewAllOverlay) viewAllOverlay.addEventListener("click", (e) => {{ if (e.target === viewAllOverlay) closeViewAll(); }});
+      document.addEventListener("click", (e) => {{
+        const vaBtn = e.target.closest && e.target.closest(".ht-viewall-card");
+        if (vaBtn) {{
+          openViewAll(vaBtn.getAttribute("data-viewall-rail"), vaBtn.getAttribute("data-viewall-title"), vaBtn);
+        }}
+      }});
       let searchDebounce = 0;
 
       function globalSearch(rawQuery, limit) {{
@@ -5858,6 +6280,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
         const rows = [];
         Object.keys(CATALOG).forEach((id) => {{
           const cand = CATALOG[id];
+          if (activeMovieLang !== "ALL" && (cand.lang_code || "te") !== activeMovieLang) return;
           const title = (cand.title || "").toLowerCase();
           let score = 0;
           toks.forEach((t) => {{
@@ -5867,6 +6290,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
             else if (
               String(cand.director || "").toLowerCase().indexOf(t) !== -1
               || String(cand.cast || "").toLowerCase().indexOf(t) !== -1
+              || String(cand.language || "").toLowerCase().indexOf(t) !== -1
             ) score += 2;
           }});
           if (mood && (cand.moods || []).indexOf(mood) !== -1) score += 5;

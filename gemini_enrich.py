@@ -46,11 +46,11 @@ _BUZZWORD_RE = re.compile(
     re.IGNORECASE,
 )
 
-_PROMPT_TEMPLATE = """You are a data cleaner for a Telugu-cinema OTT recommendation board in India.
+_PROMPT_TEMPLATE = """You are a data cleaner for an India OTT movie board featuring Telugu, English, and Hindi originals.
 For EACH movie in the JSON array below, return one object with EXACTLY these fields:
 - "id": (copy the input id)
 - "language": the movie's TRUE original language as a 2-letter code, one of: te, ta, hi, ml, en, kn. Correct TMDB mis-tags using your knowledge of the film's actual original language, dialogue and cast. Example: a Tamil original film wrongly tagged "te" must become "ta"; a Telugu original wrongly tagged "ta" must become "te".
-- "is_dub": true ONLY if this specific release is a Telugu-dubbed version of a film originally made in another language.
+- "is_dub": true ONLY if a Telugu-tagged release is actually a Telugu-dubbed version of another language; set false for genuine original English ("en") and Hindi ("hi") films.
 - "moods": 1-3 mood keys from this list: {mood_list}. Choose what fits the film's actual tone.
 - "why": one short reason to watch, max 12 words, in English, no spoilers, no title repetition, no marketing buzzwords (never: effortlessly, seamlessly, stunning, must-watch, masterpiece).
 

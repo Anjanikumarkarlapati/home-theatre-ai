@@ -19,6 +19,7 @@ from generate_feed import (
     _tmdb_get,
     build_platform_fallback_deeplink,
     ensure_movie_deeplinks,
+    finalize_catalog,
     normalize_provider,
     render_html,
     verify_and_prune_live_links,
@@ -683,3 +684,98 @@ def test_tv_lite_gpu_profile_and_lower_ram_images() -> None:
     assert "content-visibility: auto;" in html_out
     assert ".ht-card {\n  flex: 0 0 var(--card-w);\n  width: var(--card-w);\n  background: var(--bg-card);\n  color: var(--ink-primary);\n  border: 1px solid var(--line-subtle);\n  border-radius: var(--radius-md);\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n  cursor: pointer;\n  contain: layout style paint;" in html_out
     assert "will-change: transform;" not in html_out
+
+
+def test_multilang_justwatch_scoring_finalize_and_card_rendering() -> None:
+    # 1. Language-aware JustWatch scoring: Hindi rewards -hindi (penalizes -telugu);
+    #    English rewards -english (penalizes -hindi/-telugu).
+    hi_ok = _score_justwatch_offer(
+        "3 Idiots", "3 Idiots", "ZEE5",
+        "https://www.zee5.com/movies/details/3-idiots-hindi/0-0-1", "", lang="hi",
+    )
+    hi_dub = _score_justwatch_offer(
+        "3 Idiots", "3 Idiots", "ZEE5",
+        "https://www.zee5.com/movies/details/3-idiots-telugu/0-0-2", "", lang="hi",
+    )
+    assert hi_ok > 0 and hi_dub < 0 and hi_ok > hi_dub
+
+    en_ok = _score_justwatch_offer(
+        "Inception", "Inception", "ZEE5",
+        "https://www.zee5.com/movies/details/inception-english/0-0-3", "", lang="en",
+    )
+    en_dub = _score_justwatch_offer(
+        "Inception", "Inception", "ZEE5",
+        "https://www.zee5.com/movies/details/inception-hindi/0-0-4", "", lang="en",
+    )
+    assert en_ok > 0 and en_dub < 0 and en_ok > en_dub
+
+    # 2. finalize_catalog retains en & hi originals in mood_rails and edge_of_seat alongside te
+    def _mk(mid: int, title: str, lang: str, genres: list[int], plats: list[str] | None = None) -> dict:
+        return {
+            "id": mid,
+            "title": title,
+            "original_language": lang,
+            "release_date": "2026-12-02",
+            "vote_average": 8.1,
+            "vote_count": 200,
+            "popularity": 30.0,
+            "genre_ids": genres,
+            "overview": "A tense chase and survival thriller.",
+            "platforms": ["Netflix"] if plats is None else plats,
+            "poster_url": "",
+            "backdrop_url": "",
+            "deeplinks": {},
+            "social": compute_social_pulse({"title": title, "original_language": lang, "vote_average": 8.1, "vote_count": 200}),
+        }
+
+    te_m = _mk(101, "Kshanam", "te", [53, 9648])
+    en_m = _mk(102, "Prisoners", "en", [53, 80])
+    hi_m = _mk(103, "Andhadhun", "hi", [53, 80])
+    en_theatrical = _mk(104, "Dune Part Three", "en", [12, 878], plats=[])
+    hi_theatrical = _mk(105, "Border 2", "hi", [28], plats=[])
+
+    catalog = {
+        "year": 2026,
+        "current_month": 12,
+        "hero": te_m,
+        "fresh_ott": [te_m, en_m, hi_m],
+        "social_trending": [te_m, en_m, hi_m],
+        "classics_2000s": [],
+        "mood_rails": {
+            "comedy": [],
+            "thriller": [],
+            "edge_of_seat": [te_m, en_m, hi_m],
+            "adventure": [en_theatrical, hi_theatrical],
+            "romance": [],
+            "family": [],
+            "horror": [],
+        },
+        "monthly": {"12": [te_m, en_m, hi_m]},
+    }
+    finalize_catalog(catalog)
+
+    edge_langs = {m["original_language"] for m in catalog["edge_of_seat"]}
+    assert {"te", "en", "hi"} <= edge_langs
+    mood_edge_langs = {m["original_language"] for m in catalog["mood_rails"]["edge_of_seat"]}
+    assert {"te", "en", "hi"} <= mood_edge_langs
+
+    # 3. render_html renders data-lang="en" & data-lang="hi" WITHOUT Dub / Non-Telugu chip,
+    #    with language-appropriate trailer query, and lang_code in CATALOG JSON
+    import json
+    import re
+
+    html_out = render_html(catalog, updated_utc="2026-12-04 12:00 UTC")
+    assert 'data-lang="en"' in html_out
+    assert 'data-lang="hi"' in html_out
+    assert '<span class="ht-dub-chip">' not in html_out
+    assert "Dub / Non-Telugu</span>" not in html_out
+    assert "Dune+Part+Three+2026+English+trailer" in html_out
+    assert "Border+2+2026+Hindi+trailer" in html_out
+
+    m_json = re.search(r'<script id="ht-catalog-data" type="application/json">(.*?)</script>', html_out, re.S)
+    assert m_json
+    parsed_cat = json.loads(m_json.group(1))
+    assert parsed_cat["101"]["lang_code"] == "te"
+    assert parsed_cat["102"]["lang_code"] == "en"
+    assert parsed_cat["103"]["lang_code"] == "hi"
+    assert 'activeMovieLang !== "ALL"' in html_out

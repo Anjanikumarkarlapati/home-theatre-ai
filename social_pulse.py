@@ -17,6 +17,8 @@ REDDIT_FEEDS: tuple[tuple[str, str], ...] = (
     ("r/tollywood", "https://www.reddit.com/r/tollywood/top/.rss?t=month"),
     ("r/tollywood_hot", "https://www.reddit.com/r/tollywood/hot/.rss"),
     ("r/MoviesTelugu", "https://www.reddit.com/r/MoviesTelugu/top/.rss?t=month"),
+    ("r/bollywood", "https://www.reddit.com/r/bollywood/top/.rss?t=month"),
+    ("r/movies", "https://www.reddit.com/r/movies/top/.rss?t=month"),
 )
 
 MONTH_NAMES: dict[int, str] = {
@@ -192,6 +194,168 @@ MOOD_SEEDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Iconic 2000-2009 India-OTT classics for English & Hindi boards
+EXTRA_LANG_CLASSIC_2000S_SEEDS: dict[str, tuple[str, ...]] = {
+    "en": (
+        "The Dark Knight",
+        "Gladiator",
+        "The Prestige",
+        "Catch Me If You Can",
+        "The Departed",
+        "Finding Nemo",
+        "Superbad",
+        "Eternal Sunshine of the Spotless Mind",
+        "Casino Royale",
+        "Iron Man",
+    ),
+    "hi": (
+        "3 Idiots",
+        "Dil Chahta Hai",
+        "Chak De! India",
+        "Jab We Met",
+        "Hera Pheri",
+        "Taare Zameen Par",
+        "Rang De Basanti",
+        "Kal Ho Naa Ho",
+        "Bhool Bhulaiyaa",
+        "Munna Bhai M.B.B.S.",
+    ),
+}
+
+# Mood-specific English & Hindi India-OTT anchors (mix of classics + 2023-2026 hits)
+EXTRA_LANG_MOOD_SEEDS: dict[str, dict[str, tuple[str, ...]]] = {
+    "en": {
+        "comedy": (
+            "Superbad",
+            "Game Night",
+            "The Hangover",
+            "The Fall Guy",
+            "Anora",
+            "Palm Springs",
+            "The Grand Budapest Hotel",
+        ),
+        "thriller": (
+            "Knives Out",
+            "Gone Girl",
+            "Prisoners",
+            "Se7en",
+            "Shutter Island",
+            "Wake Up Dead Man",
+            "Companion",
+        ),
+        "edge_of_seat": (
+            "The Dark Knight",
+            "Inception",
+            "Sicario",
+            "No Country for Old Men",
+            "Zodiac",
+            "One Battle After Another",
+            "The Departed",
+        ),
+        "adventure": (
+            "Interstellar",
+            "Dune: Part Two",
+            "Top Gun: Maverick",
+            "Mad Max: Fury Road",
+            "Spider-Man: Across the Spider-Verse",
+            "How to Train Your Dragon",
+            "Gladiator",
+        ),
+        "romance": (
+            "La La Land",
+            "Before Sunrise",
+            "Crazy, Stupid, Love.",
+            "Past Lives",
+            "Anyone But You",
+            "Eternal Sunshine of the Spotless Mind",
+            "About Time",
+        ),
+        "family": (
+            "Paddington 2",
+            "The Wild Robot",
+            "Inside Out 2",
+            "Coco",
+            "Finding Nemo",
+            "Moana 2",
+            "The Mitchells vs. the Machines",
+        ),
+        "horror": (
+            "Sinners",
+            "Weapons",
+            "Get Out",
+            "A Quiet Place",
+            "The Conjuring",
+            "Hereditary",
+            "Alien: Romulus",
+        ),
+    },
+    "hi": {
+        "comedy": (
+            "3 Idiots",
+            "Hera Pheri",
+            "Laapataa Ladies",
+            "Madgaon Express",
+            "Crew",
+            "Khosla Ka Ghosla",
+            "Jolly LLB 3",
+        ),
+        "thriller": (
+            "Andhadhun",
+            "Drishyam",
+            "Kahaani",
+            "Sector 36",
+            "Do Patti",
+            "Monica, O My Darling",
+            "Mardaani 3",
+        ),
+        "edge_of_seat": (
+            "Talvar",
+            "Drishyam 2",
+            "NH10",
+            "Badlapur",
+            "Kill",
+            "Ugly",
+            "Haseen Dilruba",
+        ),
+        "adventure": (
+            "Zindagi Na Milegi Dobara",
+            "Uri: The Surgical Strike",
+            "Chhaava",
+            "Kesari Chapter 2",
+            "Dhurandhar",
+            "War",
+            "Lagaan",
+        ),
+        "romance": (
+            "Jab We Met",
+            "Yeh Jawaani Hai Deewani",
+            "Dil Chahta Hai",
+            "Rockstar",
+            "Rocky Aur Rani Kii Prem Kahaani",
+            "Teri Baaton Mein Aisa Uljha Jiya",
+            "Metro... In Dino",
+        ),
+        "family": (
+            "12th Fail",
+            "Dangal",
+            "Taare Zameen Par",
+            "Piku",
+            "Bajrangi Bhaijaan",
+            "Queen",
+            "Amar Singh Chamkila",
+        ),
+        "horror": (
+            "Stree",
+            "Stree 2",
+            "Tumbbad",
+            "Bhool Bhulaiyaa",
+            "Shaitaan",
+            "Munjya",
+            "Bhediya",
+        ),
+    },
+}
+
 # Cross-platform X (#Tollywood / #TeluguOTT), Instagram Reels & Reddit sentiment/virality index
 # Derived from Agent Reach synthesis across X threads, Instagram Telugu cinema reels & r/tollywood
 CURATED_SOCIAL_BUZZ: dict[str, dict[str, Any]] = {
@@ -228,6 +392,16 @@ CURATED_SOCIAL_BUZZ: dict[str, dict[str, Any]] = {
     "418": {"x": 87, "ig": 86, "reddit": 89, "badge": "Nov 2026 OTT Breakout", "note": "Fresh medical-college superstition thriller gaining post-Netflix traction."},
     "aadarshakutumbamhouseno47ak47": {"x": 86, "ig": 88, "reddit": 85, "badge": "Nov 2026 Family Drop", "note": "Trending November 2026 Telugu family comedy-action arrival on Netflix."},
     "garividilakshmi": {"x": 85, "ig": 87, "reddit": 90, "badge": "Rooted North-Andhra Gem", "note": "Praised on r/MoviesTelugu for Burra Katha folk authenticity on Prime Video."},
+    "thedarkknight": {"x": 98, "ig": 97, "reddit": 99, "badge": "All-Time OTT Benchmark", "note": "Gold-standard crime thriller with enduring home-theatre & IMAX demo appeal."},
+    "interstellar": {"x": 97, "ig": 98, "reddit": 98, "badge": "Sci-Fi Demo Disc Icon", "note": "Zimmer score & cosmic scale keep it atop India OTT English rewatch charts."},
+    "duneparttwo": {"x": 96, "ig": 96, "reddit": 97, "badge": "Modern Sci-Fi Spectacle", "note": "Praised on r/movies & X for theatre-grade sound design on Prime Video & JioHotstar."},
+    "sinners": {"x": 95, "ig": 94, "reddit": 96, "badge": "2025 Horror Breakout", "note": "Ryan Coogler's acclaimed horror hit drawing huge word-of-mouth on India OTT."},
+    "knivesout": {"x": 93, "ig": 94, "reddit": 96, "badge": "Crowd-Pleasing Whodunit", "note": "Top Reddit & X couch-night mystery pick with high group rewatch value."},
+    "3idiots": {"x": 97, "ig": 99, "reddit": 98, "badge": "Evergreen Hindi Classic", "note": "Universally loved Bollywood comfort classic with unmatched family rewatch value."},
+    "12thfail": {"x": 96, "ig": 97, "reddit": 98, "badge": "Organic Word-of-Mouth Hit", "note": "Acclaimed across r/bollywood & JioHotstar as a defining modern Hindi drama."},
+    "laapataaladies": {"x": 94, "ig": 96, "reddit": 97, "badge": "Netflix India Darling", "note": "Warm, sharp social satire with massive post-theatrical Netflix India love."},
+    "stree2": {"x": 95, "ig": 97, "reddit": 93, "badge": "Blockbuster Horror Comedy", "note": "Record-setting Hindi horror-comedy dominating Prime Video family watchlists."},
+    "andhadhun": {"x": 94, "ig": 95, "reddit": 98, "badge": "r/bollywood Thriller GOAT", "note": "Twisty black-comedy thriller praised for relentless suspense and replayability."},
 }
 
 # Critical shortcomings surfaced via Agent Reach across RecSys developer forums, Reddit, X & Instagram
@@ -435,10 +609,37 @@ def fetch_live_reddit_mentions() -> dict[str, int]:
     return hits
 
 
+_FALLBACK_PULSE_COPY: dict[str, dict[str, tuple[str, str]]] = {
+    "te": {
+        "classic": ("2000s IG Nostalgia Hit", "Golden-era 2000s Telugu favourite with strong OTT rewatchability and evergreen songs/comedy."),
+        "fresh": ("X #TeluguOTT Trending", "New Telugu release generating active OTT premiere chatter across X & cinephile timelines."),
+        "thriller": ("r/tollywood Thriller Pick", "High-retention Telugu suspense pick backed by organic community word-of-mouth."),
+        "comfort": ("IG Reels Comfort Watch", "High-rewatch Telugu entertainer ideal for relaxed TV couch viewing."),
+        "default": ("Verified Telugu Pick", "Balanced across Bayesian audience quality, OTT availability, and Telugu social buzz."),
+    },
+    "en": {
+        "classic": ("2000s English Classic", "Golden-era 2000s Hollywood favourite with enduring India OTT rewatchability."),
+        "fresh": ("Trending English OTT", "Recent English release generating active India OTT chatter across X & r/movies."),
+        "thriller": ("r/movies Thriller Pick", "High-retention English suspense pick backed by strong cinephile word-of-mouth."),
+        "comfort": ("English Comfort Watch", "High-rewatch English entertainer ideal for relaxed TV couch viewing."),
+        "default": ("English OTT Pick", "Balanced across Bayesian audience quality, India OTT availability, and social buzz."),
+    },
+    "hi": {
+        "classic": ("2000s Bollywood Classic", "Golden-era 2000s Hindi favourite with evergreen songs, comedy, and OTT rewatch value."),
+        "fresh": ("Trending Hindi OTT", "Recent Hindi release generating active OTT premiere chatter across X & r/bollywood."),
+        "thriller": ("r/bollywood Thriller Pick", "High-retention Hindi suspense pick backed by organic community word-of-mouth."),
+        "comfort": ("Hindi Comfort Watch", "High-rewatch Hindi entertainer ideal for relaxed TV couch viewing."),
+        "default": ("Hindi OTT Pick", "Balanced across Bayesian audience quality, India OTT availability, and Hindi social buzz."),
+    },
+}
+
+
 def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int] | None = None) -> dict[str, Any]:
-    """Compute X, Instagram Reels, and Reddit composite buzz + anti-PR-hype signals for a Telugu movie."""
+    """Compute X, Instagram Reels, and Reddit composite buzz + anti-PR-hype signals for a movie."""
     title = str(movie.get("title") or "")
     key = norm_title_key(title)
+    lang = str(movie.get("original_language") or "te").lower()
+    lang_bucket = lang if lang in ("en", "hi") else "te"
     vote_avg = float(movie.get("vote_average") or 0.0)
     vote_count = int(movie.get("vote_count") or 0)
     popularity = float(movie.get("popularity") or 0.0)
@@ -474,20 +675,16 @@ def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int]
         reddit_wom = int(min(97, max(64, round(bayesian * 10.2 + (8 if is_thriller else 3) + min(live_mentions * 4, 10)))))
 
         if is_2000s:
-            badge = "2000s IG Nostalgia Hit"
-            note = "Golden-era 2000s Telugu favourite with strong OTT rewatchability and evergreen songs/comedy."
+            slot = "classic"
         elif is_fresh and x_buzz >= 80:
-            badge = "X #TeluguOTT Trending"
-            note = "New Telugu release generating active OTT premiere chatter across X & cinephile timelines."
+            slot = "fresh"
         elif is_thriller and reddit_wom >= 78:
-            badge = "r/tollywood Thriller Pick"
-            note = "High-retention Telugu suspense pick backed by organic community word-of-mouth."
+            slot = "thriller"
         elif is_comedy_or_rom:
-            badge = "IG Reels Comfort Watch"
-            note = "High-rewatch Telugu entertainer ideal for relaxed TV couch viewing."
+            slot = "comfort"
         else:
-            badge = "Verified Telugu Pick"
-            note = "Balanced across Bayesian audience quality, OTT availability, and Telugu social buzz."
+            slot = "default"
+        badge, note = _FALLBACK_PULSE_COPY[lang_bucket][slot]
 
     composite_social = round((0.32 * x_buzz) + (0.34 * ig_buzz) + (0.34 * reddit_wom), 1)
     # Anti-PR-hype match %: blends Bayesian rating + social word-of-mouth while capping raw TMDB popularity spikes

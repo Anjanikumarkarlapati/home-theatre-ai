@@ -231,4 +231,55 @@ def test_finalize_catalog_builds_edge_and_november_spotlight_rails() -> None:
 
     edge = catalog["edge_of_seat"]
     assert edge and all(m.get("edge_score", 0) >= 1 for m in edge)
+    assert catalog["mood_rails"]["edge_of_seat"] == edge
+    assert all("edge_of_seat" in (m.get("moods") or []) for m in edge)
     assert catalog["classifier_engine"]
+
+
+def test_multi_rail_stamping_preserves_all_rails_without_clobbering() -> None:
+    """A movie in comedy + thriller + adventure rails (e.g. Kick) must keep
+    comedy stamped even after later rails are visited."""
+    kick_c = _movie(60807, "Kick", genres=[28, 35, 53], overview="A thrill-seeking man pulls off daring heists")
+    kick_t = dict(kick_c)
+    kick_a = dict(kick_c)
+    catalog = {
+        "year": 2026,
+        "current_month": 11,
+        "fresh_ott": [dict(kick_c)],
+        "social_trending": [],
+        "classics_2000s": [],
+        "mood_rails": {
+            "comedy": [kick_c],
+            "thriller": [kick_t],
+            "adventure": [kick_a],
+        },
+        "monthly": {"11": [dict(kick_c)]},
+    }
+    classify_catalog(catalog, {})
+    for copy in (kick_c, kick_t, kick_a, catalog["fresh_ott"][0], catalog["monthly"]["11"][0]):
+        assert {"comedy", "thriller", "adventure"} <= set(copy["moods"]), f"lost rail mood: {copy['moods']}"
+        assert copy["moods"] == kick_c["moods"]
+
+
+def test_duplicate_movie_copies_with_different_metadata_classify_identically() -> None:
+    """When fresh_ott and monthly hold separate dicts for the same movie ID
+    (monthly having extra cast/director text), both copies must receive the
+    same mood_scores, moods, edge_score, and ott_pick."""
+    fresh_copy = _movie(1428295, "Comrade Kalyan", genres=[10749, 28, 18], overview="An activist fights for his community")
+    monthly_copy = dict(fresh_copy)
+    monthly_copy["cast"] = "Sree Vishnu, Mahima Nambiar"
+    monthly_copy["director"] = "Janakiram Marella"
+    catalog = {
+        "year": 2026,
+        "current_month": 11,
+        "fresh_ott": [fresh_copy],
+        "social_trending": [],
+        "classics_2000s": [],
+        "mood_rails": {},
+        "monthly": {"11": [monthly_copy]},
+    }
+    classify_catalog(catalog, {"Netflix": "com.netflix.ninja"})
+    assert fresh_copy["mood_scores"] == monthly_copy["mood_scores"]
+    assert fresh_copy["moods"] == monthly_copy["moods"]
+    assert fresh_copy["edge_score"] == monthly_copy["edge_score"]
+    assert fresh_copy["ott_pick"] == monthly_copy["ott_pick"]

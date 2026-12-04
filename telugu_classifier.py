@@ -657,26 +657,35 @@ class OTTRouter:
 
 
 # ------------------------------------------------------------------------- helpers
-def _coherent_moods(moods: list[str], rail_mood: str, scores: dict[str, float]) -> list[str]:
+def _coherent_moods(
+    moods: list[str],
+    rail_mood: str,
+    scores: dict[str, float],
+    protected: Iterable[str] = (),
+) -> list[str]:
     """Ensure a title carries its rail's mood among its final chips (top-3 kept).
 
     The classifier is multi-label and often right — a whodunit comedy *is* also
     a thriller — but the menu must never show a Comedy-rail card whose mood
     chips read Thriller/Horror only. The rail mood is the strongest user-visible
-    promise, so it wins a slot: dropped is the lowest-scored unrelated mood.
+    promise, so it wins a slot: dropped is the lowest-scored non-protected mood.
     """
-    moods = [m for m in (moods or []) if m in MOODS and m != rail_mood]
+    clean = [m for m in (moods or []) if m in MOODS]
     if rail_mood not in MOODS:
-        return (moods[:3] or ["family"])
+        return clean[:3] or ["family"]
+    if rail_mood in clean and len(clean) <= 3:
+        return clean
+    others = [m for m in clean if m != rail_mood]
+    if len(others) >= 3:
+        prot = set(protected)
+        evictable = [m for m in others if m not in prot] or others
+        weakest = min(evictable, key=lambda m: scores.get(m, 0.0))
+        others = [m for m in others if m != weakest]
     if rail_mood == "edge_of_seat":
-        moods.insert(0, rail_mood)
-    elif len(moods) >= 3:
-        weakest = min(moods, key=lambda m: scores.get(m, 0.0))
-        moods = [m for m in moods if m != weakest]
-        moods.append(rail_mood)
+        others.insert(0, rail_mood)
     else:
-        moods.append(rail_mood)
-    return moods[:3] or ["family"]
+        others.append(rail_mood)
+    return others[:3] or ["family"]
 
 
 def stamp_rail_moods(catalog: dict[str, Any]) -> int:
@@ -684,22 +693,30 @@ def stamp_rail_moods(catalog: dict[str, Any]) -> int:
 
     Called by ``classify_catalog`` after per-title classification so the menu is
     self-consistent: every card inside ``mood_rails[mood]`` advertises ``mood``.
-    Adjustments propagate to every duplicate copy of the same movie id (the
-    monthly merge stores copies of rail dicts), and the number of adjusted
-    titles is returned.
+    Accumulates across multi-rail titles so a later rail never clobbers an
+    earlier rail's stamp, then propagates to every duplicate copy of the same
+    movie id and returns the number of adjusted titles.
     """
     adjustments: dict[int, list[str]] = {}
+    stamped_rails: dict[int, set[str]] = defaultdict(set)
     for rail_mood, rail in (catalog.get("mood_rails") or {}).items():
         if rail_mood not in MOODS:
             continue
         for m in rail or []:
             if not isinstance(m, dict) or not m.get("id"):
                 continue
-            before = list(m.get("moods") or [])
-            after = _coherent_moods(before, rail_mood, m.get("mood_scores") or {})
+            mid = int(m["id"])
+            before = adjustments.get(mid, list(m.get("moods") or []))
+            after = _coherent_moods(
+                before,
+                rail_mood,
+                m.get("mood_scores") or {},
+                protected=stamped_rails[mid],
+            )
+            stamped_rails[mid].add(rail_mood)
             if after != before:
-                m["moods"] = after
-                adjustments[int(m["id"])] = after
+                m["moods"] = list(after)
+                adjustments[mid] = list(after)
     if not adjustments:
         return 0
     # Propagate to every other object sharing an adjusted id (duplicates live in
@@ -833,9 +850,32 @@ def classify_catalog(
                 if scores:
                     m["_zero_shot"] = scores
 
+    by_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for m in movies:
-        classify_movie(m, classifier, None)
-        m["classifier_engine"] = str(m.get("classifier_engine") or classifier.tier)
+        mid = int(m.get("id") or 0)
+        if mid:
+            by_id[mid].append(m)
+        else:
+            classify_movie(m, classifier, None)
+            m["classifier_engine"] = str(m.get("classifier_engine") or classifier.tier)
+
+    # Classify each unique movie ID once using its richest metadata copy, then
+    # propagate so duplicate dicts across fresh/mood/monthly rails never diverge.
+    for group in by_id.values():
+        rep = max(group, key=lambda x: (len(movie_text(x)), 1 if x.get("_zero_shot") else 0))
+        classify_movie(rep, classifier, None)
+        rep["classifier_engine"] = str(rep.get("classifier_engine") or classifier.tier)
+        for m in group:
+            if m is rep:
+                continue
+            m["mood_scores"] = dict(rep["mood_scores"])
+            m["moods"] = list(rep["moods"])
+            m["edge_score"] = rep["edge_score"]
+            m["telugu_conf"] = rep["telugu_conf"]
+            m["telugu_verdict"] = rep["telugu_verdict"]
+            m["classifier_engine"] = rep["classifier_engine"]
+            if "zero_shot" in rep:
+                m["zero_shot"] = dict(rep["zero_shot"])
 
     # Menu coherence: a card presented in mood_rails[mood] must advertise that
     # mood among its chips (a whodunit comedy keeps Thriller but also keeps the
@@ -846,8 +886,14 @@ def classify_catalog(
     # Route only after every title carries its final moods: platform affinity is
     # learned from the classifier's buckets, not from the pre-classification labels.
     router.fit(unique, tv_packages or {})
+    for group in by_id.values():
+        rep = max(group, key=lambda x: len(x.get("platforms") or []))
+        pick = router.best(rep)
+        for m in group:
+            m["ott_pick"] = dict(pick)
     for m in movies:
-        m["ott_pick"] = router.best(m)
+        if not int(m.get("id") or 0):
+            m["ott_pick"] = router.best(m)
 
     stats["nli_teacher_titles"] = teacher_used
     return {

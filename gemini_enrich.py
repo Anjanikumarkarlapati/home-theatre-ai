@@ -193,7 +193,7 @@ def apply_gemini_enrichment(catalog: dict[str, Any]) -> tuple[dict[str, Any], st
         lang = str(entry.get("language") or "").lower()
         if lang in LANGUAGE_LABELS:
             item["original_language"] = lang
-        item["is_dub"] = bool(entry.get("is_dub"))
+        item["is_dub"] = bool(entry.get("is_dub")) and str(item.get("original_language") or "").lower() not in ("en", "hi")
         gemini_moods = [str(mo).lower() for mo in (entry.get("moods") or []) if str(mo).lower() in MOOD_KEYS]
         if gemini_moods:
             merged = list(dict.fromkeys(gemini_moods + list(item.get("moods") or [])))

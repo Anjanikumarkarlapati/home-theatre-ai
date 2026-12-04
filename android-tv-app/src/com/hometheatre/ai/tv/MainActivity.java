@@ -3,6 +3,7 @@ package com.hometheatre.ai.tv;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -32,6 +33,8 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int REQ_VOICE_SEARCH = 4001;
+    private static final String PREFS_NAME = "ht_tv_prefs";
+    private static final String PREF_LAST_VERSION = "last_version_name";
     private static final String START_URL = "https://anjanikumarkarlapati.github.io/home-theatre-ai/";
     private static final String PAGES_HOST = "anjanikumarkarlapati.github.io";
     private static final Set<String> ALLOWED_TV_APPS = new HashSet<String>(Arrays.asList(
@@ -57,15 +60,36 @@ public class MainActivity extends Activity {
      * thread (StrictMode), so voice availability is cached at startup. */
     private boolean voiceAvailable;
 
+    private String currentVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Start URL with a per-release cache-buster: WebView LOAD_DEFAULT serves
      * stale 10-minute-cached copies otherwise, so a fresh install/resume could
      * show an outdated hub. Same origin → localStorage is preserved. */
     private String startUrl() {
-        try {
-            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return START_URL + "?v=" + v;
-        } catch (Exception e) {
-            return START_URL;
+        String v = currentVersionName();
+        return (v != null && !v.isEmpty()) ? (START_URL + "?v=" + v) : START_URL;
+    }
+
+    /** Clear orphaned ?v=<versionName> HTTP disk cache once when upgrading to a
+     * new app version so 4-8 GB Android TVs don't accumulate stale caches. */
+    private void clearStaleCacheOnUpdate() {
+        String currentVersion = currentVersionName();
+        if (currentVersion == null || currentVersion.isEmpty()) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String lastVersion = prefs.getString(PREF_LAST_VERSION, null);
+        if (lastVersion != null && !lastVersion.equals(currentVersion)) {
+            webView.clearCache(true);
+        }
+        if (!currentVersion.equals(lastVersion)) {
+            prefs.edit().putString(PREF_LAST_VERSION, currentVersion).apply();
         }
     }
 
@@ -116,6 +140,7 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new OttBridge(), "HTAndroidBridge");
         setContentView(webView);
         webView.requestFocus();
+        clearStaleCacheOnUpdate();
         webView.loadUrl(startUrl());
     }
 
@@ -417,7 +442,20 @@ public class MainActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_RUNNING_LOW && webView != null) {
+        if (webView != null && (level == TRIM_MEMORY_UI_HIDDEN
+                || level == TRIM_MEMORY_RUNNING_LOW
+                || level == TRIM_MEMORY_RUNNING_CRITICAL
+                || level == TRIM_MEMORY_BACKGROUND
+                || level == TRIM_MEMORY_MODERATE
+                || level == TRIM_MEMORY_COMPLETE)) {
+            webView.clearCache(false);
+        }
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        if (webView != null) {
             webView.clearCache(false);
         }
     }

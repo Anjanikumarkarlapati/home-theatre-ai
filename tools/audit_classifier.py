@@ -46,9 +46,9 @@ from telugu_classifier import (  # noqa: E402
     SEED_TITLES,
     TeluguClassifier,
     _coherent_moods,
+    movie_text,
     norm_key,
 )
-from collections import defaultdict  # noqa: E402
 
 DEFAULT_LABEL_F1 = 0.60         # fresh rebuild vs cached build labels
 DEFAULT_GOLD_F1 = 0.50          # community-sourced XY holdout floor (small fixture; tightened as it grows)
@@ -64,7 +64,10 @@ def all_movies(catalog: dict) -> dict[int, dict]:
             bucket = [bucket]
         for m in bucket or []:
             if isinstance(m, dict) and m.get("id"):
-                seen.setdefault(int(m["id"]), m)
+                mid = int(m["id"])
+                prev = seen.get(mid)
+                if prev is None or len(movie_text(m)) > len(movie_text(prev)):
+                    seen[mid] = m
 
     push(catalog.get("hero"))
     for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat"):
@@ -121,10 +124,17 @@ def fresh_pipeline(catalog: dict) -> tuple[TeluguClassifier, dict[int, dict], di
         probe["edge_score"] = clf.edge_score(probe, s)
 
     stamped: dict[int, list[str]] = {mid: list(v) for mid, v in raw.items()}
+    stamped_rails: dict[int, set[str]] = defaultdict(set)
     for mood, rail in rail_membership(catalog).items():
         for m in rail:
             mid = int(m["id"])
-            stamped[mid] = _coherent_moods(stamped.get(mid, []), mood, probes[mid].get("mood_scores") or {})
+            stamped[mid] = _coherent_moods(
+                stamped.get(mid, []),
+                mood,
+                probes[mid].get("mood_scores") or {},
+                protected=stamped_rails[mid],
+            )
+            stamped_rails[mid].add(mood)
     return clf, probes, raw, stamped
 
 
@@ -232,9 +242,11 @@ def audit(catalog: dict, label_f1: float, seed_keep: float, gold_f1: float) -> t
         base = [x for x in (m.get("moods") or []) if x in MOODS]
         cached_labels[mid] = base
         stamped = list(base)
+        seen_rails: set[str] = set()
         for mood in rails:
             if any(int(mm["id"]) == mid for mm in rails[mood]):
-                stamped = _coherent_moods(stamped, mood, m.get("mood_scores") or {})
+                stamped = _coherent_moods(stamped, mood, m.get("mood_scores") or {}, protected=seen_rails)
+                seen_rails.add(mood)
         cached_stamped[mid] = stamped
 
     stats = {m: {"tp": 0, "fp": 0, "fn": 0} for m in MOODS}

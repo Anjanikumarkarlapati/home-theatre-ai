@@ -54,14 +54,14 @@ MOODS: tuple[str, ...] = (
 )
 
 MOOD_LABELS: dict[str, str] = {
-    "comedy": "a Telugu comedy with witty one-liners, funny situations and light-hearted fun",
-    "thriller": "a Telugu crime thriller with suspense, an investigation and plot twists",
-    "adventure": "a big-scale Telugu action adventure with spectacle, war or mythological scale",
-    "romance": "a Telugu love story with romance, music and emotional warmth",
-    "family": "a clean Telugu family drama that the whole household can watch together",
-    "horror": "a scary Telugu horror film with ghosts, the occult and creeping dread",
+    "comedy": "a comedy film with witty one-liners, funny situations and light-hearted fun",
+    "thriller": "a crime thriller with suspense, an investigation and plot twists",
+    "adventure": "a big-scale action adventure with spectacle, war or mythological scale",
+    "romance": "a love story with romance, music and emotional warmth",
+    "family": "a clean family drama that the whole household can watch together",
+    "horror": "a scary horror film with ghosts, the occult and creeping dread",
     "edge_of_seat": (
-        "an edge-of-seat Telugu suspense thriller with constant danger, high stakes "
+        "an edge-of-seat suspense thriller with constant danger, high stakes "
         "and relentless tension"
     ),
 }
@@ -123,27 +123,41 @@ TENSION_TERMS: tuple[str, ...] = (
     "tension", "danger", "race against time", "secret", "psychological", "obsess", "stalk",
     "haunted", "occult", "ritual", "drug", "smuggl", "heist", "interrogat", "hunt", "survival",
     "terror", "dark", "mystery", "crime", "police", "spy", "covert", "undercover",
+    "forensic", "whodunit", "blackmail", "assassin", "thriller", "khoon", "shikaar",
 )
 
 COMEDY_TERMS: tuple[str, ...] = (
     "funny", "comedy", "laugh", "joke", "wedding", "friend", "buddy", "chaos", "confusion",
-    "prank", "rom-com", "mischief", "entangle",
+    "prank", "rom-com", "mischief", "entangle", "hilarious", "satire", "slapstick", "parody",
+    "banter", "comic", "dhamaal", "hungama", "golmaal",
 )
 FAMILY_TERMS: tuple[str, ...] = (
     "family", "mother", "father", "son", "daughter", "village", "tradition", "festival",
-    "household", "parents", "brother", "sister", "childhood",
+    "household", "parents", "brother", "sister", "childhood", "heartwarming", "generational",
+    "pariwar", "sanskar", "kutumbam",
 )
 ROMANCE_TERMS: tuple[str, ...] = (
     "love", "romance", "fall in love", "lover", "couple", "heart", "marriage", "crush",
+    "soulmate", "affair", "pyaar", "ishq", "mohabbat", "prema",
 )
 HORROR_TERMS: tuple[str, ...] = (
     "ghost", "haunted", "demon", "spirit", "occult", "possession", "curse", "supernatural",
-    "exorcis",
+    "exorcis", "nightmare", "slasher", "zombie", "witch", "bhoot", "shaitan",
 )
 ADVENTURE_TERMS: tuple[str, ...] = (
     "war", "epic", "king", "empire", "rebel", "mission", "action", "fighter", "superhero",
-    "mythology", "quest", "treasure", "space", "soldier",
+    "mythology", "quest", "treasure", "space", "soldier", "expedition", "sci-fi", "yodha",
 )
+
+MOOD_DEFAULT_GENRES: dict[str, tuple[int, ...]] = {
+    "comedy": (35,),
+    "thriller": (53,),
+    "edge_of_seat": (53, 9648),
+    "adventure": (12, 28),
+    "romance": (10749,),
+    "family": (10751, 18),
+    "horror": (27,),
+}
 
 KEYWORD_PRIORS: dict[str, tuple[str, ...]] = {
     "comedy": COMEDY_TERMS,
@@ -155,36 +169,42 @@ KEYWORD_PRIORS: dict[str, tuple[str, ...]] = {
     "edge_of_seat": TENSION_TERMS,
 }
 
-# Curated anchors: verified Telugu originals (plus the Tamil genre benchmark Ratsasan,
-# which the OTT-comparison sources keep listing) that define each bucket.
+# Curated anchors across Telugu (te), Hindi (hi), and English (en) titles.
 SEED_TITLES: dict[str, tuple[str, ...]] = {
     "comedy": (
         "Jathi Ratnalu", "MAD", "Ee Nagaraniki Emaindi", "Brochevarevarura", "Venky", "Manmadhudu",
         "Nuvvu Naaku Nachav", "Samajavaragamana",
+        "3 Idiots", "Hera Pheri", "Stree", "Superbad", "The Hangover",
     ),
     "thriller": (
         "Kshanam", "Evaru", "Goodachari", "HIT: The First Case", "Anukokunda Oka Roju",
         "Agent Sai Srinivasa Athreya", "Lucky Baskhar",
+        "Andhadhun", "Drishyam", "Knives Out", "Prisoners",
     ),
     "edge_of_seat": (
         "Kshanam", "Evaru", "HIT: The First Case", "HIT: The Second Case", "HIT: The Third Case",
         "Goodachari", "Drushyam", "Virupaksha", "Anukokunda Oka Roju", "1: Nenokkadine",
         "PSV Garuda Vega", "Awe!", "Mathu Vadalara 2", "Ratsasan", "418", "V", "Ekkadiki Pothavu Chinnavada",
+        "Andhadhun", "Drishyam", "Prisoners", "Get Out",
     ),
     "adventure": (
         "RRR", "Kalki 2898-AD", "Baahubali: The Beginning", "Hanu-Man", "Karthikeya 2",
         "Salaar: Part 1 - Ceasefire", "Pushpa: The Rise",
+        "Inception", "Interstellar", "Dune",
     ),
     "romance": (
         "Sita Ramam", "Hi Nanna", "Ala Modalaindi", "Tholi Prema", "Bommarillu", "Geetha Govindam",
+        "Dilwale Dulhania Le Jayenge", "Yeh Jawaani Hai Deewani",
     ),
     "family": (
         "Balagam", "Attarintiki Daredi", "Ala Vaikunthapurramuloo", "Jersey", "Mahanati",
         "Committee Kurrollu",
+        "Dangal", "Coco", "Paddington",
     ),
     "horror": (
         "Virupaksha", "Arundhati", "Bhaagamathie", "Masooda", "Prema Katha Chitram",
         "Ekkadiki Pothavu Chinnavada",
+        "Stree", "Tumbbad", "The Conjuring", "Get Out",
     ),
 }
 
@@ -211,9 +231,11 @@ def movie_text(movie: dict[str, Any]) -> str:
     parts = [
         str(movie.get("title") or ""),
         str(movie.get("original_title") or ""),
+        str(movie.get("tagline") or ""),
         str(movie.get("overview") or ""),
         str(movie.get("director") or ""),
         str(movie.get("cast") or ""),
+        " ".join(str(k) for k in (movie.get("keywords") or []) if k),
         " ".join(genres),
     ]
     return " ".join(p for p in parts if p)
@@ -482,6 +504,10 @@ class TeluguClassifier:
             conf, verdict = 22, "Telugu-dubbed release of another language original"
         elif lang == "te":
             conf, verdict = 92, "Telugu original (TMDB + build-time enrichment)"
+        elif lang == "hi":
+            conf, verdict = 30, "Hindi original (TMDB)"
+        elif lang == "en":
+            conf, verdict = 30, "English original (TMDB)"
         elif lang == "ta":
             conf, verdict = 38, "Tagged Tamil - verify before recommending as Telugu"
         elif lang:
@@ -663,29 +689,46 @@ def _coherent_moods(
     scores: dict[str, float],
     protected: Iterable[str] = (),
 ) -> list[str]:
-    """Ensure a title carries its rail's mood among its final chips (top-3 kept).
-
-    The classifier is multi-label and often right — a whodunit comedy *is* also
-    a thriller — but the menu must never show a Comedy-rail card whose mood
-    chips read Thriller/Horror only. The rail mood is the strongest user-visible
-    promise, so it wins a slot: dropped is the lowest-scored non-protected mood.
-    """
-    clean = [m for m in (moods or []) if m in MOODS]
+    """Ensure a title carries its rail's mood among its final chips without dropping valid moods."""
+    clean: list[str] = []
+    for m in moods or []:
+        if m in MOODS and m not in clean:
+            clean.append(m)
     if rail_mood not in MOODS:
-        return clean[:3] or ["family"]
-    if rail_mood in clean and len(clean) <= 3:
+        return clean or ["family"]
+    if rail_mood in clean:
         return clean
-    others = [m for m in clean if m != rail_mood]
-    if len(others) >= 3:
-        prot = set(protected)
-        evictable = [m for m in others if m not in prot] or others
-        weakest = min(evictable, key=lambda m: scores.get(m, 0.0))
-        others = [m for m in others if m != weakest]
     if rail_mood == "edge_of_seat":
-        others.insert(0, rail_mood)
+        clean.insert(0, rail_mood)
     else:
-        others.append(rail_mood)
-    return others[:3] or ["family"]
+        clean.append(rail_mood)
+    return clean or ["family"]
+
+
+def _merge_unique(items: Iterable[str]) -> list[str]:
+    out: list[str] = []
+    for item in items:
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
+def _resolve_genres(movie: dict[str, Any], selected_moods: list[str]) -> tuple[list[int], list[str]]:
+    """Return deduplicated (genre_ids, genre_names), inferring from moods when genre_ids is empty."""
+    gids: list[int] = []
+    for raw in movie.get("genre_ids") or []:
+        try:
+            gid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if gid in GENRE_NAMES and gid not in gids:
+            gids.append(gid)
+    if not gids:
+        for m in selected_moods:
+            for gid in MOOD_DEFAULT_GENRES.get(m, ()):
+                if gid not in gids:
+                    gids.append(gid)
+    return gids, [GENRE_NAMES[g] for g in gids if g in GENRE_NAMES]
 
 
 def stamp_rail_moods(catalog: dict[str, Any]) -> int:
@@ -723,8 +766,11 @@ def stamp_rail_moods(catalog: dict[str, Any]) -> int:
     # fresh_ott / social_trending / monthly copies).
     for m in _all_catalog_movies(catalog):
         mid = int(m.get("id") or 0)
-        if mid in adjustments and m.get("moods") != adjustments[mid]:
-            m["moods"] = list(adjustments[mid])
+        if mid in adjustments:
+            if m.get("moods") != adjustments[mid]:
+                m["moods"] = list(adjustments[mid])
+            if isinstance(m.get("categories"), list):
+                m["categories"] = _merge_unique([*m["categories"], *adjustments[mid]])
     return len(adjustments)
 
 
@@ -792,9 +838,26 @@ def classify_movie(movie: dict[str, Any], classifier: TeluguClassifier, router: 
     selected = [k for k, v in ranked if v >= 0.42 and k != "edge_of_seat"]
     if not selected and ranked:
         selected = [ranked[0][0]]
-    if int(movie["edge_score"]) >= 82 and "edge_of_seat" not in selected:
+    if (int(movie["edge_score"]) >= 82 or moods.get("edge_of_seat", 0.0) >= 0.55) and "edge_of_seat" not in selected:
         selected.insert(0, "edge_of_seat")
-    movie["moods"] = selected[:3] or ["family"]
+    movie["moods"] = selected or ["family"]
+
+    gids, genre_names = _resolve_genres(movie, movie["moods"])
+    if not movie.get("genre_ids") and gids:
+        movie["genre_ids"] = gids
+    movie["genres"] = genre_names
+    movie["lang_code"] = str(movie.get("original_language") or "te").lower()
+    movie["is_family_safe"] = (
+        27 not in set(gids)
+        and "horror" not in movie["moods"]
+        and not bool(movie.get("softcore"))
+        and not bool(movie.get("adult"))
+    )
+    cats = list(movie["moods"])
+    year_str = str(movie.get("release_date") or "")[:4]
+    if year_str.isdigit() and 2000 <= int(year_str) <= 2009:
+        cats.append("classics_2000s")
+    movie["categories"] = _merge_unique([*(movie.get("categories") or []), *cats])
 
     if router:
         movie["ott_pick"] = router.best(movie)
@@ -859,17 +922,44 @@ def classify_catalog(
             classify_movie(m, classifier, None)
             m["classifier_engine"] = str(m.get("classifier_engine") or classifier.tier)
 
+    # Collect catalog section/category memberships per movie ID so every copy
+    # carries all matching categories, rails, and monthly fields.
+    bucket_cats: dict[int, list[str]] = defaultdict(list)
+    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat"):
+        for m in catalog.get(key) or []:
+            if isinstance(m, dict) and m.get("id"):
+                bucket_cats[int(m["id"])].append(key)
+    for rail_mood, rail in (catalog.get("mood_rails") or {}).items():
+        for m in rail or []:
+            if isinstance(m, dict) and m.get("id"):
+                mid = int(m["id"])
+                if rail_mood in MOODS:
+                    bucket_cats[mid].append(rail_mood)
+                bucket_cats[mid].append(f"mood_{rail_mood}")
+    for month_key, month_list in (catalog.get("monthly") or {}).items():
+        for m in month_list or []:
+            if isinstance(m, dict) and m.get("id"):
+                mid = int(m["id"])
+                bucket_cats[mid].append("monthly")
+                bucket_cats[mid].append(f"month_{month_key}")
+
     # Classify each unique movie ID once using its richest metadata copy, then
     # propagate so duplicate dicts across fresh/mood/monthly rails never diverge.
-    for group in by_id.values():
+    for mid, group in by_id.items():
         rep = max(group, key=lambda x: (len(movie_text(x)), 1 if x.get("_zero_shot") else 0))
         classify_movie(rep, classifier, None)
+        rep["categories"] = _merge_unique([*rep.get("categories", []), *bucket_cats.get(mid, [])])
         rep["classifier_engine"] = str(rep.get("classifier_engine") or classifier.tier)
         for m in group:
             if m is rep:
                 continue
             m["mood_scores"] = dict(rep["mood_scores"])
             m["moods"] = list(rep["moods"])
+            m["genre_ids"] = list(rep.get("genre_ids") or [])
+            m["genres"] = list(rep.get("genres") or [])
+            m["categories"] = list(rep["categories"])
+            m["lang_code"] = rep["lang_code"]
+            m["is_family_safe"] = rep["is_family_safe"]
             m["edge_score"] = rep["edge_score"]
             m["telugu_conf"] = rep["telugu_conf"]
             m["telugu_verdict"] = rep["telugu_verdict"]

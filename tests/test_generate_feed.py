@@ -760,10 +760,12 @@ def test_multilang_justwatch_scoring_finalize_and_card_rendering() -> None:
     assert {"te", "en", "hi"} <= mood_edge_langs
 
     # 3. render_html renders data-lang="en" & data-lang="hi" WITHOUT Dub / Non-Telugu chip,
-    #    with language-appropriate trailer query, and lang_code in CATALOG JSON
+    #    even if stale metadata had is_dub=True on en/hi, with language-appropriate trailer query,
+    #    and lang_code in CATALOG JSON
     import json
     import re
 
+    en_m["is_dub"] = True  # regression guard: en/hi cards must never render .ht-dub-chip
     html_out = render_html(catalog, updated_utc="2026-12-04 12:00 UTC")
     assert 'data-lang="en"' in html_out
     assert 'data-lang="hi"' in html_out
@@ -779,3 +781,204 @@ def test_multilang_justwatch_scoring_finalize_and_card_rendering() -> None:
     assert parsed_cat["102"]["lang_code"] == "en"
     assert parsed_cat["103"]["lang_code"] == "hi"
     assert 'activeMovieLang !== "ALL"' in html_out
+
+
+def test_viewall_all_categories_and_default_telugu_lang() -> None:
+    """View All works for every rail, monthly panel, mood, genre, and field from CATALOG,
+    and activeMovieLang defaults to 'te' while supporting hi/en/ALL."""
+    import json
+    import re
+
+    te_movie = {
+        "id": 901,
+        "title": "Telugu Mystery",
+        "original_language": "te",
+        "lang_code": "te",
+        "release_date": "2026-12-01",
+        "vote_average": 8.1,
+        "genre_ids": [53, 9648],
+        "moods": ["thriller", "edge_of_seat"],
+        "mood_scores": {"thriller": 0.85, "edge_of_seat": 0.78},
+        "edge_score": 88,
+        "categories": ["fresh_ott", "thriller", "edge_of_seat", "month_12"],
+        "overview": "Tense Telugu mystery.",
+        "platforms": ["Netflix"],
+        "poster_url": "",
+        "deeplinks": {
+            "Netflix": {
+                "platform": "Netflix",
+                "package": "com.netflix.ninja",
+                "launch_url": "https://www.netflix.com/title/901",
+                "web_url": "https://www.netflix.com/title/901",
+            }
+        },
+    }
+    hi_movie = {
+        "id": 902,
+        "title": "Hindi Comedy",
+        "original_language": "hi",
+        "lang_code": "hi",
+        "release_date": "2026-12-02",
+        "vote_average": 7.6,
+        "genre_ids": [35, 10751],
+        "moods": ["comedy", "family"],
+        "mood_scores": {"comedy": 0.82, "family": 0.74},
+        "edge_score": 30,
+        "categories": ["fresh_ott", "comedy", "family", "month_12"],
+        "overview": "Lighthearted Hindi comedy.",
+        "platforms": ["Amazon Prime Video"],
+        "poster_url": "",
+        "deeplinks": {
+            "Amazon Prime Video": {
+                "platform": "Amazon Prime Video",
+                "package": "com.amazon.amazonvideo.livingroom",
+                "launch_url": "https://app.primevideo.com/detail?gti=902",
+                "web_url": "https://app.primevideo.com/detail?gti=902",
+            }
+        },
+    }
+    en_movie = {
+        "id": 903,
+        "title": "English Sci-Fi",
+        "original_language": "en",
+        "lang_code": "en",
+        "release_date": "2026-12-03",
+        "vote_average": 8.4,
+        "genre_ids": [878, 12],
+        "moods": ["adventure"],
+        "mood_scores": {"adventure": 0.88},
+        "edge_score": 70,
+        "categories": ["adventure", "month_12"],
+        "overview": "Epic English adventure.",
+        "platforms": ["JioHotstar"],
+        "poster_url": "",
+        "deeplinks": {
+            "JioHotstar": {
+                "platform": "JioHotstar",
+                "package": "in.startv.hotstar",
+                "launch_url": "hotstar://content/903",
+                "web_url": "https://www.hotstar.com/in/movies/english-scifi/903",
+            }
+        },
+    }
+    catalog = {
+        "year": 2026,
+        "current_month": 12,
+        "hero": te_movie,
+        "fresh_ott": [te_movie, hi_movie],
+        "nov_spotlight": [te_movie, hi_movie, en_movie],
+        "social_trending": [te_movie],
+        "classics_2000s": [],
+        "edge_of_seat": [te_movie],
+        "mood_rails": {
+            "comedy": [hi_movie],
+            "thriller": [te_movie],
+            "edge_of_seat": [te_movie],
+            "adventure": [en_movie],
+            "romance": [],
+            "family": [hi_movie],
+            "horror": [],
+        },
+        "monthly": {"12": [te_movie, hi_movie, en_movie]},
+    }
+    html_out = render_html(catalog, updated_utc="2026-12-04 12:00 UTC")
+
+    # 1. Default language is Telugu ("te") and hi/en/ALL options exist
+    assert 'let activeMovieLang = "te";' in html_out
+    assert '<option value="te" selected>Telugu</option>' in html_out
+    assert '<option value="hi">Hindi</option>' in html_out
+    assert '<option value="en">English</option>' in html_out
+    assert '<option value="ALL">All Languages</option>' in html_out
+
+    # 2. View All triggers exist for rails, monthly panels, monthly header, and genre chips
+    assert 'data-viewall-rail="month_12"' in html_out
+    assert 'id="ht-month-viewall-btn"' in html_out
+    assert 'getViewAllMovies' in html_out
+    assert 'data-viewall-rail", "genre_"' in html_out
+    assert 'ht-pill-count' in html_out
+    assert 'data-stat="total"' in html_out
+    assert 'syncEmptyState' in html_out
+
+    # 3. CATALOG JSON preserves genre_ids, categories, and lang_code for full-catalog View All
+    m_json = re.search(r'<script id="ht-catalog-data" type="application/json">(.*?)</script>', html_out, re.S)
+    assert m_json
+    parsed = json.loads(m_json.group(1))
+    assert parsed["901"]["genre_ids"] == [53, 9648]
+    assert "month_12" in parsed["901"]["categories"]
+    assert "mood_thriller" in parsed["901"]["categories"]
+    assert parsed["902"]["lang_code"] == "hi"
+    assert parsed["903"]["lang_code"] == "en"
+
+
+def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
+    """Verify off-screen rail image recycling, modal bitmap cleanup,
+    5% TV overscan safe-zone, rowFocusMemory, 55ms D-pad repeat throttle,
+    and low-RAM 3D skip."""
+    sample_movie = {
+        "id": 950,
+        "title": "Sample TV Movie",
+        "original_language": "te",
+        "release_date": "2026-12-01",
+        "vote_average": 8.2,
+        "genre_ids": [18],
+        "overview": "Test overview.",
+        "platforms": ["Netflix"],
+        "poster_url": "https://image.tmdb.org/t/p/w342/sample.jpg",
+        "backdrop_url": "https://image.tmdb.org/t/p/w780/sample_bg.jpg",
+        "deeplinks": {
+            "Netflix": {
+                "platform": "Netflix",
+                "package": "com.netflix.ninja",
+                "launch_url": "https://www.netflix.com/title/81753407",
+                "web_url": "https://www.netflix.com/title/81753407",
+            }
+        },
+    }
+    html_out = render_html(
+        {
+            "year": 2026,
+            "current_month": 12,
+            "hero": sample_movie,
+            "fresh_ott": [sample_movie],
+            "social_trending": [],
+            "classics_2000s": [],
+            "mood_rails": {k: [] for k in ("comedy", "thriller", "adventure", "romance", "family", "horror")},
+            "monthly": {"12": [sample_movie]},
+        },
+        updated_utc="2026-12-04 12:00 UTC",
+    )
+
+    # 1. Image & off-screen rail memory hygiene
+    assert 'loading="lazy" decoding="async"' in html_out
+    assert "restoreRailImages" in html_out
+    assert "recycleRailImages" in html_out
+    assert 'rootMargin: "200% 0px 200% 0px"' in html_out
+    assert 'img.setAttribute("data-src", s)' in html_out
+    assert 'posterEl.removeAttribute("src")' in html_out
+    assert 'backdrop.querySelectorAll("iframe, video").forEach' in html_out
+
+    # 2. 5% overscan safe-zone inset on html.ht-tv without will-change: transform
+    assert "--gutter: max(48px, 5vw);" in html_out
+    assert "--tv-overscan-y: max(24px, 5vh);" in html_out
+    assert "html.ht-tv body" in html_out
+    assert "will-change: transform;" not in html_out
+
+    # 3. rowFocusMemory, 55ms D-pad repeat throttle, and low-RAM 3D skip
+    assert "const rowFocusMemory = new WeakMap();" in html_out
+    assert "rowFocusMemory.get(nextRow)" in html_out
+    assert "DPAD_REPEAT_THROTTLE_MS = 55" in html_out
+    assert "lastDpadRepeatAt" in html_out
+    assert "navigator.deviceMemory <= 2" in html_out
+
+    # 4. Startup & D-pad 60fps perf fixes (single-pass counts, layout-free visibility, no TV blur/shadow)
+    assert "countCatalogMatchesBatch" in html_out
+    assert "lastAppliedPlatform" in html_out
+    assert "function isVisible(el)" in html_out
+    assert 'row.closest("[hidden]")' in html_out
+    assert "OTT_ICON_TEMPLATES" in html_out
+    assert "invalidateTvNavCache" in html_out
+    assert "filter: blur(6px)" not in html_out
+    assert 'media="print" onload="this.media=\'all\'"' in html_out
+
+
+

@@ -2825,16 +2825,7 @@ button:disabled *, input:disabled * {{ pointer-events: none; }}
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
-  /* Compact header: the brand row folds away once the rails take over the screen */
-  max-height: 140px;
-  overflow: hidden;
-  transition: max-height var(--duration-medium-min) var(--ease-standard), opacity var(--duration-fast-max) var(--ease-standard), margin-bottom var(--duration-medium-min) var(--ease-standard);
-}}
-.ht-header.is-compact .ht-topbar {{
-  max-height: 0;
-  opacity: 0;
-  margin-bottom: 0;
-  pointer-events: none;
+  transition: none;
 }}
 .ht-brand {{
   display: flex;
@@ -2994,7 +2985,9 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   background-size: cover;
   background-position: center 22%;
   border: 1px solid var(--line-subtle);
-  min-height: 330px;
+  height: 360px;
+  min-height: 360px;
+  max-height: 360px;
   display: flex;
   align-items: flex-end;
   padding: 42px;
@@ -3029,10 +3022,15 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   font-weight: 600;
   line-height: 1.08;
   letter-spacing: -0.025em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }}
 .ht-hero-meta {{
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   align-items: center;
   gap: 12px;
   font-size: 0.92rem;
@@ -3044,7 +3042,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   color: var(--ink-secondary);
   font-size: 0.96rem;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }}
@@ -3098,8 +3096,6 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 .ht-rail-section {{
   margin-bottom: 32px;
   scroll-margin-top: 190px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 760px;
 }}
 .ht-rail-header {{
   display: flex;
@@ -3963,8 +3959,11 @@ html.ht-tv {{
   scroll-padding-top: calc(190px + var(--tv-overscan-y));
 }}
 html.ht-tv body {{
-  padding-top: var(--tv-overscan-y);
+  padding-top: 0;
   padding-bottom: max(96px, calc(var(--tv-overscan-y) + 64px));
+}}
+html.ht-tv .ht-header {{
+  padding-top: max(12px, var(--tv-overscan-y));
 }}
 html.ht-tv .ht-header,
 html.ht-tv .ht-modal-backdrop,
@@ -4070,10 +4069,6 @@ html.ht-tv .ht-monthly-grid {{ contain: layout style; }}
 /* Offscreen sections skip rendering entirely: the 50-card monthly grid and the
    diagnostics panel no longer rasterize while the user scrolls the rails,
    which is where the frame jank lived on low-RAM panels. */
-html.ht-tv .ht-monthly-section {{
-  content-visibility: auto;
-  contain-intrinsic-size: auto 2900px;
-}}
 html.ht-tv .ht-insights-section {{
   content-visibility: auto;
   contain-intrinsic-size: auto 560px;
@@ -4843,8 +4838,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         glideScroll(row, "x", clamped);
       }}
 
-      let headerCompact = false;
-      let topbarCollapsedDelta = 0;
+      let lastWindowScrollAt = 0;
 
       function getVerticalComfortBand() {{
         const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
@@ -4919,31 +4913,14 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           return dV;
         }};
 
-        let deltaV = computeDeltaV(comfortTop);
-        const initialY = Math.max(0, window.scrollY + deltaV);
-        const willCompact = headerCompact ? (initialY >= 48 * z) : (initialY > 140 * z);
-        if (willCompact !== headerCompact && topbarCollapsedDelta > 0) {{
-          const postComfortTop = willCompact
-            ? Math.max(0, comfortTop - topbarCollapsedDelta)
-            : (comfortTop + topbarCollapsedDelta);
-          deltaV = computeDeltaV(postComfortTop);
-        }}
-
+        const deltaV = computeDeltaV(comfortTop);
         const desiredY = Math.max(0, window.scrollY + deltaV);
         if (Math.abs(desiredY - window.scrollY) < 1) return;
         glideScroll(window, "y", desiredY);
       }}
 
       function compactHeaderHeight() {{
-        const header = document.querySelector(".ht-header");
-        const topbar = document.querySelector(".ht-topbar");
-        if (!header) return 152;
-        if (!topbar) return Math.round(header.getBoundingClientRect().height);
-        const mb = parseFloat(getComputedStyle(topbar).marginBottom || "0");
-        return Math.max(
-          0,
-          Math.round(header.getBoundingClientRect().height - topbar.getBoundingClientRect().height - mb)
-        );
+        return stickyHeaderHeight();
       }}
 
       let sectionPinToken = 0;
@@ -5918,6 +5895,13 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       let cachedVisibleRows = null;
       let cachedRowFocusables = new WeakMap();
       let lastFocusTargetEl = null;
+      let verticalAnchorX = null;
+      let preserveHorizontalFocus = false;
+      function updateVerticalAnchorX(el) {{
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0) verticalAnchorX = (r.left + r.right) / 2;
+      }}
       function invalidateTvNavCache() {{
         cachedVisibleRows = null;
         cachedRowFocusables = new WeakMap();
@@ -5956,15 +5940,25 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       }}
 
       let reframeTimer = 0;
-      function focusTarget(el, row) {{
+      function focusTarget(el, row, preserveHorizontal = false) {{
         if (!el) return;
         if (row) rowFocusMemory.set(row, el);
         // Batch layout reads before el.focus() so focus/focusin/dock writes
         // do not interleave a style recalc ahead of offsetLeft/getBoundingClientRect.
-        centerElementInRow(el);
+        let skipCenter = false;
+        if (preserveHorizontal && row) {{
+          const rRect = row.getBoundingClientRect();
+          const eRect = el.getBoundingClientRect();
+          if (eRect.left >= rRect.left - 4 && eRect.right <= rRect.right + 4) {{
+            skipCenter = true;
+          }}
+        }}
+        if (!skipCenter) centerElementInRow(el);
         frameElementVertically(el);
         lastFocusTargetEl = el;
+        preserveHorizontalFocus = !!preserveHorizontal;
         el.focus({{ preventScroll: true }});
+        preserveHorizontalFocus = false;
         lastFocusTargetEl = null;
         if (row) {{
           if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => restoreRailImages(row));
@@ -6335,6 +6329,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           e.preventDefault();
           const nextIdx = Math.max(0, Math.min(items.length - 1, curIdx + (key === "ArrowRight" ? 1 : -1)));
           focusTarget(items[nextIdx], currentRow);
+          updateVerticalAnchorX(items[nextIdx]);
           return;
         }}
 
@@ -6374,20 +6369,30 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
         const nextRow = rows[nextRowIdx];
         const nextItems = getFocusableInRow(nextRow);
+        const activeEl = document.activeElement;
+        if (verticalAnchorX === null && activeEl) {{
+          updateVerticalAnchorX(activeEl);
+        }}
+        const targetX = verticalAnchorX !== null ? verticalAnchorX : window.innerWidth / 2;
+        const nrRect = nextRow.getBoundingClientRect();
+        const vpLeft = Math.max(0, nrRect.left);
+        const vpRight = Math.min(window.innerWidth, nrRect.right);
+        const inView = nextItems.filter((item) => {{
+          const r = item.getBoundingClientRect();
+          return r.right > vpLeft + 4 && r.left < vpRight - 4;
+        }});
         const remembered = rowFocusMemory.get(nextRow);
-        if (nextRow.getAttribute("data-tv-row") === "rail" && remembered && nextItems.includes(remembered)) {{
-          focusTarget(remembered, nextRow);
+        let useRemembered = false;
+        if (nextRow.getAttribute("data-tv-row") === "rail" && remembered && nextItems.includes(remembered) && inView.includes(remembered)) {{
+          const remRect = remembered.getBoundingClientRect();
+          const remX = (remRect.left + remRect.right) / 2;
+          if (Math.abs(remX - targetX) <= 120) {{
+            useRemembered = true;
+          }}
+        }}
+        if (useRemembered) {{
+          focusTarget(remembered, nextRow, true);
         }} else {{
-          const activeEl = document.activeElement;
-          const activeRect = activeEl ? activeEl.getBoundingClientRect() : null;
-          const targetX = activeRect ? (activeRect.left + activeRect.right) / 2 : window.innerWidth / 2;
-          const nrRect = nextRow.getBoundingClientRect();
-          const vpLeft = Math.max(0, nrRect.left);
-          const vpRight = Math.min(window.innerWidth, nrRect.right);
-          const inView = nextItems.filter((item) => {{
-            const r = item.getBoundingClientRect();
-            return r.right > vpLeft + 4 && r.left < vpRight - 4;
-          }});
           const pool = inView.length ? inView : nextItems;
           let bestItem = pool[0] || nextItems[0];
           let bestDist = Infinity;
@@ -6400,7 +6405,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
               bestItem = item;
             }}
           }}
-          focusTarget(bestItem, nextRow);
+          focusTarget(bestItem, nextRow, true);
         }}
       }});
 
@@ -6408,6 +6413,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
        * 5. Click, Paddle, Wheel & Filter Bindings
        * --------------------------------------------------------------- */
       document.addEventListener("click", (e) => {{
+        const anchorTarget = e.target.closest && e.target.closest(".ht-card, button");
+        if (anchorTarget) updateVerticalAnchorX(anchorTarget);
         const ottLaunch = e.target.closest(".ht-ott-launch");
         if (ottLaunch) {{
           e.preventDefault();
@@ -6524,11 +6531,12 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!card) return;
         const parentRow = card.closest && card.closest("[data-tv-row]");
         if (parentRow) rowFocusMemory.set(parentRow, card);
-        if (card !== lastFocusTargetEl) centerElementInRow(card);
+        if (card !== lastFocusTargetEl && !preserveHorizontalFocus) centerElementInRow(card);
         scheduleHeroSync(card, false);
       }});
 
       document.addEventListener("pointerenter", (e) => {{
+        if (Date.now() - lastWindowScrollAt < 250) return;
         const card = e.target.closest && e.target.closest(".ht-card");
         if (card) scheduleHeroSync(card, false);
       }}, true);
@@ -7084,31 +7092,12 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         bootMenu3D();
       }}
 
-      // Compact sticky header past the hero: the brand row folds away so the rails
-      // keep the screen (stickyHeaderHeight() re-measures automatically).
+      // Fixed sticky header: constant height at every scroll offset; flush pending hero on scroll.
       const headerEl = document.querySelector(".ht-header");
-      if (headerEl) {{
-        const onHeaderScroll = () => {{
-          if (pendingHeroMovie) flushPendingHero();
-          const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
-          const y = window.scrollY;
-          if (!headerCompact) {{
-            const topbar = headerEl.querySelector(".ht-topbar");
-            if (topbar) {{
-              const mb = parseFloat(getComputedStyle(topbar).marginBottom || "0");
-              const delta = Math.round(topbar.getBoundingClientRect().height + mb * z);
-              if (delta > 0) topbarCollapsedDelta = delta;
-            }}
-          }}
-          const want = headerCompact ? (y >= 48 * z) : (y > 140 * z);
-          if (want === headerCompact) return;
-          headerCompact = want;
-          headerEl.classList.toggle("is-compact", want);
-        }};
-        window.addEventListener("scroll", onHeaderScroll, {{ passive: true }});
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(onHeaderScroll);
-        else onHeaderScroll();
-      }}
+      window.addEventListener("scroll", () => {{
+        lastWindowScrollAt = Date.now();
+        if (pendingHeroMovie) flushPendingHero();
+      }}, {{ passive: true }});
 
       /* ---------------------------------------------------------------
        * 7. My Library (watch list) + classifier taste recommendations

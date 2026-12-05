@@ -2100,7 +2100,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
             prefix = "▶ " if p == best_platform else ""
             chip_parts.append(
                 f'<a class="{cls}" href="{html.escape(info["web_url"])}" '
-                f'target="_blank" rel="noopener noreferrer" '
+                f'rel="noopener noreferrer" '
                 f'data-movie-id="{mid}" data-platform="{html.escape(p)}" '
                 f'data-pkg="{html.escape(info["package"])}" '
                 f'data-tv-url="{html.escape(info["tv_url"])}" '
@@ -2123,7 +2123,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         info0 = deeplinks[p0]
         primary_cta = (
             f'<a class="ht-quick-play ht-ott-launch" href="{html.escape(info0["web_url"])}" '
-            f'target="_blank" rel="noopener noreferrer" '
+            f'rel="noopener noreferrer" '
             f'data-movie-id="{mid}" data-platform="{html.escape(p0)}" '
             f'data-pkg="{html.escape(info0["package"])}" '
             f'data-tv-url="{html.escape(info0["tv_url"])}" '
@@ -2135,7 +2135,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         trailer_href = f"https://www.youtube.com/results?search_query={yt_q}"
         primary_cta = (
             f'<a class="ht-quick-play" href="{html.escape(trailer_href)}" '
-            f'target="_blank" rel="noopener noreferrer" tabindex="-1">Watch Trailer</a>'
+            f'rel="noopener noreferrer" tabindex="-1">Watch Trailer</a>'
         )
 
     cta_row_html = (
@@ -2285,7 +2285,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             h_info = h_dls[hp]
             hero_cta = (
                 f'<a class="ht-btn ht-btn--primary ht-ott-launch" id="ht-hero-play-btn" '
-                f'href="{html.escape(h_info["web_url"])}" target="_blank" rel="noopener noreferrer" '
+                f'href="{html.escape(h_info["web_url"])}" rel="noopener noreferrer" '
                 f'data-movie-id="{h_id}" data-platform="{html.escape(hp)}" '
                 f'data-pkg="{html.escape(h_info["package"])}" '
                 f'data-tv-url="{html.escape(h_info["tv_url"])}" '
@@ -2296,7 +2296,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             hero_cta = (
                 f'<a class="ht-btn ht-btn--primary" id="ht-hero-play-btn" '
                 f'href="https://www.youtube.com/results?search_query={html.escape(h_yt_q)}" '
-                f'target="_blank" rel="noopener noreferrer" '
+                f'rel="noopener noreferrer" '
                 f'data-movie-id="{h_id}">Watch Trailer</a>'
             )
 
@@ -5041,15 +5041,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         return acts.length ? acts[0] : null;
       }}
 
-      function openExternalTab(url) {{
-        const a = document.createElement("a");
-        a.href = url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.style.display = "none";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+      function openInSameContext(url) {{
+        if (!isSafeHttpsUrl(url) && !isSafeTvUrl(url)) return;
+        window.location.assign(url);
       }}
 
       let toastTimer = 0;
@@ -5075,7 +5069,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!act) {{
           showToast("No OTT home yet — opening trailer & search");
           if (isSafeHttpsUrl(trailerFallbackUrl)) {{
-            openExternalTab(trailerFallbackUrl);
+            openInSameContext(trailerFallbackUrl);
           }}
           return;
         }}
@@ -5129,7 +5123,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         }}
 
         const targetUrl = webUrl || tvUrl;
-        openExternalTab(targetUrl);
+        openInSameContext(targetUrl);
       }}
 
       function applyLaunchAttrs(el, movieId, act) {{
@@ -5718,7 +5712,6 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         getOrderedActions(data).forEach((act, idx) => {{
           const a = document.createElement("a");
           a.className = (idx === 0 ? "ht-btn ht-btn--primary" : "ht-btn ht-btn--secondary") + " ht-ott-launch";
-          a.target = "_blank";
           a.rel = "noopener noreferrer";
           applyLaunchAttrs(a, data.id, act);
           a.textContent = "▶ Play on " + act.platform;
@@ -5729,7 +5722,6 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const trailerLink = document.createElement("a");
         trailerLink.className = (data.actions && data.actions.length) ? "ht-btn ht-btn--secondary" : "ht-btn ht-btn--primary";
         trailerLink.href = data.trailer_url;
-        trailerLink.target = "_blank";
         trailerLink.rel = "noopener";
         trailerLink.textContent = (data.actions && data.actions.length) ? "▶ Watch Trailer" : "🔍 Watch Trailer / Check OTT";
         primaryActions.appendChild(trailerLink);
@@ -6415,6 +6407,21 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       document.addEventListener("click", (e) => {{
         const anchorTarget = e.target.closest && e.target.closest(".ht-card, button");
         if (anchorTarget) updateVerticalAnchorX(anchorTarget);
+        const inViewAllGrid = e.target.closest && e.target.closest("#ht-viewall-grid");
+        if (inViewAllGrid) {{
+          const vaTarget = e.target.closest(".ht-card, .ht-quick-play:not(.ht-ott-launch), .ht-ott-chip");
+          if (vaTarget) {{
+            const vaCard = vaTarget.classList.contains("ht-card") ? vaTarget : vaTarget.closest(".ht-card");
+            const mid = vaTarget.getAttribute("data-movie-id") || (vaCard && vaCard.getAttribute("data-movie-id"));
+            if (mid) {{
+              e.preventDefault();
+              e.stopPropagation();
+              openMovieModal(mid);
+              return;
+            }}
+          }}
+        }}
+
         const ottLaunch = e.target.closest(".ht-ott-launch");
         if (ottLaunch) {{
           e.preventDefault();
@@ -6433,8 +6440,15 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           return;
         }}
 
-        const quickTrailer = e.target.closest(".ht-quick-play");
-        if (quickTrailer) return;
+        const quickTrailer = e.target.closest(".ht-quick-play:not(.ht-ott-launch)");
+        if (quickTrailer) {{
+          e.preventDefault();
+          e.stopPropagation();
+          const ownerCard = quickTrailer.closest(".ht-card");
+          const mid = quickTrailer.getAttribute("data-movie-id") || (ownerCard && ownerCard.getAttribute("data-movie-id"));
+          if (mid) openMovieModal(mid);
+          return;
+        }}
 
         const openTrigger = e.target.closest("[data-open-movie]");
         if (openTrigger) {{
@@ -7216,7 +7230,6 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           const tr = document.createElement("a");
           tr.className = "ht-quick-play";
           tr.href = cand.trailer_url;
-          tr.target = "_blank";
           tr.rel = "noopener noreferrer";
           tr.tabIndex = -1;
           tr.textContent = "Watch Trailer";
@@ -7399,6 +7412,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       document.addEventListener("click", (e) => {{
         const vaBtn = e.target.closest && e.target.closest("[data-viewall-rail]");
         if (vaBtn) {{
+          e.preventDefault();
+          e.stopPropagation();
           if (backdrop && !backdrop.hidden) closeMovieModal(false);
           openViewAll(vaBtn.getAttribute("data-viewall-rail"), vaBtn.getAttribute("data-viewall-title"), vaBtn);
         }}

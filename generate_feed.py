@@ -4289,6 +4289,72 @@ html.ht-easy .ht-viewall-card {{ flex: 0 0 220px; width: 220px; }}
 .ht-viewall-grid .ht-card {{ width: 100%; flex: initial; }}
 .ht-monthly-grid .ht-viewall-card {{ width: 100%; flex: initial; min-height: 220px; }}
 html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--scrim-tv-solid) !important; }}
+.ht-header-tagline {{
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 44vw;
+}}
+.ht-genre-bar {{
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 10px var(--gutter) 4px;
+  min-height: 44px;
+}}
+.ht-genre-bar::-webkit-scrollbar {{ display: none; }}
+.ht-genre-pill {{
+  flex: 0 0 auto;
+  gap: 6px;
+}}
+.ht-genre-pill .ht-pill-count {{
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  opacity: 0.78;
+}}
+.ht-genre-pill.is-active {{
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  border-color: var(--ink-primary);
+}}
+.ht-genre-showcase {{
+  padding: 12px var(--gutter) 32px;
+}}
+.ht-showcase-head {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}}
+.ht-showcase-title-wrap h2 {{
+  margin: 0 0 4px;
+  font-size: 1.45rem;
+  font-weight: 500;
+}}
+.ht-showcase-sub {{
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+}}
+.ht-showcase-streaming-wrap {{
+  margin-bottom: 22px;
+}}
+.ht-showcase-streaming-title {{
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+}}
+.ht-genre-grid {{
+  margin-top: 8px;
+}}
   </style>
 </head>
 <body>
@@ -4298,6 +4364,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
               <div>
           <h1>Home Theatre AI</h1>
         </div>
+        <span class="ht-header-tagline" id="ht-header-tagline">AI Genre &amp; Mood Classifier · Telugu Cinema</span>
       </div>
       <div class="ht-header-meta">
         <span class="ht-updated">Updated {html.escape(stamp_date)}</span>
@@ -4340,6 +4407,36 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
   </header>
 
   <main id="ht-main">
+    <nav class="ht-genre-bar" id="ht-genre-bar" aria-label="Classifier genre filter" data-tv-row="controls">
+      <button type="button" class="ht-chip ht-genre-pill is-active" data-genre-filter="ALL" aria-pressed="true"><span class="ht-pill-label">All Genres</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Action" aria-pressed="false"><span class="ht-pill-label">Action</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Comedy" aria-pressed="false"><span class="ht-pill-label">Comedy</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Thriller" aria-pressed="false"><span class="ht-pill-label">Thriller</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Crime" aria-pressed="false"><span class="ht-pill-label">Crime</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Mystery" aria-pressed="false"><span class="ht-pill-label">Mystery</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Sci-Fi" aria-pressed="false"><span class="ht-pill-label">Sci-Fi</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Romance" aria-pressed="false"><span class="ht-pill-label">Romance</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Drama" aria-pressed="false"><span class="ht-pill-label">Drama</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Family" aria-pressed="false"><span class="ht-pill-label">Family</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Horror" aria-pressed="false"><span class="ht-pill-label">Horror</span><span class="ht-pill-count"></span></button>
+      <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Adventure" aria-pressed="false"><span class="ht-pill-label">Adventure</span><span class="ht-pill-count"></span></button>
+    </nav>
+
+    <section id="ht-genre-showcase" class="ht-genre-showcase" hidden>
+      <div class="ht-showcase-head" data-tv-row="controls">
+        <div class="ht-showcase-title-wrap">
+          <h2 id="ht-showcase-title">Genre Showcase</h2>
+          <p class="ht-showcase-sub" id="ht-showcase-sub"></p>
+        </div>
+        <button type="button" class="ht-chip" id="ht-showcase-reset">← All Categories</button>
+      </div>
+      <div class="ht-showcase-streaming-wrap" id="ht-showcase-streaming-wrap" hidden>
+        <h3 class="ht-showcase-streaming-title">Streaming Now</h3>
+        <div class="ht-rail" id="ht-showcase-streaming" data-tv-row="rail"></div>
+      </div>
+      <div class="ht-viewall-grid ht-genre-grid" id="ht-genre-grid" data-tv-row="grid"></div>
+    </section>
+
     {hero_html}
 
     <div id="ht-rails-container">
@@ -4505,7 +4602,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           </div>
           <div class="ht-ai-moods" id="ht-ai-moods"></div>
           <div class="ht-ai-metric">
-            <span>Telugu-original confidence</span>
+            <span id="ht-ai-lang-label">Telugu-original confidence</span>
             <div class="ht-bar-track"><div class="ht-bar-fill" id="ht-ai-telugu-bar" style="width:90%"></div></div>
             <strong id="ht-ai-telugu-val">90%</strong>
           </div>
@@ -4668,6 +4765,13 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
       const LANG_LABELS = {{ te: "Telugu", hi: "Hindi", en: "English", ALL: "All" }};
       let activeMood = "ALL";
+      let activeGenre = "ALL";
+      let showcaseRenderToken = 0;
+      const GENRE_MOODS = new Set(["comedy", "thriller", "edge_of_seat", "adventure", "romance", "family", "horror", "classics_2000s"]);
+      const GENRE_TMDB_IDS = {{
+        Action: 28, Comedy: 35, Thriller: 53, Crime: 80, Mystery: 9648,
+        "Sci-Fi": 878, Romance: 10749, Drama: 18, Family: 10751, Horror: 27, Adventure: 12
+      }};
       let activeProfile = "all_telugu";
       let activePlatform = "ALL";
       let activeMovieLang = "te";
@@ -5396,13 +5500,254 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         return {{ counts: counts, monthAll: activeMonthList }};
       }}
 
+      function matchesGenreOrMood(cand, genre, mood) {{
+        if (!cand) return false;
+        if (genre && genre !== "ALL") {{
+          const gLow = String(genre).toLowerCase();
+          const gNames = (cand.genres || []).map((g) => String(g).toLowerCase());
+          const gIds = (cand.genre_ids || []).map((g) => Number(g));
+          const targetId = GENRE_TMDB_IDS[genre];
+          const nameHit = gNames.indexOf(gLow) !== -1 || (gLow === "sci-fi" && gNames.indexOf("science fiction") !== -1);
+          const idHit = Boolean(targetId && gIds.indexOf(targetId) !== -1);
+          if (!nameHit && !idHit) return false;
+        }}
+        if (mood && mood !== "ALL" && GENRE_MOODS.has(mood)) {{
+          const moods = cand.moods || [];
+          const cats = cand.categories || [];
+          const cls = cand.classifier || {{}};
+          const mScores = cls.mood_scores || {{}};
+          const edgeScore = Number(cls.edge_score || 0);
+          const yr = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
+          if (mood === "classics_2000s") {{
+            if (cats.indexOf("classics_2000s") === -1 && moods.indexOf("classics_2000s") === -1 && !(yr >= 2000 && yr <= 2009)) return false;
+          }} else {{
+            const ms = Number(mScores[mood] || 0);
+            if (moods.indexOf(mood) === -1 && cats.indexOf(mood) === -1 && cats.indexOf("mood_" + mood) === -1 && ms < 0.42 && !(mood === "edge_of_seat" && edgeScore >= 82)) {{
+              return false;
+            }}
+          }}
+        }}
+        return true;
+      }}
+
+      function scoreGenreCandidate(cand, genre, mood) {{
+        const cls = cand.classifier || {{}};
+        const mScores = cls.mood_scores || {{}};
+        const edgeScore = Number(cls.edge_score || 0);
+        const matchPct = Number((cand.social && cand.social.match_pct) || 75);
+        let score = matchPct;
+        if ((cand.actions || []).length > 0) score += 25;
+        if (genre && genre !== "ALL") {{
+          const gLow = String(genre).toLowerCase();
+          const gNames = (cand.genres || []).map((g) => String(g).toLowerCase());
+          const gIds = (cand.genre_ids || []).map((g) => Number(g));
+          const targetId = GENRE_TMDB_IDS[genre];
+          if (gNames.indexOf(gLow) !== -1 || (gLow === "sci-fi" && gNames.indexOf("science fiction") !== -1) || (targetId && gIds.indexOf(targetId) !== -1)) {{
+            score += 30;
+          }}
+        }}
+        if (mood && mood !== "ALL") {{
+          score += Number(mScores[mood] || 0) * 60;
+          if (mood === "edge_of_seat" || genre === "Thriller") score += edgeScore * 0.35;
+        }}
+        return score;
+      }}
+
+      function syncSectionCopy(secId, teTitle, nonTeTitle, teSub, nonTeSub, isTe) {{
+        const sec = document.getElementById(secId);
+        if (!sec) return;
+        const h2 = sec.querySelector("h2");
+        const sub = sec.querySelector(".ht-rail-sub");
+        if (h2) {{
+          if (!h2.dataset.teCopy) h2.dataset.teCopy = h2.textContent;
+          h2.textContent = isTe ? (teTitle || h2.dataset.teCopy) : nonTeTitle;
+        }}
+        if (sub) {{
+          if (!sub.dataset.teCopy) sub.dataset.teCopy = sub.textContent;
+          sub.textContent = isTe ? (teSub || sub.dataset.teCopy) : nonTeSub;
+        }}
+      }}
+
+      function syncLanguageAndGenreCopy() {{
+        const isTe = activeMovieLang === "te";
+        const langName = LANG_LABELS[activeMovieLang] || "Telugu";
+        const langAdj = activeMovieLang === "ALL" ? "All-Language" : langName;
+        const langTagText = activeMovieLang === "ALL" ? "Telugu, Hindi & English" : (langName + " Cinema");
+
+        const taglineEl = document.getElementById("ht-header-tagline");
+        if (taglineEl) {{
+          const activeSuffix = activeGenre !== "ALL"
+            ? " · " + activeGenre
+            : (activeMood !== "ALL" && activeMood !== "monthly_only" && activeMood !== "library"
+              ? " · " + (MOOD_COLORS[activeMood + "_label"] || activeMood)
+              : "");
+          taglineEl.textContent = "AI Genre & Mood Classifier · " + langTagText + activeSuffix;
+        }}
+
+        syncSectionCopy(
+          "section-fresh_ott",
+          null,
+          "New " + langAdj + " OTT Releases",
+          null,
+          "Freshly streaming " + (activeMovieLang === "ALL" ? "Telugu, Hindi & English" : langName) + " titles across Netflix, Prime Video, JioHotstar, SonyLIV & ZEE5",
+          isTe
+        );
+        syncSectionCopy(
+          "section-nov_spotlight",
+          null,
+          "{MONTH_NAMES[current_month]} {year} " + langAdj + " Spotlight: Streaming Now & In Theatres",
+          null,
+          "Classifier-ranked " + (activeMovieLang === "ALL" ? "multi-language" : langName) + " titles from {MONTH_NAMES[current_month]} {year}. Pick any card for the right OTT",
+          isTe
+        );
+        syncSectionCopy(
+          "section-social_trending",
+          null,
+          activeMovieLang === "ALL" ? "Trending Across Telugu, Hindi & English" : ("Trending " + langName + " Cinema on X, Reels & Reddit"),
+          null,
+          "Ranked by Bayesian audience quality + sustained " + (activeMovieLang === "ALL" ? "multi-language" : langName) + " word-of-mouth",
+          isTe
+        );
+        syncSectionCopy("section-mood_comedy", null, "Laugh-Out-Loud " + langAdj + " Comedies", null, "Buddy chaos, witty satire, and high-rewatch " + langAdj + " favourites", isTe);
+        syncSectionCopy("section-mood_thriller", null, "Taut " + langAdj + " Crime Thrillers & Mysteries", null, "Tightly wound crime investigations, spy missions, and mind-bending mysteries", isTe);
+        syncSectionCopy("section-mood_edge_of_seat", null, "Edge-of-Seat: " + langAdj + " Films That Won't Let You Breathe", null, "Classifier-ranked tension across the sharpest " + langAdj + " thrillers", isTe);
+        syncSectionCopy("section-mood_adventure", null, "Epic Quests, Sci-Fi & High-Octane " + langAdj + " Action", null, "Big-canvas " + langAdj + " adventures, sci-fi, and theatrical mass spectacles", isTe);
+        syncSectionCopy("section-mood_romance", null, "Poetic " + langAdj + " Love Stories & Comfort Watches", null, "Breezy rom-coms, timeless soundtracks, and warm evening cinema", isTe);
+        syncSectionCopy("section-mood_family", null, "Heartfelt " + langAdj + " Family Entertainers", null, "Clean, rooted " + langAdj + " stories built for the whole living room together", isTe);
+        syncSectionCopy("section-mood_horror", null, langAdj + " Folk Horror & Supernatural Chills", null, "Atmospheric mysteries, occult thrillers, and horror-comedies", isTe);
+        syncSectionCopy(
+          "section-classics_2000s",
+          null,
+          "2000s Golden " + langAdj + " Classics (2000 to 2009)",
+          null,
+          "Iconic " + langAdj + " blockbusters, milestones, and evergreen rewatchable hits",
+          isTe
+        );
+        syncSectionCopy(
+          "ht-monthly-explorer",
+          null,
+          "{year} Monthly " + langAdj + " Releases: Select Any Title",
+          null,
+          "Complete monthly " + (activeMovieLang === "ALL" ? "multi-language" : langName) + " cinema tracker ({MONTH_NAMES[current_month]} {year} highlighted): select any movie to inspect OTT availability, cast & social buzz",
+          isTe
+        );
+
+        const searchEl = document.getElementById("ht-global-search");
+        if (searchEl) {{
+          searchEl.placeholder = isTe
+            ? "Search titles, genres or moods (funny, edge of seat, family)…"
+            : "Search " + langAdj + " titles, genres or moods (funny, edge of seat, family)…";
+          searchEl.setAttribute("aria-label", activeMovieLang === "ALL" ? "Search the full multi-language catalog" : ("Search the full " + langName + " catalog"));
+        }}
+      }}
+
+      function renderGenreShowcase(hiddenIds) {{
+        const showcase = document.getElementById("ht-genre-showcase");
+        const grid = document.getElementById("ht-genre-grid");
+        const streamWrap = document.getElementById("ht-showcase-streaming-wrap");
+        const streamRail = document.getElementById("ht-showcase-streaming");
+        const titleEl = document.getElementById("ht-showcase-title");
+        const subEl = document.getElementById("ht-showcase-sub");
+        if (!showcase || !grid) return;
+
+        const token = ++showcaseRenderToken;
+        grid.innerHTML = "";
+        if (streamRail) streamRail.innerHTML = "";
+
+        const scored = [];
+        const all = Object.values(CATALOG);
+        for (let i = 0; i < all.length; i++) {{
+          const cand = all[i];
+          if (!matchesActiveFilters(cand, hiddenIds, false)) continue;
+          if (!matchesGenreOrMood(cand, activeGenre, activeMood)) continue;
+          scored.push({{ cand: cand, score: scoreGenreCandidate(cand, activeGenre, activeMood) }});
+        }}
+        scored.sort((a, b) => b.score - a.score);
+        const matches = scored.map((r) => r.cand);
+        const streamingMatches = matches.filter((c) => (c.actions || []).length > 0);
+
+        const langName = activeMovieLang === "ALL" ? "All Languages" : ((LANG_LABELS[activeMovieLang] || "Telugu") + " Cinema");
+        const parts = [];
+        if (activeGenre !== "ALL") parts.push(activeGenre);
+        if (activeMood !== "ALL" && GENRE_MOODS.has(activeMood)) {{
+          const mLbl = MOOD_COLORS[activeMood + "_label"] || activeMood;
+          if (parts.indexOf(mLbl) === -1) parts.push(mLbl);
+        }}
+        if (titleEl) titleEl.textContent = (parts.length ? parts.join(" · ") : "Genre Showcase") + " · " + langName;
+        if (subEl) subEl.textContent = matches.length + " classified titles · " + streamingMatches.length + " streaming now";
+
+        if (streamWrap && streamRail) {{
+          if (streamingMatches.length >= 6) {{
+            streamWrap.hidden = false;
+            const sFrag = document.createDocumentFragment();
+            streamingMatches.slice(0, 24).forEach((cand) => {{
+              sFrag.appendChild(cardFromCatalog(cand, "showcase_streaming"));
+            }});
+            streamRail.appendChild(sFrag);
+          }} else {{
+            streamWrap.hidden = true;
+          }}
+        }}
+
+        if (!matches.length) {{
+          const empty = document.createElement("div");
+          empty.className = "ht-empty";
+          empty.textContent = "No matching titles for these filters. Try switching language or OTT platform.";
+          grid.appendChild(empty);
+          invalidateTvNavCache();
+          return;
+        }}
+
+        const CHUNK_SIZE = 48;
+        const firstSlice = matches.slice(0, CHUNK_SIZE);
+        const firstFrag = document.createDocumentFragment();
+        firstSlice.forEach((cand) => {{
+          firstFrag.appendChild(cardFromCatalog(cand, "genre_showcase"));
+        }});
+        grid.appendChild(firstFrag);
+        invalidateTvNavCache();
+
+        if (matches.length > CHUNK_SIZE) {{
+          let offset = CHUNK_SIZE;
+          const appendChunk = () => {{
+            if (token !== showcaseRenderToken || showcase.hidden) return;
+            const end = Math.min(matches.length, offset + CHUNK_SIZE);
+            const frag = document.createDocumentFragment();
+            for (let i = offset; i < end; i++) {{
+              frag.appendChild(cardFromCatalog(matches[i], "genre_showcase"));
+            }}
+            grid.appendChild(frag);
+            offset = end;
+            invalidateTvNavCache();
+            if (offset < matches.length) {{
+              if (typeof requestAnimationFrame === "function") requestAnimationFrame(appendChunk);
+              else setTimeout(appendChunk, 16);
+            }}
+          }};
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(appendChunk);
+          else setTimeout(appendChunk, 16);
+        }}
+      }}
+
       function applyFilters() {{
         const hiddenIds = getHidden();
         const langLabel = LANG_LABELS[activeMovieLang] || "Telugu";
         const platformChanged = activePlatform !== lastAppliedPlatform;
+        syncLanguageAndGenreCopy();
+
+        const showcaseActive = (activeGenre !== "ALL" || GENRE_MOODS.has(activeMood))
+          && activeMood !== "library" && activeMood !== "monthly_only";
+        const showcaseEl = document.getElementById("ht-genre-showcase");
+        if (showcaseEl) {{
+          showcaseEl.hidden = !showcaseActive;
+          if (!showcaseActive) showcaseRenderToken += 1;
+        }}
         const railsWrap = document.getElementById("ht-rails-container");
         if (railsWrap) {{
-          railsWrap.hidden = activeMood === "monthly_only";
+          railsWrap.hidden = showcaseActive || activeMood === "monthly_only";
+        }}
+        if (showcaseActive) {{
+          renderGenreShowcase(hiddenIds);
         }}
 
         document.querySelectorAll("[data-mood-section]").forEach((sec) => {{
@@ -5525,6 +5870,31 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             : activeMovieLang === "te"
               ? "Telugu-original verified"
               : langLabel + " titles";
+        }}
+
+        // Update Genre bar counts for active language + platform + profile
+        const genrePills = Array.from(document.querySelectorAll(".ht-genre-pill[data-genre-filter]"));
+        if (genrePills.length) {{
+          const genreCounts = {{ ALL: 0 }};
+          genrePills.forEach((p) => {{ genreCounts[p.getAttribute("data-genre-filter")] = 0; }});
+          const allCatalog = Object.values(CATALOG);
+          for (let i = 0; i < allCatalog.length; i++) {{
+            const c = allCatalog[i];
+            if (!matchesActiveFilters(c, hiddenIds, false)) continue;
+            genreCounts.ALL += 1;
+            for (let gIdx = 0; gIdx < genrePills.length; gIdx++) {{
+              const gk = genrePills[gIdx].getAttribute("data-genre-filter");
+              if (gk !== "ALL" && matchesGenreOrMood(c, gk, "ALL")) genreCounts[gk] += 1;
+            }}
+          }}
+          genrePills.forEach((p) => {{
+            const gk = p.getAttribute("data-genre-filter");
+            const cntEl = p.querySelector(".ht-pill-count");
+            if (cntEl) cntEl.textContent = String(genreCounts[gk] || 0);
+            const on = gk === activeGenre;
+            p.classList.toggle("is-active", on);
+            p.setAttribute("aria-pressed", on ? "true" : "false");
+          }});
         }}
 
         // Update Mood bar labels & counts for active language
@@ -5672,7 +6042,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           data.is_dub ? (data.language || "Telugu") + " (Dub)" : (data.language || "Telugu")
         ].filter(Boolean).join("  ·  ");
 
-        // Genre chips: clickable to View All movies in that genre across the catalog
+        // Genre chips: clickable to open that genre in the in-page Genre Showcase
         const genresEl = document.getElementById("ht-modal-genres");
         genresEl.innerHTML = "";
         (data.genres || []).forEach((g) => {{
@@ -5680,7 +6050,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           chip.type = "button";
           chip.className = "ht-genre-chip ht-genre-chip--btn";
           chip.setAttribute("data-viewall-rail", "genre_" + g);
-          chip.setAttribute("data-viewall-title", g + " Movies");
+          chip.setAttribute("data-showcase-genre", g === "Science Fiction" ? "Sci-Fi" : g);
           chip.textContent = g;
           genresEl.appendChild(chip);
         }});
@@ -6557,6 +6927,76 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (card) scheduleHeroSync(card, false);
       }}, true);
 
+      document.querySelectorAll("[data-genre-filter]").forEach((btn) => {{
+        btn.addEventListener("click", () => {{
+          activeGenre = btn.getAttribute("data-genre-filter") || "ALL";
+          if (activeMood === "monthly_only" || activeMood === "library") {{
+            activeMood = "ALL";
+            document.querySelectorAll("[data-mood-filter]").forEach((b) => {{
+              const isAll = b.getAttribute("data-mood-filter") === "ALL";
+              b.classList.toggle("is-active", isAll);
+              b.setAttribute("aria-selected", isAll ? "true" : "false");
+            }});
+          }}
+          applyFilters();
+          const showcase = document.getElementById("ht-genre-showcase");
+          if (activeGenre !== "ALL" && showcase && !showcase.hidden) {{
+            scrollToSection(showcase);
+            setTimeout(() => {{
+              const firstCard = showcase.querySelector(".ht-card:not([hidden])");
+              if (firstCard) focusTarget(firstCard, firstCard.closest("[data-tv-row]") || null);
+            }}, 420);
+          }}
+        }});
+      }});
+
+      const showcaseResetBtn = document.getElementById("ht-showcase-reset");
+      if (showcaseResetBtn) {{
+        showcaseResetBtn.addEventListener("click", () => {{
+          activeGenre = "ALL";
+          activeMood = "ALL";
+          document.querySelectorAll("[data-mood-filter]").forEach((b) => {{
+            const isAll = b.getAttribute("data-mood-filter") === "ALL";
+            b.classList.toggle("is-active", isAll);
+            b.setAttribute("aria-selected", isAll ? "true" : "false");
+          }});
+          applyFilters();
+          scrollToSection(document.getElementById("section-fresh_ott"));
+          setTimeout(() => {{
+            const firstCard = document.querySelector("#section-fresh_ott .ht-card:not([hidden])");
+            if (firstCard) focusTarget(firstCard, firstCard.closest("[data-tv-row]") || null);
+          }}, 420);
+        }});
+      }}
+
+      document.addEventListener("click", (e) => {{
+        const genreBtn = e.target.closest && e.target.closest("[data-showcase-genre]");
+        if (genreBtn) {{
+          e.preventDefault();
+          e.stopPropagation();
+          const gVal = genreBtn.getAttribute("data-showcase-genre") || "ALL";
+          if (backdrop && !backdrop.hidden) closeMovieModal(false);
+          activeGenre = gVal;
+          if (activeMood === "monthly_only" || activeMood === "library") {{
+            activeMood = "ALL";
+            document.querySelectorAll("[data-mood-filter]").forEach((b) => {{
+              const isAll = b.getAttribute("data-mood-filter") === "ALL";
+              b.classList.toggle("is-active", isAll);
+              b.setAttribute("aria-selected", isAll ? "true" : "false");
+            }});
+          }}
+          applyFilters();
+          const showcase = document.getElementById("ht-genre-showcase");
+          if (showcase && !showcase.hidden) {{
+            scrollToSection(showcase);
+            setTimeout(() => {{
+              const firstCard = showcase.querySelector(".ht-card:not([hidden])");
+              if (firstCard) focusTarget(firstCard, firstCard.closest("[data-tv-row]") || null);
+            }}, 420);
+          }}
+        }}
+      }});
+
       document.querySelectorAll("[data-mood-filter]").forEach((btn) => {{
         btn.addEventListener("focus", () => {{
           MENU_SCENE.focus = Number(btn.getAttribute("data-mood-index") || 0);
@@ -6566,6 +7006,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         }});
         btn.addEventListener("click", () => {{
           activeMood = btn.getAttribute("data-mood-filter");
+          if (activeMood === "monthly_only" || activeMood === "library") {{
+            activeGenre = "ALL";
+          }}
           document.querySelectorAll("[data-mood-filter]").forEach((b) => {{
             const on = b === btn;
             b.classList.toggle("is-active", on);
@@ -6581,12 +7024,13 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           // first movie card of that rail (saves 2 D-pad presses); Back/Up
           // returns to the mood pill via row memory.
           const landFocus = (moodKey) => {{
+            const showcase = document.getElementById("ht-genre-showcase");
             const section =
               moodKey === "monthly_only"
                 ? document.getElementById("ht-monthly-explorer")
                 : moodKey === "library"
                   ? document.getElementById("section-my_library")
-                  : document.querySelector('[data-mood-section="' + moodKey + '"]');
+                  : (showcase && !showcase.hidden ? showcase : document.querySelector('[data-mood-section="' + moodKey + '"]'));
             const scope = section || document;
             const firstCard = Array.from(scope.querySelectorAll(".ht-card")).find((c) => !c.hidden);
             if (firstCard) {{
@@ -6602,7 +7046,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             scrollToSection(document.getElementById("section-my_library"));
             setTimeout(() => landFocus(activeMood), 420);
           }} else if (activeMood !== "ALL") {{
-            scrollToSection(document.querySelector('[data-mood-section="' + activeMood + '"]'));
+            const showcase = document.getElementById("ht-genre-showcase");
+            scrollToSection(showcase && !showcase.hidden ? showcase : document.querySelector('[data-mood-section="' + activeMood + '"]'));
             setTimeout(() => landFocus(activeMood), 420);
           }} else {{
             scrollToSection(document.getElementById("section-fresh_ott"));
@@ -6789,9 +7234,14 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       function renderClassifierPanel(data) {{
         const cls = data.classifier || {{}};
         const engineEl = document.getElementById("ht-ai-engine");
-        if (engineEl) engineEl.textContent = "Telugu classifier · " + (cls.engine || "rules") + " tier";
+        if (engineEl) engineEl.textContent = "AI Genre & Mood Classifier · " + (cls.engine || "rules") + " tier";
         const edge = Number(cls.edge_score || 0);
         const tel = Number(cls.telugu_conf || 0);
+        const dLang = String(data.lang_code || "te").toLowerCase();
+        const dLangName = LANG_LABELS[dLang] || data.language || "Telugu";
+        const origConf = dLang === "te" ? tel : (data.is_dub ? Math.max(15, 100 - tel) : 95);
+        const langLblEl = document.getElementById("ht-ai-lang-label");
+        if (langLblEl) langLblEl.textContent = dLangName + "-original confidence";
         const badge = document.getElementById("ht-ai-edge-badge");
         if (badge) {{
           badge.textContent = edge ? edge + " / 100 edge-of-seat" : "";
@@ -6822,9 +7272,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           }});
         }}
         const telBar = document.getElementById("ht-ai-telugu-bar");
-        if (telBar) {{ telBar.style.width = "100%"; telBar.style.transform = "scaleX(" + (tel / 100) + ")"; }}
+        if (telBar) {{ telBar.style.width = "100%"; telBar.style.transform = "scaleX(" + (origConf / 100) + ")"; }}
         const telVal = document.getElementById("ht-ai-telugu-val");
-        if (telVal) telVal.textContent = tel + "%";
+        if (telVal) telVal.textContent = origConf + "%";
         const edgeBar = document.getElementById("ht-ai-edge-bar");
         if (edgeBar) {{ edgeBar.style.width = "100%"; edgeBar.style.transform = "scaleX(" + (edge / 100) + ")"; }}
         const edgeVal = document.getElementById("ht-ai-edge-val");
@@ -7421,6 +7871,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       document.addEventListener("click", (e) => {{
         const vaBtn = e.target.closest && e.target.closest("[data-viewall-rail]");
         if (vaBtn) {{
+          if (vaBtn.hasAttribute("data-showcase-genre")) return;
           e.preventDefault();
           e.stopPropagation();
           if (backdrop && !backdrop.hidden) closeMovieModal(false);

@@ -3099,7 +3099,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   margin-bottom: 32px;
   scroll-margin-top: 190px;
   content-visibility: auto;
-  contain-intrinsic-size: auto 390px;
+  contain-intrinsic-size: auto 760px;
 }}
 .ht-rail-header {{
   display: flex;
@@ -4843,8 +4843,33 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         glideScroll(row, "x", clamped);
       }}
 
+      let headerCompact = false;
+      let topbarCollapsedDelta = 0;
+
+      function getVerticalComfortBand() {{
+        const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+        const headerEl = document.querySelector(".ht-header");
+        const headerBottom = headerEl ? Math.round(headerEl.getBoundingClientRect().bottom) : stickyHeaderHeight();
+        const comfortTop = Math.max(0, headerBottom) + 16 * z;
+        let comfortBottom = window.innerHeight - 20 * z;
+        const dockEl = document.getElementById("ht-helper-dock") || document.querySelector(".ht-helper-dock");
+        if (dockEl && getComputedStyle(dockEl).display !== "none") {{
+          const dockRect = dockEl.getBoundingClientRect();
+          if (dockRect.height > 0 && dockRect.top > 0) {{
+            comfortBottom = Math.min(comfortBottom, Math.round(dockRect.top - 12 * z));
+          }}
+        }}
+        return {{ z, headerEl, comfortTop, comfortBottom }};
+      }}
+
       function frameElementVertically(el) {{
-        if (el.closest(".ht-header") || el.closest("#ht-modal")) return;
+        if (el.closest("#ht-modal")) return;
+        if (el.closest(".ht-header") || el.closest(".ht-hero")) {{
+          if (getGlideTarget(window, "y") > 2 || window.scrollY > 2) {{
+            glideScroll(window, "y", 0);
+          }}
+          return;
+        }}
         const scroller = el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel");
         if (scroller) {{
           const sRect = scroller.getBoundingClientRect();
@@ -4870,12 +4895,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           }}
           return;
         }}
-        const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
-        const headerEl = document.querySelector(".ht-header");
-        const headerBottom = headerEl ? Math.round(headerEl.getBoundingClientRect().bottom) : stickyHeaderHeight();
-        const comfortTop = Math.max(0, headerBottom) + 16 * z;
-        const comfortBottom = window.innerHeight - 20 * z;
-        const band = comfortBottom - comfortTop;
+        const {{ z, comfortTop, comfortBottom }} = getVerticalComfortBand();
 
         const rect = el.getBoundingClientRect();
         if (rect.top >= comfortTop && rect.bottom <= comfortBottom) return;
@@ -4883,16 +4903,30 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const section = el.closest(".ht-rail-section, .ht-monthly-section, .ht-hero") || el;
         const secTop = section.getBoundingClientRect().top;
 
-        let deltaV = secTop - comfortTop;
-        if (rect.height > band || (rect.bottom - deltaV) > comfortBottom) {{
-          // Tall card, or the section-header framing would clip its bottom:
-          // frame the card itself so it stays inside the comfort band.
-          deltaV = rect.top - comfortTop;
-          if ((rect.bottom - deltaV) > comfortBottom) {{
-            deltaV = rect.bottom - comfortBottom;
+        const computeDeltaV = (cTop) => {{
+          const cBand = comfortBottom - cTop;
+          let dV = secTop - cTop;
+          if (rect.height > cBand || (rect.bottom - dV) > comfortBottom) {{
+            // Tall card, or the section-header framing would clip its bottom:
+            // frame the card itself so it stays inside the comfort band.
+            dV = rect.top - cTop;
+            if ((rect.bottom - dV) > comfortBottom) {{
+              dV = rect.bottom - comfortBottom;
+            }}
+          }} else if ((rect.top - dV) < cTop) {{
+            dV = rect.top - cTop;
           }}
-        }} else if ((rect.top - deltaV) < comfortTop) {{
-          deltaV = rect.top - comfortTop;
+          return dV;
+        }};
+
+        let deltaV = computeDeltaV(comfortTop);
+        const initialY = Math.max(0, window.scrollY + deltaV);
+        const willCompact = headerCompact ? (initialY >= 48 * z) : (initialY > 140 * z);
+        if (willCompact !== headerCompact && topbarCollapsedDelta > 0) {{
+          const postComfortTop = willCompact
+            ? Math.max(0, comfortTop - topbarCollapsedDelta)
+            : (comfortTop + topbarCollapsedDelta);
+          deltaV = computeDeltaV(postComfortTop);
         }}
 
         const desiredY = Math.max(0, window.scrollY + deltaV);
@@ -5904,7 +5938,6 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       }}
 
       let reframeTimer = 0;
-      let reframeTimer2 = 0;
       function focusTarget(el, row) {{
         if (!el) return;
         if (row) rowFocusMemory.set(row, el);
@@ -5920,14 +5953,30 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           else restoreRailImages(row);
         }}
         clearTimeout(reframeTimer);
-        clearTimeout(reframeTimer2);
         const target = el;
-        const reframe = () => {{
-          if (document.activeElement === target) frameElementVertically(target);
-        }};
-        reframeTimer = setTimeout(reframe, 360);
-        // Second pass: the header fold + lazy poster layout settle shortly after
-        reframeTimer2 = setTimeout(reframe, 850);
+        reframeTimer = setTimeout(() => {{
+          if (document.activeElement !== target) return;
+          if (target.closest(".ht-header") || target.closest("#ht-modal") || target.closest(".ht-hero")) return;
+          const scroller = target.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel");
+          if (scroller) {{
+            const sRect = scroller.getBoundingClientRect();
+            const eRect = target.getBoundingClientRect();
+            const z = (scroller.clientHeight && sRect.height)
+              ? (sRect.height / scroller.clientHeight)
+              : (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
+            const relTop = eRect.top - sRect.top;
+            const relBottom = eRect.bottom - sRect.top;
+            if (relTop < 72 * z - 4 || relBottom > sRect.height - 24 * z + 4) {{
+              frameElementVertically(target);
+            }}
+            return;
+          }}
+          const {{ comfortTop, comfortBottom }} = getVerticalComfortBand();
+          const tRect = target.getBoundingClientRect();
+          if (tRect.top < comfortTop - 4 || tRect.bottom > comfortBottom + 4) {{
+            frameElementVertically(target);
+          }}
+        }}, 340);
       }}
 
       /* v3.3 remote-key normalizer: one table maps every TV remote select /
@@ -6293,15 +6342,42 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         e.preventDefault();
         const rowIdx = rows.indexOf(currentRow);
         const nextRowIdx = Math.max(0, Math.min(rows.length - 1, rowIdx + (key === "ArrowDown" ? 1 : -1)));
-        if (nextRowIdx === rowIdx) return;
+        if (nextRowIdx === rowIdx) {{
+          if (key === "ArrowUp" && (window.scrollY > 2 || getGlideTarget(window, "y") > 2)) {{
+            glideScroll(window, "y", 0);
+          }}
+          return;
+        }}
 
         const nextRow = rows[nextRowIdx];
         const nextItems = getFocusableInRow(nextRow);
         const remembered = rowFocusMemory.get(nextRow);
-        if (remembered && nextItems.includes(remembered)) {{
+        if (nextRow.getAttribute("data-tv-row") === "rail" && remembered && nextItems.includes(remembered)) {{
           focusTarget(remembered, nextRow);
         }} else {{
-          focusTarget(nextItems[Math.min(Math.max(0, curIdx), nextItems.length - 1)], nextRow);
+          const activeEl = document.activeElement;
+          const activeRect = activeEl ? activeEl.getBoundingClientRect() : null;
+          const targetX = activeRect ? (activeRect.left + activeRect.right) / 2 : window.innerWidth / 2;
+          const nrRect = nextRow.getBoundingClientRect();
+          const vpLeft = Math.max(0, nrRect.left);
+          const vpRight = Math.min(window.innerWidth, nrRect.right);
+          const inView = nextItems.filter((item) => {{
+            const r = item.getBoundingClientRect();
+            return r.right > vpLeft + 4 && r.left < vpRight - 4;
+          }});
+          const pool = inView.length ? inView : nextItems;
+          let bestItem = pool[0] || nextItems[0];
+          let bestDist = Infinity;
+          for (const item of pool) {{
+            const r = item.getBoundingClientRect();
+            const cx = (r.left + r.right) / 2;
+            const d = Math.abs(cx - targetX);
+            if (d < bestDist) {{
+              bestDist = d;
+              bestItem = item;
+            }}
+          }}
+          focusTarget(bestItem, nextRow);
         }}
       }});
 
@@ -6963,10 +7039,19 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       // Compact sticky header past the hero: the brand row folds away so the rails
       // keep the screen (stickyHeaderHeight() re-measures automatically).
       const headerEl = document.querySelector(".ht-header");
-      let headerCompact = false;
       if (headerEl) {{
         const onHeaderScroll = () => {{
-          const want = window.scrollY > 150;
+          const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+          const y = window.scrollY;
+          if (!headerCompact) {{
+            const topbar = headerEl.querySelector(".ht-topbar");
+            if (topbar) {{
+              const mb = parseFloat(getComputedStyle(topbar).marginBottom || "0");
+              const delta = Math.round(topbar.getBoundingClientRect().height + mb * z);
+              if (delta > 0) topbarCollapsedDelta = delta;
+            }}
+          }}
+          const want = headerCompact ? (y >= 48 * z) : (y > 140 * z);
           if (want === headerCompact) return;
           headerCompact = want;
           headerEl.classList.toggle("is-compact", want);

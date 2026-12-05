@@ -2909,6 +2909,7 @@ html.is-tv .ht-updated {{ display: none; }}
 
 /* Horizontal Scrollable Mood, Dock & Filter Bars (TV & Touch friendly) */
 .ht-dock, .ht-mood-bar, .ht-filter-bar {{
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3143,6 +3144,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 }}
 
 .ht-rail {{
+  position: relative;
   display: flex;
   gap: 16px;
   overflow-x: auto;
@@ -3437,6 +3439,7 @@ a.ht-ott-chip:hover {{
   outline: none;
 }}
 .ht-month-tabs {{
+  position: relative;
   display: flex;
   gap: 8px;
   overflow-x: auto;
@@ -4817,10 +4820,27 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
       function centerElementInRow(el) {{
         const row = el.closest(".ht-rail, .ht-dock, .ht-mood-pills, .ht-mood-bar, .ht-filter-bar, .ht-month-tabs");
-        if (row) {{
-          const targetLeft = el.offsetLeft - (row.clientWidth - el.offsetWidth) / 2;
-          glideScroll(row, "x", targetLeft);
+        if (!row) return;
+        const rRect = row.getBoundingClientRect();
+        const eRect = el.getBoundingClientRect();
+        const z = (row.clientWidth && rRect.width)
+          ? (rRect.width / row.clientWidth)
+          : (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
+        const elLeft = row.scrollLeft + (eRect.left - rRect.left) / z;
+        const elWidth = eRect.width / z;
+        const maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
+        const items = getFocusableInRow(row);
+        let targetLeft;
+        if (items.length && el === items[0]) {{
+          targetLeft = 0;
+        }} else if (items.length && el === items[items.length - 1]) {{
+          targetLeft = maxScroll;
+        }} else {{
+          targetLeft = elLeft - (row.clientWidth - elWidth) / 2;
         }}
+        const clamped = Math.max(0, Math.min(maxScroll, targetLeft));
+        if (Math.abs(clamped - getGlideTarget(row, "x")) < 1) return;
+        glideScroll(row, "x", clamped);
       }}
 
       function frameElementVertically(el) {{
@@ -5566,6 +5586,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         // after watched/filter changes hide cards, re-land focus on the nearest
         // visible sibling in the same row, else the first visible card on screen.
         recoverFocus();
+        syncAllRailPaddles();
       }}
 
       function recoverFocus() {{
@@ -5601,6 +5622,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           return;
         }}
         recoverFocus();
+        syncAllRailPaddles();
       }};
       document.addEventListener("visibilitychange", () => {{
         if (!document.hidden) window.htRestoreFocus();
@@ -5826,6 +5848,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           }}
         }}
         recoverFocus();
+        syncAllRailPaddles();
       }}
 
       window.addEventListener("popstate", () => {{
@@ -7395,10 +7418,53 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           if (e.target === searchOverlay) closeSearch();
         }});
       }}
+      function syncRailPaddles(rail) {{
+        if (!rail || !rail.id) return;
+        const leftBtn = document.querySelector('[data-target-rail="' + rail.id + '"][data-rail-scroll="-1"]');
+        const rightBtn = document.querySelector('[data-target-rail="' + rail.id + '"][data-rail-scroll="1"]');
+        if (!leftBtn && !rightBtn) return;
+        const atStart = rail.scrollLeft <= 2;
+        const atEnd = rail.scrollLeft >= Math.max(0, rail.scrollWidth - rail.clientWidth) - 2;
+        if (leftBtn) {{
+          leftBtn.disabled = atStart;
+          leftBtn.setAttribute("aria-disabled", atStart ? "true" : "false");
+        }}
+        if (rightBtn) {{
+          rightBtn.disabled = atEnd;
+          rightBtn.setAttribute("aria-disabled", atEnd ? "true" : "false");
+        }}
+      }}
+      function syncAllRailPaddles() {{
+        document.querySelectorAll(".ht-rail").forEach(syncRailPaddles);
+      }}
+      document.querySelectorAll(".ht-rail").forEach((rail) => {{
+        let rafPending = false;
+        rail.addEventListener("scroll", () => {{
+          if (rafPending) return;
+          rafPending = true;
+          requestAnimationFrame(() => {{
+            rafPending = false;
+            syncRailPaddles(rail);
+          }});
+        }}, {{ passive: true }});
+        syncRailPaddles(rail);
+      }});
+
       if (searchField) {{
         searchField.addEventListener("input", () => {{
           clearTimeout(searchDebounce);
           searchDebounce = setTimeout(() => renderResults(searchField.value), 140);
+        }});
+        searchField.addEventListener("keydown", (e) => {{
+          if (normalizeRemoteKey(e) === "ArrowRight" && searchField.selectionStart === searchField.value.length) {{
+            const nextCtrl = ["#ht-voice-btn-overlay", "#ht-phone-btn-overlay", "#ht-search-close"]
+              .map((sel) => document.querySelector(sel))
+              .find((el) => el && !el.hidden && !el.disabled && getComputedStyle(el).display !== "none");
+            if (nextCtrl) {{
+              e.preventDefault();
+              nextCtrl.focus({{ preventScroll: true }});
+            }}
+          }}
         }});
       }}
 
@@ -7677,8 +7743,12 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         monthlySearchInput.addEventListener("keydown", (e) => {{
           const k = normalizeRemoteKey(e);
           if (k === "ArrowRight" && monthlySearchInput.selectionStart === monthlySearchInput.value.length) {{
-            e.preventDefault();
-            if (monthSearchClear) monthSearchClear.focus({{ preventScroll: true }});
+            const nextCtrl = [monthSearchClear, document.getElementById("ht-month-viewall-btn")]
+              .find((el) => el && !el.hidden && !el.disabled && getComputedStyle(el).display !== "none");
+            if (nextCtrl) {{
+              e.preventDefault();
+              nextCtrl.focus({{ preventScroll: true }});
+            }}
           }}
         }});
       }}

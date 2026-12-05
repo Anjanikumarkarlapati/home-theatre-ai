@@ -4696,6 +4696,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       }}
 
       function glideScroll(el, axis, targetRaw, instant = false) {{
+        if (!instant && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {{
+          instant = true;
+        }}
         const isWin = el === window;
         const maxScroll = isWin
           ? Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
@@ -4705,15 +4708,29 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
         let st = scrollAnimState.get(keyObj);
         if (!st) {{
-          st = {{ x: null, y: null, rafX: 0, rafY: 0, sx: 0, sy: 0, tx: 0, ty: 0, dx: 220, dy: 220 }};
+          st = {{
+            x: null, y: null,
+            px: 0, py: 0,
+            vx: 0, vy: 0,
+            v0x: 0, v0y: 0,
+            rafX: 0, rafY: 0,
+            sx: 0, sy: 0,
+            tx: 0, ty: 0,
+            lastX: 0, lastY: 0,
+            dx: 220, dy: 220
+          }};
           scrollAnimState.set(keyObj, st);
         }}
 
         const isX = axis === "x";
         const posKey = isX ? "x" : "y";
+        const floatKey = isX ? "px" : "py";
+        const velKey = isX ? "vx" : "vy";
+        const v0Key = isX ? "v0x" : "v0y";
         const rafKey = isX ? "rafX" : "rafY";
         const startKey = isX ? "sx" : "sy";
         const t0Key = isX ? "tx" : "ty";
+        const lastTsKey = isX ? "lastX" : "lastY";
         const durKey = isX ? "dx" : "dy";
 
         const read = () => (isX ? el.scrollLeft : isWin ? window.scrollY : el.scrollTop);
@@ -4726,14 +4743,34 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (instant) {{
           if (st[rafKey]) {{ cancelAnimationFrame(st[rafKey]); st[rafKey] = 0; }}
           st[posKey] = target;
+          st[floatKey] = target;
+          st[velKey] = 0;
+          st[v0Key] = 0;
           write(target);
           return;
         }}
 
         const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
-        st[startKey] = Math.round(read());
+        if (!st[rafKey]) {{
+          const curPos = read();
+          st[floatKey] = curPos;
+          st[velKey] = 0;
+          st[startKey] = curPos;
+          st[v0Key] = 0;
+        }} else {{
+          st[startKey] = st[floatKey];
+          st[v0Key] = st[velKey];
+        }}
+
+        const v0 = st[v0Key] || 0;
+        const absV0 = Math.abs(v0);
+        const adaptiveDur = absV0 > 0.2
+          ? Math.max(170, Math.round(230 - Math.min(60, (absV0 - 0.2) * 35)))
+          : 220;
+
         st[t0Key] = now;
-        st[durKey] = 220;
+        st[lastTsKey] = now;
+        st[durKey] = adaptiveDur;
         st[posKey] = target;
         if (st[rafKey]) return;
 
@@ -4742,12 +4779,29 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           const goal = st[posKey];
           const start = st[startKey];
           const dur = st[durKey] || 220;
+          const segV0 = st[v0Key] || 0;
           const elapsed = Math.max(0, curTs - st[t0Key]);
+          const dt = Math.max(1, curTs - (st[lastTsKey] || curTs));
+          st[lastTsKey] = curTs;
+
           const t = dur <= 0 ? 1 : Math.min(1, elapsed / dur);
           const eased = 1 - Math.pow(1 - t, 3);
-          const next = t >= 1 ? goal : Math.round(start + (goal - start) * eased);
-          write(next);
-          if (t >= 1 || next === goal) {{
+          const dist = goal - start;
+          const k = Math.abs(dist) < 1 ? 0 : Math.max(1.25, Math.min(3, (segV0 * dur) / dist));
+          const hermite = eased + (k - 3) * t * (1 - t) * (1 - t);
+          const clampedProgress = Math.max(0, Math.min(1, hermite));
+          const prevFloat = st[floatKey];
+          const nextFloat = t >= 1 ? goal : (start + dist * clampedProgress);
+          const curVel = (nextFloat - prevFloat) / dt;
+          st[floatKey] = nextFloat;
+          st[velKey] = curVel;
+
+          write(Math.round(nextFloat));
+          if (t >= 1 || (Math.abs(goal - nextFloat) < 0.5 && Math.abs(curVel) < 0.02)) {{
+            write(goal);
+            st[floatKey] = goal;
+            st[velKey] = 0;
+            st[v0Key] = 0;
             st[rafKey] = 0;
             return;
           }}
@@ -5885,8 +5939,14 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
       /* Native click feedback via the shell (respects the TV's system sound;
        * zero audio assets, zero GPU cost). */
+      let lastNavSoundAt = 0;
       function playRemoteSound(kind) {{
         try {{
+          if (kind === "nav") {{
+            const now = Date.now();
+            if (now - lastNavSoundAt < 90) return;
+            lastNavSoundAt = now;
+          }}
           if (window.HTAndroidBridge && typeof window.HTAndroidBridge.playClickSound === "function") {{
             window.HTAndroidBridge.playClickSound(kind === "nav" ? "nav" : "click");
           }}
@@ -5908,7 +5968,10 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
        * we re-dispatch a synthetic event through the same keydown engine.
        * Throttle held D-pad repeat events (~55ms) to prevent layout storms. */
       const DPAD_REPEAT_THROTTLE_MS = 55;
+      const DPAD_PULSE_THROTTLE_MS = 45;
       let lastDpadRepeatAt = 0;
+      let lastDpadPulseAt = 0;
+      let lastDpadPulseKey = "";
       let lastRemoteKeyAt = 0;
       let lastRemoteKeyCode = 0;
       window.htHandleRemoteKey = function (keyCode) {{
@@ -5933,13 +5996,22 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const key = normalizeRemoteKey(e);
         // Held/repeated OK must not fire launches twice (Nine/9Now key-repeat guard)
         const isRepeat = Boolean(e.repeat);
-        if (isRepeat && ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "ChannelUp", "ChannelDown"].includes(key)) {{
+        if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "ChannelUp", "ChannelDown"].includes(key)) {{
           const now = Date.now();
-          if (now - lastDpadRepeatAt < DPAD_REPEAT_THROTTLE_MS) {{
-            e.preventDefault();
-            return;
+          if (isRepeat) {{
+            if (now - lastDpadRepeatAt < DPAD_REPEAT_THROTTLE_MS) {{
+              e.preventDefault();
+              return;
+            }}
+            lastDpadRepeatAt = now;
+          }} else if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(key)) {{
+            if (key === lastDpadPulseKey && (now - lastDpadPulseAt) < DPAD_PULSE_THROTTLE_MS) {{
+              e.preventDefault();
+              return;
+            }}
+            lastDpadPulseKey = key;
+            lastDpadPulseAt = now;
           }}
-          lastDpadRepeatAt = now;
         }}
         if (key === "Enter" && !isRepeat) playRemoteSound("click");
 
@@ -6143,7 +6215,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(key)) return;
         // D-pad press: switch back to remote modality + audible feedback.
         setPointerModality(false);
-        playRemoteSound("nav");
+        if (!isRepeat) playRemoteSound("nav");
         sectionPinToken += 1; // D-pad movement always wins over a pending section re-pin
         if (document.activeElement && document.activeElement.tagName === "INPUT" && (key === "ArrowLeft" || key === "ArrowRight")) {{
           return;

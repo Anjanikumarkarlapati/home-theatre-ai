@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -56,6 +57,7 @@ public class MainActivity extends Activity {
             "com.tvlauncher"
     ));
     private WebView webView;
+    private long lastChannelRepeatAtMs = 0L;
     /** Computed once in onCreate: binder calls are not allowed on the JS-bridge
      * thread (StrictMode), so voice availability is cached at startup. */
     private boolean voiceAvailable;
@@ -195,8 +197,17 @@ public class MainActivity extends Activity {
             });
         }
 
+        private long lastNavSoundAtMs = 0L;
+
         @JavascriptInterface
         public void playClickSound(final String kind) {
+            if ("nav".equals(kind)) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastNavSoundAtMs < 60L) {
+                    return;
+                }
+                lastNavSoundAtMs = now;
+            }
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -486,6 +497,14 @@ public class MainActivity extends Activity {
                     || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
                     || keyCode == KeyEvent.KEYCODE_CHANNEL_UP
                     || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+            if ((keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN)
+                    && event != null && event.getRepeatCount() > 0) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastChannelRepeatAtMs < 75L) {
+                    return true;
+                }
+                lastChannelRepeatAtMs = now;
+            }
             webView.evaluateJavascript(
                     "window.htHandleRemoteKey && window.htHandleRemoteKey(" + keyCode + ");",
                     null);

@@ -4951,6 +4951,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
        * rails >2 viewports away so decoded bitmaps stay capped on 1-2 GB TVs. */
       function restoreRailImages(root) {{
         if (!root || !root.querySelectorAll) return;
+        if (root.getAttribute && root.getAttribute("data-imgs-restored") === "1") return;
         root.querySelectorAll("img[data-src]").forEach((img) => {{
           const s = img.getAttribute("data-src");
           if (s) {{
@@ -4959,9 +4960,12 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             img.style.visibility = "";
           }}
         }});
+        if (root.setAttribute) root.setAttribute("data-imgs-restored", "1");
       }}
       function recycleRailImages(root) {{
         if (!root || !root.querySelectorAll) return;
+        if (root.removeAttribute) root.removeAttribute("data-imgs-restored");
+        root.querySelectorAll("[data-imgs-restored]").forEach((n) => n.removeAttribute("data-imgs-restored"));
         root.querySelectorAll(".ht-poster-frame img[src]").forEach((img) => {{
           const s = img.getAttribute("src");
           if (s && s.indexOf("data:") !== 0) {{
@@ -5623,6 +5627,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         syncAllRailPaddles();
       }}
 
+      let currentTvFocusedEl = null;
+
       function recoverFocus() {{
         if (typeof searchOpen !== "undefined" && searchOpen) return;
         if (typeof viewAllOpen !== "undefined" && viewAllOpen) return;
@@ -5641,7 +5647,11 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const next = visibleCards[0];
         if (next) {{
           next.focus({{ preventScroll: true }});
-          if (document.documentElement.classList.contains("ht-tv")) next.classList.add("is-tv-focused");
+          if (document.documentElement.classList.contains("ht-tv")) {{
+            if (currentTvFocusedEl && currentTvFocusedEl !== next) currentTvFocusedEl.classList.remove("is-tv-focused");
+            next.classList.add("is-tv-focused");
+            currentTvFocusedEl = next;
+          }}
           centerElementInRow(next);
           frameElementVertically(next);
         }}
@@ -5650,7 +5660,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       // Exposed to the Android shell: called from MainActivity.onResume() when
       // the user returns from Netflix / Prime / ZEE5 so focus is visible again.
       window.htRestoreFocus = function () {{
-        const wasFocused = document.querySelector(".is-tv-focused");
+        const wasFocused = (currentTvFocusedEl && currentTvFocusedEl.isConnected && currentTvFocusedEl.classList.contains("is-tv-focused"))
+          ? currentTvFocusedEl
+          : document.querySelector(".is-tv-focused");
         if (wasFocused && wasFocused.offsetParent !== null) {{
           wasFocused.focus({{ preventScroll: true }});
           return;
@@ -5862,7 +5874,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.offsetParent !== null) {{
           prevFocus.focus({{ preventScroll: true }});
           if (document.documentElement.classList.contains("ht-tv") && prevFocus.classList) {{
+            if (currentTvFocusedEl && currentTvFocusedEl !== prevFocus) currentTvFocusedEl.classList.remove("is-tv-focused");
             prevFocus.classList.add("is-tv-focused");
+            currentTvFocusedEl = prevFocus;
           }}
           return;
         }}
@@ -5874,7 +5888,11 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             const items = getFocusableInRow(row).filter((el) => !el.hidden && el.offsetParent !== null);
             if (items.length) {{
               items[0].focus({{ preventScroll: true }});
-              if (document.documentElement.classList.contains("ht-tv")) items[0].classList.add("is-tv-focused");
+              if (document.documentElement.classList.contains("ht-tv")) {{
+                if (currentTvFocusedEl && currentTvFocusedEl !== items[0]) currentTvFocusedEl.classList.remove("is-tv-focused");
+                items[0].classList.add("is-tv-focused");
+                currentTvFocusedEl = items[0];
+              }}
               centerElementInRow(items[0]);
               frameElementVertically(items[0]);
               return;
@@ -6123,17 +6141,17 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           }}
           if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(key)) {{
             const items = Array.from(
-              document.querySelectorAll("#ht-modal-primary a, #ht-modal-primary button, #ht-modal-actions a, #ht-modal-actions button")
+              document.querySelectorAll("#ht-modal-genres button, #ht-modal-primary a, #ht-modal-primary button, #ht-modal-actions a, #ht-modal-actions button")
             ).filter(isVisible);
             if (!items.length) return;
             e.preventDefault();
             const modalPanel = document.getElementById("ht-modal");
             // v3.3 2D visual-row navigation (BBC GEL: focus order must match the
-            // 2D layout). Group the primary row + "More like this" grid into
-            // visual rows by their measured top offset, then:
+            // 2D layout). Group the genre chips, primary row, and "More like this"
+            // grid into visual rows by their measured top offset, then:
             //   Left/Right = step within the current visual row
             //   Up/Down    = move between visual rows (never teleports)
-            //   Left at Row 0 = scroll back to the top of the panel
+            //   Left at leftmost of Row 0 / primary row = glide back to top
             const rowGroups = [];
             items.forEach((el) => {{
               const top = Math.round(el.getBoundingClientRect().top);
@@ -6149,24 +6167,24 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
               if (!modalPanel) return;
               const mRect = modalPanel.getBoundingClientRect();
               const eRect = el.getBoundingClientRect();
-              const pad = 20;
+              const z = (modalPanel.clientHeight && mRect.height) ? (mRect.height / modalPanel.clientHeight) : (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
+              const padZ = 24 * z;
               const relTop = eRect.top - mRect.top;
               const relBottom = eRect.bottom - mRect.top;
-              if (relTop < pad) {{
-                glideScroll(modalPanel, "y", Math.max(0, modalPanel.scrollTop + relTop - pad));
-              }} else if (relBottom > modalPanel.clientHeight - pad) {{
+              if (relTop < padZ) {{
+                glideScroll(modalPanel, "y", Math.max(0, modalPanel.scrollTop + (relTop - padZ) / z));
+              }} else if (relBottom > mRect.height - padZ) {{
                 const maxTop = Math.max(0, modalPanel.scrollHeight - modalPanel.clientHeight);
-                glideScroll(modalPanel, "y", Math.min(maxTop, modalPanel.scrollTop + (relBottom - (modalPanel.clientHeight - pad))));
+                glideScroll(modalPanel, "y", Math.min(maxTop, modalPanel.scrollTop + (relBottom - (mRect.height - padZ)) / z));
               }}
             }};
             if (key === "ArrowLeft") {{
-              if (rowIdx === 0) {{
-                // TV affordance: Left at the action row returns a scrolled-down
-                // panel to the title, poster and overview.
-                if (modalPanel) modalPanel.scrollTop = 0;
-                focusInModal(rowGroups[0].items[0]);
-              }} else {{
-                focusInModal(rowGroups[rowIdx].items[Math.max(0, itemIdx - 1)]);
+              if (itemIdx > 0) {{
+                focusInModal(rowGroups[rowIdx].items[itemIdx - 1]);
+              }} else if (rowIdx === 0 || (rowGroups[rowIdx].items[0] && rowGroups[rowIdx].items[0].closest("#ht-modal-primary"))) {{
+                // TV affordance: Left at the leftmost item of the top/primary row
+                // returns a scrolled-down panel to the title, poster and overview.
+                if (modalPanel) glideScroll(modalPanel, "y", 0);
               }}
               return;
             }}
@@ -6178,7 +6196,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             if (nextRowIdx === rowIdx) {{
               // Clamped at the top: roll the panel back to the title so the
               // user can always get home without pressing Back.
-              if (key === "ArrowUp" && modalPanel) modalPanel.scrollTop = 0;
+              if (key === "ArrowUp" && modalPanel) glideScroll(modalPanel, "y", 0);
               return;
             }}
             const targetItems = rowGroups[nextRowIdx].items;
@@ -6299,8 +6317,13 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const currentRow = document.activeElement ? document.activeElement.closest("[data-tv-row]") : null;
         if (!currentRow || !rows.includes(currentRow)) {{
           e.preventDefault();
-          const firstItems = getFocusableInRow(rows[0]);
-          focusTarget(firstItems[0], rows[0]);
+          const comfortTop = stickyHeaderHeight();
+          const visRow = rows.find((r) => {{
+            const rRect = r.getBoundingClientRect();
+            return rRect.bottom > comfortTop && rRect.top < window.innerHeight;
+          }}) || rows[0];
+          const firstItems = getFocusableInRow(visRow);
+          if (firstItems[0]) focusTarget(firstItems[0], visRow);
           return;
         }}
 
@@ -6444,6 +6467,15 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
       // Sync Hero preview + Play button when focusing or hovering a card
       let heroTimer = 0;
+      let pendingHeroMovie = null;
+      function flushPendingHero() {{
+        if (!pendingHeroMovie) return;
+        const heroEl = document.getElementById("ht-hero-banner") || document.querySelector(".ht-hero");
+        if (heroEl && heroEl.getBoundingClientRect().bottom <= 0) return;
+        const next = pendingHeroMovie;
+        pendingHeroMovie = null;
+        syncHeroToMovie(next);
+      }}
       function scheduleHeroSync(card, immediate = false) {{
         if (!card) return;
         const mid = card.getAttribute("data-movie-id");
@@ -6451,23 +6483,39 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!data) return;
         clearTimeout(heroTimer);
         if (immediate) {{
+          pendingHeroMovie = null;
           syncHeroToMovie(data);
-        }} else {{
-          heroTimer = setTimeout(() => syncHeroToMovie(data), IS_LOW_RAM_TV ? 260 : 140);
+          return;
         }}
+        const heroEl = document.getElementById("ht-hero-banner") || document.querySelector(".ht-hero");
+        if (heroEl && heroEl.getBoundingClientRect().bottom <= 0) {{
+          pendingHeroMovie = data;
+          return;
+        }}
+        heroTimer = setTimeout(() => {{
+          const hEl = document.getElementById("ht-hero-banner") || document.querySelector(".ht-hero");
+          if (hEl && hEl.getBoundingClientRect().bottom <= 0) {{
+            pendingHeroMovie = data;
+            return;
+          }}
+          pendingHeroMovie = null;
+          syncHeroToMovie(data);
+        }}, IS_LOW_RAM_TV ? 260 : 140);
       }}
 
       document.addEventListener("focusin", (e) => {{
         // TV: keep one persistent focus ring class on whatever the D-pad lands on
         // (cold launch, header pills, cards, modal actions) so focus is always visible.
         if (document.documentElement.classList.contains("ht-tv") && e.target && e.target.classList) {{
-          const prev = document.querySelector(".is-tv-focused");
-          if (prev && prev !== e.target) prev.classList.remove("is-tv-focused");
+          if (currentTvFocusedEl && currentTvFocusedEl !== e.target) currentTvFocusedEl.classList.remove("is-tv-focused");
           if (e.target.classList.contains("ht-card")
             || e.target.tagName === "BUTTON"
             || e.target.tagName === "A"
             || e.target.tagName === "INPUT") {{
             e.target.classList.add("is-tv-focused");
+            currentTvFocusedEl = e.target;
+          }} else {{
+            currentTvFocusedEl = null;
           }}
         }}
         // v3.3: live "what will OK do" helper dock + D-pad card prompt refresh
@@ -7041,6 +7089,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       const headerEl = document.querySelector(".ht-header");
       if (headerEl) {{
         const onHeaderScroll = () => {{
+          if (pendingHeroMovie) flushPendingHero();
           const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
           const y = window.scrollY;
           if (!headerCompact) {{
@@ -7900,6 +7949,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (initialTarget) {{
           initialTarget.focus({{ preventScroll: true }});
           initialTarget.classList.add("is-tv-focused");
+          currentTvFocusedEl = initialTarget;
           window.scrollTo(0, 0);
         }}
       }}

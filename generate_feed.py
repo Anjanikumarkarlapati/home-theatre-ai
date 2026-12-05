@@ -5196,6 +5196,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!ignoreHidden && hiddenIds && hiddenIds.has(id)) return false;
         const lang = String(cand.lang_code || "te").toLowerCase();
         if (activeMovieLang !== "ALL" && lang !== activeMovieLang) return false;
+        if (activeMovieLang === "te" && cand.is_dub) return false;
         const plats = cand.platforms && cand.platforms.length ? cand.platforms : ["THEATRICAL"];
         if (activePlatform !== "ALL" && plats.indexOf(activePlatform) === -1) return false;
         if (activeProfile === "family_telugu" && cand.is_family_safe === false) return false;
@@ -5594,6 +5595,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         // v3.3 Focus must NEVER vanish on a D-pad device (Netflix TechBlog rule):
         // after watched/filter changes hide cards, re-land focus on the nearest
         // visible sibling in the same row, else the first visible card on screen.
+        if (typeof renderLibrary === "function") renderLibrary();
         recoverFocus();
         syncAllRailPaddles();
       }}
@@ -7184,7 +7186,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         meta.className = "ht-meta-row";
         const badge = document.createElement("span");
         badge.className = "ht-social-tag";
-        badge.textContent = (cand.social && cand.social.badge) || "Telugu Pick";
+        badge.textContent = (cand.social && cand.social.badge) || ((cand.language || LANG_LABELS[cand.lang_code] || "Cinema") + " Pick");
         const score = document.createElement("span");
         score.className = "ht-meta-score";
         score.textContent =
@@ -7270,32 +7272,39 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const foryouSub = document.getElementById("ht-foryou-sub");
         if (!libRail || !youRail) return;
 
-        const watched = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
+        const hid = getHidden();
+        const allWatched = Array.from(hid).filter((id) => CATALOG[String(id)]);
+        const langWatched = allWatched.filter((id) => matchesActiveFilters(CATALOG[String(id)], hid, true));
+        const libWatched = langWatched.length ? langWatched : allWatched;
         libRail.textContent = "";
-        watched.forEach((id) => libRail.appendChild(cardFromCatalog(CATALOG[String(id)], "my_library")));
+        libWatched.forEach((id) => libRail.appendChild(cardFromCatalog(CATALOG[String(id)], "my_library")));
 
-        if (foryouHead) foryouHead.hidden = watched.length === 0;
+        if (foryouHead) foryouHead.hidden = allWatched.length === 0;
         if (foryouSub) {{
-          foryouSub.textContent = watched.length
-            ? "Built from " + watched.length + " watched title" + (watched.length === 1 ? "" : "s")
+          foryouSub.textContent = allWatched.length
+            ? "Built from " + libWatched.length + " watched title" + (libWatched.length === 1 ? "" : "s")
               + " — mood & genre profile scored by the classifier"
             : "";
         }}
         youRail.textContent = "";
         invalidateTvNavCache();
-        if (!watched.length) return;
+        if (!allWatched.length) return;
 
-        const prof = tasteProfile(watched);
+        const prof = tasteProfile(langWatched.length ? langWatched : allWatched);
         const rows = [];
         Object.keys(CATALOG).forEach((id) => {{
-          if (watched.indexOf(Number(id)) !== -1) return;
           const cand = CATALOG[id];
+          if (!matchesActiveFilters(cand, hid, false)) return;
           let score = 0;
+          const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
+          Object.keys(prof.moodW).forEach((m) => {{
+            score += (prof.moodW[m] || 0) * (mScores[m] || 0);
+          }});
           (cand.moods || []).forEach((m, i) => {{
-            score += (prof.moodW[m] || 0) * (1.2 - i * 0.25);
+            score += (prof.moodW[m] || 0) * (0.4 - i * 0.08);
           }});
           (cand.genres || []).forEach((g) => {{
-            score += (prof.genreW[g] || 0) * 0.55;
+            score += (prof.genreW[g] || 0) * 1.15;
           }});
           if ((cand.actions || []).length) score += 0.4;
           score += ((cand.social && cand.social.match_pct) || 70) / 300;

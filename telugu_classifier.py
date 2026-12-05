@@ -470,6 +470,21 @@ class TeluguClassifier:
             if key and key in _seed_keys(mood):
                 score = max(score, 0.93)
             out[mood] = round(min(0.99, max(0.01, score)), 3)
+
+        # Genre Coherence Gates: prevent Horror or gritty Crime-Thriller titles
+        # from leaking into Family recommendations unless explicitly tagged Family.
+        gids: set[int] = set()
+        for g in movie.get("genre_ids") or []:
+            try:
+                gids.add(int(g))
+            except (TypeError, ValueError):
+                continue
+        low_text = (text or "").lower()
+        horror_hits = sum(1 for term in HORROR_TERMS if term in low_text)
+        if (27 in gids or horror_hits >= 2) and 10751 not in gids:
+            out["family"] = round(min(out.get("family", 0.0), 0.22), 3)
+        if 80 in gids and 53 in gids and 10751 not in gids and 35 not in gids:
+            out["family"] = round(min(out.get("family", 0.0), 0.32), 3)
         return out
 
     def edge_score(self, movie: dict[str, Any], moods: dict[str, float]) -> int:
@@ -530,6 +545,7 @@ class TeluguClassifier:
             "moods": list(MOODS),
             "labels": dict(MOOD_LABELS),
             "keywords": {m: list(t) for m, t in KEYWORD_PRIORS.items()},
+            "genre_names": dict(GENRE_NAMES),
             "genre_priors": {str(k): v for k, v in GENRE_PRIORS.items()},
             "vocab": self.vocab,
             "idf": [round(v, 3) for v in self.idf],

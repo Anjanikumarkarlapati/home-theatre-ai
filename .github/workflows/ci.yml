@@ -1,0 +1,46 @@
+name: CI (unit)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "*.py"
+      - "tests/**"
+      - "requirements.txt"
+      - ".github/workflows/ci.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest
+
+      # Browser suites live in ui-tests.yml: they need Chromium and must not
+      # block a catalog build or a PR that only touches Python.
+      - name: Unit tests
+        run: >-
+          python -m pytest -q
+          --ignore=tests/test_scroll_smoothness.py
+          --ignore=tests/test_new_arrivals_and_recs.py
+          --ignore=tests/test_ux_genre_and_scroll_lock.py

@@ -3,6 +3,19 @@
 Ad-free, Netflix-style **100% Telugu OTT cinema hub** hosted on GitHub Pages with a standalone Android TV app (`HomeTheatreAI.apk`).
 
 ## Key Capabilities
+- **Daily 00:00 IST Refresh + "Just Added" Rail**: GitHub Actions rebuilds the catalog at
+  18:00 UTC (00:00 IST) every day. The hub gains a **Just Added · New This Week** rail that
+  interleaves Telugu, Hindi, and English titles (Telugu first), badges new cards with a
+  gold **NEW** chip, and shows a **Refreshed … · Daily 00:00 IST** stamp. Every language,
+  device, OTT filter, Family profile, and Easy Mode is covered.
+- **Shared Agent Reach Source Layer (`agent_reach_sources.py`)**: one importable structure
+  for channel discovery, command building, JSON normalization, typed failures
+  (`NEED_SETUP`, `NEED_LOGIN`, `RATE_LIMITED`, …), and mention extraction. See
+  [docs/AGENT_REACH_INTEGRATION.md](docs/AGENT_REACH_INTEGRATION.md).
+- **Freshness + Diversity Recommender (`recommender.py`)**: bounded recency decay, MMR-style
+  rail de-duplication (no three near-identical picks in a row), quality × social × freshness
+  scoring shared by the build and the TV's "Recommended for your taste" row, plus a
+  plain-language reason on every card.
 - **Butter-Smooth 60fps TV Navigation (`index.html`)**: Custom velocity-preserving `requestAnimationFrame` glide scroller (`glideScroll`), deterministic 2D D-pad spatial navigation across horizontal rails, GPU-composited card elevation, and a focus-trapped **Movie Detail Modal** (`OK` to inspect any title, `Back` to close).
 - **Netflix-Style Telugu Moods**: Dedicated mood filter bar and rails for **Comedy**, **Thriller**, **Edge of Seat**, **Adventure & Action**, **Feel-Good & Romance**, **Family & Drama**, **Horror & Chills**, and **2000s Golden Telugu Classics (2000–2009)**.
 - **Free Classifier Ensemble (`telugu_classifier.py`)**: every title is scored by a three-tier, no-cost classifier — **HuggingFace zero-shot NLI** (`MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33`, the strongest free zero-shot classifier, used as a teacher on the most ambiguous titles) blended with a **supervised TF-IDF + Bernoulli-NB student** trained at build time on TMDB genres, curated Telugu seeds and Gemini labels (validated on a deterministic hold-out split), plus a genre/lexicon rules tier that always works offline. It answers three questions per movie: which **mood** bucket it belongs to, whether it is a genuine **Telugu original** (not a dubbed Tamil/Hindi release), and **which OTT the TV should open it in** (platform affinity learned from the catalog × deep-link availability). `HT_CLASSIFIER=auto|nli|embed|rules`, `HT_NLI_MAX=<n>`.
@@ -22,6 +35,13 @@ python generate_feed.py                   # full rebuild of index.html (TMDB + J
 HT_RENDER_ONLY=1 python generate_feed.py # re-render from .catalog_cache.json in seconds (UI iteration)
 HT_CLASSIFIER=rules HT_NLI_MAX=0 python generate_feed.py  # cold CI build: no model downloads
 ```
+
+## CI/CD
+
+- **CI (unit)** — `ci.yml` runs the Python suite on every push to `main` and every pull request, with the browser suites excluded.
+- **UI tests (Playwright)** — `ui-tests.yml` installs Chromium and runs the TV, desktop and mobile suites (`test_scroll_smoothness.py`, `test_new_arrivals_and_recs.py`, `test_ux_genre_and_scroll_lock.py`) on relevant pushes and pull requests.
+- **Catalog refresh** — `weekly-update.yml` rebuilds at 00:00 IST daily, does the full Gemini + link-verification rebuild twice a week, and commits the refreshed `index.html` to `main` (GitHub Pages serves it).
+- **Android TV APK** — `build-apk.yml` builds and signs the shell whenever `android-tv-app/` changes, verifies `classes.dex`, uploads the artifact and publishes the release asset.
 
 Classifier knobs: `HT_CLASSIFIER` (`auto` default — picks the NLI tier only when its weights are already cached), `HT_NLI_MAX` (titles the zero-shot teacher scores, default 80), `HT_OUTPUT_PATH`, `HT_VERIFY_LINKS`.
 

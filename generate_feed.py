@@ -4578,6 +4578,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       <div class="ht-filter-sep" role="separator" aria-label="OTT apps filter group"></div>
       {"".join(plat_buttons)}
       <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
+      <button type="button" class="ht-chip" id="reset-ignored" title="My Library: bring back titles you hid with Not for me">Reset Hidden</button>
       <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">Top</button>
     </div>
   </header>
@@ -4811,13 +4812,16 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       if (IS_LOW_RAM_TV) document.documentElement.classList.add("ht-tv");
 
       const STORAGE_KEY = "ht_ai_watched_v1";
+      const IGNORE_KEY = "ht_ai_ignored_v1";
+      const LAUNCH_KEY = "ht_ai_launch_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
+      const CATALOG_LIST = Object.values(CATALOG);
       // Low-RAM TVs: downsize baked poster URLs (w342 -> w185). Cards render at
       // ~215 design px, which is ~143 device px on a 961x541-class panel — the
       // w342 decode cost 5x the visible pixels and showed up as 200ms frame
       // spikes while scrolling. Hero backdrops keep w780 (full-bleed cover).
       if (IS_LOW_RAM_TV) {{
-        Object.values(CATALOG).forEach((m) => {{
+        CATALOG_LIST.forEach((m) => {{
           if (m && typeof m.poster_url === "string" && m.poster_url.includes("/w342/")) {{
             m.poster_url = m.poster_url.replace("/w342/", "/w185/");
           }}
@@ -5282,6 +5286,50 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         }}
       }}
 
+      function getIgnored() {{
+        try {{
+          return new Set(JSON.parse(localStorage.getItem(IGNORE_KEY) || "[]"));
+        }} catch (_) {{
+          return new Set();
+        }}
+      }}
+
+      function saveIgnored(set) {{
+        try {{
+          localStorage.setItem(IGNORE_KEY, JSON.stringify(Array.from(set)));
+        }} catch (_) {{}}
+      }}
+
+      // Watched and ignored both disappear from discovery; the library keeps
+      // only watched, so the two sets stay separate.
+      function allHidden() {{
+        const set = getHidden();
+        getIgnored().forEach((id) => set.add(id));
+        return set;
+      }}
+
+      function getLaunches() {{
+        try {{
+          return JSON.parse(localStorage.getItem(LAUNCH_KEY) || "{{}}") || {{}};
+        }} catch (_) {{
+          return {{}};
+        }}
+      }}
+
+      function recordLaunch(platform) {{
+        if (!platform) return;
+        const counts = getLaunches();
+        counts[platform] = (counts[platform] || 0) + 1;
+        try {{
+          localStorage.setItem(LAUNCH_KEY, JSON.stringify(counts));
+        }} catch (_) {{}}
+      }}
+
+      function topLaunchPlatform() {{
+        const counts = getLaunches();
+        return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || "";
+      }}
+
       function saveHidden(set) {{
         try {{
           localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
@@ -5356,6 +5404,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         // v3.3 350ms double-launch guard: chattering remotes / held OK never
         // fire the OTT intent twice.
         if (!launchGuardOk()) return;
+        recordLaunch(act.platform);
         showToast("▶ Opening " + (act.platform || "OTT app") + "…");
         const webUrl = isSafeHttpsUrl(act.web_url) ? act.web_url : (isSafeHttpsUrl(act.launch_url) ? act.launch_url : "");
         const tvUrl = isSafeTvUrl(act.tv_url) ? act.tv_url : (isSafeTvUrl(act.launch_url) ? act.launch_url : webUrl);
@@ -5485,33 +5534,29 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
       function getViewAllMovies(railId, hiddenIds) {{
         const key = String(railId || "");
-        const hid = hiddenIds || getHidden();
+        const hid = hiddenIds || allHidden();
         if (key === "my_library") {{
-          return Array.from(hid)
+          return Array.from(getHidden())
             .map((id) => CATALOG[String(id)])
             .filter((cand) => cand && matchesActiveFilters(cand, hid, true));
         }}
         if (key === "for_you") {{
-          const watched = Array.from(hid).filter((id) => CATALOG[String(id)]);
+          const watched = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
           if (!watched.length) return [];
           const prof = tasteProfile(watched);
+          const topPlatform = topLaunchPlatform();
           const rows = [];
-          Object.keys(CATALOG).forEach((id) => {{
-            if (hid.has(Number(id))) return;
-            const cand = CATALOG[id];
+          CATALOG_LIST.forEach((cand) => {{
+            if (hid.has(Number(cand.id))) return;
             if (!matchesActiveFilters(cand, hid, false)) return;
-            let s = 0;
-            (cand.moods || []).forEach((m, i) => {{ s += (prof.moodW[m] || 0) * (1.2 - i * 0.25); }});
-            (cand.genres || []).forEach((g) => {{ s += (prof.genreW[g] || 0) * 0.55; }});
-            if ((cand.actions || []).length) s += 0.4;
-            s += ((cand.social && cand.social.match_pct) || 70) / 300;
+            const s = forYouScore(cand, prof, topPlatform);
             if (s > 0) rows.push({{ score: s, cand: cand }});
           }});
           rows.sort((a, b) => b.score - a.score);
           return rows.map((r) => r.cand);
         }}
 
-        const all = Object.values(CATALOG);
+        const all = CATALOG_LIST;
         const out = [];
         all.forEach((cand) => {{
           if (!matchesActiveFilters(cand, hid, false)) return;
@@ -5627,7 +5672,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           counts["for_you"] = getViewAllMovies("for_you", hiddenIds).length;
         }}
 
-        const all = Object.values(CATALOG);
+        const all = CATALOG_LIST;
         for (let i = 0; i < all.length; i++) {{
           const cand = all[i];
           if (!matchesActiveFilters(cand, hiddenIds, false)) continue;
@@ -5831,7 +5876,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (streamRail) streamRail.innerHTML = "";
 
         const scored = [];
-        const all = Object.values(CATALOG);
+        const all = CATALOG_LIST;
         for (let i = 0; i < all.length; i++) {{
           const cand = all[i];
           if (!matchesActiveFilters(cand, hiddenIds, false)) continue;
@@ -5906,7 +5951,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       }}
 
       function applyFilters() {{
-        const hiddenIds = getHidden();
+        const hiddenIds = allHidden();
         const langLabel = LANG_LABELS[activeMovieLang] || "Telugu";
         const platformChanged = activePlatform !== lastAppliedPlatform;
         syncLanguageAndGenreCopy();
@@ -6053,7 +6098,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (genrePills.length) {{
           const genreCounts = {{ ALL: 0 }};
           genrePills.forEach((p) => {{ genreCounts[p.getAttribute("data-genre-filter")] = 0; }});
-          const allCatalog = Object.values(CATALOG);
+          const allCatalog = CATALOG_LIST;
           for (let i = 0; i < allCatalog.length; i++) {{
             const c = allCatalog[i];
             if (!matchesActiveFilters(c, hiddenIds, false)) continue;
@@ -6084,7 +6129,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           if (cntEl) {{
             let cnt = 0;
             if (mk === "ALL") {{
-              cnt = Object.values(CATALOG).filter((c) => matchesActiveFilters(c, hiddenIds, false)).length;
+              cnt = CATALOG_LIST.filter((c) => matchesActiveFilters(c, hiddenIds, false)).length;
             }} else if (mk === "monthly_only") {{
               cnt = monthAll.length;
             }} else if (mk === "library") {{
@@ -6131,8 +6176,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           if (firstId && CATALOG[firstId]) {{
             heroCand = CATALOG[firstId];
           }} else {{
-            heroCand = Object.values(CATALOG).find((c) => matchesActiveFilters(c, hiddenIds, false) && c.backdrop_url)
-              || Object.values(CATALOG).find((c) => matchesActiveFilters(c, hiddenIds, false))
+            heroCand = CATALOG_LIST.find((c) => matchesActiveFilters(c, hiddenIds, false) && c.backdrop_url)
+              || CATALOG_LIST.find((c) => matchesActiveFilters(c, hiddenIds, false))
               || heroCand;
           }}
         }}
@@ -6287,6 +6332,21 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           closeMovieModal();
         }});
         primaryActions.appendChild(hideBtn);
+
+        const ignoreBtn = document.createElement("button");
+        ignoreBtn.type = "button";
+        ignoreBtn.className = "ht-btn ht-btn--ghost";
+        ignoreBtn.textContent = "Not for me";
+        ignoreBtn.addEventListener("click", () => {{
+          const set = getIgnored();
+          set.add(Number(data.id));
+          saveIgnored(set);
+          applyFilters();
+          renderLibrary();
+          closeMovieModal();
+          showToast("Hidden from recommendations");
+        }});
+        primaryActions.appendChild(ignoreBtn);
 
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
@@ -7297,6 +7357,16 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         }});
       }}
 
+      const resetIgnoredBtn = document.getElementById("reset-ignored");
+      if (resetIgnoredBtn) {{
+        resetIgnoredBtn.addEventListener("click", () => {{
+          saveIgnored(new Set());
+          applyFilters();
+          renderLibrary();
+          showToast("Hidden picks restored");
+        }});
+      }}
+
       // One-press way back to the top (TV remote: focus the chip, press OK)
       const scrollTopBtn = document.getElementById("ht-scroll-top");
       if (scrollTopBtn) {{
@@ -7489,7 +7559,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const max = maxResults || 6;
         const seedLang = String(data.lang_code || "te").toLowerCase();
         const seedIsDub = Boolean(data.is_dub);
-        const hiddenIds = getHidden();
+        const hiddenIds = allHidden();
         const seedGenres = new Set(
           (data.genre_ids && data.genre_ids.length ? data.genre_ids : (data.genres || []))
             .map((g) => String(g).toLowerCase())
@@ -7509,9 +7579,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         );
 
         const rows = [];
-        Object.keys(CATALOG).forEach((id) => {{
-          if (id === String(data.id)) return;
-          const cand = CATALOG[id];
+        CATALOG_LIST.forEach((cand) => {{
+          if (String(cand.id) === String(data.id)) return;
           if (!cand || hiddenIds.has(Number(cand.id))) return;
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (candLang !== seedLang) return;
@@ -7557,7 +7626,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           const watchable = Boolean(cand.actions && cand.actions.length);
           if (genreOverlap && watchable) score += 0.25;
           score += ((cand.social && cand.social.match_pct) || 70) / 500;
-          if (score > 0.3) rows.push({{ id: id, score: score, cand: cand }});
+          if (score > 0.3) rows.push({{ id: cand.id, score: score, cand: cand }});
         }});
         rows.sort((a, b) => b.score - a.score);
 
@@ -7744,7 +7813,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       /* ---------------------------------------------------------------
        * 7. My Library (watch list) + classifier taste recommendations
        * --------------------------------------------------------------- */
-      function cardFromCatalog(cand, sectionKey) {{
+      function cardFromCatalog(cand, sectionKey, reason) {{
         const card = document.createElement("article");
         card.className = "ht-card";
         card.tabIndex = 0;
@@ -7833,10 +7902,11 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         meta.appendChild(dateSpan);
         body.appendChild(h3);
         body.appendChild(meta);
-        if (cand.why) {{
+        const whyText = reason || cand.why;
+        if (whyText) {{
           const why = document.createElement("p");
           why.className = "ht-why-line";
-          why.textContent = cand.why;
+          why.textContent = whyText;
           body.appendChild(why);
         }}
         const ottRow = document.createElement("div");
@@ -7885,12 +7955,12 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       function tasteProfile(watchedIds) {{
         const moodW = {{}};
         const genreW = {{}};
+        const decW = {{}};
         const recentW = {{}};
-        watchedIds.forEach((id, idx) => {{
+        // Set preserves insertion order (oldest first); newest must dominate.
+        watchedIds.slice().reverse().forEach((id, idx) => {{
           const cand = CATALOG[String(id)];
           if (!cand) return;
-          // Newer additions to the library carry more signal, and a freshly
-          // released title nudges its genre up (Netflix-style warm start).
           const recency = 1 + Number(cand.freshness || 0) * 0.6 + Math.max(0, 4 - idx) * 0.05;
           (cand.moods || []).forEach((m, i) => {{
             moodW[m] = (moodW[m] || 0) + (1.6 - i * 0.3) * recency;
@@ -7899,9 +7969,59 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           (cand.genres || []).forEach((g) => {{
             genreW[g] = (genreW[g] || 0) + recency;
           }});
+          const year = Number(String(cand.release_date || "").slice(0, 4) || 0);
+          if (year) {{
+            const decade = Math.floor(year / 10) * 10;
+            decW[decade] = (decW[decade] || 0) + recency;
+          }}
         }});
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
-        return {{ moodW: moodW, genreW: genreW, recentW: recentW, topMood: topMood }};
+        return {{ moodW: moodW, genreW: genreW, decW: decW, recentW: recentW, topMood: topMood }};
+      }}
+
+      function cosine(a, b) {{
+        let dot = 0;
+        let na = 0;
+        let nb = 0;
+        Object.keys(a).forEach((k) => {{
+          dot += Number(a[k] || 0) * Number(b[k] || 0);
+          na += Number(a[k] || 0) ** 2;
+        }});
+        Object.keys(b).forEach((k) => {{ nb += Number(b[k] || 0) ** 2; }});
+        return na && nb ? dot / Math.sqrt(na * nb) : 0;
+      }}
+
+      function genresVector(genres) {{
+        const vec = {{}};
+        (genres || []).forEach((g) => {{ vec[g] = 1; }});
+        return vec;
+      }}
+
+      function forYouScore(cand, prof, topPlatform) {{
+        const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
+        let score = cosine(prof.moodW, mScores) * 2.6;
+        score += cosine(prof.genreW, genresVector(cand.genres)) * 1.2;
+        const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
+        if (year) score += (prof.decW[Math.floor(year / 10) * 10] || 0) * 0.35;
+        (cand.moods || []).slice(0, 2).forEach((m, i) => {{ score += (prof.moodW[m] || 0) * (0.18 - i * 0.04); }});
+        if ((cand.actions || []).length) score += 0.25;
+        score += ((cand.social && cand.social.match_pct) || 70) / 400;
+        score += Number(cand.freshness || 0) * 1.4;
+        if (cand.is_new) score += 0.6;
+        if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) score += 0.45;
+        return score;
+      }}
+
+      function forYouReason(cand, prof, topPlatform, leadTitle) {{
+        const bits = [];
+        if (leadTitle) bits.push("Because you watched " + leadTitle);
+        const ms = (cand.classifier && cand.classifier.mood_scores) || {{}};
+        if (cosine(prof.moodW, ms) >= 0.55) bits.push("same mood");
+        const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
+        if (year && (prof.decW[Math.floor(year / 10) * 10] || 0) > 0) bits.push("matches your era");
+        if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) bits.push("on " + topPlatform);
+        if (cand.is_new) bits.push("new this week");
+        return bits.slice(0, 2).join(", ");
       }}
 
       function renderLibrary() {{
@@ -7912,15 +8032,17 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!libRail || !youRail) return;
 
         const hid = getHidden();
+        const skip = allHidden();
         const allWatched = Array.from(hid).filter((id) => CATALOG[String(id)]);
         const langWatched = allWatched.filter((id) => matchesActiveFilters(CATALOG[String(id)], hid, true));
         const libWatched = langWatched.length ? langWatched : allWatched;
         libRail.textContent = "";
         libWatched.forEach((id) => libRail.appendChild(cardFromCatalog(CATALOG[String(id)], "my_library")));
 
+        // Set order is oldest-first; the subhead names the most recent watch.
+        const lead = libWatched.length ? CATALOG[String(libWatched[libWatched.length - 1])] : null;
         if (foryouHead) foryouHead.hidden = allWatched.length === 0;
         if (foryouSub) {{
-          const lead = libWatched.length ? CATALOG[String(libWatched[0])] : null;
           foryouSub.textContent = allWatched.length
             ? "Because you watched " + ((lead && lead.title) || "your library")
               + ". New picks, no repeats."
@@ -7931,25 +8053,11 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!allWatched.length) return;
 
         const prof = tasteProfile(langWatched.length ? langWatched : allWatched);
+        const topPlatform = topLaunchPlatform();
         const rows = [];
-        Object.keys(CATALOG).forEach((id) => {{
-          const cand = CATALOG[id];
-          if (!matchesActiveFilters(cand, hid, false)) return;
-          let score = 0;
-          const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
-          Object.keys(prof.moodW).forEach((m) => {{
-            score += (prof.moodW[m] || 0) * (mScores[m] || 0);
-          }});
-          (cand.moods || []).forEach((m, i) => {{
-            score += (prof.moodW[m] || 0) * (0.4 - i * 0.08);
-          }});
-          (cand.genres || []).forEach((g) => {{
-            score += (prof.genreW[g] || 0) * 1.15;
-          }});
-          if ((cand.actions || []).length) score += 0.4;
-          score += ((cand.social && cand.social.match_pct) || 70) / 300;
-          score += Number(cand.freshness || 0) * 1.6;
-          if (cand.is_new) score += 0.9;
+        CATALOG_LIST.forEach((cand) => {{
+          if (!matchesActiveFilters(cand, skip, false)) return;
+          const score = forYouScore(cand, prof, topPlatform);
           if (score > 0) rows.push({{ score: score, cand: cand }});
         }});
         rows.sort((a, b) => b.score - a.score);
@@ -7960,9 +8068,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const skipped = [];
         const runKeys = [];
         for (const row of rows) {{
-          const lead = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
-          if (seenLead.has(lead)) continue;
-          seenLead.add(lead);
+          const leadWord = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
+          if (seenLead.has(leadWord)) continue;
+          seenLead.add(leadWord);
           const key = (row.cand.moods && row.cand.moods[0]) || ((row.cand.genres && row.cand.genres[0]) || "x");
           const repeats = runKeys.length >= 2 && runKeys[runKeys.length - 1] === key && runKeys[runKeys.length - 2] === key;
           if (repeats) {{ skipped.push(row); continue; }}
@@ -7976,7 +8084,10 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
             if (picked.length >= 14) break;
           }}
         }}
-        picked.forEach((cand) => youRail.appendChild(cardFromCatalog(cand, "for_you")));
+        picked.forEach((cand, idx) => {{
+          const reason = forYouReason(cand, prof, topPlatform, idx === 0 && lead ? lead.title : "");
+          youRail.appendChild(cardFromCatalog(cand, "for_you", reason));
+        }});
       }}
 
       /* ---------------------------------------------------------------
@@ -8000,7 +8111,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const token = ++viewAllRenderToken;
         viewAllReturnFocus = triggerEl || document.activeElement;
         viewAllGrid.innerHTML = "";
-        const hiddenIds = getHidden();
+        const hiddenIds = allHidden();
         let movies = getViewAllMovies(railId, hiddenIds);
         if (!movies.length) {{
           const rail = document.getElementById("rail-" + railId);
@@ -8092,8 +8203,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const toks = tokenizeText(q).filter((t) => t.length >= 2);
         if (!toks.length && !mood) return [];
         const rows = [];
-        Object.keys(CATALOG).forEach((id) => {{
-          const cand = CATALOG[id];
+        CATALOG_LIST.forEach((cand) => {{
           if (activeMovieLang !== "ALL" && (cand.lang_code || "te") !== activeMovieLang) return;
           const title = (cand.title || "").toLowerCase();
           let score = 0;

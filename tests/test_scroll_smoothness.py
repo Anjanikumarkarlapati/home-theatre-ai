@@ -442,7 +442,7 @@ def test_ud_modal_scroll_and_lr_step_order_1280x720(browser: Any, html_uri: str)
         )
         page.wait_for_timeout(300)
 
-        # Verify ArrowLeft steps Close -> Mark Watched -> Watch Trailer -> Play
+        # Verify ArrowLeft steps Close -> Not for me -> Mark Watched -> Watch Trailer
         page.locator("#ht-modal-primary button", has_text="Close").focus()
         page.wait_for_timeout(100)
         visited_labels: list[str] = []
@@ -455,10 +455,13 @@ def test_ud_modal_scroll_and_lr_step_order_1280x720(browser: Any, html_uri: str)
             page.wait_for_timeout(120)
 
         assert "Close" in visited_labels[0] or "✕" in visited_labels[0], visited_labels
-        assert any("Mark Watched" in lbl for lbl in visited_labels[1:2]), (
-            f"Expected Mark Watched after Close, got {visited_labels}"
+        assert any("Not for me" in lbl for lbl in visited_labels[1:2]), (
+            f"Expected Not for me after Close, got {visited_labels}"
         )
-        assert any("Watch Trailer" in lbl for lbl in visited_labels[2:3]), (
+        assert any("Mark Watched" in lbl for lbl in visited_labels[2:3]), (
+            f"Expected Mark Watched before Watch Trailer, got {visited_labels}"
+        )
+        assert any("Watch Trailer" in lbl for lbl in visited_labels[3:4]), (
             f"Expected Watch Trailer before Play, got {visited_labels}"
         )
 

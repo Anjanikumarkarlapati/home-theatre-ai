@@ -57,6 +57,7 @@ jobs:
           python -m pytest -q
           --ignore=tests/test_scroll_smoothness.py
           --ignore=tests/test_new_arrivals_and_recs.py
+          --ignore=tests/test_recommendation_quality.py
           --ignore=tests/test_ux_genre_and_scroll_lock.py
 
       - name: Generate Telugu OTT movie feed

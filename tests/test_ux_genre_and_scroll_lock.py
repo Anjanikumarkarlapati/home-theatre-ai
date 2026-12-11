@@ -256,6 +256,11 @@ def test_language_switch_accuracy_and_horror_family_gate(
                     f"Non-Telugu or dub cards visible in te mode: "
                     f"{[c for c in visible_langs if c['lang'] != 'te' or c['dub'] == '1'][:5]}"
                 )
+            else:
+                assert all(c["lang"] in ("te", "hi", "en") for c in visible_langs), (
+                    f"ALL mode leaked a non-catalog language: "
+                    f"{[c for c in visible_langs if c['lang'] not in ('te', 'hi', 'en')][:5]}"
+                )
 
             # Horror titles must never appear in Family recommendations
             family_titles = page.evaluate(

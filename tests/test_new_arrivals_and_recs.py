@@ -83,6 +83,9 @@ def test_just_added_rail_renders_with_new_badges(
         assert section.count() == 1, "daily Just Added section is missing"
         assert section.is_visible(), "Just Added section is hidden at default filters"
 
+        # The shelf is a shelf, not a mood: it must not appear in the All view.
+        assert page.evaluate("() => document.getElementById('section-my_library').hidden")
+
         title = page.locator("#section-new_arrivals h2").inner_text()
         assert "Just Added" in title
 

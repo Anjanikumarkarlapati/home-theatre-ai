@@ -4816,6 +4816,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       const LAUNCH_KEY = "ht_ai_launch_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
       const CATALOG_LIST = Object.values(CATALOG);
+      const CATALOG_LANGS = new Set(["te", "hi", "en"]);
       // Low-RAM TVs: downsize baked poster URLs (w342 -> w185). Cards render at
       // ~215 design px, which is ~143 device px on a 961x541-class panel — the
       // w342 decode cost 5x the visible pixels and showed up as 200ms frame
@@ -5524,6 +5525,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const id = Number(cand.id);
         if (!ignoreHidden && hiddenIds && hiddenIds.has(id)) return false;
         const lang = String(cand.lang_code || "te").toLowerCase();
+        if (!CATALOG_LANGS.has(lang)) return false;
         if (activeMovieLang !== "ALL" && lang !== activeMovieLang) return false;
         if (activeMovieLang === "te" && cand.is_dub) return false;
         const plats = cand.platforms && cand.platforms.length ? cand.platforms : ["THEATRICAL"];
@@ -5973,7 +5975,10 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
         document.querySelectorAll("[data-mood-section]").forEach((sec) => {{
           const secMood = sec.getAttribute("data-mood-section");
-          sec.hidden = activeMood !== "ALL" && activeMood !== "monthly_only" && secMood !== activeMood;
+          // My Library is a shelf, not a mood: it only appears when chosen.
+          sec.hidden = secMood === "library"
+            ? activeMood !== "library"
+            : (activeMood !== "ALL" && activeMood !== "monthly_only" && secMood !== activeMood);
         }});
 
         document.querySelectorAll("[data-month-panel]").forEach((panel) => {{
@@ -5991,7 +5996,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
           const platOk = activePlatform === "ALL" || plats.includes(activePlatform);
           const famOk = activeProfile !== "family_telugu" || famSafe;
-          const langOk = activeMovieLang === "ALL" || cardLang === activeMovieLang;
+          const langOk = CATALOG_LANGS.has(cardLang)
+            && (activeMovieLang === "ALL" || cardLang === activeMovieLang);
           const queryMood = searchQuery ? moodForQuery(searchQuery) : null;
           const titleOk = !searchQuery || titleStr.includes(searchQuery);
           const moodQueryOk = Boolean(queryMood && moods.indexOf(queryMood) !== -1);
@@ -8049,7 +8055,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         const skip = allHidden();
         const allWatched = Array.from(hid).filter((id) => CATALOG[String(id)]);
         const langWatched = allWatched.filter((id) => matchesActiveFilters(CATALOG[String(id)], hid, true));
-        const libWatched = langWatched.length ? langWatched : allWatched;
+        const libWatched = activePlatform === "ALL"
+          ? (langWatched.length ? langWatched : allWatched)
+          : langWatched;
         libRail.textContent = "";
         libWatched.forEach((id) => libRail.appendChild(cardFromCatalog(CATALOG[String(id)], "my_library")));
 
@@ -8218,7 +8226,9 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!toks.length && !mood) return [];
         const rows = [];
         CATALOG_LIST.forEach((cand) => {{
-          if (activeMovieLang !== "ALL" && (cand.lang_code || "te") !== activeMovieLang) return;
+          const candLang = String(cand.lang_code || "te").toLowerCase();
+          if (!CATALOG_LANGS.has(candLang)) return;
+          if (activeMovieLang !== "ALL" && candLang !== activeMovieLang) return;
           const title = (cand.title || "").toLowerCase();
           let score = 0;
           toks.forEach((t) => {{

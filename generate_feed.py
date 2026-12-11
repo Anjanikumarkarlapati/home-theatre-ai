@@ -4465,6 +4465,52 @@ html.ht-easy .ht-viewall-card {{ flex: 0 0 220px; width: 220px; }}
 .ht-viewall-grid .ht-card {{ width: 100%; flex: initial; }}
 .ht-monthly-grid .ht-viewall-card {{ width: 100%; flex: initial; min-height: 220px; }}
 html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--scrim-tv-solid) !important; }}
+.ht-likes-overlay {{
+  position: fixed; inset: 0; z-index: 112;
+  background: var(--scrim-modal);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 48px;
+}}
+.ht-likes-overlay[hidden] {{ display: none; }}
+.ht-likes-panel {{
+  width: min(860px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.9); overflow-y: auto;
+  background: var(--bg-elevated); color: var(--ink-primary);
+  border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
+  padding: 24px;
+}}
+.ht-likes-head {{ display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }}
+.ht-likes-head h2 {{ margin: 0; font-size: 1.4rem; font-weight: 500; }}
+.ht-likes-list {{
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px; margin: 16px 0;
+}}
+.ht-like-row {{
+  display: flex; align-items: center; gap: 10px; min-height: 48px;
+  padding: 10px 12px; text-align: left;
+  background: var(--bg-card); color: var(--ink-primary);
+  border: 1px solid var(--line-subtle); border-radius: var(--radius-md);
+}}
+.ht-like-row[aria-pressed="true"] {{ border-color: var(--accent-cinema); background: var(--paper-a09); }}
+.ht-like-box {{
+  flex: 0 0 auto; width: 18px; height: 18px;
+  border: 1px solid var(--line-strong); border-radius: 4px;
+  display: grid; place-items: center;
+}}
+.ht-like-row[aria-pressed="true"] .ht-like-box {{
+  background: var(--accent-cinema); border-color: var(--accent-cinema);
+}}
+.ht-like-row[aria-pressed="true"] .ht-like-box::after {{
+  content: ""; width: 8px; height: 4px;
+  border-left: 2px solid var(--ink-on-gold); border-bottom: 2px solid var(--ink-on-gold);
+  transform: rotate(-45deg) translateY(-1px);
+}}
+.ht-like-title {{ font-size: 0.95rem; font-weight: 600; }}
+.ht-like-meta {{ margin-left: auto; font-size: 0.72rem; color: var(--ink-muted); white-space: nowrap; }}
+.ht-likes-actions {{ display: flex; align-items: center; justify-content: flex-end; gap: 10px; }}
+.ht-likes-count {{ margin-right: auto; color: var(--ink-muted); font-size: 0.85rem; }}
+html.ht-easy .ht-like-row {{ min-height: 60px; }}
+html.ht-easy .ht-like-title {{ font-size: 1.1rem; }}
+html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: var(--scrim-tv-solid) !important; }}
 .ht-header-tagline {{
   font-size: 0.84rem;
   color: var(--ink-secondary);
@@ -4575,6 +4621,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         <option value="ALL">All Languages</option>
       </select>
       <button type="button" class="ht-chip" id="ht-easy-toggle" title="A+ Easy Mode: larger buttons, simpler screens" aria-pressed="false">A+ Easy</button>
+      <button type="button" class="ht-chip" id="ht-pick-likes" title="Pick movies you like to tune this device's recommendations">Pick Likes</button>
       <div class="ht-filter-sep" role="separator" aria-label="OTT apps filter group"></div>
       {"".join(plat_buttons)}
       <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
@@ -4712,6 +4759,24 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
     </div>
   </div>
 
+  <div class="ht-likes-overlay" id="ht-likes-overlay" hidden>
+    <div class="ht-likes-panel" role="dialog" aria-modal="true" aria-labelledby="ht-likes-title">
+      <div class="ht-likes-head">
+        <div>
+          <h2 id="ht-likes-title">Pick a few you like</h2>
+          <p class="ht-rail-sub">Saved on this device. No account, no upload.</p>
+        </div>
+        <button type="button" class="ht-chip" id="ht-likes-close">Close</button>
+      </div>
+      <div class="ht-likes-list" id="ht-likes-list" data-tv-row="grid"></div>
+      <div class="ht-likes-actions">
+        <span class="ht-likes-count" id="ht-likes-count" aria-live="polite"></span>
+        <button type="button" class="ht-btn ht-btn--secondary" id="ht-likes-cancel">Cancel</button>
+        <button type="button" class="ht-btn ht-btn--primary" id="ht-likes-save">Save likes</button>
+      </div>
+    </div>
+  </div>
+
   <!-- v3.3.2 Phone-as-mic pairing: QR + 4-digit code; the phone companion
        page (remote.html) sends speech/typed text over an ephemeral Supabase
        broadcast channel, which lands in the same htOnVoiceResult path. -->
@@ -4814,9 +4879,15 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       const STORAGE_KEY = "ht_ai_watched_v1";
       const IGNORE_KEY = "ht_ai_ignored_v1";
       const LAUNCH_KEY = "ht_ai_launch_v1";
+      const DEVICE_KEY = "ht_device_v1";
       const CATALOG = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
       const CATALOG_LIST = Object.values(CATALOG);
       const CATALOG_LANGS = new Set(["te", "hi", "en"]);
+      // Device class drives which signals win: a TV leans family/comfort, a
+      // phone leans quick comedy/thriller. It is derived from the UA, never an IP.
+      const IS_MOBILE_UA = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "")
+        && !IS_LOW_RAM_TV;
+      const DEVICE_CLASS = IS_LOW_RAM_TV ? "tv" : (IS_MOBILE_UA ? "mobile" : "desktop");
       // Low-RAM TVs: downsize baked poster URLs (w342 -> w185). Cards render at
       // ~215 design px, which is ~143 device px on a 961x541-class panel — the
       // w342 decode cost 5x the visible pixels and showed up as 200ms frame
@@ -5331,6 +5402,52 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || "";
       }}
 
+      // Likes are explicit, so they are stored as compact base-36 IDs, scoped to
+      // this device (class + a random local tag). No title objects, no JSON keys.
+      function getDeviceId() {{
+        try {{
+          let id = localStorage.getItem(DEVICE_KEY);
+          if (!id) {{
+            id = Math.random().toString(36).slice(2, 8);
+            localStorage.setItem(DEVICE_KEY, id);
+          }}
+          return id;
+        }} catch (_) {{
+          return "local";
+        }}
+      }}
+
+      function likesKey() {{
+        return "ht_likes_v2_" + DEVICE_CLASS + "_" + getDeviceId();
+      }}
+
+      function encodeIds(set) {{
+        return Array.from(set).slice(0, 60).map((id) => Number(id).toString(36)).join(".");
+      }}
+
+      function decodeIds(text) {{
+        const out = new Set();
+        String(text || "").split(".").forEach((part) => {{
+          const id = parseInt(part, 36);
+          if (id) out.add(id);
+        }});
+        return out;
+      }}
+
+      function getLikes() {{
+        try {{
+          return decodeIds(localStorage.getItem(likesKey()));
+        }} catch (_) {{
+          return new Set();
+        }}
+      }}
+
+      function saveLikes(set) {{
+        try {{
+          localStorage.setItem(likesKey(), encodeIds(set));
+        }} catch (_) {{}}
+      }}
+
       function saveHidden(set) {{
         try {{
           localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
@@ -5545,13 +5662,16 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         }}
         if (key === "for_you") {{
           const watched = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
-          if (!watched.length) return [];
-          const prof = tasteProfile(watched);
+          const liked = Array.from(getLikes()).filter((id) => CATALOG[String(id)]);
+          if (!watched.length && !liked.length) return [];
+          const skip = hiddenIds || allHidden();
+          liked.forEach((id) => skip.add(id));
+          const prof = tasteProfile(watched, liked);
           const topPlatform = topLaunchPlatform();
           const rows = [];
           CATALOG_LIST.forEach((cand) => {{
-            if (hid.has(Number(cand.id))) return;
-            if (!matchesActiveFilters(cand, hid, false)) return;
+            if (skip.has(Number(cand.id))) return;
+            if (!matchesActiveFilters(cand, skip, false)) return;
             const s = forYouScore(cand, prof, topPlatform);
             if (s > 0) rows.push({{ score: s, cand: cand }});
           }});
@@ -7400,6 +7520,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
       //   else: return false → the shell backgrounds the app (go home, not kill).
       window.htHandleBack = function () {{
         if (pairOverlayOpen) {{ closePairOverlayUi(); return true; }}
+        const likesOpenEl = document.getElementById("ht-likes-overlay");
+        if (likesOpenEl && !likesOpenEl.hidden) {{ likesOpenEl.hidden = true; return true; }}
         if (typeof viewAllOpen !== "undefined" && viewAllOpen) {{ closeViewAll(); return true; }}
         if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
         if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
@@ -7959,28 +8081,31 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         return card;
       }}
 
-      function tasteProfile(watchedIds) {{
+      function tasteProfile(watchedIds, likedIds) {{
         const moodW = {{}};
         const genreW = {{}};
         const decW = {{}};
-        const recentW = {{}};
-        // Set preserves insertion order (oldest first); newest must dominate.
-        watchedIds.slice().reverse().forEach((id, idx) => {{
+        const add = (id, weight) => {{
           const cand = CATALOG[String(id)];
           if (!cand) return;
-          const recency = 1 + Number(cand.freshness || 0) * 0.6 + Math.max(0, 4 - idx) * 0.05;
           (cand.moods || []).forEach((m, i) => {{
-            moodW[m] = (moodW[m] || 0) + (1.6 - i * 0.3) * recency;
-            recentW[m] = (recentW[m] || 0) + Number(cand.freshness || 0);
+            moodW[m] = (moodW[m] || 0) + (1.6 - i * 0.3) * weight;
           }});
           (cand.genres || []).forEach((g) => {{
-            genreW[g] = (genreW[g] || 0) + recency;
+            genreW[g] = (genreW[g] || 0) + weight;
           }});
           const year = Number(String(cand.release_date || "").slice(0, 4) || 0);
           if (year) {{
             const decade = Math.floor(year / 10) * 10;
-            decW[decade] = (decW[decade] || 0) + recency;
+            decW[decade] = (decW[decade] || 0) + weight;
           }}
+        }};
+        (likedIds || []).forEach((id) => add(id, 1.35));
+        // Set order is oldest-first; the newest watch must dominate.
+        watchedIds.slice().reverse().forEach((id, idx) => {{
+          const cand = CATALOG[String(id)];
+          const fresh = cand ? Number(cand.freshness || 0) : 0;
+          add(id, 1 + fresh * 0.6 + Math.max(0, 4 - idx) * 0.05);
         }});
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
         const moodTotal = Object.keys(moodW).reduce((sum, k) => sum + moodW[k], 0);
@@ -7989,7 +8114,6 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           moodW: moodW,
           genreW: genreW,
           decW: decW,
-          recentW: recentW,
           topMood: topMood,
           moodTotal: moodTotal,
           decTotal: decTotal
@@ -8027,15 +8151,19 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         }});
         if ((cand.actions || []).length) score += 0.25;
         score += ((cand.social && cand.social.match_pct) || 70) / 400;
-        score += Number(cand.freshness || 0) * 1.4;
+        if (Number(cand.freshness || 0) > 0) score += Number(cand.freshness || 0) * 1.4;
         if (cand.is_new) score += 0.6;
         if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) score += 0.45;
+        const moods = cand.moods || [];
+        if (DEVICE_CLASS === "tv" && (moods.includes("family") || moods.includes("comedy"))) score += 0.25;
+        if (DEVICE_CLASS === "mobile" && (moods.includes("comedy") || moods.includes("thriller"))) score += 0.2;
+        if (DEVICE_CLASS === "mobile") score += Number(cand.freshness || 0) * 0.15;
         return score;
       }}
 
-      function forYouReason(cand, prof, topPlatform, leadTitle) {{
+      function forYouReason(cand, prof, topPlatform, leadPrefix) {{
         const bits = [];
-        if (leadTitle) bits.push("Because you watched " + leadTitle);
+        if (leadPrefix) bits.push(leadPrefix);
         const ms = (cand.classifier && cand.classifier.mood_scores) || {{}};
         if (cosine(prof.moodW, ms) >= 0.55) bits.push("same mood");
         const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
@@ -8053,7 +8181,10 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (!libRail || !youRail) return;
 
         const hid = getHidden();
+        const liked = getLikes();
+        const likedIds = Array.from(liked).filter((id) => CATALOG[String(id)]);
         const skip = allHidden();
+        liked.forEach((id) => skip.add(id));
         const allWatched = Array.from(hid).filter((id) => CATALOG[String(id)]);
         const langWatched = allWatched.filter((id) => matchesActiveFilters(CATALOG[String(id)], hid, true));
         const libWatched = activePlatform === "ALL"
@@ -8064,18 +8195,23 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 
         // Set order is oldest-first; the subhead names the most recent watch.
         const lead = libWatched.length ? CATALOG[String(libWatched[libWatched.length - 1])] : null;
-        if (foryouHead) foryouHead.hidden = allWatched.length === 0;
+        const leadLiked = likedIds.length ? CATALOG[String(likedIds[0])] : null;
+        const totalSignals = allWatched.length + likedIds.length;
+        if (foryouHead) foryouHead.hidden = totalSignals === 0;
         if (foryouSub) {{
-          foryouSub.textContent = allWatched.length
-            ? "Because you watched " + ((lead && lead.title) || "your library")
-              + ". New picks, no repeats."
-            : "";
+          if (lead) {{
+            foryouSub.textContent = "Because you watched " + lead.title + ". New picks, no repeats.";
+          }} else if (leadLiked) {{
+            foryouSub.textContent = "Because you liked " + leadLiked.title + ". New picks, no repeats.";
+          }} else {{
+            foryouSub.textContent = "";
+          }}
         }}
         youRail.textContent = "";
         invalidateTvNavCache();
-        if (!allWatched.length) return;
+        if (!totalSignals) return;
 
-        const prof = tasteProfile(langWatched.length ? langWatched : allWatched);
+        const prof = tasteProfile(langWatched.length ? langWatched : allWatched, likedIds);
         const topPlatform = topLaunchPlatform();
         const rows = [];
         CATALOG_LIST.forEach((cand) => {{
@@ -8108,10 +8244,109 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           }}
         }}
         picked.forEach((cand, idx) => {{
-          const reason = forYouReason(cand, prof, topPlatform, idx === 0 && lead ? lead.title : "");
+          const leadPrefix = idx === 0
+            ? (lead ? "Because you watched " + lead.title
+              : (leadLiked ? "Because you liked " + leadLiked.title : ""))
+            : "";
+          const reason = forYouReason(cand, prof, topPlatform, leadPrefix);
           youRail.appendChild(cardFromCatalog(cand, "for_you", reason));
         }});
       }}
+
+      /* ---------------------------------------------------------------
+       * 7b. Pick Likes: explicit taste list, compact per-device storage
+       * --------------------------------------------------------------- */
+      const likesOverlay = document.getElementById("ht-likes-overlay");
+      const likesList = document.getElementById("ht-likes-list");
+      const likesCount = document.getElementById("ht-likes-count");
+      let likeSelection = new Set();
+
+      function likesCandidates() {{
+        const current = Array.from(likeSelection)
+          .map((id) => CATALOG[String(id)])
+          .filter(Boolean);
+        const skip = allHidden();
+        const pool = CATALOG_LIST
+          .filter((cand) => !likeSelection.has(Number(cand.id))
+            && CATALOG_LANGS.has(String(cand.lang_code || "te").toLowerCase())
+            && matchesActiveFilters(cand, skip, false))
+          .sort((a, b) => (Number(b.is_new || 0) - Number(a.is_new || 0))
+            || (Number(b.freshness || 0) - Number(a.freshness || 0))
+            || (Number((b.social || {{}}).match_pct || 0) - Number((a.social || {{}}).match_pct || 0)))
+          .slice(0, 30);
+        return [...current, ...pool];
+      }}
+
+      function updateLikesCount() {{
+        likesCount.textContent = likeSelection.size + " selected";
+      }}
+
+      function renderLikesList() {{
+        likesList.textContent = "";
+        likesCandidates().forEach((cand) => {{
+          const id = Number(cand.id);
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "ht-like-row";
+          row.setAttribute("data-like-id", String(id));
+          row.setAttribute("aria-pressed", likeSelection.has(id) ? "true" : "false");
+          const box = document.createElement("span");
+          box.className = "ht-like-box";
+          box.setAttribute("aria-hidden", "true");
+          const title = document.createElement("span");
+          title.className = "ht-like-title";
+          title.textContent = cand.title || "Untitled";
+          const meta = document.createElement("span");
+          meta.className = "ht-like-meta";
+          meta.textContent = [String(cand.release_date || "").slice(0, 4), cand.language || "Telugu"]
+            .filter(Boolean).join(", ");
+          row.append(box, title, meta);
+          row.addEventListener("click", () => {{
+            if (likeSelection.has(id)) likeSelection.delete(id);
+            else likeSelection.add(id);
+            row.setAttribute("aria-pressed", likeSelection.has(id) ? "true" : "false");
+            updateLikesCount();
+          }});
+          likesList.appendChild(row);
+        }});
+        updateLikesCount();
+      }}
+
+      function openLikesPicker() {{
+        likeSelection = getLikes();
+        renderLikesList();
+        likesOverlay.hidden = false;
+        const first = likesList.querySelector(".ht-like-row");
+        if (first) first.focus({{ preventScroll: true }});
+      }}
+
+      function closeLikesPicker() {{
+        likesOverlay.hidden = true;
+      }}
+
+      function saveLikesPicker() {{
+        saveLikes(likeSelection);
+        closeLikesPicker();
+        renderLibrary();
+        applyFilters();
+        showToast("Likes saved for this " + DEVICE_CLASS + " device");
+      }}
+
+      const pickLikesBtn = document.getElementById("ht-pick-likes");
+      if (pickLikesBtn) pickLikesBtn.addEventListener("click", openLikesPicker);
+      const likesCloseBtn = document.getElementById("ht-likes-close");
+      if (likesCloseBtn) likesCloseBtn.addEventListener("click", closeLikesPicker);
+      const likesCancelBtn = document.getElementById("ht-likes-cancel");
+      if (likesCancelBtn) likesCancelBtn.addEventListener("click", closeLikesPicker);
+      const likesSaveBtn = document.getElementById("ht-likes-save");
+      if (likesSaveBtn) likesSaveBtn.addEventListener("click", saveLikesPicker);
+      document.addEventListener("keydown", (event) => {{
+        if (event.key === "Escape" && !likesOverlay.hidden) {{
+          event.preventDefault();
+          event.stopPropagation();
+          closeLikesPicker();
+        }}
+      }}, true);
 
       /* ---------------------------------------------------------------
        * 8. Search: icon trigger -> full-catalog overlay

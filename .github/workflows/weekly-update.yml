@@ -54,7 +54,7 @@ jobs:
         # UI tests run in ui-tests.yml with a real Chromium; browser suites must
         # not block the catalog refresh.
         run: >-
-          pytest -q
+          python -m pytest -q
           --ignore=tests/test_scroll_smoothness.py
           --ignore=tests/test_new_arrivals_and_recs.py
           --ignore=tests/test_ux_genre_and_scroll_lock.py

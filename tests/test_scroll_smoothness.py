@@ -389,6 +389,16 @@ def test_ud_vertical_x_aligned_entry_into_unvisited_rail(browser: Any, html_uri:
         page.wait_for_timeout(600)
 
         # Now on Rail 1 Card #8; press ArrowDown into unvisited Rail 2
+        source = page.evaluate(
+            """() => {
+                const active = document.activeElement;
+                const rail = active ? active.closest('.ht-rail') : null;
+                if (!rail) return null;
+                const r = active.getBoundingClientRect();
+                return { railId: rail.id, centerX: r.left + r.width / 2, width: r.width };
+            }"""
+        )
+        assert source is not None
         page.keyboard.press("ArrowDown")
         page.wait_for_timeout(500)
 
@@ -398,15 +408,26 @@ def test_ud_vertical_x_aligned_entry_into_unvisited_rail(browser: Any, html_uri:
                 const rail = active ? active.closest('.ht-rail') : null;
                 if (!rail) return null;
                 const cards = Array.from(rail.querySelectorAll('.ht-card'));
+                const r = active.getBoundingClientRect();
+                const railRect = rail.getBoundingClientRect();
                 return {
                     railId: rail.id,
                     cardIdx: cards.indexOf(active),
-                    railScrollLeft: rail.scrollLeft
+                    centerX: r.left + r.width / 2,
+                    width: r.width,
+                    inView: r.left < railRect.right && r.right > railRect.left
                 };
             }"""
         )
         assert info is not None
-        assert info["cardIdx"] < 8, f"Expected X-aligned in-view card (< 8), got index {info['cardIdx']}"
+        assert info["railId"] != source["railId"], "ArrowDown must enter a different rail"
+        assert info["inView"], f"landing card is off-screen at index {info['cardIdx']}"
+        # The rail keeps the column you came from: the landing card's visual centre
+        # stays within one card width of the source, instead of an arbitrary index.
+        assert abs(info["centerX"] - source["centerX"]) <= source["width"] * 1.5, (
+            f"X drifted by {abs(info['centerX'] - source['centerX']):.1f}px "
+            f"(source={source['centerX']:.1f}, landing={info['centerX']:.1f})"
+        )
     finally:
         ctx.close()
 

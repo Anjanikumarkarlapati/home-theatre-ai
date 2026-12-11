@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from generate_feed import finalize_catalog
 
 
@@ -50,7 +52,7 @@ def test_new_arrivals_interleaves_languages_and_marks_new_cards(monkeypatch) -> 
         "mood_rails": {"comedy": [hi], "thriller": [old], "family": [te], "romance": [en]},
         "monthly": {"12": [te, hi, en]},
     }
-    finalize_catalog(catalog)
+    finalize_catalog(catalog, today=date(2026, 12, 10))
 
     arrivals = catalog["new_arrivals"]
     assert arrivals, "daily rail must not be empty"

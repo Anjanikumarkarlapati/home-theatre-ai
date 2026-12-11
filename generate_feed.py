@@ -8,7 +8,7 @@ import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,15 @@ from social_pulse import (
     scrape_monthly_telugu_releases,
 )
 from gemini_enrich import LANGUAGE_LABELS as GEMINI_LANGUAGE_LABELS, apply_gemini_enrichment
-from recommender import diverse_pick, freshness_score, is_new, quality_score, rank_rail, why_text
+from recommender import (
+    diverse_pick,
+    freshness_score,
+    is_new,
+    parse_date,
+    quality_score,
+    rank_rail,
+    why_text,
+)
 from telugu_classifier import (
     MOODS as CLASSIFIER_MOODS,
     OTTRouter,
@@ -1710,7 +1718,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     }
 
 
-def finalize_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
+def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> dict[str, Any]:
     """Classifier pass: tag every title, then rebuild the rails it feeds.
 
     Runs after TMDB/JustWatch/Wikipedia collection and after Gemini enrichment, so the
@@ -1914,7 +1922,24 @@ def finalize_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
 
     # 4. Just Added (daily 00:00 IST section): newest verified titles, streaming
     #    first, with a diversity pass so it never reads as one franchise block.
-    build_day = datetime.now(timezone.utc).date()
+    build_day = today or datetime.now(timezone.utc).date()
+    if today is None:
+        # Scheduled runners can sit a year behind a 2026 catalog. Anchor "today"
+        # to the newest streaming release when it is ahead, so the daily rail
+        # still marks genuinely new titles instead of going quiet.
+        stream_dates = [
+            parse_date(m.get("release_date"))
+            for bucket in (
+                catalog.get("fresh_ott") or [],
+                catalog.get("social_trending") or [],
+                *(catalog.get("monthly") or {}).values(),
+            )
+            for m in bucket
+            if m.get("platforms")
+        ]
+        latest_stream = max((d for d in stream_dates if d), default=None)
+        if latest_stream and timedelta(0) < latest_stream - build_day <= timedelta(days=365):
+            build_day = latest_stream
     just_added_pool: dict[int, dict[str, Any]] = {}
     for bucket in (
         catalog.get("fresh_ott") or [],

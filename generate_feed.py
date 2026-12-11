@@ -5530,7 +5530,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         if (activeMovieLang === "te" && cand.is_dub) return false;
         const plats = cand.platforms && cand.platforms.length ? cand.platforms : ["THEATRICAL"];
         if (activePlatform !== "ALL" && plats.indexOf(activePlatform) === -1) return false;
-        if (activeProfile === "family_telugu" && cand.is_family_safe === false) return false;
+        if (activeProfile === "family_telugu"
+          && (cand.is_family_safe === false || (cand.moods || []).indexOf("horror") !== -1)) return false;
         return true;
       }}
 
@@ -5995,7 +5996,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           const inMonthly = Boolean(card.closest("[data-month-panel]"));
 
           const platOk = activePlatform === "ALL" || plats.includes(activePlatform);
-          const famOk = activeProfile !== "family_telugu" || famSafe;
+          const famOk = activeProfile !== "family_telugu" || (famSafe && !moods.includes("horror"));
           const langOk = CATALOG_LANGS.has(cardLang)
             && (activeMovieLang === "ALL" || cardLang === activeMovieLang);
           const queryMood = searchQuery ? moodForQuery(searchQuery) : null;

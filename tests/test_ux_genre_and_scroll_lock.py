@@ -291,12 +291,17 @@ def test_language_switch_accuracy_and_horror_family_gate(
             fam_visible = page.evaluate(
                 """() => Array.from(document.querySelectorAll('#ht-rails-container .ht-card:not([hidden])'))
                     .filter((c) => !c.closest('[hidden]'))
-                    .map((c) => (c.getAttribute('data-title') || '').toLowerCase())"""
+                    .map((c) => ({
+                        title: (c.getAttribute('data-title-search') || '').toLowerCase(),
+                        moods: (c.getAttribute('data-moods') || '').toLowerCase()
+                    }))"""
             )
             for banned in ("get out", "tumbbad", "virupaksha"):
-                assert all(banned not in t for t in fam_visible), (
+                assert all(banned not in row["title"] for row in fam_visible), (
                     f"Horror title {banned!r} visible in Family profile under lang={lang_code}"
                 )
+            leaked = [row["title"] for row in fam_visible if "horror" in row["moods"]]
+            assert not leaked, f"Horror-tagged cards visible in Family profile: {leaked[:5]}"
     finally:
         ctx.close()
 

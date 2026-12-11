@@ -14,6 +14,13 @@ on:
       - ".github/workflows/ui-tests.yml"
   pull_request:
   workflow_dispatch:
+  # Bot commits made with GITHUB_TOKEN do not fire push events, so a completed
+  # catalog refresh explicitly hands off to this suite.
+  workflow_run:
+    workflows:
+      - "India OTT Feed Update (daily, weekly & monthly)"
+    types:
+      - completed
 
 permissions:
   contents: read
@@ -24,10 +31,13 @@ concurrency:
 
 jobs:
   playwright:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5

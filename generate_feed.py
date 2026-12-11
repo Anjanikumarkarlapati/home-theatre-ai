@@ -5404,11 +5404,11 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         // v3.3 350ms double-launch guard: chattering remotes / held OK never
         // fire the OTT intent twice.
         if (!launchGuardOk()) return;
-        recordLaunch(act.platform);
         showToast("▶ Opening " + (act.platform || "OTT app") + "…");
         const webUrl = isSafeHttpsUrl(act.web_url) ? act.web_url : (isSafeHttpsUrl(act.launch_url) ? act.launch_url : "");
         const tvUrl = isSafeTvUrl(act.tv_url) ? act.tv_url : (isSafeTvUrl(act.launch_url) ? act.launch_url : webUrl);
         if (!webUrl && !tvUrl) return;
+        recordLaunch(act.platform);
 
         if (window.HTAndroidBridge && typeof window.HTAndroidBridge.launchOtt === "function") {{
           window.HTAndroidBridge.launchOtt(act.platform || "", act.package || "", tvUrl || webUrl, webUrl || tvUrl);
@@ -7976,7 +7976,17 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
           }}
         }});
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
-        return {{ moodW: moodW, genreW: genreW, decW: decW, recentW: recentW, topMood: topMood }};
+        const moodTotal = Object.keys(moodW).reduce((sum, k) => sum + moodW[k], 0);
+        const decTotal = Object.keys(decW).reduce((sum, k) => sum + decW[k], 0);
+        return {{
+          moodW: moodW,
+          genreW: genreW,
+          decW: decW,
+          recentW: recentW,
+          topMood: topMood,
+          moodTotal: moodTotal,
+          decTotal: decTotal
+        }};
       }}
 
       function cosine(a, b) {{
@@ -8002,8 +8012,12 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
         let score = cosine(prof.moodW, mScores) * 2.6;
         score += cosine(prof.genreW, genresVector(cand.genres)) * 1.2;
         const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
-        if (year) score += (prof.decW[Math.floor(year / 10) * 10] || 0) * 0.35;
-        (cand.moods || []).slice(0, 2).forEach((m, i) => {{ score += (prof.moodW[m] || 0) * (0.18 - i * 0.04); }});
+        if (year && prof.decTotal) {{
+          score += ((prof.decW[Math.floor(year / 10) * 10] || 0) / prof.decTotal) * 0.35;
+        }}
+        (cand.moods || []).slice(0, 2).forEach((m, i) => {{
+          if (prof.moodTotal) score += ((prof.moodW[m] || 0) / prof.moodTotal) * (0.18 - i * 0.04);
+        }});
         if ((cand.actions || []).length) score += 0.25;
         score += ((cand.social && cand.social.match_pct) || 70) / 400;
         score += Number(cand.freshness || 0) * 1.4;

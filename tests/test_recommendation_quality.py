@@ -98,3 +98,44 @@ def test_for_you_excludes_watched_and_remembers_ignore(browser: Any) -> None:
         assert page.evaluate("() => localStorage.getItem('ht_ai_ignored_v1')") in ("[]", None)
     finally:
         ctx.close()
+
+
+def test_most_recent_watch_leads_and_stays_out_of_for_you(browser: Any) -> None:
+    ctx, page = _open(browser)
+    try:
+        first = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
+        first.scroll_into_view_if_needed()
+        first_id = first.get_attribute("data-movie-id") or ""
+        first_title = first.locator("h3").inner_text()
+        first.click()
+        page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+        page.locator("#ht-modal-primary button:has-text('Mark Watched')").click()
+        page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+        page.wait_for_timeout(150)
+
+        second = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
+        second.scroll_into_view_if_needed()
+        second_id = second.get_attribute("data-movie-id") or ""
+        second_title = second.locator("h3").inner_text()
+        assert second_id and second_id != first_id
+        second.click()
+        page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+        page.locator("#ht-modal-primary button:has-text('Mark Watched')").click()
+        page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+        page.wait_for_timeout(150)
+
+        page.locator('button[data-mood-filter="library"]').click()
+        page.wait_for_function("() => !document.getElementById('section-my_library').hidden")
+        page.wait_for_timeout(150)
+
+        sub = page.locator("#ht-foryou-sub").inner_text()
+        assert second_title in sub, f"expected the newest watch {second_title!r}, got {sub!r}"
+        assert first_title not in sub or second_title == first_title
+
+        for movie_id in (first_id, second_id):
+            assert page.evaluate(
+                """(id) => !document.querySelector(`#rail-for_you .ht-card[data-movie-id="${id}"]`)""",
+                movie_id,
+            )
+    finally:
+        ctx.close()

@@ -13,7 +13,6 @@ on:
       - "recommender.py"
       - "tools/**"
       - "requirements.txt"
-      - "tests/**"
       - ".github/workflows/weekly-update.yml"
   schedule:
     # Daily at 00:00 IST (18:00 UTC): refresh every movie, rebuild the "Just Added"

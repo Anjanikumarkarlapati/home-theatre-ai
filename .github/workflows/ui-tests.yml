@@ -12,6 +12,7 @@ on:
       - "tests/test_new_arrivals_and_recs.py"
       - "tests/test_recommendation_quality.py"
       - "tests/test_likes_picker.py"
+      - "tests/test_ratings.py"
       - "tests/test_ux_genre_and_scroll_lock.py"
       - ".github/workflows/ui-tests.yml"
   pull_request:
@@ -61,4 +62,5 @@ jobs:
           tests/test_new_arrivals_and_recs.py
           tests/test_recommendation_quality.py
           tests/test_likes_picker.py
+          tests/test_ratings.py
           tests/test_ux_genre_and_scroll_lock.py

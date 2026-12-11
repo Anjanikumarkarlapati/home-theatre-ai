@@ -3743,6 +3743,56 @@ a.ht-ott-chip:hover {{
 .ht-modal-overview {{ color: var(--ink-secondary); font-size: 0.96rem; line-height: 1.6; margin: 0 0 16px; }}
 .ht-modal-credits {{ font-size: 0.85rem; color: var(--ink-muted); margin-bottom: 16px; }}
 .ht-modal-genres {{ display: flex; flex-wrap: wrap; gap: 7px; margin: -6px 0 14px; }}
+.ht-rate-box {{
+  margin: 0 0 12px; padding: 10px 12px;
+  background: var(--bg-card); border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+}}
+.ht-rate-head {{ display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }}
+.ht-rate-title {{ font-size: 0.78rem; color: var(--ink-muted); }}
+.ht-rate-hint {{ font-size: 0.68rem; color: var(--ink-muted); }}
+.ht-rate-control {{
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 4px; padding: 4px; border-radius: var(--radius-md);
+}}
+.ht-rate-control:focus-visible {{ outline: 3px solid var(--focus-ring); outline-offset: 3px; }}
+.ht-rate-stars {{ display: flex; align-items: center; gap: 2px; }}
+.ht-rate-star {{
+  position: relative; width: 40px; height: 40px;
+  display: grid; place-items: center; color: var(--ink-muted); cursor: pointer;
+}}
+.ht-rate-star svg {{ width: 30px; height: 30px; overflow: visible; }}
+.ht-star-outline {{ fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }}
+.ht-star-fill {{
+  fill: var(--accent-cinema); transform: scale(0); transform-origin: 12px 12px;
+  transition: transform 220ms var(--ease-standard);
+}}
+.ht-rate-star.is-on {{ color: var(--accent-cinema); }}
+.ht-rate-star.is-on .ht-star-fill {{ transform: scale(1); }}
+.ht-rate-star.is-pop svg {{ animation: htStarPop 380ms var(--ease-standard); }}
+.ht-rate-star.is-pop::after {{
+  content: ""; position: absolute; inset: -6px; border-radius: 50%;
+  background: radial-gradient(circle, var(--gold-a14), transparent 65%);
+  opacity: 0; animation: htStarGlow 420ms ease-out; pointer-events: none;
+}}
+.ht-rate-value {{ font-size: 0.82rem; color: var(--ink-secondary); }}
+html.ht-easy .ht-rate-star {{ width: 52px; height: 52px; }}
+html.ht-easy .ht-rate-star svg {{ width: 38px; height: 38px; }}
+html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
+@keyframes htStarPop {{
+  0% {{ transform: scale(1); }}
+  45% {{ transform: scale(1.22); }}
+  100% {{ transform: scale(1); }}
+}}
+@keyframes htStarGlow {{
+  0% {{ opacity: 0; }}
+  30% {{ opacity: 1; }}
+  100% {{ opacity: 0; }}
+}}
+@media (prefers-reduced-motion: reduce) {{
+  .ht-star-fill {{ transition: none; }}
+  .ht-rate-star.is-pop svg, .ht-rate-star.is-pop::after {{ animation: none; }}
+}}
 .ht-genre-chip {{
   padding: 4px 12px; border-radius: var(--radius-pill); font-size: 0.8rem; font-weight: 600;
   background: var(--paper-a10); color: var(--ink-primary); border: 1px solid var(--line-subtle);
@@ -4814,6 +4864,18 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         <div class="ht-social-tag" id="ht-modal-badge"></div>
         <h2 class="ht-modal-title" id="ht-modal-title"></h2>
         <div class="ht-modal-sub" id="ht-modal-sub"></div>
+        <div class="ht-rate-box" id="ht-rate-box">
+          <div class="ht-rate-head">
+            <span class="ht-rate-title">Your rating</span>
+            <span class="ht-rate-hint">Left / Right to rate</span>
+          </div>
+          <div class="ht-rate-control" id="ht-rate-control" role="slider" tabindex="0"
+               aria-label="Rate this title from 0 to 5 stars"
+               aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" aria-valuetext="Not rated">
+            <div class="ht-rate-stars" id="ht-rate-stars" aria-hidden="true"></div>
+            <span class="ht-rate-value" id="ht-rate-value" aria-live="polite">Not rated</span>
+          </div>
+        </div>
         <div class="ht-modal-genres" id="ht-modal-genres" aria-label="Genres"></div>
         <div class="ht-modal-primary" id="ht-modal-primary"></div>
         <p class="ht-modal-overview" id="ht-modal-overview"></p>
@@ -5448,6 +5510,43 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         }} catch (_) {{}}
       }}
 
+      // Ratings are compact "id36:value" pairs; five stars is the strongest
+      // positive signal, one or two builds a negative profile for demotion.
+      function ratingsKey() {{
+        return "ht_ratings_v2_" + DEVICE_CLASS + "_" + getDeviceId();
+      }}
+
+      function encodeRatings(map) {{
+        return Object.keys(map).slice(0, 60)
+          .map((id) => Number(id).toString(36) + ":" + Number(map[id]))
+          .join(".");
+      }}
+
+      function decodeRatings(text) {{
+        const out = {{}};
+        String(text || "").split(".").forEach((part) => {{
+          const bits = part.split(":");
+          const id = parseInt(bits[0], 36);
+          const value = parseInt(bits[1], 10);
+          if (id && value >= 1 && value <= 5) out[id] = value;
+        }});
+        return out;
+      }}
+
+      function getRatings() {{
+        try {{
+          return decodeRatings(localStorage.getItem(ratingsKey()));
+        }} catch (_) {{
+          return {{}};
+        }}
+      }}
+
+      function saveRatings(map) {{
+        try {{
+          localStorage.setItem(ratingsKey(), encodeRatings(map));
+        }} catch (_) {{}}
+      }}
+
       function saveHidden(set) {{
         try {{
           localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
@@ -5663,10 +5762,13 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         if (key === "for_you") {{
           const watched = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
           const liked = Array.from(getLikes()).filter((id) => CATALOG[String(id)]);
-          if (!watched.length && !liked.length) return [];
+          const ratings = getRatings();
+          const rated = Object.keys(ratings).map(Number).filter((id) => CATALOG[String(id)]);
+          if (!watched.length && !liked.length && !rated.length) return [];
           const skip = hiddenIds || allHidden();
           liked.forEach((id) => skip.add(id));
-          const prof = tasteProfile(watched, liked);
+          rated.forEach((id) => skip.add(id));
+          const prof = tasteProfile(watched, liked, ratings);
           const topPlatform = topLaunchPlatform();
           const rows = [];
           CATALOG_LIST.forEach((cand) => {{
@@ -6389,6 +6491,8 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           data.release_date,
           data.is_dub ? (data.language || "Telugu") + " (Dub)" : (data.language || "Telugu")
         ].filter(Boolean).join("  ·  ");
+        currentRatingId = Number(data.id);
+        paintRating(currentRatingId, false);
 
         // Genre chips: clickable to open that genre in the in-page Genre Showcase
         const genresEl = document.getElementById("ht-modal-genres");
@@ -8081,10 +8185,13 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         return card;
       }}
 
-      function tasteProfile(watchedIds, likedIds) {{
+      function tasteProfile(watchedIds, likedIds, ratings) {{
         const moodW = {{}};
         const genreW = {{}};
         const decW = {{}};
+        const negMoodW = {{}};
+        const negGenreW = {{}};
+        const negDecW = {{}};
         const add = (id, weight) => {{
           const cand = CATALOG[String(id)];
           if (!cand) return;
@@ -8100,6 +8207,21 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
             decW[decade] = (decW[decade] || 0) + weight;
           }}
         }};
+        const addNeg = (id, weight) => {{
+          const cand = CATALOG[String(id)];
+          if (!cand) return;
+          (cand.moods || []).forEach((m, i) => {{
+            negMoodW[m] = (negMoodW[m] || 0) + (1.6 - i * 0.3) * weight;
+          }});
+          (cand.genres || []).forEach((g) => {{
+            negGenreW[g] = (negGenreW[g] || 0) + weight;
+          }});
+          const year = Number(String(cand.release_date || "").slice(0, 4) || 0);
+          if (year) {{
+            const decade = Math.floor(year / 10) * 10;
+            negDecW[decade] = (negDecW[decade] || 0) + weight;
+          }}
+        }};
         (likedIds || []).forEach((id) => add(id, 1.35));
         // Set order is oldest-first; the newest watch must dominate.
         watchedIds.slice().reverse().forEach((id, idx) => {{
@@ -8107,16 +8229,26 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const fresh = cand ? Number(cand.freshness || 0) : 0;
           add(id, 1 + fresh * 0.6 + Math.max(0, 4 - idx) * 0.05);
         }});
+        Object.keys(ratings || {{}}).forEach((id) => {{
+          const value = Number(ratings[id]);
+          if (value >= 4) add(id, value === 5 ? 1.5 : 1.1);
+          else if (value === 3) add(id, 0.35);
+          else if (value > 0) addNeg(id, value === 1 ? 1.4 : 1.0);
+        }});
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
         const moodTotal = Object.keys(moodW).reduce((sum, k) => sum + moodW[k], 0);
         const decTotal = Object.keys(decW).reduce((sum, k) => sum + decW[k], 0);
+        const negMoodTotal = Object.keys(negMoodW).reduce((sum, k) => sum + negMoodW[k], 0);
         return {{
           moodW: moodW,
           genreW: genreW,
           decW: decW,
           topMood: topMood,
           moodTotal: moodTotal,
-          decTotal: decTotal
+          decTotal: decTotal,
+          negMoodW: negMoodW,
+          negGenreW: negGenreW,
+          negMoodTotal: negMoodTotal
         }};
       }}
 
@@ -8158,6 +8290,8 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         if (DEVICE_CLASS === "tv" && (moods.includes("family") || moods.includes("comedy"))) score += 0.25;
         if (DEVICE_CLASS === "mobile" && (moods.includes("comedy") || moods.includes("thriller"))) score += 0.2;
         if (DEVICE_CLASS === "mobile") score += Number(cand.freshness || 0) * 0.15;
+        score -= cosine(prof.negMoodW || {{}}, mScores) * 1.8;
+        score -= cosine(prof.negGenreW || {{}}, genresVector(cand.genres)) * 0.8;
         return score;
       }}
 
@@ -8183,8 +8317,11 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         const hid = getHidden();
         const liked = getLikes();
         const likedIds = Array.from(liked).filter((id) => CATALOG[String(id)]);
+        const ratings = getRatings();
+        const ratedIds = Object.keys(ratings).map(Number).filter((id) => CATALOG[String(id)]);
         const skip = allHidden();
         liked.forEach((id) => skip.add(id));
+        ratedIds.forEach((id) => skip.add(id));
         const allWatched = Array.from(hid).filter((id) => CATALOG[String(id)]);
         const langWatched = allWatched.filter((id) => matchesActiveFilters(CATALOG[String(id)], hid, true));
         const libWatched = activePlatform === "ALL"
@@ -8196,13 +8333,22 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         // Set order is oldest-first; the subhead names the most recent watch.
         const lead = libWatched.length ? CATALOG[String(libWatched[libWatched.length - 1])] : null;
         const leadLiked = likedIds.length ? CATALOG[String(likedIds[0])] : null;
-        const totalSignals = allWatched.length + likedIds.length;
+        const ratedLeadId = ratedIds.slice().sort((a, b) => ratings[b] - ratings[a])[0];
+        const leadRated = ratedLeadId
+          ? {{ cand: CATALOG[String(ratedLeadId)], value: ratings[ratedLeadId] }}
+          : null;
+        const totalSignals = allWatched.length + likedIds.length + ratedIds.length;
         if (foryouHead) foryouHead.hidden = totalSignals === 0;
         if (foryouSub) {{
           if (lead) {{
             foryouSub.textContent = "Because you watched " + lead.title + ". New picks, no repeats.";
           }} else if (leadLiked) {{
             foryouSub.textContent = "Because you liked " + leadLiked.title + ". New picks, no repeats.";
+          }} else if (leadRated && leadRated.value >= 3) {{
+            foryouSub.textContent = "Because you rated " + leadRated.cand.title + " "
+              + leadRated.value + " stars. New picks, no repeats.";
+          }} else if (leadRated) {{
+            foryouSub.textContent = "Because of your ratings. New picks, no repeats.";
           }} else {{
             foryouSub.textContent = "";
           }}
@@ -8211,7 +8357,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         invalidateTvNavCache();
         if (!totalSignals) return;
 
-        const prof = tasteProfile(langWatched.length ? langWatched : allWatched, likedIds);
+        const prof = tasteProfile(langWatched.length ? langWatched : allWatched, likedIds, ratings);
         const topPlatform = topLaunchPlatform();
         const rows = [];
         CATALOG_LIST.forEach((cand) => {{
@@ -8246,7 +8392,9 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         picked.forEach((cand, idx) => {{
           const leadPrefix = idx === 0
             ? (lead ? "Because you watched " + lead.title
-              : (leadLiked ? "Because you liked " + leadLiked.title : ""))
+              : (leadLiked ? "Because you liked " + leadLiked.title
+                : (leadRated ? "Because you rated " + leadRated.cand.title + " "
+                  + leadRated.value + " stars" : "")))
             : "";
           const reason = forYouReason(cand, prof, topPlatform, leadPrefix);
           youRail.appendChild(cardFromCatalog(cand, "for_you", reason));
@@ -8347,6 +8495,90 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           closeLikesPicker();
         }}
       }}, true);
+
+      /* ---------------------------------------------------------------
+       * 7c. 1–5 rating: one focus stop, Left/Right, Netflix-style pop
+       * --------------------------------------------------------------- */
+      const RATE_WORDS = ["Not rated", "Not for me", "Didn't like", "Okay", "Liked", "Loved"];
+      const RATE_STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+        + '<path class="ht-star-outline" d="M12 2.7l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5L2.6 9.5l6.5-.9L12 2.7z"/>'
+        + '<path class="ht-star-fill" d="M12 2.7l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5L2.6 9.5l6.5-.9L12 2.7z"/>'
+        + "</svg>";
+      const rateControl = document.getElementById("ht-rate-control");
+      const rateStars = document.getElementById("ht-rate-stars");
+      const rateValue = document.getElementById("ht-rate-value");
+      let currentRatingId = 0;
+      let currentRatingValue = 0;
+
+      function buildRatingStars() {{
+        if (!rateStars) return;
+        rateStars.textContent = "";
+        for (let value = 1; value <= 5; value += 1) {{
+          const star = document.createElement("span");
+          star.className = "ht-rate-star";
+          star.setAttribute("data-value", String(value));
+          star.innerHTML = RATE_STAR_SVG;
+          star.addEventListener("click", () => {{
+            setRating(value);
+            if (rateControl) rateControl.focus({{ preventScroll: true }});
+          }});
+          rateStars.appendChild(star);
+        }}
+      }}
+
+      function paintRating(movieId, animate) {{
+        currentRatingId = Number(movieId) || 0;
+        currentRatingValue = Number(getRatings()[currentRatingId] || 0);
+        if (!rateStars || !rateControl || !rateValue) return;
+        const stars = Array.from(rateStars.children);
+        stars.forEach((star, index) => {{
+          star.classList.toggle("is-on", index < currentRatingValue);
+          star.classList.remove("is-pop");
+        }});
+        if (animate && currentRatingValue > 0) {{
+          const current = stars[currentRatingValue - 1];
+          if (current) {{
+            void current.offsetWidth;
+            current.classList.add("is-pop");
+          }}
+        }}
+        const word = RATE_WORDS[currentRatingValue] || "Not rated";
+        rateControl.setAttribute("aria-valuenow", String(currentRatingValue));
+        rateControl.setAttribute("aria-valuetext", currentRatingValue
+          ? currentRatingValue + " of 5 stars, " + word
+          : "Not rated");
+        rateValue.textContent = currentRatingValue
+          ? currentRatingValue + "/5, " + word
+          : "Not rated";
+      }}
+
+      function setRating(value) {{
+        if (!currentRatingId) return;
+        const next = Math.max(0, Math.min(5, Number(value) || 0));
+        const map = getRatings();
+        if (next > 0) map[currentRatingId] = next;
+        else delete map[currentRatingId];
+        saveRatings(map);
+        paintRating(currentRatingId, true);
+        renderLibrary();
+        applyFilters();
+        showToast(next > 0 ? "Rated " + next + "/5" : "Rating cleared");
+      }}
+
+      if (rateControl) {{
+        buildRatingStars();
+        rateControl.addEventListener("keydown", (event) => {{
+          let next = currentRatingValue;
+          if (event.key === "ArrowRight") next = Math.min(5, next + 1);
+          else if (event.key === "ArrowLeft") next = Math.max(0, next - 1);
+          else if (event.key === "Home") next = 0;
+          else if (event.key === "End") next = 5;
+          else return;
+          event.preventDefault();
+          event.stopPropagation();
+          setRating(next);
+        }});
+      }}
 
       /* ---------------------------------------------------------------
        * 8. Search: icon trigger -> full-catalog overlay

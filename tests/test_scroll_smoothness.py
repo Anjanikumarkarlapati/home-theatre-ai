@@ -156,7 +156,7 @@ def test_lr_rail_monotonic_glide_and_exact_zero_snap(browser: Any, html_uri: str
         _focus_first_rail_card(page)
 
         # Rapid ArrowRight x6
-        _start_sampler(page, "document.querySelector('.ht-rail').scrollLeft")
+        _start_sampler(page, "document.querySelector('#ht-rails-container .ht-rail').scrollLeft")
         for _ in range(6):
             page.keyboard.press("ArrowRight")
             page.wait_for_timeout(60)
@@ -167,7 +167,7 @@ def test_lr_rail_monotonic_glide_and_exact_zero_snap(browser: Any, html_uri: str
         assert rev_r == 0, f"Right glide had {rev_r} reversals: {samples_r}"
 
         # Rapid ArrowLeft x6 back to Card 0
-        _start_sampler(page, "document.querySelector('.ht-rail').scrollLeft")
+        _start_sampler(page, "document.querySelector('#ht-rails-container .ht-rail').scrollLeft")
         for _ in range(6):
             page.keyboard.press("ArrowLeft")
             page.wait_for_timeout(60)
@@ -175,7 +175,7 @@ def test_lr_rail_monotonic_glide_and_exact_zero_snap(browser: Any, html_uri: str
         samples_l, rev_l = _stop_sampler_and_count_reversals(page, direction=-1)
         assert rev_l == 0, f"Left glide had {rev_l} reversals: {samples_l}"
 
-        final_scroll_left = page.evaluate("() => document.querySelector('.ht-rail').scrollLeft")
+        final_scroll_left = page.evaluate("() => document.querySelector('#ht-rails-container .ht-rail').scrollLeft")
         assert final_scroll_left == 0, f"Expected exact 0 start snap, got {final_scroll_left}"
     finally:
         ctx.close()
@@ -310,6 +310,26 @@ def _enter_first_rail_via_dpad(page: Any) -> None:
     page.wait_for_timeout(550)
 
 
+def _wait_scroll_settle(page: Any, timeout_ms: int = 3000) -> None:
+    """Wait until the rAF glide stops moving (CI machines are slower than local)."""
+    page.wait_for_function(
+        """() => new Promise((resolve) => {
+            let last = window.scrollY;
+            let stable = 0;
+            const start = performance.now();
+            function tick() {
+                const y = window.scrollY;
+                if (Math.abs(y - last) < 0.5) stable += 1; else stable = 0;
+                last = y;
+                if (stable >= 6 || performance.now() - start > 2500) resolve(true);
+                else requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+        })""",
+        timeout=timeout_ms,
+    )
+
+
 @pytest.mark.parametrize("easy", [False, True])
 def test_ud_helper_dock_zero_overlap_1280x720(browser: Any, html_uri: str, easy: bool) -> None:
     ctx, page = _open_page(browser, html_uri, 1280, 720, tv=True, easy=easy)
@@ -333,7 +353,8 @@ def test_ud_helper_dock_zero_overlap_1280x720(browser: Any, html_uri: str, easy:
                 f"> dock.top ({metrics['dockTop']})"
             )
             page.keyboard.press("ArrowDown")
-            page.wait_for_timeout(550)
+            page.wait_for_timeout(120)
+            _wait_scroll_settle(page)
     finally:
         ctx.close()
 

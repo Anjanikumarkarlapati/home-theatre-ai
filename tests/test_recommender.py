@@ -1,0 +1,106 @@
+"""Unit tests for the pure recommendation helpers (no network, no browser)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from recommender import (
+    diverse_pick,
+    freshness_score,
+    is_new,
+    quality_score,
+    rank_rail,
+    similarity,
+    why_text,
+)
+
+TODAY = date(2026, 12, 10)
+
+
+def _movie(mid: int, mood: str, *, released: str = "2026-12-01", score: float = 0.0,
+           genres: list[int] | None = None, platform: str = "") -> dict:
+    movie = {
+        "id": mid,
+        "title": f"Title {mid}",
+        "release_date": released,
+        "genre_ids": genres or [53],
+        "moods": [mood],
+        "vote_average": 8.0,
+        "popularity": 20.0,
+        "social": {"bayesian": 7.5, "social_score": 80.0, "match_pct": 90, "badge": "Pick"},
+        "_score": score,
+    }
+    if platform:
+        movie["platforms"] = [platform]
+        movie["ott_pick"] = {"platform": platform}
+    return movie
+
+
+def test_freshness_is_bounded_and_decays() -> None:
+    assert freshness_score("2026-12-10", TODAY) == 1.0
+    assert freshness_score("2026-12-11", TODAY) == 1.0  # upcoming counts as new
+    half = freshness_score("2026-11-10", TODAY)  # 30 days
+    quarter = freshness_score("2026-10-11", TODAY)  # 60 days
+    assert 0.49 <= half <= 0.51
+    assert quarter < half
+    assert freshness_score("2005-08-10", TODAY) < 0.01
+    assert freshness_score("", TODAY) == 0.0
+    assert freshness_score(None, TODAY) == 0.0
+
+
+def test_is_new_window_includes_upcoming_and_recent() -> None:
+    assert is_new("2026-12-05", TODAY)
+    assert is_new("2026-11-25", TODAY)  # 15 days
+    assert not is_new("2026-11-01", TODAY)  # 39 days
+    assert is_new("2027-01-10", TODAY)  # up to 90 days ahead
+    assert not is_new("2027-06-01", TODAY)
+    assert not is_new("not-a-date", TODAY)
+
+
+def test_similarity_uses_genres_and_moods() -> None:
+    a = _movie(1, "thriller", genres=[53, 80])
+    b = _movie(2, "thriller", genres=[53, 80])
+    c = _movie(3, "comedy", genres=[35])
+    assert similarity(a, b) == 1.0
+    assert similarity(a, c) == 0.0
+    assert 0.0 < similarity(a, _movie(4, "thriller", genres=[53])) < 1.0
+
+
+def test_diverse_pick_breaks_same_mood_run() -> None:
+    thrillers = [_movie(i, "thriller", score=10 - i) for i in range(5)]
+    comedy = _movie(99, "comedy", score=1.0)
+    picked = diverse_pick(
+        [*thrillers, comedy],
+        limit=6,
+        score_fn=lambda m: m["_score"],
+        max_run=2,
+    )
+    assert picked[0]["moods"] == ["thriller"]
+    assert picked[2]["moods"] == ["comedy"], "third pick should break the thriller run"
+
+
+def test_diverse_pick_keeps_all_items_and_is_deterministic() -> None:
+    items = [_movie(i, "thriller", score=float(i)) for i in range(4)]
+    first = diverse_pick(items, None, score_fn=lambda m: m["_score"])
+    second = diverse_pick(items, None, score_fn=lambda m: m["_score"])
+    assert [m["id"] for m in first] == [m["id"] for m in second]
+    assert {m["id"] for m in first} == {m["id"] for m in items}
+
+
+def test_quality_score_rewards_freshness_all_else_equal() -> None:
+    fresh = _movie(1, "thriller", released="2026-12-09")
+    old = _movie(2, "thriller", released="2005-01-01")
+    assert quality_score(fresh, TODAY) > quality_score(old, TODAY)
+
+
+def test_why_text_explains_new_titles() -> None:
+    text = why_text(_movie(1, "thriller", released="2026-12-09", platform="aha"), TODAY)
+    assert "New this week" in text
+    assert "aha" in text
+    assert len(text) <= 88
+
+
+def test_rank_rail_respects_limit() -> None:
+    items = [_movie(i, "comedy", score=float(i)) for i in range(10)]
+    ranked = rank_rail(items, 3, today=TODAY, score_fn=lambda m: m["_score"])
+    assert len(ranked) == 3

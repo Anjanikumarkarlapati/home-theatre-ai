@@ -11,6 +11,8 @@ from typing import Any
 import feedparser
 import requests
 
+from agent_reach_sources import load_snapshot, merge_mentions
+
 WIKIPEDIA_TELUGU_YEAR_URL = "https://en.wikipedia.org/wiki/List_of_Telugu_films_of_{year}"
 
 REDDIT_FEEDS: tuple[tuple[str, str], ...] = (
@@ -773,14 +775,14 @@ def fetch_live_reddit_mentions() -> dict[str, int]:
             corpus_chunks.append(fetched_text.lower())
 
     full_blob = norm_title_key(" ".join(corpus_chunks))
-    if not full_blob:
-        return {}
-
     hits: dict[str, int] = {}
-    for key in CURATED_SOCIAL_BUZZ:
-        if len(key) >= 4 and key in full_blob:
-            hits[key] = full_blob.count(key)
-    return hits
+    if full_blob:
+        for key in CURATED_SOCIAL_BUZZ:
+            if len(key) >= 4 and key in full_blob:
+                hits[key] = full_blob.count(key)
+    # Optional cached Agent Reach snapshot (HT_AGENT_REACH_SNAPSHOT). Best-effort:
+    # ranking must still work when no snapshot exists or the file is malformed.
+    return merge_mentions(hits, load_snapshot())
 
 
 _FALLBACK_PULSE_COPY: dict[str, dict[str, tuple[str, str]]] = {

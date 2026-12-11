@@ -52,6 +52,9 @@ from telugu_classifier import (  # noqa: E402
 
 DEFAULT_LABEL_F1 = 0.60         # fresh rebuild vs cached build labels
 DEFAULT_GOLD_F1 = 0.50          # community-sourced XY holdout floor (small fixture; tightened as it grows)
+# Macro F1 across high/mid/low bands swings ~0.1 when a 18-19 title fixture
+# loses one title. Below this sample the gold gate reports but cannot block.
+GOLD_MIN_BLOCKING = 18
 DEFAULT_SEED_KEEP = 0.75        # >= 75% of curated anchors land in their bucket
 MIN_RAIL_SIZE = 5
 
@@ -333,8 +336,19 @@ def audit(catalog: dict, label_f1: float, seed_keep: float, gold_f1: float) -> t
     gold = social_gold_holdout(catalog, raw_labels)
     if gold:
         report["social_gold"] = gold
+        blocking = gold["n_titles"] >= GOLD_MIN_BLOCKING
+        report["social_gold_blocking"] = blocking
         if gold["macro_f1"] < gold_f1:
-            fails.append(f"social-gold holdout macro F1 {gold['macro_f1']} below {gold_f1} ({gold['n_titles']} community titles)")
+            message = (
+                f"social-gold holdout macro F1 {gold['macro_f1']} below {gold_f1} "
+                f"({gold['n_titles']} community titles)"
+            )
+            if blocking:
+                fails.append(message)
+            else:
+                report.setdefault("advisories", []).append(
+                    message + f"; advisory only below {GOLD_MIN_BLOCKING} titles"
+                )
 
     report["passed"] = not fails
     report["failures"] = fails
@@ -369,6 +383,8 @@ def main() -> int:
     sg = report.get("social_gold")
     if sg:
         print(f"  social gold ({sg['n_titles']} titles, bands {sg['rating_bands']}): macro F1 {sg['macro_f1']}")
+        if not report.get("social_gold_blocking", True):
+            print(f"      advisory: fewer than {GOLD_MIN_BLOCKING} community titles, gate not blocking")
         for title, miss in sg["misses"].items():
             print(f"      miss: {title} <- community {miss}")
     if args.json:

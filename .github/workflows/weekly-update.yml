@@ -28,13 +28,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: weekly-feed-update
-  cancel-in-progress: true
+  group: feed-${{ github.ref }}
+  # Never cancel a scheduled catalog build mid-commit. Push runs queue instead.
+  cancel-in-progress: false
 
 jobs:
   update-feed:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

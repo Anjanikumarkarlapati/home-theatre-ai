@@ -1,0 +1,63 @@
+name: CD (live smoke)
+
+on:
+  workflow_run:
+    workflows:
+      - "India OTT Feed Update (daily, weekly & monthly)"
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PAGES_URL: https://anjanikumarkarlapati.github.io/home-theatre-ai/
+
+jobs:
+  live:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify the live hub
+        shell: bash
+        run: |
+          event="${{ github.event_name }}"
+          code="000"
+          fresh="false"
+          for i in $(seq 1 30); do
+            code=$(curl -sS -o /tmp/live.html -w '%{http_code}' "$PAGES_URL" || true)
+            if [ "$code" = "200" ] \
+              && grep -q 'ht-rate-control' /tmp/live.html \
+              && grep -q 'ht-likes-overlay' /tmp/live.html \
+              && grep -q 'section-new_arrivals' /tmp/live.html; then
+              if [ "$event" != "workflow_run" ]; then
+                fresh="true"
+                break
+              fi
+              stamp=$(grep -o 'Refreshed [0-9-]* [0-9:]* UTC' /tmp/live.html \
+                | head -1 | sed 's/^Refreshed //; s/ UTC$//')
+              if [ -n "$stamp" ]; then
+                page_epoch=$(date -u -d "$stamp" +%s 2>/dev/null || echo 0)
+                now=$(date -u +%s)
+                if [ "$page_epoch" -gt 0 ] && [ $((now - page_epoch)) -lt 21600 ]; then
+                  fresh="true"
+                  break
+                fi
+              fi
+            fi
+            sleep 10
+          done
+
+          echo "status=$code fresh=$fresh"
+          test "$code" = "200"
+          grep -q 'ht-rate-control' /tmp/live.html
+          grep -q 'ht-likes-overlay' /tmp/live.html
+          grep -q 'section-new_arrivals' /tmp/live.html
+          grep -q 'Daily 00:00 IST' /tmp/live.html
+          test "$fresh" = "true"

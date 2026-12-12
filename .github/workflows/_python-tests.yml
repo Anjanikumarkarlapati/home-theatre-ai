@@ -1,0 +1,94 @@
+name: Python tests (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: "unit or ui"
+        type: string
+        required: true
+      ref:
+        description: "Commit to check out"
+        type: string
+        required: true
+      playwright:
+        description: "Install Chromium and run browser suites"
+        type: boolean
+        default: false
+      timeout:
+        description: "Job timeout in minutes"
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-ui.txt
+
+      - name: Install test dependencies
+        shell: bash
+        run: |
+          if [ "${{ inputs.playwright }}" = "true" ]; then
+            python -m pip install -r requirements-ui.txt pytest
+          else
+            python -m pip install -r requirements.txt pytest
+          fi
+
+      - name: Cache Chromium
+        if: inputs.playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-ui.txt') }}
+
+      - name: Install Chromium
+        if: inputs.playwright
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run suite
+        shell: bash
+        run: |
+          mkdir -p reports
+          if [ "${{ inputs.suite }}" = "ui" ]; then
+            python -m pytest -q --durations=10 --junitxml=reports/ui.xml \
+              tests/test_scroll_smoothness.py \
+              tests/test_new_arrivals_and_recs.py \
+              tests/test_recommendation_quality.py \
+              tests/test_likes_picker.py \
+              tests/test_ratings.py \
+              tests/test_ux_genre_and_scroll_lock.py
+          else
+            python -m pytest -q --junitxml=reports/unit.xml \
+              --ignore=tests/test_scroll_smoothness.py \
+              --ignore=tests/test_new_arrivals_and_recs.py \
+              --ignore=tests/test_recommendation_quality.py \
+              --ignore=tests/test_likes_picker.py \
+              --ignore=tests/test_ratings.py \
+              --ignore=tests/test_ux_genre_and_scroll_lock.py
+          fi
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.suite }}-report
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -38,10 +38,22 @@ HT_CLASSIFIER=rules HT_NLI_MAX=0 python generate_feed.py  # cold CI build: no mo
 
 ## CI/CD
 
-- **CI (unit)** — `ci.yml` runs the Python suite on every push to `main` and every pull request, with the browser suites excluded.
-- **UI tests (Playwright)** — `ui-tests.yml` installs Chromium and runs the TV, desktop and mobile suites (`test_scroll_smoothness.py`, `test_new_arrivals_and_recs.py`, `test_ux_genre_and_scroll_lock.py`) on relevant pushes and pull requests.
-- **Catalog refresh** — `weekly-update.yml` rebuilds at 00:00 IST daily, does the full Gemini + link-verification rebuild twice a week, and commits the refreshed `index.html` to `main` (GitHub Pages serves it).
-- **Android TV APK** — `build-apk.yml` builds and signs the shell whenever `android-tv-app/` changes, verifies `classes.dex`, uploads the artifact and publishes the release asset.
+Architecture (one reusable test worker, thin callers, separate live gate):
+
+- **Reusable worker** - [`_python-tests.yml`](.github/workflows/_python-tests.yml) installs Python 3.12, caches pip and Chromium, runs either `unit` or `ui`, and uploads a JUnit report artifact (kept 7 days).
+- **CI (unit)** - [`ci.yml`](.github/workflows/ci.yml) calls the worker for every push to `main` and every pull request; browser suites are excluded.
+- **UI tests** - [`ui-tests.yml`](.github/workflows/ui-tests.yml) calls the worker with Chromium for TV, desktop and mobile suites, including `test_likes_picker.py` and `test_ratings.py`. It also chains to every successful catalog refresh.
+- **Catalog refresh** - [`weekly-update.yml`](.github/workflows/weekly-update.yml) rebuilds at 00:00 IST daily, does the full Gemini + link-verification rebuild twice a week, and commits `index.html` to `main`. Scheduled runs are never cancelled by pushes.
+- **CD live smoke** - [`pages-smoke.yml`](.github/workflows/pages-smoke.yml) runs after a successful refresh, polls the live Pages URL, asserts the rating, likes and Just Added surfaces, and checks the build stamp is under 6 hours old.
+- **Android TV APK** - [`build-apk.yml`](.github/workflows/build-apk.yml) builds and signs the shell when `android-tv-app/` changes, verifies `classes.dex`, uploads the artifact and publishes the release asset.
+
+Links: [Actions](https://github.com/Anjanikumarkarlapati/home-theatre-ai/actions) ·
+[CI](https://github.com/Anjanikumarkarlapati/home-theatre-ai/actions/workflows/ci.yml) ·
+[UI tests](https://github.com/Anjanikumarkarlapati/home-theatre-ai/actions/workflows/ui-tests.yml) ·
+[Catalog refresh](https://github.com/Anjanikumarkarlapati/home-theatre-ai/actions/workflows/weekly-update.yml) ·
+[Live smoke](https://github.com/Anjanikumarkarlapati/home-theatre-ai/actions/workflows/pages-smoke.yml) ·
+[APK](https://github.com/Anjanikumarkarlapati/home-theatre-ai/actions/workflows/build-apk.yml) ·
+[Live hub](https://anjanikumarkarlapati.github.io/home-theatre-ai/).
 
 Classifier knobs: `HT_CLASSIFIER` (`auto` default — picks the NLI tier only when its weights are already cached), `HT_NLI_MAX` (titles the zero-shot teacher scores, default 80), `HT_OUTPUT_PATH`, `HT_VERIFY_LINKS`.
 

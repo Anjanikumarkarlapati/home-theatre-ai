@@ -177,3 +177,28 @@ def test_remote_search_key_still_opens_the_overlay(search_page) -> None:
     assert search_page.evaluate(
         "!document.getElementById('ht-search-overlay').hidden"
     ) is True
+
+
+def test_unidentified_tv_keycodes_are_treated_as_typing(search_page) -> None:
+    """Older TV WebViews send key:"Unidentified" with keyCode 84 (T), 66 (B),
+    85 (U) or 32 (space). They must reach the field, never fire Search/OK."""
+    search_page.locator("#ht-global-search").click()
+    for key_code in (84, 66, 85, 32):
+        prevented = search_page.evaluate(
+            """(code) => {
+              const input = document.getElementById('ht-global-search');
+              const ev = new KeyboardEvent('keydown', {
+                key: 'Unidentified', bubbles: true, cancelable: true
+              });
+              Object.defineProperty(ev, 'keyCode', { get: () => code });
+              Object.defineProperty(ev, 'which', { get: () => code });
+              input.dispatchEvent(ev);
+              return ev.defaultPrevented;
+            }""",
+            key_code,
+        )
+        assert prevented is False, f"keyCode {key_code} was swallowed"
+    # The overlay must still be open (Search was never fired a second time).
+    assert search_page.evaluate(
+        "!document.getElementById('ht-search-overlay').hidden"
+    ) is True

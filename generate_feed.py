@@ -2821,7 +2821,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         rails_parts.append(
             _render_rail_section(
                 "hidden_gems",
-                "Hidden Gems — Big Quality, Little Noise",
+                "Hidden Gems · Big Quality, Little Noise",
                 "Top-rated titles the hype passed by",
                 hidden_gems,
                 mood_tag="ALL",
@@ -8600,7 +8600,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           if (sigCand && sig.value >= 4) {{
             foryouSub.textContent = "Because you rated " + sigCand.title + " " + sig.value + " stars. New picks, no repeats.";
           }} else if (sigCand && sig.value <= 2) {{
-            foryouSub.textContent = "Because you rated " + sigCand.title + " low — steering away from it.";
+            foryouSub.textContent = "Because you rated " + sigCand.title + " low. Steering away from it.";
           }} else if (lead) {{
             foryouSub.textContent = "Because you watched " + lead.title + ". New picks, no repeats.";
           }} else if (leadLiked) {{
@@ -8832,7 +8832,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const data = CATALOG[String(currentRatingId)];
           const shown = renderModalAlike(
             document.getElementById("ht-modal-actions"), data,
-            "Because you rated " + (data.title || "this") + " " + next + "/5 — more like this", 8);
+            "Because you rated " + (data.title || "this") + " " + next + "/5 · more like this", 8);
           showToast(shown
             ? "Saved — more like " + (data.title || "this") + " below"
             : "Saved " + next + "/5");

@@ -72,7 +72,7 @@ def test_rating_surfaces_alike_and_anchors_for_you(
         assert head.count() == 1
         head_text = head.inner_text()
         assert head_text.startswith("Because you rated")
-        assert head_text.endswith("5/5 — more like this")
+        assert head_text.endswith("5/5 · more like this")
         assert page.locator(".ht-similar-btn").count() >= 3
 
         sub = page.evaluate("() => document.getElementById('ht-foryou-sub').textContent")

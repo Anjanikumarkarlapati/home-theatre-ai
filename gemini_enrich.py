@@ -82,7 +82,7 @@ def _collect_movies(catalog: dict[str, Any]) -> dict[int, dict[str, Any]]:
             seen.setdefault(int(m["id"]), m)
 
     visit(catalog.get("hero") or {})
-    for bucket in (catalog.get("fresh_ott") or [], catalog.get("classics_2000s") or [], catalog.get("social_trending") or []):
+    for bucket in (catalog.get("fresh_ott") or [], catalog.get("classics_2000s") or [], catalog.get("social_trending") or [], catalog.get("genre_expansion") or []):
         for m in bucket:
             visit(m)
     for rail in (catalog.get("mood_rails") or {}).values():

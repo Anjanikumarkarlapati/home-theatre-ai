@@ -307,7 +307,7 @@ def test_language_switch_accuracy_and_horror_family_gate(
 
 
 # ---------------------------------------------------------------------------
-# 4. Full-page Genre Showcase (> 25 movies per genre/lang) + Reset
+# 4. Full-page Genre Showcase (> 50 movies per genre/lang) + Reset
 # ---------------------------------------------------------------------------
 
 
@@ -329,7 +329,7 @@ def test_full_page_genre_showcase_and_reset(
                     " && document.getElementById('ht-rails-container').hidden"
                 )
                 page.wait_for_function(
-                    "() => document.querySelectorAll('#ht-genre-grid .ht-card').length > 25"
+                    "() => document.querySelectorAll('#ht-genre-grid .ht-card').length > 50"
                 )
                 cards_info = page.evaluate(
                     """() => Array.from(document.querySelectorAll('#ht-genre-grid .ht-card')).map((c) => ({
@@ -337,8 +337,8 @@ def test_full_page_genre_showcase_and_reset(
                         dub: c.getAttribute('data-dub') || '0',
                     }))"""
                 )
-                assert len(cards_info) > 25, (
-                    f"Expected > 25 cards for {genre} ({lang_code}) on {width}x{height}, got {len(cards_info)}"
+                assert len(cards_info) > 50, (
+                    f"Expected > 50 cards for {genre} ({lang_code}) on {width}x{height}, got {len(cards_info)}"
                 )
                 if lang_code in ("hi", "en"):
                     assert all(c["lang"] == lang_code for c in cards_info)

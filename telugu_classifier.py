@@ -801,7 +801,7 @@ def _iter_catalog_movies(catalog: dict[str, Any]) -> list[dict[str, Any]]:
                 seen.setdefault(int(m["id"]), m)
 
     push(catalog.get("hero"))
-    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat"):
+    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat", "genre_expansion"):
         push(catalog.get(key) or [])
     for rail in (catalog.get("mood_rails") or {}).values():
         push(rail)
@@ -825,7 +825,7 @@ def _all_catalog_movies(catalog: dict[str, Any]) -> list[dict[str, Any]]:
                 out.append(m)
 
     push(catalog.get("hero"))
-    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat"):
+    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat", "genre_expansion"):
         push(catalog.get(key) or [])
     for rail in (catalog.get("mood_rails") or {}).values():
         push(rail)
@@ -941,7 +941,7 @@ def classify_catalog(
     # Collect catalog section/category memberships per movie ID so every copy
     # carries all matching categories, rails, and monthly fields.
     bucket_cats: dict[int, list[str]] = defaultdict(list)
-    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat"):
+    for key in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat", "genre_expansion"):
         for m in catalog.get(key) or []:
             if isinstance(m, dict) and m.get("id"):
                 bucket_cats[int(m["id"])].append(key)
@@ -982,6 +982,8 @@ def classify_catalog(
             m["classifier_engine"] = rep["classifier_engine"]
             if "zero_shot" in rep:
                 m["zero_shot"] = dict(rep["zero_shot"])
+            if "fan_consensus" in rep and "fan_consensus" not in m:
+                m["fan_consensus"] = dict(rep["fan_consensus"])
 
     # Menu coherence: a card presented in mood_rails[mood] must advertise that
     # mood among its chips (a whodunit comedy keeps Thriller but also keeps the

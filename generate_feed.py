@@ -5587,6 +5587,16 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         return set;
       }}
 
+      // Most-recent taste signal: rating or watch, so the for-you rail can name
+      // the title the viewer JUST acted on instead of an older one.
+      const SIGNAL_KEY = "ht_last_signal_v1";
+      function saveLastSignal(sig) {{
+        try {{ localStorage.setItem(SIGNAL_KEY, JSON.stringify(sig)); }} catch (_) {{}}
+      }}
+      function getLastSignal() {{
+        try {{ return JSON.parse(localStorage.getItem(SIGNAL_KEY) || "null"); }} catch (_) {{ return null; }}
+      }}
+
       function getLaunches() {{
         try {{
           return JSON.parse(localStorage.getItem(LAUNCH_KEY) || "{{}}") || {{}};
@@ -6709,6 +6719,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const set = getHidden();
           set.add(Number(data.id));
           saveHidden(set);
+          saveLastSignal({{ type: "watched", id: Number(data.id), value: 0 }});
           applyFilters();
           renderLibrary();
           closeMovieModal();
@@ -6739,42 +6750,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
 
         modalActions.innerHTML = "";
         // "More like this": classifier similarity over the catalog the TV already has
-        const similar = findSimilar(data.id, 6);
-        if (similar.length >= 3) {{
-          const head = document.createElement("div");
-          head.className = "ht-similar-head";
-          head.textContent = "More like this · classifier match";
-          modalActions.appendChild(head);
-          similar.forEach((cand) => {{
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "ht-similar-btn";
-            btn.setAttribute("data-open-movie", String(cand.id));
-            const img = document.createElement("img");
-            img.src = cand.poster_url || cand.backdrop_url || "";
-            img.alt = "";
-            img.loading = "lazy";
-            img.decoding = "async";
-            img.hidden = !(cand.poster_url || cand.backdrop_url);
-            const meta = document.createElement("span");
-            meta.className = "ht-similar-meta";
-            const name = document.createElement("b");
-            name.textContent = cand.title || "Untitled";
-            const plat = document.createElement("span");
-            plat.className = "ht-similar-plat";
-            const picks = (cand.actions || []).map((a) => a.platform);
-            plat.textContent = [
-              picks.length ? "▶ " + picks[0] : "Theatrical / OTT soon",
-              cand.score || "",
-              cand.genres && cand.genres.length ? cand.genres.slice(0, 2).join(", ") : "",
-            ].filter(Boolean).join("  ·  ");
-            meta.appendChild(name);
-            meta.appendChild(plat);
-            btn.appendChild(img);
-            btn.appendChild(meta);
-            modalActions.appendChild(btn);
-          }});
-        }}
+        renderModalAlike(modalActions, data, "More like this · classifier match", 6);
 
         backdrop.hidden = false;
         backdrop.classList.remove("is-closing");
@@ -8073,6 +8049,52 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         return picked;
       }}
 
+      // Shared "More like this" strip renderer. The modal open flow uses the
+      // generic header; the rating control re-renders it anchored to the title
+      // the viewer just rated, so a 4-5 star rating pays off instantly.
+      function renderModalAlike(modalActions, data, headerText, count) {{
+        const similar = findSimilar(data.id, count || 6);
+        // Replace, never append: the modal open flow renders the generic strip,
+        // and a rating re-renders it anchored to the rated title.
+        Array.from(modalActions.querySelectorAll(".ht-similar-head, .ht-similar-btn"))
+          .forEach((el) => el.remove());
+        if (similar.length < 3) return false;
+        const head = document.createElement("div");
+        head.className = "ht-similar-head";
+        head.textContent = headerText || "More like this · classifier match";
+        modalActions.appendChild(head);
+        similar.forEach((cand) => {{
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ht-similar-btn";
+          btn.setAttribute("data-open-movie", String(cand.id));
+          const img = document.createElement("img");
+          img.src = cand.poster_url || cand.backdrop_url || "";
+          img.alt = "";
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.hidden = !(cand.poster_url || cand.backdrop_url);
+          const meta = document.createElement("span");
+          meta.className = "ht-similar-meta";
+          const name = document.createElement("b");
+          name.textContent = cand.title || "Untitled";
+          const plat = document.createElement("span");
+          plat.className = "ht-similar-plat";
+          const picks = (cand.actions || []).map((a) => a.platform);
+          plat.textContent = [
+            picks.length ? "▶ " + picks[0] : "Theatrical / OTT soon",
+            cand.score || "",
+            cand.genres && cand.genres.length ? cand.genres.slice(0, 2).join(", ") : "",
+          ].filter(Boolean).join("  ·  ");
+          meta.appendChild(name);
+          meta.appendChild(plat);
+          btn.appendChild(img);
+          btn.appendChild(meta);
+          modalActions.appendChild(btn);
+        }});
+        return true;
+      }}
+
       function setMoodAccent(key) {{
         const entry = (MENU || []).find((m) => m.key === key) || {{ color: "#9aa4ff" }};
         document.documentElement.style.setProperty("--mood-accent", entry.color);
@@ -8536,8 +8558,14 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           : null;
         const totalSignals = allWatched.length + likedIds.length + ratedIds.length;
         if (foryouHead) foryouHead.hidden = totalSignals === 0;
+        const sig = getLastSignal();
+        const sigCand = sig && sig.type === "rated" && CATALOG[String(sig.id)] ? CATALOG[String(sig.id)] : null;
         if (foryouSub) {{
-          if (lead) {{
+          if (sigCand && sig.value >= 4) {{
+            foryouSub.textContent = "Because you rated " + sigCand.title + " " + sig.value + " stars. New picks, no repeats.";
+          }} else if (sigCand && sig.value <= 2) {{
+            foryouSub.textContent = "Because you rated " + sigCand.title + " low — steering away from it.";
+          }} else if (lead) {{
             foryouSub.textContent = "Because you watched " + lead.title + ". New picks, no repeats.";
           }} else if (leadLiked) {{
             foryouSub.textContent = "Because you liked " + leadLiked.title + ". New picks, no repeats.";
@@ -8587,11 +8615,15 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           }}
         }}
         picked.forEach((cand, idx) => {{
+          const sigPrefix = sigCand && sig.value >= 4
+            ? "Because you rated " + sigCand.title + " " + sig.value + " stars"
+            : "";
           const leadPrefix = idx === 0
-            ? (lead ? "Because you watched " + lead.title
-              : (leadLiked ? "Because you liked " + leadLiked.title
-                : (leadRated ? "Because you rated " + leadRated.cand.title + " "
-                  + leadRated.value + " stars" : "")))
+            ? (sigPrefix
+              || (lead ? "Because you watched " + lead.title
+                : (leadLiked ? "Because you liked " + leadLiked.title
+                  : (leadRated ? "Because you rated " + leadRated.cand.title + " "
+                    + leadRated.value + " stars" : ""))))
             : "";
           const reason = forYouReason(cand, prof, topPlatform, leadPrefix);
           youRail.appendChild(cardFromCatalog(cand, "for_you", reason));
@@ -8756,10 +8788,24 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         if (next > 0) map[currentRatingId] = next;
         else delete map[currentRatingId];
         saveRatings(map);
+        saveLastSignal({{ type: "rated", id: currentRatingId, value: next }});
         paintRating(currentRatingId, true);
         renderLibrary();
         applyFilters();
-        showToast(next > 0 ? "Rated " + next + "/5" : "Rating cleared");
+        if (next >= 4) {{
+          const data = CATALOG[String(currentRatingId)];
+          const shown = renderModalAlike(
+            document.getElementById("ht-modal-actions"), data,
+            "Because you rated " + (data.title || "this") + " " + next + "/5 — more like this", 8);
+          showToast(shown
+            ? "Saved — more like " + (data.title || "this") + " below"
+            : "Saved " + next + "/5");
+        }} else if (next >= 1) {{
+          const title = (CATALOG[String(currentRatingId)] || {{}}).title || "this";
+          showToast(next <= 2 ? "Noted — fewer like " + title : "Saved " + next + "/5");
+        }} else {{
+          showToast("Rating cleared");
+        }}
       }}
 
       if (rateControl) {{

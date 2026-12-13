@@ -1,0 +1,56 @@
+"""Build-level contract for rating-driven alike recommendations."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from generate_feed import render_html  # noqa: E402
+
+
+def _feeds() -> dict:
+    return {
+        "family_telugu": {
+            "fresh": [
+                {
+                    "id": 1,
+                    "title": "Hi Nanna",
+                    "original_language": "te",
+                    "release_date": "2023-12-07",
+                    "vote_average": 8.0,
+                    "genre_ids": [18],
+                    "overview": "Family drama.",
+                    "platforms": ["Netflix"],
+                    "poster_url": "",
+                    "deeplinks": {
+                        "Netflix": {
+                            "platform": "Netflix",
+                            "package": "com.netflix.ninja",
+                            "launch_url": "https://www.netflix.com/title/81753407",
+                            "web_url": "https://www.netflix.com/title/81753407",
+                        }
+                    },
+                }
+            ],
+            "picks": [],
+        },
+        "my_taste": {"fresh": [], "picks": []},
+    }
+
+
+def test_rating_alike_feature_ships() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-13 12:00 UTC")
+    # Shared strip renderer exists and is used by the modal open flow.
+    assert "function renderModalAlike" in out
+    assert 'renderModalAlike(modalActions, data, "More like this' in out
+    # Rating >= 4 re-renders the strip anchored to the rated title.
+    assert "Because you rated" in out
+    assert "more like this" in out
+    # Most-recent-signal storage so the for-you rail names the just-rated title.
+    assert "ht_last_signal_v1" in out
+    assert "function saveLastSignal" in out
+    assert "function getLastSignal" in out
+    # Low rating steers away.
+    assert "fewer like" in out

@@ -2741,10 +2741,18 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
 
     # Platform filter buttons + Family Safe profile toggle (keeps Family (Telugu Focus) & My Taste accessible!)
     # data-platform is stamped on each pill so injectOttIcon draws the brand logo.
+    # A pill only renders when the catalog actually carries the platform: a
+    # configured platform with zero titles (ETV Win in some builds) must never
+    # lead the viewer to a dead, empty grid.
+    catalog_platforms = {
+        p for entry in modal_registry.values() for p in (entry.get("platforms") or [])
+    }
     plat_buttons = [
         '<button type="button" class="ht-chip is-active" data-filter-plat="ALL">All OTTs</button>'
     ]
     for plat in OTT_PLATFORMS:
+        if plat not in catalog_platforms:
+            continue
         plat_buttons.append(
             f'<button type="button" class="ht-chip" data-filter-plat="{html.escape(plat)}" '
             f'data-platform="{html.escape(plat)}" aria-label="Filter {html.escape(plat)} titles">{html.escape(plat)}</button>'

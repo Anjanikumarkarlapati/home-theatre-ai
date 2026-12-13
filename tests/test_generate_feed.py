@@ -1056,3 +1056,4 @@ def test_search_folds_diacritics_and_keeps_printable_keys() -> None:
     assert 'data-quick-search="english"' in output
     assert 'if (activeMovieLang !== "ALL" && candLang !== activeMovieLang) return;' not in output
     assert "const langPreferred = activeMovieLang" in output
+    assert "const LANG_WORDS" in output

@@ -283,6 +283,12 @@ def build_queries(genre: str, lang: str) -> list[dict[str, str]]:
             "template": "web_fan_poll",
             "query": f"top {adj.lower()} {genre_low} movies of all time ranked IMDb fan poll",
         },
+        {
+            "channel": "web",
+            "action": "search",
+            "template": "web_imdb",
+            "query": f"imdb list {adj.lower()} {genre_low} movies highest rated",
+        },
     ]
 
 
@@ -451,7 +457,7 @@ def fetch_agent_signals(
     *,
     runner: Callable[..., Any] = run_channel,
     timeout: float = 30.0,
-    max_queries: int = 3,
+    max_queries: int = 4,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Best-effort Agent Reach fan signals for one genre+language. Never raises."""
     merged: dict[str, dict[str, Any]] = {}
@@ -516,10 +522,13 @@ def passes_rating_gate(
     imdb = float((signal or {}).get("imdb_rating") or 0.0)
     mentions = int((signal or {}).get("mentions") or 0)
     if relaxed:
+        # Fan-vouched path: a title TMDB has barely rated can still enter when
+        # fans vouch for it (IMDb >= 6.5, or >= 3 Reddit/web mentions with a
+        # decent TMDB average). One random 10/10 vote alone never passes.
         return bool(
             (bayes >= 6.0 and vc >= 5)
             or imdb >= 6.5
-            or (va >= 6.5 and vc >= 3 and mentions >= 3)
+            or (va >= 6.5 and vc >= 1 and mentions >= 3)
         )
     return bool((bayes >= 6.2 and vc >= 10) or imdb >= 6.8)
 
@@ -765,16 +774,19 @@ def expand_genres(
                 except Exception:
                     continue
 
-        # 2) TMDB discover tiers: strict acclaimed -> popular -> relaxed.
+        # 2) TMDB discover tiers: strict acclaimed -> popular -> relaxed ->
+        #    fan-vouched long tail (vote_count >= 1; only IMDb/Reddit-evidence
+        #    titles survive the gate below, so 1-vote junk cannot enter).
         if discover_fn is not None:
             strict_vc = 15 if lang == "te" else 40
             relaxed_vc = 5
             tiers = [
-                ("vote_average.desc", strict_vc, True),
-                ("popularity.desc", 8, True),
-                ("vote_average.desc", relaxed_vc, False),
+                ("vote_average.desc", strict_vc, True, (1, 2)),
+                ("popularity.desc", 8, True, (1, 2)),
+                ("vote_average.desc", relaxed_vc, False, (1, 2)),
+                ("popularity.desc", 1, False, (1, 2, 3)),
             ]
-            for sort_by, vote_gte, ott_only in tiers:
+            for sort_by, vote_gte, ott_only, pages in tiers:
                 if len(pool) >= need * 3:
                     break
                 try:
@@ -784,7 +796,7 @@ def expand_genres(
                         sort_by=sort_by,
                         vote_gte=vote_gte,
                         ott_only=ott_only,
-                        pages=(1, 2),
+                        pages=pages,
                     ) or []
                 except Exception as exc:
                     agent_errors.append(f"discover {genre}/{lang}: {exc}")

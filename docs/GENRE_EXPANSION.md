@@ -13,13 +13,16 @@ supply allows.
 Some per-language combinations cannot reach 50 with acclaimed originals no
 matter how hard we search. TMDB supply probe (vote_count >= 5):
 
-| Combination | TMDB total | Catalog before |
+| Combination | TMDB total (>=5 votes) | Catalog final |
 |---|---|---|
-| Telugu Sci-Fi | 9 | 3 |
-| Telugu Adventure | 19 | 10 |
-| Telugu Mystery | 19 | 21* |
-| Telugu Horror | 34 | 24 |
-| Hindi Sci-Fi | 25 | 6 |
+| Telugu Sci-Fi | 9 (20 at >=1 vote) | 9 |
+| Telugu Adventure | 19 | 26 |
+| Telugu Mystery | 19 | 33 |
+| Telugu Horror | 34 | 45 |
+| Hindi Sci-Fi | 25 | 22 |
+
+Final counts after the fan-vouched tier (>=1 vote + IMDb/Reddit evidence):
+every other genre×language combination is at or above the 55 target.
 
 \* classifier mood/genre inference can exceed the raw genre_id count.
 
@@ -66,8 +69,11 @@ Hard gates run regardless of score: TMDB `genre_ids` must contain the genre
 (kills Reddit joke picks), `original_language` must match the bucket,
 `is_dub` Telugu titles are excluded, and the rating gate requires
 Bayesian >= 6.2 with >= 10 votes (strict) or IMDb >= 6.8; the relaxed pass
-(Bayesian >= 6.0 with >= 5 votes, IMDb >= 6.5, or TMDB >= 6.5 with >= 3 votes
-plus >= 3 Reddit mentions) only runs when strict supply is exhausted.
+(Bayesian >= 6.0 with >= 5 votes, IMDb >= 6.5, or TMDB >= 6.5 with >= 1 vote
+plus >= 3 fan mentions) only runs when strict supply is exhausted. A final
+fan-vouched discover tier (vote_count >= 1, by popularity) exists for scarce
+combinations: titles there enter **only** with IMDb >= 6.5 or >= 3 fan
+mentions behind a >= 6.5 TMDB average, so one random 10/10 vote never ships.
 
 Streaming titles are enriched first (`require_ott=True`); theatrical titles
 only fill remaining slots and show as trailer cards, with the streaming

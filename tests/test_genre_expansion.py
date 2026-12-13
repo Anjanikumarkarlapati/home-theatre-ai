@@ -33,7 +33,7 @@ def test_query_templates_have_hierarchy_fewshot_and_verification() -> None:
 
 def test_build_queries_order_and_channels() -> None:
     queries = ge.build_queries("Horror", "te")
-    assert [q["channel"] for q in queries] == ["web", "reddit", "web"]
+    assert [q["channel"] for q in queries] == ["web", "reddit", "web", "web"]
     assert "horror" in queries[0]["query"] and "imdb" in queries[0]["query"].lower()
     assert "r/tollywood" in queries[1]["query"]
     assert all(q["action"] == "search" for q in queries)
@@ -119,7 +119,10 @@ def test_rating_gate_strict_and_relaxed() -> None:
     weak = {"vote_average": 9.0, "vote_count": 2}
     assert ge.passes_rating_gate(strong, None)
     assert not ge.passes_rating_gate(weak, None)
-    assert ge.passes_rating_gate(weak, {"mentions": 5}, relaxed=True) is False  # va>=6.5 vc>=3 fails (vc=2)
+    # Fan-vouched: 2 TMDB votes alone never pass, but >=3 fan mentions with a
+    # strong TMDB average do (scarce-genre long tail), as does an IMDb rating.
+    assert ge.passes_rating_gate(weak, {"mentions": 5}, relaxed=True) is True
+    assert ge.passes_rating_gate(weak, {"mentions": 1}, relaxed=True) is False
     assert ge.passes_rating_gate({"vote_average": 7.0, "vote_count": 4}, {"mentions": 4}, relaxed=True)
     assert ge.passes_rating_gate(weak, {"imdb_rating": 7.5}, relaxed=True)
 

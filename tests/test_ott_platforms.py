@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -38,16 +39,46 @@ def test_absent_platform_pill_is_not_rendered() -> None:
     assert 'data-filter-plat="ETV Win"' not in out
 
 
-def test_present_platform_pills_keep_curated_order() -> None:
-    """Pills keep the curated OTT_PLATFORMS order (Netflix, Prime, JioHotstar,
-    aha, SonyLIV, ZEE5, Sun NXT), not an alphabetical or catalog-scrambled one."""
+def test_platform_pill_row_is_exactly_the_catalog_carried_set() -> None:
+    """The pill row is exactly ["All OTTs"] + the curated OTT_PLATFORMS order
+    restricted to platforms the catalog carries — nothing missing, nothing
+    extra, anchor always present."""
     out = render_html(
         _feeds({"Movie A": ["ZEE5", "Netflix"], "Movie B": ["JioHotstar"]}),
         updated_utc="2026-12-13 12:00 UTC",
     )
-    order = [
-        out.index('data-filter-plat="Netflix"'),
-        out.index('data-filter-plat="JioHotstar"'),
-        out.index('data-filter-plat="ZEE5"'),
-    ]
-    assert order == sorted(order)
+    assert re.findall(r'data-filter-plat="([^"]+)"', out) == ["ALL", "Netflix", "JioHotstar", "ZEE5"]
+
+
+def test_built_catalog_launch_urls_are_allowlisted() -> None:
+    """Every launch action in the committed build must point at its platform's
+    allowlisted web host, and non-http TV deep links must use the platform's
+    own scheme (hotstar://, sunnxt://). Locks the redirect contract on every
+    rebuilt catalog."""
+    import json
+    import re
+    from urllib.parse import urlparse
+
+    import generate_feed
+
+    text = (REPO_ROOT / "index.html").read_text(encoding="utf-8")
+    m = re.search(r'<script id="ht-catalog-data" type="application/json">(.*?)</script>', text, re.S)
+    assert m, "catalog data script missing from index.html"
+    data = json.loads(m.group(1))
+    allowed = generate_feed.PLATFORM_ALLOWED_HOSTS
+    tv_schemes = {"JioHotstar": "hotstar", "Sun NXT": "sunnxt"}
+    checked_web = 0
+    for movie in data.values():
+        for act in movie.get("actions") or []:
+            plat = act.get("platform")
+            web = (act.get("web_url") or "").strip()
+            if web:
+                host = urlparse(web).hostname
+                assert host in allowed.get(plat, frozenset()), f"{plat} web host {host} not allowed"
+                checked_web += 1
+            tv = (act.get("tv_url") or "").strip()
+            if tv and not tv.startswith("http"):
+                assert tv.split(":")[0] == tv_schemes.get(plat, tv.split(":")[0]), (
+                    f"{plat} tv scheme {tv.split(':')[0]}"
+                )
+    assert checked_web >= 300, "built catalog lost its platform launch links"

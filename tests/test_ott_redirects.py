@@ -108,9 +108,8 @@ def test_launch_button_redirects_to_the_allowlisted_platform_host(browser):
             page.locator(f"[data-open-movie='{target['id']}']").first.click()
             page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
             btn = page.locator(f"#ht-modal-backdrop [data-platform='{plat}']").first
-            assert btn.get_attribute("data-platform") == plat
             btn.click()
-            page.wait_for_url(f"**{host_frag}/**", timeout=8000)
+            page.wait_for_url(re.compile(rf"https?://[^/]*{re.escape(host_frag)}"), timeout=8000)
             assert host_frag in page.url, f"{plat} redirected to {page.url}"
     finally:
         ctx.close()

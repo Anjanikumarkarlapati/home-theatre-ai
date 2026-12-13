@@ -988,9 +988,11 @@ def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
     assert "el.focus({ preventScroll: true });" in html_out
     assert "if ((backdrop && !backdrop.hidden) || searchOpen) return;" in html_out
 
-    # 6. Strict language-specific findSimilar & smooth horizontal scrolling
+    # 6. Language-aware findSimilar: strict in one language, mixed only in ALL
     assert "SIMILAR_STOPWORDS" in html_out
-    assert "if (candLang !== seedLang) return;" in html_out
+    assert "if (onlyLang) {" in html_out
+    assert "if (candLang !== seedLang && !crossLanguage) return;" in html_out
+    assert "similarAcrossLanguages" in html_out
     assert "if (seedLang === \"te\" && cand.is_dub && !seedIsDub) return;" in html_out
     assert "function getGlideTarget(el, axis)" in html_out
     assert "const baseLeft = getGlideTarget(rail, \"x\");" in html_out

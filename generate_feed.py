@@ -9036,6 +9036,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           }}
           return false;
         }};
+        const LANG_WORDS = new Set(["telugu", "hindi", "english"]);
         CATALOG_LIST.forEach((cand) => {{
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (!CATALOG_LANGS.has(candLang)) return;
@@ -9045,6 +9046,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           // Telugu-first while a Hindi/English title remains findable.
           const langPreferred = activeMovieLang !== "ALL" && candLang === activeMovieLang;
           const title = foldText(cand.title);
+          const langName = foldText(cand.language || LANG_LABELS[candLang] || "");
           const genres = (cand.genres || []).map((g) => foldText(g));
           // A platform chip ("Netflix", "Prime Video", "ZEE5") is a search too:
           // match the OTT names the card can actually launch.
@@ -9058,15 +9060,27 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           let tokenHit = false;
           let hitCount = 0;
           toks.forEach((t) => {{
-            const titleStartsWord = title.indexOf(t) === 0
-              && !/[a-z0-9]/.test(title.charAt(t.length) || " ");
-            if (titleStartsWord) {{ score += 6; tokenHit = true; hitCount += 1; }}
-            else if (wordHit(title, t)) {{ score += 5; tokenHit = true; hitCount += 1; }}
-            else if (t.length >= 4 && title.indexOf(t) !== -1) {{ score += 3; tokenHit = true; hitCount += 1; }}
-            else if (genres.some((g) => wordHit(g, t))) {{ score += 2.5; tokenHit = true; hitCount += 1; }}
-            else if (wordHit(primaryPlatform, t)) {{ score += 3.5; tokenHit = true; hitCount += 1; }}
-            else if (platforms.some((p) => wordHit(p, t))) {{ score += 3; tokenHit = true; hitCount += 1; }}
-            else if (wordHit(castBlob, t)) {{ score += 2; tokenHit = true; hitCount += 1; }}
+            let hit = false;
+            const isLangWord = LANG_WORDS.has(t);
+            if (isLangWord) {{
+              // "hindi" names a language, not the substring inside "lechindi".
+              if (wordHit(langName, t)) {{ score += 7; hit = true; }}
+              const langTitleStart = title.indexOf(t) === 0
+                && !/[a-z0-9]/.test(title.charAt(t.length) || " ");
+              if (langTitleStart) {{ score += 6; hit = true; }}
+              else if (wordHit(title, t)) {{ score += 5; hit = true; }}
+            }} else {{
+              const titleStartsWord = title.indexOf(t) === 0
+                && !/[a-z0-9]/.test(title.charAt(t.length) || " ");
+              if (titleStartsWord) {{ score += 6; hit = true; }}
+              else if (wordHit(title, t)) {{ score += 5; hit = true; }}
+              else if (t.length >= 4 && title.indexOf(t) !== -1) {{ score += 3; hit = true; }}
+              else if (genres.some((g) => wordHit(g, t))) {{ score += 2.5; hit = true; }}
+              else if (wordHit(primaryPlatform, t)) {{ score += 3.5; hit = true; }}
+              else if (platforms.some((p) => wordHit(p, t))) {{ score += 3; hit = true; }}
+              else if (wordHit(castBlob, t)) {{ score += 2; hit = true; }}
+            }}
+            if (hit) {{ tokenHit = true; hitCount += 1; }}
           }});
           if (tokenHit) tokenHitAny = true;
           // Every typed word hitting beats a single loose word: "mahesh babu"

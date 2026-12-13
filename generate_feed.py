@@ -8009,7 +8009,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         "into", "who", "when", "where", "after", "before", "while", "about", "are",
         "was", "were", "has", "have", "had", "not", "but", "you", "she", "him", "its"
       ]);
-      function findSimilar(movieId, maxResults) {{
+      function findSimilar(movieId, maxResults, crossLanguage, onlyLang) {{
         const data = CATALOG[String(movieId)];
         if (!data) return [];
         const max = maxResults || 6;
@@ -8039,10 +8039,13 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           if (String(cand.id) === String(data.id)) return;
           if (!cand || hiddenIds.has(Number(cand.id))) return;
           const candLang = String(cand.lang_code || "te").toLowerCase();
-          if (candLang !== seedLang) return;
+          if (onlyLang) {{
+            if (candLang !== onlyLang) return;
+          }} else if (candLang !== seedLang && !crossLanguage) return;
+          if (!CATALOG_LANGS.has(candLang)) return;
           if (seedLang === "te" && cand.is_dub && !seedIsDub) return;
 
-          let score = 0;
+          let score = candLang === seedLang ? 0.9 : 0.2;
           const candGenres = (cand.genre_ids && cand.genre_ids.length ? cand.genre_ids : (cand.genres || []));
           let genreOverlap = 0;
           candGenres.forEach((g) => {{
@@ -9182,6 +9185,24 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         return bits.slice(0, 2).join(", ") || "fans also like";
       }}
 
+      function similarAcrossLanguages(seed) {{
+        const seedLang = String(seed.lang_code || "te").toLowerCase();
+        const order = [seedLang, ...["te", "hi", "en"].filter((l) => l !== seedLang)];
+        const queues = order.map((lang) => findSimilar(seed.id, lang === seedLang ? 4 : 2, true, lang));
+        const out = [];
+        for (let slot = 0; slot < 4 && out.length < 8; slot += 1) {{
+          queues.forEach((queue) => {{
+            if (queue[slot] && out.length < 8) out.push(queue[slot]);
+          }});
+        }}
+        queues.forEach((queue) => {{
+          queue.forEach((cand) => {{
+            if (out.length < 8 && out.indexOf(cand) === -1) out.push(cand);
+          }});
+        }});
+        return out.slice(0, 8);
+      }}
+
       function renderSearchSimilar(seed) {{
         if (!searchSimilarWrap || !searchSimilar) return;
         searchSimilar.textContent = "";
@@ -9189,7 +9210,8 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           searchSimilarWrap.hidden = true;
           return;
         }}
-        const similar = findSimilar(seed.id, 8);
+        const cross = activeMovieLang === "ALL";
+        const similar = cross ? similarAcrossLanguages(seed) : findSimilar(seed.id, 8);
         searchSimilarTitle.textContent = "More like " + seed.title;
         similar.forEach((cand) => {{
           searchSimilar.appendChild(cardFromCatalog(cand, "search_similar", similarReason(cand, seed)));

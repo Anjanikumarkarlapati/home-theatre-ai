@@ -91,3 +91,62 @@ def test_search_title_recommends_alike(
         assert page.evaluate("() => document.getElementById('ht-search-similar-wrap').hidden")
     finally:
         ctx.close()
+
+
+def test_search_similar_stays_in_the_selected_language(browser: Any) -> None:
+    ctx, page = _open(browser, 1280, 720, tv=True, mobile=False)
+    try:
+        for lang in ("te", "hi", "en"):
+            page.select_option("#ht-movie-lang", lang)
+            page.wait_for_timeout(300)
+            card = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
+            title = card.locator("h3").inner_text().strip()
+            seed_id = card.get_attribute("data-movie-id") or ""
+
+            page.locator("#ht-search-trigger").click()
+            page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
+            page.locator("#ht-global-search").fill(title)
+            page.wait_for_function("() => !document.getElementById('ht-search-similar-wrap').hidden")
+            page.wait_for_timeout(250)
+
+            langs = page.evaluate(
+                """() => [...new Set(
+                    [...document.querySelectorAll('#ht-search-similar .ht-card')]
+                        .map((c) => c.getAttribute('data-lang'))
+                )]"""
+            )
+            assert langs == [lang], f"{lang} mode leaked similar picks: {langs}"
+            assert page.evaluate(
+                """(id) => !document.querySelector(`#ht-search-similar .ht-card[data-movie-id="${id}"]`)""",
+                seed_id,
+            )
+            page.locator("#ht-search-close").click()
+            page.wait_for_timeout(200)
+    finally:
+        ctx.close()
+
+
+def test_search_similar_all_languages_spans_te_hi_en(browser: Any) -> None:
+    ctx, page = _open(browser, 1280, 720, tv=True, mobile=False)
+    try:
+        page.select_option("#ht-movie-lang", "ALL")
+        page.wait_for_timeout(300)
+        card = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
+        title = card.locator("h3").inner_text().strip()
+
+        page.locator("#ht-search-trigger").click()
+        page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
+        page.locator("#ht-global-search").fill(title)
+        page.wait_for_function("() => !document.getElementById('ht-search-similar-wrap').hidden")
+        page.wait_for_timeout(250)
+
+        langs = page.evaluate(
+            """() => [...new Set(
+                [...document.querySelectorAll('#ht-search-similar .ht-card')]
+                    .map((c) => c.getAttribute('data-lang'))
+            )]"""
+        )
+        assert {"te", "hi", "en"} <= set(langs), f"All Languages similar row was {langs}"
+        assert page.locator("#ht-search-similar .ht-card").count() == 8
+    finally:
+        ctx.close()

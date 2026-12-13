@@ -41,6 +41,7 @@ from genre_expansion import (
 from recommender import (
     diverse_pick,
     freshness_score,
+    interleave_rail_by_language,
     is_hidden_gem,
     is_new,
     parse_date,
@@ -2805,7 +2806,9 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     # Hidden Gems: high Bayesian quality, modest popularity, outside the Just
     # Added window. JustWatch's power-user lane — titles the hype passed by,
     # for viewers who have already seen the popular ones. The popularity cap
-    # is the pool's 60th percentile so the gate scales with the catalog.
+    # is the pool's 60th percentile so the gate scales with the catalog, and
+    # the rail interleaves te/hi/en (Telugu first) so it stays populated under
+    # any language filter, mirroring the Just Added rail.
     gem_pool: list[dict[str, Any]] = []
     gem_seen: set[int] = set()
     for source in ("fresh_ott", "classics_2000s", "nov_spotlight", "social_trending", "genre_expansion"):
@@ -2814,9 +2817,24 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             if mid and mid not in gem_seen:
                 gem_seen.add(mid)
                 gem_pool.append(m)
+
+    def _gem_lang_bucket(m: dict[str, Any]) -> str:
+        lang = str(m.get("original_language") or "te").lower()
+        if int(m.get("telugu_conf") or 0) >= 50:
+            return "te"
+        if lang == "hi" and not m.get("is_dub"):
+            return "hi"
+        if lang == "en" and not m.get("is_dub"):
+            return "en"
+        return ""
+
     pop_values = sorted(float(m.get("popularity") or 0.0) for m in gem_pool)
     gem_cap = pop_values[int(len(pop_values) * 0.6)] if pop_values else 0.0
-    hidden_gems = rank_rail([m for m in gem_pool if is_hidden_gem(m, gem_cap)], 18)
+    hidden_gems = interleave_rail_by_language(
+        [m for m in gem_pool if is_hidden_gem(m, gem_cap)],
+        18,
+        bucket_fn=_gem_lang_bucket,
+    )
     if len(hidden_gems) >= 8:
         rails_parts.append(
             _render_rail_section(
@@ -4935,10 +4953,10 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
   </footer>
 
   <div class="ht-search-overlay" id="ht-search-overlay" hidden>
-    <div class="ht-search-panel" role="dialog" aria-modal="true" aria-label="Search Telugu cinema">
+    <div class="ht-search-panel" role="dialog" aria-modal="true" aria-label="Search Telugu, Hindi and English cinema">
       <div class="ht-search-top" data-tv-row="controls">
         <svg class="ht-search-glyph" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <input type="search" id="ht-global-search" class="ht-search-input" placeholder="Search titles, genres or moods (funny, edge of seat, family)…" autocomplete="off" spellcheck="false" aria-label="Search the full Telugu catalog">
+        <input type="search" id="ht-global-search" class="ht-search-input" placeholder="Search Telugu, Hindi &amp; English titles, genres or moods…" autocomplete="off" spellcheck="false" aria-label="Search the full Telugu, Hindi and English catalog">
         <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn-overlay" aria-label="Search by voice with the TV remote mic" hidden>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <span>Speak</span>
@@ -4959,13 +4977,15 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         <button type="button" class="ht-chip ht-quick-search" data-quick-search="Netflix">Netflix</button>
         <button type="button" class="ht-chip ht-quick-search" data-quick-search="Amazon Prime Video">Prime Video</button>
         <button type="button" class="ht-chip ht-quick-search" data-quick-search="ZEE5">ZEE5</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="hindi">Hindi</button>
+        <button type="button" class="ht-chip ht-quick-search" data-quick-search="english">English</button>
       </div>
       <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
       <div class="ht-search-similar-wrap" id="ht-search-similar-wrap" hidden>
         <h3 class="ht-search-similar-title" id="ht-search-similar-title"></h3>
         <div class="ht-search-results ht-search-similar" id="ht-search-similar" data-tv-row="grid"></div>
       </div>
-      <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog: try “thriller”, “family comedy” or a title.</p>
+      <p class="ht-search-hint" id="ht-search-hint">Type to search Telugu, Hindi &amp; English titles, genres or moods: try “thriller”, “family comedy” or a title.</p>
     </div>
   </div>
 
@@ -6269,10 +6289,10 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
 
         const searchEl = document.getElementById("ht-global-search");
         if (searchEl) {{
-          searchEl.placeholder = isTe
-            ? "Search titles, genres or moods (funny, edge of seat, family)…"
-            : "Search " + langAdj + " titles, genres or moods (funny, edge of seat, family)…";
-          searchEl.setAttribute("aria-label", activeMovieLang === "ALL" ? "Search the full multi-language catalog" : ("Search the full " + langName + " catalog"));
+          // Search always spans all three languages now; the active pill only
+          // reorders results and filters the rails, never the search index.
+          searchEl.placeholder = "Search Telugu, Hindi & English titles, genres or moods…";
+          searchEl.setAttribute("aria-label", "Search the full Telugu, Hindi and English catalog");
         }}
       }}
 
@@ -9019,7 +9039,11 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         CATALOG_LIST.forEach((cand) => {{
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (!CATALOG_LANGS.has(candLang)) return;
-          if (activeMovieLang !== "ALL" && candLang !== activeMovieLang) return;
+          // Search spans the whole hub (Telugu + Hindi + English) instead of
+          // hiding two-thirds of the catalog behind the active language pill.
+          // The active language still wins ties below, so a Telugu search stays
+          // Telugu-first while a Hindi/English title remains findable.
+          const langPreferred = activeMovieLang !== "ALL" && candLang === activeMovieLang;
           const title = foldText(cand.title);
           const genres = (cand.genres || []).map((g) => foldText(g));
           // A platform chip ("Netflix", "Prime Video", "ZEE5") is a search too:
@@ -9050,6 +9074,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           if (hitCount > 1) score += (hitCount - 1) * 1.5;
           if (mood && (cand.moods || []).indexOf(mood) !== -1) score += 5;
           if (score <= 0) return;
+          if (langPreferred) score += 2;
           if ((cand.actions || []).length) score += 0.5;
           score += ((cand.social && cand.social.match_pct) || 70) / 200;
           rows.push({{ score: score, cand: cand }});
@@ -9070,8 +9095,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         const hits = allHits.slice(0, 18);
         searchResults.hidden = hits.length === 0;
         if (searchHint) {{
-          const langName = LANG_LABELS[activeMovieLang] || "Telugu";
-          const catDesc = activeMovieLang === "ALL" ? "full catalog" : ("full " + langName + " catalog");
+          const catDesc = "full Telugu, Hindi & English catalog";
           if (hits.length) {{
             searchHint.textContent = allHits.length + " match" + (allHits.length === 1 ? "" : "es")
               + (allHits.length > hits.length ? " (showing " + hits.length + ")" : "")
@@ -9103,8 +9127,10 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const plat = document.createElement("span");
           plat.className = "ht-hit-plat";
           const acts = (cand.actions || []).map((a) => a.platform);
+          const hitLang = LANG_LABELS[String(cand.lang_code || "te").toLowerCase()] || cand.language || "";
           plat.textContent = [
             acts.length ? "▶ " + acts[0] : "Theatrical / OTT soon",
+            hitLang,
             cand.release_date || "",
             (cand.genres || []).slice(0, 2).join(", "),
           ].filter(Boolean).join("  ·  ");

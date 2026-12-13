@@ -1,0 +1,19 @@
+
+[2026-12-13T00:00:00Z] Task 18: Rating-driven alike recommendations (rate 4-5 stars -> modal strip re-renders 'Because you rated X N/5 - more like this' with 8 alike picks; last-signal anchor names the just-rated title in the for-you rail; low ratings steer away)
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/tests/test_rating_alike.py
+  - home-theatre-ai/tests/test_rating_alike_build.py
+  Verification: pytest tests/test_rating_alike.py tests/test_rating_alike_build.py -q -> 7 passed; sloplint unchanged (1 waived)
+
+[2026-12-13T00:00:00Z] Task 19: Hidden Gems rail (recommender.is_hidden_gem gate: bayesian >= 7, popularity <= pool P60, past new-release window; rail renders between mood rails and 2000s classics when >= 8 qualify; live build yields 18 gems)
+  Files changed:
+  - home-theatre-ai/recommender.py
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/tests/test_recommender.py
+  Verification: pytest tests/test_recommender.py -q -> 9 passed; section-hidden_gems present in rebuilt index.html
+
+[2026-12-13T00:00:00Z] Task 20: Roll for tonight dice button (header chip; picks one quality unseen title from the top-30 pool and opens its modal)
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  Verification: pytest tests -q -> 149 passed in 427s; sloplint 1 FAIL (pre-existing waived title)

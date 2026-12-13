@@ -1050,3 +1050,9 @@ def test_search_folds_diacritics_and_keeps_printable_keys() -> None:
     # OTT chips search the platform names the cards can launch.
     assert "wordHit(primaryPlatform, t)" in output
     assert "keywordMoodForQuery" in output
+    # Search covers all three languages, not just the active pill.
+    assert "full Telugu, Hindi & English catalog" in output
+    assert 'data-quick-search="hindi"' in output
+    assert 'data-quick-search="english"' in output
+    assert 'if (activeMovieLang !== "ALL" && candLang !== activeMovieLang) return;' not in output
+    assert "const langPreferred = activeMovieLang" in output

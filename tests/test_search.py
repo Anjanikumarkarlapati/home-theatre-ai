@@ -28,16 +28,19 @@ TV_UA = (
 )
 
 
-def _movie(mid: int, title: str, platform: str, genre_id: int, moods: list[str]) -> dict:
+def _movie(mid: int, title: str, platform: str, genre_id: int, moods: list[str],
+           lang: str = "te") -> dict:
+    lang_label = {"te": "Telugu", "hi": "Hindi", "en": "English"}.get(lang, "Telugu")
     return {
         "id": mid,
         "title": title,
-        "original_language": "te",
-        "lang_code": "te",
+        "original_language": lang,
+        "lang_code": lang,
+        "language": lang_label,
         "release_date": "2025-06-01",
         "vote_average": 7.9,
         "genre_ids": [genre_id],
-        "overview": "Telugu feature film used by the search test.",
+        "overview": "Feature film used by the search test.",
         "platforms": [platform],
         "poster_url": "",
         "cast": "Mahesh Babu" if mid == 1 else "Someone Else",
@@ -56,17 +59,29 @@ def _movie(mid: int, title: str, platform: str, genre_id: int, moods: list[str])
 
 @pytest.fixture(scope="module")
 def html_uri(tmp_path_factory: pytest.TempPathFactory) -> str:
+    movies = [
+        _movie(1, "Hi Nanna", "Netflix", 18, ["family"]),
+        _movie(2, "HIT: The First Case", "aha", 53, ["thriller"]),
+        _movie(3, "Nuvvu Naaku Nachav", "ZEE5", 35, ["comedy"]),
+        _movie(4, "Bāhubali: The Beginning", "Netflix", 28, ["adventure"]),
+        _movie(5, "Jawan", "Netflix", 28, ["adventure"], lang="hi"),
+        _movie(6, "Inception", "Amazon Prime Video", 28, ["thriller"], lang="en"),
+    ]
+    # Full catalog shape (mood_rails + monthly) so _normalize_legacy_feeds does
+    # not drop the Hindi/English entries: the legacy path is Telugu-only.
     feeds = {
-        "family_telugu": {
-            "fresh": [
-                _movie(1, "Hi Nanna", "Netflix", 18, ["family"]),
-                _movie(2, "HIT: The First Case", "aha", 53, ["thriller"]),
-                _movie(3, "Nuvvu Naaku Nachav", "ZEE5", 35, ["comedy"]),
-                _movie(4, "Bāhubali: The Beginning", "Netflix", 28, ["adventure"]),
-            ],
-            "picks": [],
+        "year": 2026,
+        "current_month": 12,
+        "fresh_ott": movies,
+        "social_trending": movies,
+        "classics_2000s": [],
+        "mood_rails": {
+            "family": [movies[0], movies[2]],
+            "thriller": [movies[1], movies[5]],
+            "comedy": [movies[2]],
+            "adventure": [movies[3], movies[4]],
         },
-        "my_taste": {"fresh": [], "picks": []},
+        "monthly": {str(m): (movies if m == 12 else []) for m in range(1, 13)},
     }
     out = tmp_path_factory.mktemp("search") / "index.html"
     out.write_text(render_html(feeds, updated_utc="2026-12-01 00:00 UTC"), encoding="utf-8")
@@ -167,6 +182,23 @@ def test_mood_word_still_returns_the_mood_rail(search_page) -> None:
     data = _results(search_page)
     assert data["titles"] and data["titles"][0] == "Nuvvu Naaku Nachav", data
     assert "match" in data["hint"]
+
+
+def test_search_spans_telugu_hindi_and_english(search_page) -> None:
+    # Default catalog language is Telugu; Hindi/English titles must still be found.
+    _type(search_page, "jawan")
+    data = _results(search_page)
+    assert data["titles"] == ["Jawan"], data
+    assert "Hindi" in data["meta"][0]
+
+    _type(search_page, "inception")
+    data = _results(search_page)
+    assert data["titles"] == ["Inception"], data
+    assert "English" in data["meta"][0]
+
+    _type(search_page, "hi nanna")
+    data = _results(search_page)
+    assert "Telugu" in data["meta"][0], data
 
 
 def test_remote_search_key_still_opens_the_overlay(search_page) -> None:

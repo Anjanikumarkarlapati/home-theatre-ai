@@ -7,6 +7,7 @@ from datetime import date
 from recommender import (
     diverse_pick,
     freshness_score,
+    interleave_rail_by_language,
     is_hidden_gem,
     is_new,
     quality_score,
@@ -127,3 +128,51 @@ def test_is_hidden_gem_gates() -> None:
         "social": {"bayesian": 7.4},
     }
     assert is_hidden_gem(social, popularity_cap=5.0, today="2026-12-13")
+
+
+def _lang_movie(mid: int, lang: str, score: float = 0.0) -> dict:
+    return {"id": mid, "title": f"{lang} {mid}", "lang": lang, "_score": score}
+
+
+def _bucket_by_lang(m: dict) -> str:
+    return str(m.get("lang") or "")
+
+
+def test_interleave_rail_leads_with_telugu_and_round_robins() -> None:
+    # Hindi outnumbers Telugu 2:1, but Telugu must still lead the rail and no
+    # language may run ahead of the others by more than one card.
+    items = (
+        [_lang_movie(1, "te", 9.0), _lang_movie(2, "te", 8.0), _lang_movie(3, "te", 7.0)]
+        + [_lang_movie(i, "hi", 6.0) for i in range(10, 16)]
+        + [_lang_movie(99, "en", 1.0)]
+    )
+    rail = interleave_rail_by_language(
+        items, 9, bucket_fn=_bucket_by_lang, score_fn=lambda m: m["_score"]
+    )
+    langs = [m["lang"] for m in rail]
+    assert langs[0] == "te"
+    assert langs[1] == "hi"
+    assert langs[2] == "en"
+    # No language appears twice in a row while another has cards left.
+    for i in range(1, len(langs)):
+        if langs[i] == langs[i - 1]:
+            remaining = set(langs[i:]) - {langs[i]}
+            assert not remaining, f"language {langs[i]} ran ahead: {langs}"
+
+
+def test_interleave_rail_respects_limit_and_skips_unknown_buckets() -> None:
+    items = [_lang_movie(i, "te", float(i)) for i in range(5)]
+    items += [_lang_movie(50 + i, "xx", 99.0) for i in range(3)]  # dubs / unknown
+    rail = interleave_rail_by_language(
+        items, 3, bucket_fn=_bucket_by_lang, score_fn=lambda m: m["_score"]
+    )
+    assert [m["lang"] for m in rail] == ["te", "te", "te"]
+    assert all(m["lang"] != "xx" for m in rail)
+
+
+def test_interleave_rail_single_language_keeps_ranking() -> None:
+    items = [_lang_movie(i, "hi", float(i)) for i in range(6)]
+    rail = interleave_rail_by_language(
+        items, 4, bucket_fn=_bucket_by_lang, score_fn=lambda m: m["_score"]
+    )
+    assert [m["id"] for m in rail] == [5, 4, 3, 2]

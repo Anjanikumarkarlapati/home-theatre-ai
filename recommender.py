@@ -24,6 +24,7 @@ __all__ = [
     "freshness_score",
     "is_new",
     "is_hidden_gem",
+    "interleave_rail_by_language",
     "similarity",
     "diverse_pick",
     "quality_score",
@@ -243,3 +244,44 @@ def rank_rail(
     """Relevance + diversity ordering for one rail."""
     scorer = score_fn or (lambda movie: quality_score(movie, today))
     return diverse_pick(items, limit, score_fn=scorer, penalty=penalty)
+
+
+def interleave_rail_by_language(
+    items: Sequence[dict[str, Any]],
+    limit: int | None = None,
+    *,
+    bucket_fn: Callable[[dict[str, Any]], str],
+    score_fn: Callable[[dict[str, Any]], float] | None = None,
+    today: date | str | None = None,
+    per_bucket: int = 12,
+    order: Sequence[str] = ("te", "hi", "en"),
+    penalty: float = 0.5,
+) -> list[dict[str, Any]]:
+    """Rank each language bucket, then round-robin them (Telugu first).
+
+    A single-language rail keeps its ranking; a mixed rail never lets one
+    language crowd out the others, so it stays populated under any language
+    filter. Items whose ``bucket_fn`` returns something outside ``order``
+    (dubs, unknown languages) are dropped.
+    """
+    scorer = score_fn or (lambda movie: quality_score(movie, today))
+    buckets: dict[str, list[dict[str, Any]]] = {key: [] for key in order}
+    for m in items:
+        key = bucket_fn(m)
+        if key in buckets:
+            buckets[key].append(m)
+    ranked = {
+        key: diverse_pick(values, per_bucket, score_fn=scorer, penalty=penalty)
+        for key, values in buckets.items()
+    }
+    target = len(list(items)) if limit is None else max(0, int(limit))
+    out: list[dict[str, Any]] = []
+    depth = max((len(values) for values in ranked.values()), default=0)
+    for index in range(depth):
+        for key in order:
+            values = ranked[key]
+            if index < len(values):
+                out.append(values[index])
+                if len(out) >= target:
+                    return out
+    return out

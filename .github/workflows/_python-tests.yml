@@ -74,7 +74,9 @@ jobs:
               tests/test_likes_picker.py \
               tests/test_ratings.py \
               tests/test_search_similar.py \
-              tests/test_ux_genre_and_scroll_lock.py
+              tests/test_ux_genre_and_scroll_lock.py \
+              tests/test_rating_alike.py \
+              tests/test_ott_redirects.py
           else
             python -m pytest -q --junitxml=reports/unit.xml \
               --ignore=tests/test_scroll_smoothness.py \

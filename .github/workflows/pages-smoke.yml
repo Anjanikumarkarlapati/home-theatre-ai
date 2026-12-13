@@ -35,7 +35,11 @@ jobs:
             if [ "$code" = "200" ] \
               && grep -q 'ht-rate-control' /tmp/live.html \
               && grep -q 'ht-likes-overlay' /tmp/live.html \
-              && grep -q 'section-new_arrivals' /tmp/live.html; then
+              && grep -q 'section-new_arrivals' /tmp/live.html \
+              && grep -q 'ht-dice-btn' /tmp/live.html \
+              && grep -q 'rollForTonight' /tmp/live.html \
+              && grep -q 'renderModalAlike' /tmp/live.html \
+              && grep -q 'ht_last_signal_v1' /tmp/live.html; then
               if [ "$event" != "workflow_run" ]; then
                 fresh="true"
                 break
@@ -59,5 +63,9 @@ jobs:
           grep -q 'ht-rate-control' /tmp/live.html
           grep -q 'ht-likes-overlay' /tmp/live.html
           grep -q 'section-new_arrivals' /tmp/live.html
+          grep -q 'ht-dice-btn' /tmp/live.html
+          grep -q 'rollForTonight' /tmp/live.html
+          grep -q 'renderModalAlike' /tmp/live.html
+          grep -q 'ht_last_signal_v1' /tmp/live.html
           grep -q 'Daily 00:00 IST' /tmp/live.html
           test "$fresh" = "true"

@@ -10,6 +10,7 @@ on:
       - "gemini_enrich.py"
       - "social_pulse.py"
       - "agent_reach_sources.py"
+      - "genre_expansion.py"
       - "recommender.py"
       - "tools/**"
       - "requirements.txt"
@@ -60,6 +61,7 @@ jobs:
           --ignore=tests/test_recommendation_quality.py
           --ignore=tests/test_likes_picker.py
           --ignore=tests/test_ratings.py
+          --ignore=tests/test_search_similar.py
           --ignore=tests/test_ux_genre_and_scroll_lock.py
 
       - name: Generate Telugu OTT movie feed

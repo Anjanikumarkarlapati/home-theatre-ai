@@ -42,7 +42,7 @@ Architecture (one reusable test worker, thin callers, separate live gate):
 
 - **Reusable worker** - [`_python-tests.yml`](.github/workflows/_python-tests.yml) installs Python 3.12, caches pip and Chromium, runs either `unit` or `ui`, and uploads a JUnit report artifact (kept 7 days).
 - **CI (unit)** - [`ci.yml`](.github/workflows/ci.yml) calls the worker for every push to `main` and every pull request; browser suites are excluded.
-- **UI tests** - [`ui-tests.yml`](.github/workflows/ui-tests.yml) calls the worker with Chromium for TV, desktop and mobile suites, including `test_likes_picker.py` and `test_ratings.py`. It also chains to every successful catalog refresh.
+- **UI tests** - [`ui-tests.yml`](.github/workflows/ui-tests.yml) calls the worker with Chromium for TV, desktop and mobile suites, including likes, ratings and search-similar coverage. It also chains to every successful catalog refresh.
 - **Catalog refresh** - [`weekly-update.yml`](.github/workflows/weekly-update.yml) rebuilds at 00:00 IST daily, does the full Gemini + link-verification rebuild twice a week, and commits `index.html` to `main`. Scheduled runs are never cancelled by pushes.
 - **CD live smoke** - [`pages-smoke.yml`](.github/workflows/pages-smoke.yml) runs after a successful refresh, polls the live Pages URL, asserts the rating, likes and Just Added surfaces, and checks the build stamp is under 6 hours old.
 - **Android TV APK** - [`build-apk.yml`](.github/workflows/build-apk.yml) builds and signs the shell when `android-tv-app/` changes, verifies `classes.dex`, uploads the artifact and publishes the release asset.

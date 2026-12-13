@@ -194,6 +194,24 @@ def test_lr_month_tabs_12th_tab_not_clipped(browser: Any, html_uri: str) -> None
             page.keyboard.press("ArrowRight")
             page.wait_for_timeout(70)
         page.wait_for_timeout(600)
+        # Let the tab strip's horizontal glide finish before measuring edges.
+        page.wait_for_function(
+            """() => new Promise((resolve) => {
+                const strip = document.querySelector('.ht-month-tabs');
+                let last = strip.scrollLeft;
+                let stable = 0;
+                const start = performance.now();
+                function tick() {
+                    const x = strip.scrollLeft;
+                    if (Math.abs(x - last) < 0.5) stable += 1; else stable = 0;
+                    last = x;
+                    if (stable >= 6 || performance.now() - start > 2500) resolve(true);
+                    else requestAnimationFrame(tick);
+                }
+                requestAnimationFrame(tick);
+            })""",
+            timeout=3500,
+        )
 
         bounds = page.evaluate(
             """() => {

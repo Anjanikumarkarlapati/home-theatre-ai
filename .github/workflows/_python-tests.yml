@@ -73,6 +73,7 @@ jobs:
               tests/test_recommendation_quality.py \
               tests/test_likes_picker.py \
               tests/test_ratings.py \
+              tests/test_search_similar.py \
               tests/test_ux_genre_and_scroll_lock.py
           else
             python -m pytest -q --junitxml=reports/unit.xml \
@@ -81,6 +82,7 @@ jobs:
               --ignore=tests/test_recommendation_quality.py \
               --ignore=tests/test_likes_picker.py \
               --ignore=tests/test_ratings.py \
+              --ignore=tests/test_search_similar.py \
               --ignore=tests/test_ux_genre_and_scroll_lock.py
           fi
 

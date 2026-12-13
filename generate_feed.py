@@ -32,6 +32,11 @@ from social_pulse import (
     scrape_monthly_telugu_releases,
 )
 from gemini_enrich import LANGUAGE_LABELS as GEMINI_LANGUAGE_LABELS, apply_gemini_enrichment
+from genre_expansion import (
+    count_by_genre_language,
+    expand_genres,
+    fetch_agent_signals,
+)
 from recommender import (
     diverse_pick,
     freshness_score,
@@ -301,8 +306,37 @@ def _tmdb_get(
             return resp.json()
         except requests.RequestException:
             if attempt == 2:
-                return {}
+                # Some networks reset Python's TLS handshake to TMDB while curl
+                # succeeds. Fall back to curl instead of silently returning {}
+                # (which would empty the catalog on those machines).
+                curled = _tmdb_get_via_curl(url, query, headers)
+                return curled if curled is not None else {}
     return {}
+
+
+def _tmdb_get_via_curl(url: str, query: dict[str, Any], headers: dict[str, str]) -> dict[str, Any] | None:
+    """TMDB GET via the system curl binary; None when curl is unavailable/fails."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("curl") or shutil.which("curl.exe")
+    if not exe:
+        return None
+    full_url = url + ("&" if "?" in url else "?") + "&".join(
+        f"{quote_plus(str(k))}={quote_plus(str(v))}" for k, v in query.items()
+    )
+    argv = [exe, "-s", "--max-time", "20"]
+    for key, value in (headers or {}).items():
+        argv += ["-H", f"{key}: {value}"]
+    argv.append(full_url)
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25, check=False)
+        if proc.returncode != 0 or not (proc.stdout or "").strip():
+            return None
+        parsed = json.loads(proc.stdout)
+        return parsed if isinstance(parsed, dict) else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def normalize_provider(provider_id: int | None, provider_name: str | None) -> str | None:
@@ -695,7 +729,7 @@ def verify_and_prune_live_links(
             movies_by_id.setdefault(int(m["id"]), []).append(m)
 
     _visit(catalog.get("hero"))
-    for k in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat"):
+    for k in ("fresh_ott", "social_trending", "classics_2000s", "nov_spotlight", "edge_of_seat", "genre_expansion"):
         for item in catalog.get(k) or []:
             _visit(item)
     for rail in (catalog.get("mood_rails") or {}).values():
@@ -1698,6 +1732,70 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
             monthly_buckets[current_month].append(fb_item)
             fb_id += 1
 
+    # 6. Genre expansion: top every selectable genre up to >50 fan-acclaimed
+    #    titles (overall, and per language where TMDB supply allows). Fan
+    #    evidence comes from Agent Reach (Reddit polls + web IMDb/JustWatch
+    #    lists) when installed; TMDB top-rated discover is always available.
+    #    Scarce combinations (e.g. Telugu Sci-Fi) are filled to their rated
+    #    ceiling and reported in genre_expansion_report — never padded with
+    #    dubs or low-vote filler. Disable with HT_GENRE_EXPAND=0.
+    genre_expansion: list[dict[str, Any]] = []
+    genre_expansion_report: dict[str, Any] = {}
+    if os.getenv("HT_GENRE_EXPAND", "1").strip() not in ("0", "false", "False", ""):
+        seen_existing: dict[int, dict[str, Any]] = {}
+        for bucket in [fresh_ott, classics_2000s, social_trending, *mood_rails.values(), *monthly_buckets.values()]:
+            for m in bucket or []:
+                if isinstance(m, dict) and m.get("id"):
+                    seen_existing.setdefault(int(m["id"]), m)
+
+        def _genre_discover(*, lang, genre_id, sort_by, vote_gte, ott_only, pages):
+            rows: list[dict[str, Any]] = []
+            for page in pages:
+                q_params: dict[str, Any] = {
+                    "with_genres": str(genre_id),
+                    "vote_count.gte": vote_gte,
+                    "sort_by": sort_by,
+                    "include_adult": "false",
+                    "page": page,
+                }
+                if lang:
+                    q_params["with_original_language"] = lang
+                if ott_only:
+                    q_params["watch_region"] = "IN"
+                    q_params["with_watch_monetization_types"] = "flatrate|free|ads"
+                    q_params["with_watch_providers"] = all_provider_ids
+                payload = _tmdb_get(session, api_key, "/discover/movie", q_params)
+                rows.extend(payload.get("results") or [])
+            return rows
+
+        def _genre_search(title: str, lang: str | None):
+            langs = (lang,) if lang else ("te", "hi", "en")
+            return enricher.search_title(title, None, langs)
+
+        def _genre_enrich(candidates: list[dict[str, Any]], require_ott: bool):
+            return enricher.enrich_batch([dict(c) for c in candidates], limit=len(candidates), require_ott=require_ott)
+
+        _agent_enabled = os.getenv("HT_GENRE_AGENT_REACH", "1").strip() not in ("0", "false", "False", "")
+        try:
+            _agent_timeout = float(os.getenv("HT_GENRE_AGENT_TIMEOUT", "30") or 30)
+        except ValueError:
+            _agent_timeout = 30.0
+        def _agent_fetch(genre_name: str, lang_code: str):
+            return fetch_agent_signals(genre_name, lang_code, timeout=_agent_timeout)
+
+        genre_expansion, genre_expansion_report = expand_genres(
+            existing_movies=list(seen_existing.values()),
+            discover_fn=_genre_discover,
+            search_fn=_genre_search,
+            enrich_fn=_genre_enrich,
+            agent_fetch_fn=_agent_fetch if _agent_enabled else None,
+        )
+        print(
+            f"genre-expansion: added={genre_expansion_report.get('added', 0)} "
+            f"shortfalls={len(genre_expansion_report.get('shortfalls_remaining') or [])} "
+            f"agent_calls={genre_expansion_report.get('agent_calls', 0)}"
+        )
+
     hero_candidates = (
         [m for m in fresh_ott if m.get("backdrop_url") and str(m.get("original_language") or "te").lower() == "te"]
         or [m for m in fresh_ott if m.get("backdrop_url")]
@@ -1715,6 +1813,8 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
         "classics_2000s": classics_2000s,
         "mood_rails": mood_rails,
         "monthly": {str(k): v for k, v in monthly_buckets.items()},
+        "genre_expansion": genre_expansion,
+        "genre_expansion_report": genre_expansion_report,
     }
 
 
@@ -2021,6 +2121,7 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
         catalog.get("classics_2000s") or [],
         catalog.get("new_arrivals") or [],
         catalog.get("edge_of_seat") or [],
+        catalog.get("genre_expansion") or [],
         *mood_rails.values(),
         *(catalog.get("monthly") or {}).values(),
     ):
@@ -2029,6 +2130,27 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
                 _decorate(m)
 
     metrics["edge_titles"] = len(edge_rail)
+    metrics["genre_expansion_titles"] = len(catalog.get("genre_expansion") or [])
+    _genre_unique: dict[int, dict[str, Any]] = {}
+    for _bucket in (
+        catalog.get("fresh_ott") or [],
+        catalog.get("social_trending") or [],
+        catalog.get("nov_spotlight") or [],
+        catalog.get("classics_2000s") or [],
+        catalog.get("new_arrivals") or [],
+        catalog.get("edge_of_seat") or [],
+        catalog.get("genre_expansion") or [],
+        *mood_rails.values(),
+        *(catalog.get("monthly") or {}).values(),
+    ):
+        for _m in _bucket or []:
+            if isinstance(_m, dict) and _m.get("id"):
+                _genre_unique.setdefault(int(_m["id"]), _m)
+    if catalog.get("hero") and isinstance(catalog["hero"], dict) and catalog["hero"].get("id"):
+        _genre_unique.setdefault(int(catalog["hero"]["id"]), catalog["hero"])
+    # Classify first, count second: genre_ids/lang_code are final only now.
+    catalog["genre_counts"] = count_by_genre_language(list(_genre_unique.values()))
+    metrics["genre_counts"] = catalog["genre_counts"]
     metrics["spotlight_titles"] = len(catalog["nov_spotlight"])
     metrics["nov_stats"] = catalog["nov_stats"]
     metrics["_engine"] = engine
@@ -2168,6 +2290,7 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "is_dub": bool(m.get("is_dub")),
         "trailer_url": f"https://www.youtube.com/results?search_query={yt_query}",
         "social": social,
+        "fan_consensus": dict(m.get("fan_consensus") or {}),
         "classifier": classifier_view,
     }
 
@@ -2393,6 +2516,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     _register_list(catalog.get("edge_of_seat") or [], "edge_of_seat")
     _register_list(catalog.get("social_trending") or [], "social_trending")
     _register_list(catalog.get("classics_2000s") or [], "classics_2000s")
+    _register_list(catalog.get("genre_expansion") or [], "genre_expansion")
     for mk_key, m_items in (catalog.get("mood_rails") or {}).items():
         _register_list(m_items, f"mood_{mk_key}")
     for m_key, m_items in (catalog.get("monthly") or {}).items():
@@ -4100,6 +4224,10 @@ html.ht-tv .ht-pair-panel {{
 .ht-search-results {{
   display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
 }}
+.ht-search-similar-wrap {{ margin-top: 20px; }}
+.ht-search-similar-title {{ margin: 0 0 10px; font-size: 1rem; font-weight: 600; color: var(--ink-primary); }}
+.ht-search-similar .ht-card {{ width: 100%; flex: initial; }}
+.ht-search-similar-wrap[hidden] {{ display: none; }}
 .ht-search-hit {{
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
   border-radius: 10px; background: var(--paper-a06); border: 1px solid var(--line-subtle);
@@ -4792,6 +4920,10 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         <button type="button" class="ht-chip ht-quick-search" data-quick-search="ZEE5">ZEE5</button>
       </div>
       <div class="ht-search-results" id="ht-search-results" data-tv-row="grid" hidden></div>
+      <div class="ht-search-similar-wrap" id="ht-search-similar-wrap" hidden>
+        <h3 class="ht-search-similar-title" id="ht-search-similar-title"></h3>
+        <div class="ht-search-results ht-search-similar" id="ht-search-similar" data-tv-row="grid"></div>
+      </div>
       <p class="ht-search-hint" id="ht-search-hint">Type to search the full Telugu catalog: try “thriller”, “family comedy” or a title.</p>
     </div>
   </div>
@@ -5982,6 +6114,12 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         const edgeScore = Number(cls.edge_score || 0);
         const matchPct = Number((cand.social && cand.social.match_pct) || 75);
         let score = matchPct;
+        // Fan consensus (IMDb + Reddit + TMDB Bayesian + streaming) outranks
+        // older picks when the viewer opens a genre: the best-rated fan
+        // favourite in this genre leads the showcase.
+        if (cand.fan_consensus && cand.fan_consensus.score) {{
+          score += Number(cand.fan_consensus.score) * 0.35;
+        }}
         if ((cand.actions || []).length > 0) score += 25;
         if (genre && genre !== "ALL") {{
           const gLow = String(genre).toLowerCase();
@@ -6120,7 +6258,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           if (parts.indexOf(mLbl) === -1) parts.push(mLbl);
         }}
         if (titleEl) titleEl.textContent = (parts.length ? parts.join(" · ") : "Genre Showcase") + " · " + langName;
-        if (subEl) subEl.textContent = matches.length + " classified titles · " + streamingMatches.length + " streaming now";
+        if (subEl) subEl.textContent = matches.length + " fan-ranked titles · " + streamingMatches.length + " streaming now · ranked by IMDb, Reddit & TMDB ratings";
 
         if (streamWrap && streamRail) {{
           if (streamingMatches.length >= 6) {{
@@ -6908,6 +7046,18 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
 
       document.addEventListener("keydown", (e) => {{
         window.__htLastKeyEvent = e;
+        // Physical keyboards collide with Android remote keyCodes: B=66 (OK),
+        // T=84 (Search), U=85 (Play), and digits 1-9 fire mood hotkeys. While a
+        // text field is focused a printable key is a character, not a command —
+        // let it through untouched so search, phone codes and notes type cleanly.
+        const typedTarget = e.target;
+        const isTyping = Boolean(typedTarget && (
+          typedTarget.isContentEditable
+          || typedTarget.tagName === "INPUT"
+          || typedTarget.tagName === "TEXTAREA"
+        )) && typeof e.key === "string" && e.key.length === 1
+          && !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (isTyping) return;
         const key = normalizeRemoteKey(e);
         // Held/repeated OK must not fire launches twice (Nine/9Now key-repeat guard)
         const isRepeat = Boolean(e.repeat);
@@ -7696,17 +7846,26 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         }}
 
         // 2. keyword / label fallback for short TV-remote queries
-        if (!mood) {{
-          Object.keys(MOOD_FALLBACK).forEach((word) => {{
-            if (!mood && q.indexOf(word) !== -1) mood = MOOD_FALLBACK[word];
-          }});
-          if (!mood) {{
-            (MENU || []).forEach((entry) => {{
-              if (!mood && entry.label && q.indexOf(entry.label.toLowerCase()) !== -1) mood = entry.key;
-            }});
-          }}
-        }}
+        if (!mood) mood = keywordMoodForQuery(q);
         moodQueryCache = {{ q: q, mood: mood }};
+        return mood;
+      }}
+
+      // Explicit mood words only ("funny", "edge of seat", a bar label). Kept
+      // separate from the statistical classifier so a typo that the model
+      // confidently labels as a mood can never masquerade as a real search.
+      function keywordMoodForQuery(rawQuery) {{
+        const q = (rawQuery || "").toLowerCase().trim();
+        if (!q) return null;
+        let mood = null;
+        Object.keys(MOOD_FALLBACK).forEach((word) => {{
+          if (!mood && q.indexOf(word) !== -1) mood = MOOD_FALLBACK[word];
+        }});
+        if (!mood) {{
+          (MENU || []).forEach((entry) => {{
+            if (!mood && entry.label && q.indexOf(entry.label.toLowerCase()) !== -1) mood = entry.key;
+          }});
+        }}
         return mood;
       }}
 
@@ -7859,6 +8018,12 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const watchable = Boolean(cand.actions && cand.actions.length);
           if (genreOverlap && watchable) score += 0.25;
           score += ((cand.social && cand.social.match_pct) || 70) / 500;
+          // Reddit word-of-mouth and fan rewatch are the "people like it" axis.
+          const social = cand.social || {{}};
+          score += Number(social.reddit_wom || 0) / 100 * 1.2;
+          score += Number(social.ig_buzz || 0) / 100 * 0.5;
+          score += Number(social.bayesian || 0) / 10 * 0.6;
+          score += Number(cand.freshness || 0) * 0.3;
           if (score > 0.3) rows.push({{ id: cand.id, score: score, cand: cand }});
         }});
         rows.sort((a, b) => b.score - a.score);
@@ -8586,6 +8751,9 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       const searchOverlay = document.getElementById("ht-search-overlay");
       const searchField = document.getElementById("ht-global-search");
       const searchResults = document.getElementById("ht-search-results");
+      const searchSimilarWrap = document.getElementById("ht-search-similar-wrap");
+      const searchSimilar = document.getElementById("ht-search-similar");
+      const searchSimilarTitle = document.getElementById("ht-search-similar-title");
       const searchHint = document.getElementById("ht-search-hint");
       let searchOpen = false;
       let viewAllOpen = false;
@@ -8690,31 +8858,68 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       function globalSearch(rawQuery, limit) {{
         const q = (rawQuery || "").trim();
         const mood = moodForQuery(q);
+        const keywordMood = keywordMoodForQuery(q);
         const toks = tokenizeText(q).filter((t) => t.length >= 2);
         if (!toks.length && !mood) return [];
         const rows = [];
+        let tokenHitAny = false;
+        // Whole-word hit: "hi" finds "Hi Nanna" but never "HIT: The First Case".
+        // Substring matching on a 2-letter token is what made old searches noisy.
+        const wordHit = (text, t) => {{
+          if (!text) return false;
+          let from = 0;
+          while (from <= text.length) {{
+            const at = text.indexOf(t, from);
+            if (at === -1) return false;
+            const before = at === 0 ? " " : text.charAt(at - 1);
+            const after = at + t.length >= text.length ? " " : text.charAt(at + t.length);
+            if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+            from = at + 1;
+          }}
+          return false;
+        }};
         CATALOG_LIST.forEach((cand) => {{
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (!CATALOG_LANGS.has(candLang)) return;
           if (activeMovieLang !== "ALL" && candLang !== activeMovieLang) return;
           const title = (cand.title || "").toLowerCase();
+          const genres = (cand.genres || []).map((g) => String(g).toLowerCase());
+          // A platform chip ("Netflix", "Prime Video", "ZEE5") is a search too:
+          // match the OTT names the card can actually launch.
+          const platforms = (cand.actions || []).map((a) => String((a && a.platform) || "").toLowerCase())
+            .concat((cand.platforms || []).map((p) => String(p || "").toLowerCase()))
+            .concat(Object.keys(cand.deeplinks || {{}}).map((p) => String(p).toLowerCase()));
+          const primaryPlatform = platforms.length ? platforms[0] : "";
+          const castBlob = (String(cand.director || "") + " " + String(cand.cast || "")
+            + " " + String(cand.language || "")).toLowerCase();
           let score = 0;
+          let tokenHit = false;
+          let hitCount = 0;
           toks.forEach((t) => {{
-            if (title.indexOf(t) === 0) score += 6;
-            else if (title.indexOf(t) !== -1) score += 4;
-            else if ((cand.genres || []).some((g) => String(g).toLowerCase().indexOf(t) !== -1)) score += 2.5;
-            else if (
-              String(cand.director || "").toLowerCase().indexOf(t) !== -1
-              || String(cand.cast || "").toLowerCase().indexOf(t) !== -1
-              || String(cand.language || "").toLowerCase().indexOf(t) !== -1
-            ) score += 2;
+            const titleStartsWord = title.indexOf(t) === 0
+              && !/[a-z0-9]/.test(title.charAt(t.length) || " ");
+            if (titleStartsWord) {{ score += 6; tokenHit = true; hitCount += 1; }}
+            else if (wordHit(title, t)) {{ score += 5; tokenHit = true; hitCount += 1; }}
+            else if (t.length >= 4 && title.indexOf(t) !== -1) {{ score += 3; tokenHit = true; hitCount += 1; }}
+            else if (genres.some((g) => wordHit(g, t))) {{ score += 2.5; tokenHit = true; hitCount += 1; }}
+            else if (wordHit(primaryPlatform, t)) {{ score += 3.5; tokenHit = true; hitCount += 1; }}
+            else if (platforms.some((p) => wordHit(p, t))) {{ score += 3; tokenHit = true; hitCount += 1; }}
+            else if (wordHit(castBlob, t)) {{ score += 2; tokenHit = true; hitCount += 1; }}
           }});
+          if (tokenHit) tokenHitAny = true;
+          // Every typed word hitting beats a single loose word: "mahesh babu"
+          // ranks full cast matches above unrelated "... Babu" credits.
+          if (hitCount > 1) score += (hitCount - 1) * 1.5;
           if (mood && (cand.moods || []).indexOf(mood) !== -1) score += 5;
           if (score <= 0) return;
           if ((cand.actions || []).length) score += 0.5;
           score += ((cand.social && cand.social.match_pct) || 70) / 200;
           rows.push({{ score: score, cand: cand }});
         }});
+        // The statistical classifier labels almost any string as a mood. With no
+        // literal title/genre/OTT match and no explicit mood word, that turns a
+        // typo into 18 unrelated titles — show an honest empty state instead.
+        if (!tokenHitAny && mood && !keywordMood) return [];
         rows.sort((a, b) => b.score - a.score);
         return rows.slice(0, limit || 18).map((r) => r.cand);
       }}
@@ -8722,15 +8927,23 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       function renderResults(rawQuery) {{
         if (!searchResults) return;
         searchResults.textContent = "";
-        const hits = rawQuery.trim().length >= 2 ? globalSearch(rawQuery, 18) : [];
+        const typed = rawQuery.trim();
+        const allHits = typed.length >= 2 ? globalSearch(rawQuery, 400) : [];
+        const hits = allHits.slice(0, 18);
         searchResults.hidden = hits.length === 0;
         if (searchHint) {{
           const langName = LANG_LABELS[activeMovieLang] || "Telugu";
           const catDesc = activeMovieLang === "ALL" ? "full catalog" : ("full " + langName + " catalog");
-          searchHint.textContent = hits.length
-            ? hits.length + " match" + (hits.length === 1 ? "" : "es")
-              + " — OK opens details · Play chip launches the OTT"
-            : "Type to search the " + catDesc + ": try “thriller”, “family comedy” or a title.";
+          if (hits.length) {{
+            searchHint.textContent = allHits.length + " match" + (allHits.length === 1 ? "" : "es")
+              + (allHits.length > hits.length ? " (showing " + hits.length + ")" : "")
+              + " — OK opens details · Play chip launches the OTT";
+          }} else if (typed.length >= 2) {{
+            searchHint.textContent = "No matches for “" + typed + "” in the " + catDesc
+              + ". Try a title, a genre (thriller) or a mood (funny).";
+          }} else {{
+            searchHint.textContent = "Type to search the " + catDesc + ": try “thriller”, “family comedy” or a title.";
+          }}
         }}
         hits.forEach((cand, i) => {{
           const btn = document.createElement("button");
@@ -8763,6 +8976,47 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           btn.appendChild(meta);
           searchResults.appendChild(btn);
         }});
+
+        const qNorm = comparableTitle(rawQuery);
+        let seed = null;
+        if (qNorm.length >= 3 && hits.length) {{
+          seed = hits.find((c) => comparableTitle(c.title) === qNorm)
+            || (comparableTitle(hits[0].title).startsWith(qNorm) ? hits[0] : null);
+        }}
+        renderSearchSimilar(seed);
+      }}
+
+      function comparableTitle(text) {{
+        return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      }}
+
+      function similarReason(cand, seed) {{
+        const seedGenres = new Set((seed.genres || []).map((g) => String(g).toLowerCase()));
+        const shared = (cand.genres || []).find((g) => seedGenres.has(String(g).toLowerCase()));
+        const sameMood = (cand.moods || []).find((m) => (seed.moods || []).includes(m));
+        const social = cand.social || {{}};
+        const bits = [];
+        if (shared) bits.push(shared);
+        else if (sameMood) bits.push(String(sameMood).replace(/_/g, " "));
+        if (Number(social.reddit_wom || 0) >= 80) bits.push("Reddit word-of-mouth");
+        else if (Number(social.ig_buzz || 0) >= 85) bits.push("fan rewatch");
+        else if (Number(social.bayesian || 0) >= 7.5) bits.push("audience favourite");
+        return bits.slice(0, 2).join(", ") || "fans also like";
+      }}
+
+      function renderSearchSimilar(seed) {{
+        if (!searchSimilarWrap || !searchSimilar) return;
+        searchSimilar.textContent = "";
+        if (!seed) {{
+          searchSimilarWrap.hidden = true;
+          return;
+        }}
+        const similar = findSimilar(seed.id, 8);
+        searchSimilarTitle.textContent = "More like " + seed.title;
+        similar.forEach((cand) => {{
+          searchSimilar.appendChild(cardFromCatalog(cand, "search_similar", similarReason(cand, seed)));
+        }});
+        searchSimilarWrap.hidden = similar.length === 0;
       }}
 
       function openSearch() {{
@@ -9275,8 +9529,16 @@ def main() -> None:
         f"Generated {out_path} | fresh: {len(catalog['fresh_ott'])} | "
         f"2000s classics: {len(catalog['classics_2000s'])} | "
         f"mood rails: {sum(len(v) for v in catalog['mood_rails'].values())} | "
+        f"genre expansion: {len(catalog.get('genre_expansion') or [])} | "
         f"month {cur_m} titles: {len(catalog['monthly'].get(str(cur_m), []))}"
     )
+    _gc = catalog.get("genre_counts") or {}
+    if _gc:
+        _thin = [
+            f"{g}:{v.get('total')}(te{v.get('te')}/hi{v.get('hi')}/en{v.get('en')})"
+            for g, v in sorted(_gc.items(), key=lambda kv: int(kv[1].get("total") or 0))
+        ]
+        print("genre counts (total[te/hi/en]): " + ", ".join(_thin))
 
 
 if __name__ == "__main__":

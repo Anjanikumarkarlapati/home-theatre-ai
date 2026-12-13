@@ -55,9 +55,10 @@ def test_platform_pill_row_is_exactly_the_catalog_carried_set() -> None:
 
 def test_built_catalog_launch_urls_are_allowlisted() -> None:
     """Every launch action in the committed build must point at its platform's
-    allowlisted web host, and non-http TV deep links must use the platform's
-    own scheme (hotstar://, sunnxt://). Locks the redirect contract on every
-    rebuilt catalog."""
+    allowlisted web host; non-http TV deep links must use the platform's exact
+    pinned scheme (hotstar for JioHotstar, sunnxt for Sun NXT) or, for any
+    other platform, a scheme the deployed client can launch
+    (CLIENT_TV_SCHEMES). Locks the redirect contract on every rebuilt catalog."""
     import json
     from urllib.parse import urlparse
 
@@ -103,5 +104,5 @@ def test_ott_logo_marks_ship() -> None:
     assert 'fill="#1A237E"' in out                             # SonyLIV tile
     assert '<tspan fill="#E879F9">5</tspan>' in out            # ZEE5 two-tone 5
     assert 'fill="#B91C1C"' in out                             # ETV Win tile
-    # Stale stand-in gone: the old tiny "prime" text label.
-    assert 'font-size="6.6"' not in out
+    # Stale stand-in gone: the old "prime" text wordmark.
+    assert ">prime<" not in out

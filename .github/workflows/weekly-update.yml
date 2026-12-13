@@ -30,8 +30,9 @@ permissions:
 
 concurrency:
   group: feed-${{ github.ref }}
-  # Never cancel a scheduled catalog build mid-commit. Push runs queue instead.
-  cancel-in-progress: false
+  # A new push supersedes an older build, but a scheduled build (queueing
+  # instead of cancelling) is never dropped by a push arriving mid-run.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   update-feed:

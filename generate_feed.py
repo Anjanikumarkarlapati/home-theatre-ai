@@ -7837,7 +7837,13 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
             for (let i = 0; i < model.vocab.length; i++) model._index[model.vocab[i]] = i;
           }}
           const counts = Object.create(null);
-          (q.match(/[a-z0-9]+/g) || []).forEach((t) => {{ counts[t] = (counts[t] || 0) + 1; }});
+          // Fold before counting: a raw "Bāhubali" regex-splits into "b"+"hubali",
+          // and the stray "b" alone used to classify the title as comedy (p=.88).
+          // Single-letter tokens carry no mood signal and are ignored.
+          (foldText(q).match(/[a-z0-9]+/g) || []).forEach((t) => {{
+            if (t.length < 2) return;
+            counts[t] = (counts[t] || 0) + 1;
+          }});
           const vec = [];
           Object.keys(counts).forEach((t) => {{
             const i = model._index[t];

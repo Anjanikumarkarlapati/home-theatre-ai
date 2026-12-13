@@ -1011,3 +1011,42 @@ def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
 
 
 
+
+
+def test_search_folds_diacritics_and_keeps_printable_keys() -> None:
+    """A TV keyboard types "baahubali"; TMDB stores "Bāhubali". The card's
+    data-title-search key must fold both to "bahubali", and the global remote
+    key handler must not swallow printable letters/space inside text fields."""
+    movie = {
+        "id": 256040,
+        "title": "Bāhubali: The Beginning",
+        "original_language": "te",
+        "release_date": "2015-07-10",
+        "vote_average": 8.1,
+        "genre_ids": [28],
+        "overview": "Epic action drama.",
+        "platforms": ["Netflix"],
+        "poster_url": "",
+        "deeplinks": {
+            "Netflix": {
+                "platform": "Netflix",
+                "package": "com.netflix.ninja",
+                "launch_url": "https://www.netflix.com/title/80002402",
+                "web_url": "https://www.netflix.com/title/80002402",
+            }
+        },
+    }
+    output = render_html(
+        {"family_telugu": {"fresh": [movie], "picks": []}, "my_taste": {"fresh": [], "picks": []}},
+        updated_utc="2026-12-01 00:00 UTC",
+    )
+    assert 'data-title-search="bahubali: the beginning"' in output
+    assert "function foldText(text)" in output
+    # Printable characters must reach the focused field, not fire remote commands.
+    assert "typedTarget.tagName === \"INPUT\"" in output
+    assert "if (isTyping) return;" in output
+    # The classifier only votes on words it knows (no class-prior mood for typos).
+    assert "if (vec.length && best && best.p >= 0.55) mood = best.mood;" in output
+    # OTT chips search the platform names the cards can launch.
+    assert "wordHit(primaryPlatform, t)" in output
+    assert "keywordMoodForQuery" in output

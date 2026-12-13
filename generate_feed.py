@@ -7855,7 +7855,10 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
             const p = 1 / (1 + Math.exp(-logit));
             if (!best || p > best.p) best = {{ mood: m, p: p }};
           }});
-          if (best && best.p >= 0.55) mood = best.mood;
+          // Only words the model actually knows can vote: with zero known
+          // tokens the sigmoid just returns the class prior, labelling any
+          // diacritic/typo string as the most common mood (usually comedy).
+          if (vec.length && best && best.p >= 0.55) mood = best.mood;
         }}
 
         // 2. keyword / label fallback for short TV-remote queries

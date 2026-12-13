@@ -200,6 +200,12 @@ def test_search_spans_telugu_hindi_and_english(search_page) -> None:
     data = _results(search_page)
     assert "Telugu" in data["meta"][0], data
 
+    # A language word is a language, not a title substring ("...chindi").
+    _type(search_page, "hindi")
+    data = _results(search_page)
+    assert data["titles"] == ["Jawan"], data
+    assert "Hindi" in data["meta"][0]
+
 
 def test_remote_search_key_still_opens_the_overlay(search_page) -> None:
     search_page.click("#ht-search-close")

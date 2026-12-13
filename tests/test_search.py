@@ -1,0 +1,179 @@
+"""Search overlay integrity: typing, honest empty states, OTT and mood matching.
+
+Root cause these lock in: the global remote-key engine mapped physical keyboard
+letters onto Android remote keyCodes (B=66 "OK", T=84 "Search", U=85 "Play") and
+digits onto mood hotkeys, so typing "Baahubali" or "Netflix" inside the search
+field silently dropped letters and could fire Search/Play. The same keydown
+engine also let the statistical mood classifier answer a typo with 18 unrelated
+titles instead of an empty state.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+playwright_sync = pytest.importorskip("playwright.sync_api")
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from generate_feed import render_html  # noqa: E402
+
+TV_UA = (
+    "Mozilla/5.0 (Linux; Android 11; HomeTheatreTV) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+def _movie(mid: int, title: str, platform: str, genre_id: int, moods: list[str]) -> dict:
+    return {
+        "id": mid,
+        "title": title,
+        "original_language": "te",
+        "lang_code": "te",
+        "release_date": "2025-06-01",
+        "vote_average": 7.9,
+        "genre_ids": [genre_id],
+        "overview": "Telugu feature film used by the search test.",
+        "platforms": [platform],
+        "poster_url": "",
+        "cast": "Mahesh Babu" if mid == 1 else "Someone Else",
+        "moods": moods,
+        "social": {"match_pct": 70},
+        "deeplinks": {
+            platform: {
+                "platform": platform,
+                "package": "com.example.ott",
+                "launch_url": "https://example.com/title/" + str(mid),
+                "web_url": "https://example.com/title/" + str(mid),
+            }
+        },
+    }
+
+
+@pytest.fixture(scope="module")
+def html_uri(tmp_path_factory: pytest.TempPathFactory) -> str:
+    feeds = {
+        "family_telugu": {
+            "fresh": [
+                _movie(1, "Hi Nanna", "Netflix", 18, ["family"]),
+                _movie(2, "HIT: The First Case", "aha", 53, ["thriller"]),
+                _movie(3, "Nuvvu Naaku Nachav", "ZEE5", 35, ["comedy"]),
+                _movie(4, "Bāhubali: The Beginning", "Netflix", 28, ["adventure"]),
+            ],
+            "picks": [],
+        },
+        "my_taste": {"fresh": [], "picks": []},
+    }
+    out = tmp_path_factory.mktemp("search") / "index.html"
+    out.write_text(render_html(feeds, updated_utc="2026-12-01 00:00 UTC"), encoding="utf-8")
+    return out.as_uri()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright_sync.sync_playwright() as p:
+        b = p.chromium.launch()
+        yield b
+        b.close()
+
+
+@pytest.fixture()
+def search_page(browser, html_uri: str):
+    page = browser.new_page(viewport={"width": 1280, "height": 720}, user_agent=TV_UA)
+    page.goto(html_uri, wait_until="domcontentloaded")
+    page.wait_for_timeout(600)
+    page.click("#ht-search-trigger")
+    page.wait_for_timeout(350)
+    yield page
+    page.close()
+
+
+def _type(page, text: str) -> None:
+    page.locator("#ht-global-search").click()
+    page.evaluate("document.getElementById('ht-global-search').value = ''")
+    if any(ord(ch) > 127 for ch in text):
+        page.keyboard.insert_text(text)
+        page.wait_for_timeout(350)
+        return
+    for ch in text:
+        page.keyboard.press("Space" if ch == " " else ch)
+        page.wait_for_timeout(55)
+    page.wait_for_timeout(350)
+
+
+def _results(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const hits = [...document.querySelectorAll('#ht-search-results .ht-search-hit')];
+          return {
+            value: document.getElementById('ht-global-search').value,
+            titles: hits.map((h) => (h.querySelector('b') || {}).textContent || ''),
+            meta: hits.map((h) => (h.querySelector('.ht-hit-plat') || {}).textContent || ''),
+            hint: (document.getElementById('ht-search-hint') || {}).textContent || '',
+            activeId: (document.activeElement || {}).id || '',
+          };
+        }"""
+    )
+
+
+def test_typing_letters_and_digits_inside_search_is_never_hijacked(search_page) -> None:
+    # b/t/u and digits 1-9 collide with remote keyCodes (OK/Search/Play/hotkeys).
+    _type(search_page, "but tub 249")
+    data = _results(search_page)
+    assert data["value"] == "but tub 249"
+    assert data["activeId"] == "ht-global-search", "focus must stay in the field"
+    # Typing digits must not switch the mood filter (hotkey 2 used to pick Comedy).
+    assert search_page.evaluate(
+        "document.querySelector('.ht-mood-pill.is-active').getAttribute('data-mood-filter')"
+    ) == "ALL"
+
+
+def test_short_token_matches_whole_words_only(search_page) -> None:
+    _type(search_page, "hi")
+    data = _results(search_page)
+    assert data["titles"] == ["Hi Nanna"], data
+    # "HIT: The First Case" starts with the letters but is not the word "hi".
+    assert "HIT: The First Case" not in data["titles"]
+
+
+def test_unknown_query_shows_no_matches_not_random_titles(search_page) -> None:
+    _type(search_page, "zzzzqqq")
+    data = _results(search_page)
+    assert data["titles"] == []
+    assert "No matches" in data["hint"]
+
+
+def test_ott_chip_searches_the_platform_catalog(search_page) -> None:
+    _type(search_page, "zee5")
+    data = _results(search_page)
+    assert data["titles"] == ["Nuvvu Naaku Nachav"], data
+    assert "ZEE5" in data["meta"][0]
+
+
+def test_diacritic_titles_match_ascii_typing(search_page) -> None:
+    # TMDB spells it "Bāhubali"; a TV keyboard types "baahubali".
+    for typed in ("baahubali", "bahubali", "Bāhubali"):
+        _type(search_page, typed)
+        data = _results(search_page)
+        assert data["titles"] == ["Bāhubali: The Beginning"], (typed, data)
+
+
+def test_mood_word_still_returns_the_mood_rail(search_page) -> None:
+    _type(search_page, "funny")
+    data = _results(search_page)
+    assert data["titles"] and data["titles"][0] == "Nuvvu Naaku Nachav", data
+    assert "match" in data["hint"]
+
+
+def test_remote_search_key_still_opens_the_overlay(search_page) -> None:
+    search_page.click("#ht-search-close")
+    search_page.wait_for_timeout(350)
+    search_page.evaluate("window.htHandleRemoteKey(84)")
+    search_page.wait_for_timeout(250)
+    assert search_page.evaluate(
+        "!document.getElementById('ht-search-overlay').hidden"
+    ) is True

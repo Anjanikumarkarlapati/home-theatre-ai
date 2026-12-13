@@ -7,6 +7,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -60,6 +61,18 @@ TMDB_BASE_URL = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w342"
 TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 JUSTWATCH_GRAPHQL_URL = "https://apis.justwatch.com/graphql"
+
+
+def _fold_search_text(text: str) -> str:
+    """Diacritic- and transliteration-tolerant key for the in-page search.
+
+    TMDB spells titles "Bāhubali", "Śiva", "Rākshasudu"; a TV keyboard types
+    "bahubali"/"baahubali". Strip combining marks and collapse doubled vowels so
+    both spellings meet in the middle. Mirrors foldText() in the page script.
+    """
+    folded = unicodedata.normalize("NFD", str(text or ""))
+    folded = "".join(ch for ch in folded if unicodedata.category(ch) != "Mn").lower()
+    return re.sub(r"([aeiou])\1+", r"\1", folded)
 
 OTT_PLATFORMS: dict[str, dict[str, Any]] = {
     "Netflix": {
@@ -2430,7 +2443,7 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         f'data-edge="{edge_score}" data-telugu="{telugu_conf}" '
         f'data-is-new="{is_new_flag}" '
         f'data-ott="{html.escape(best_platform)}" '
-        f'data-family-safe="{is_family_safe}" data-title-search="{html.escape(title.lower())}">'
+        f'data-family-safe="{is_family_safe}" data-title-search="{html.escape(_fold_search_text(title))}">'
         f"{poster_html}"
         f'<div class="ht-card-body">'
         f'<h3 class="ht-movie-title">{html.escape(title)}</h3>'
@@ -6360,7 +6373,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const langOk = CATALOG_LANGS.has(cardLang)
             && (activeMovieLang === "ALL" || cardLang === activeMovieLang);
           const queryMood = searchQuery ? moodForQuery(searchQuery) : null;
-          const titleOk = !searchQuery || titleStr.includes(searchQuery);
+          const titleOk = !searchQuery || titleStr.includes(foldText(searchQuery));
           const moodQueryOk = Boolean(queryMood && moods.indexOf(queryMood) !== -1);
           const searchOk = !inMonthly || titleOk || moodQueryOk;
           const moodOk = !inMonthly || activeMood === "ALL" || activeMood === "monthly_only" || moods.includes(activeMood);
@@ -7936,8 +7949,18 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         }}
       }}
 
+      // Diacritic-tolerant search key: TMDB writes "Bāhubali" and "Śiva" while a
+      // TV keyboard types "baahubali"/"siva". Strip combining marks and collapse
+      // doubled vowels so both spellings meet. Mirrors _fold_search_text().
+      function foldText(text) {{
+        let s = String(text || "");
+        if (typeof s.normalize === "function") {{
+          s = s.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+        }}
+        return s.toLowerCase().replace(/([aeiou])\\1+/g, "$1");
+      }}
       function tokenizeText(text) {{
-        return ((text || "").toLowerCase().match(/[a-z0-9]+/g) || []);
+        return (foldText(text).match(/[a-z0-9]+/g) || []);
       }}
 
       const SIMILAR_STOPWORDS = new Set([
@@ -8235,7 +8258,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           "data-family-safe",
           cand.is_family_safe !== false && (cand.genres || []).indexOf("Horror") === -1 ? "1" : "0"
         );
-        card.setAttribute("data-title-search", (cand.title || "").toLowerCase());
+        card.setAttribute("data-title-search", foldText(cand.title || ""));
         card.setAttribute("data-is-new", cand.is_new ? "1" : "0");
 
         const poster = document.createElement("div");
@@ -8882,16 +8905,16 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (!CATALOG_LANGS.has(candLang)) return;
           if (activeMovieLang !== "ALL" && candLang !== activeMovieLang) return;
-          const title = (cand.title || "").toLowerCase();
-          const genres = (cand.genres || []).map((g) => String(g).toLowerCase());
+          const title = foldText(cand.title);
+          const genres = (cand.genres || []).map((g) => foldText(g));
           // A platform chip ("Netflix", "Prime Video", "ZEE5") is a search too:
           // match the OTT names the card can actually launch.
-          const platforms = (cand.actions || []).map((a) => String((a && a.platform) || "").toLowerCase())
-            .concat((cand.platforms || []).map((p) => String(p || "").toLowerCase()))
-            .concat(Object.keys(cand.deeplinks || {{}}).map((p) => String(p).toLowerCase()));
+          const platforms = (cand.actions || []).map((a) => foldText((a && a.platform) || ""))
+            .concat((cand.platforms || []).map((p) => foldText(p)))
+            .concat(Object.keys(cand.deeplinks || {{}}).map((p) => foldText(p)));
           const primaryPlatform = platforms.length ? platforms[0] : "";
-          const castBlob = (String(cand.director || "") + " " + String(cand.cast || "")
-            + " " + String(cand.language || "")).toLowerCase();
+          const castBlob = foldText(String(cand.director || "") + " " + String(cand.cast || "")
+            + " " + String(cand.language || ""));
           let score = 0;
           let tokenHit = false;
           let hitCount = 0;

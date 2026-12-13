@@ -54,3 +54,9 @@ def test_rating_alike_feature_ships() -> None:
     assert "function getLastSignal" in out
     # Low rating steers away.
     assert "fewer like" in out
+
+
+def test_hidden_gems_rail_renders_or_absents() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-13 12:00 UTC")
+    # Thin fixture: fewer than 8 qualifying gems, so the rail must NOT render.
+    assert 'id="section-hidden_gems"' not in out

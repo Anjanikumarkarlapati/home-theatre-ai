@@ -7,6 +7,7 @@ from datetime import date
 from recommender import (
     diverse_pick,
     freshness_score,
+    is_hidden_gem,
     is_new,
     quality_score,
     rank_rail,
@@ -104,3 +105,25 @@ def test_rank_rail_respects_limit() -> None:
     items = [_movie(i, "comedy", score=float(i)) for i in range(10)]
     ranked = rank_rail(items, 3, today=TODAY, score_fn=lambda m: m["_score"])
     assert len(ranked) == 3
+
+
+def test_is_hidden_gem_gates() -> None:
+    gem = {"vote_average": 8.1, "popularity": 3.0, "release_date": "2019-05-01"}
+    assert is_hidden_gem(gem, popularity_cap=10.0, today="2026-12-13")
+    # Too popular to be a gem.
+    loud = {"vote_average": 7.2, "popularity": 120.0, "release_date": "2019-05-01"}
+    assert not is_hidden_gem(loud, 10.0, today="2026-12-13")
+    # Quality gate.
+    weak = {"vote_average": 6.4, "popularity": 2.0, "release_date": "2019-05-01"}
+    assert not is_hidden_gem(weak, 10.0, today="2026-12-13")
+    # Fresh titles belong to the Just Added lane, not here.
+    fresh = {"vote_average": 8.5, "popularity": 2.0, "release_date": "2026-12-10"}
+    assert not is_hidden_gem(fresh, 10.0, today="2026-12-13")
+    # Bayesian social score wins over raw vote_average.
+    social = {
+        "vote_average": 0.0,
+        "popularity": 1.0,
+        "release_date": "2018-02-02",
+        "social": {"bayesian": 7.4},
+    }
+    assert is_hidden_gem(social, popularity_cap=5.0, today="2026-12-13")

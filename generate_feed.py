@@ -41,6 +41,7 @@ from genre_expansion import (
 from recommender import (
     diverse_pick,
     freshness_score,
+    is_hidden_gem,
     is_new,
     parse_date,
     quality_score,
@@ -2798,6 +2799,32 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
                 cfg["subtitle"],
                 (catalog.get("mood_rails") or {}).get(mk) or [],
                 mood_tag=mk,
+            )
+        )
+
+    # Hidden Gems: high Bayesian quality, modest popularity, outside the Just
+    # Added window. JustWatch's power-user lane — titles the hype passed by,
+    # for viewers who have already seen the popular ones. The popularity cap
+    # is the pool's 60th percentile so the gate scales with the catalog.
+    gem_pool: list[dict[str, Any]] = []
+    gem_seen: set[int] = set()
+    for source in ("fresh_ott", "classics_2000s", "nov_spotlight", "social_trending", "genre_expansion"):
+        for m in catalog.get(source) or []:
+            mid = int(m.get("id") or 0)
+            if mid and mid not in gem_seen:
+                gem_seen.add(mid)
+                gem_pool.append(m)
+    pop_values = sorted(float(m.get("popularity") or 0.0) for m in gem_pool)
+    gem_cap = pop_values[int(len(pop_values) * 0.6)] if pop_values else 0.0
+    hidden_gems = rank_rail([m for m in gem_pool if is_hidden_gem(m, gem_cap)], 18)
+    if len(hidden_gems) >= 8:
+        rails_parts.append(
+            _render_rail_section(
+                "hidden_gems",
+                "Hidden Gems — Big Quality, Little Noise",
+                "Top-rated titles the hype passed by",
+                hidden_gems,
+                mood_tag="ALL",
             )
         )
 
@@ -7037,14 +7064,22 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         window.__htLastKeyEvent = e;
         // Physical keyboards collide with Android remote keyCodes: B=66 (OK),
         // T=84 (Search), U=85 (Play), and digits 1-9 fire mood hotkeys. While a
-        // text field is focused a printable key is a character, not a command —
-        // let it through untouched so search, phone codes and notes type cleanly.
+        // text field is focused a printable key is a character, not a command.
+        // Older TV WebViews report letters as key:"Unidentified" + keyCode 84/66,
+        // so judge by the focused field and the printable code range, not just
+        // by e.key.length (that was why "t" and space still vanished on TVs).
         const typedTarget = e.target;
-        const isTyping = Boolean(typedTarget && (
+        const isTextField = Boolean(typedTarget && (
           typedTarget.isContentEditable
           || typedTarget.tagName === "INPUT"
           || typedTarget.tagName === "TEXTAREA"
-        )) && typeof e.key === "string" && e.key.length === 1
+        ));
+        const keyCodeNum = Number(e.keyCode) || 0;
+        const printableCode = keyCodeNum === 32
+          || (keyCodeNum >= 48 && keyCodeNum <= 57)
+          || (keyCodeNum >= 65 && keyCodeNum <= 90);
+        const printableKey = typeof e.key === "string" && e.key.length === 1;
+        const isTyping = isTextField && (printableKey || printableCode)
           && !e.ctrlKey && !e.metaKey && !e.altKey;
         if (isTyping) return;
         const key = normalizeRemoteKey(e);

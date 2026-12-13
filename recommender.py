@@ -23,6 +23,7 @@ __all__ = [
     "parse_date",
     "freshness_score",
     "is_new",
+    "is_hidden_gem",
     "similarity",
     "diverse_pick",
     "quality_score",
@@ -86,6 +87,25 @@ def is_new(
         return False
     age = (_today(today) - released).days
     return -1 <= age <= window_days or 0 < -age <= 90
+
+
+def is_hidden_gem(
+    movie: dict[str, Any],
+    popularity_cap: float,
+    today: date | str | None = None,
+    *,
+    min_bayesian: float = 7.0,
+) -> bool:
+    """High quality, low noise: strong Bayesian score, modest popularity, past
+    the new-release window. The cap comes from the caller (a pool percentile) so
+    this gate stays a pure, offline-testable function."""
+    social = movie.get("social") or {}
+    bayesian = float(social.get("bayesian") or movie.get("vote_average") or 0.0)
+    if bayesian < min_bayesian:
+        return False
+    if float(movie.get("popularity") or 0.0) > max(0.0, float(popularity_cap)):
+        return False
+    return not is_new(movie.get("release_date"), today)
 
 
 def _tags(movie: dict[str, Any]) -> set[str]:

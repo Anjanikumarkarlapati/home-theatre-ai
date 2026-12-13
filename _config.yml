@@ -1,0 +1,5 @@
+theme: jekyll-theme-primer
+# Internal work plans contain Liquid-like code samples ({{ ... }}); excluding the
+# directory keeps GitHub Pages' Jekyll build from parsing them as templates.
+exclude:
+  - docs/plans

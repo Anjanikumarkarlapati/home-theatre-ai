@@ -4844,6 +4844,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       {"".join(plat_buttons)}
       <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
       <button type="button" class="ht-chip" id="reset-ignored" title="My Library: bring back titles you hid with Not for me">Reset Hidden</button>
+      <button type="button" class="ht-chip" id="ht-dice-btn" title="Can't decide? Roll one quality pick for tonight">Roll for tonight</button>
       <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">Top</button>
     </div>
   </header>
@@ -8857,6 +8858,30 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           setRating(next);
         }});
       }}
+
+      /* ---------------------------------------------------------------
+       * 7d. Roll for tonight: one quality unseen pick, no decision spiral
+       * --------------------------------------------------------------- */
+      function rollForTonight() {{
+        const skip = allHidden();
+        getLikes().forEach((id) => skip.add(id));
+        Object.keys(getRatings()).forEach((id) => skip.add(Number(id)));
+        const pool = CATALOG_LIST
+          .filter((cand) => matchesActiveFilters(cand, skip, false))
+          .sort((a, b) => (Number(b.is_new || 0) - Number(a.is_new || 0))
+            || (Number(b.freshness || 0) - Number(a.freshness || 0))
+            || (Number((b.social || {{}}).match_pct || 0) - Number((a.social || {{}}).match_pct || 0)))
+          .slice(0, 30);
+        if (!pool.length) {{
+          showToast("Nothing left to roll — restore watched titles first");
+          return;
+        }}
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        showToast("Tonight's pick: " + (pick.title || "Untitled"));
+        openMovieModal(String(pick.id));
+      }}
+      const diceBtn = document.getElementById("ht-dice-btn");
+      if (diceBtn) diceBtn.addEventListener("click", rollForTonight);
 
       /* ---------------------------------------------------------------
        * 8. Search: icon trigger -> full-catalog overlay

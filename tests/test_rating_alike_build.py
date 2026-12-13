@@ -60,3 +60,10 @@ def test_hidden_gems_rail_renders_or_absents() -> None:
     out = render_html(_feeds(), updated_utc="2026-12-13 12:00 UTC")
     # Thin fixture: fewer than 8 qualifying gems, so the rail must NOT render.
     assert 'id="section-hidden_gems"' not in out
+
+
+def test_dice_button_ships() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-13 12:00 UTC")
+    assert 'id="ht-dice-btn"' in out
+    assert "function rollForTonight" in out
+    assert "Tonight's pick" in out

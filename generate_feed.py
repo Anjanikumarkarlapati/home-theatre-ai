@@ -4755,6 +4755,19 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 html.ht-easy .ht-like-row {{ min-height: 60px; }}
 html.ht-easy .ht-like-title {{ font-size: 1.1rem; }}
 html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: var(--scrim-tv-solid) !important; }}
+/* --- Cold-start Pick 3 prompt: non-blocking, TV-focusable, never auto-opens --- */
+.ht-taste-onboard {{
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  margin: 16px var(--gutter) 4px; padding: 16px;
+  background: var(--bg-elevated); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+}}
+.ht-taste-onboard-text {{ min-width: 0; flex: 1 1 320px; }}
+.ht-taste-onboard-title {{ margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--ink-primary); }}
+.ht-taste-onboard-sub {{ margin: 0; font-size: 0.85rem; color: var(--ink-secondary); }}
+.ht-taste-onboard-actions {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
+html.ht-easy .ht-taste-onboard-title {{ font-size: 1.25rem; }}
+html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 .ht-header-tagline {{
   font-size: 0.84rem;
   color: var(--ink-secondary);
@@ -4909,6 +4922,25 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
     {hero_html}
 
     <div id="ht-rails-container">
+      <div class="ht-taste-onboard" id="ht-taste-onboard" hidden data-tv-row="controls">
+        <div class="ht-taste-onboard-text">
+          <p class="ht-taste-onboard-title">Sharper picks start with three titles</p>
+          <p class="ht-taste-onboard-sub">Pick three you love and this TV tunes its rails to your taste. Stored on this device only.</p>
+        </div>
+        <div class="ht-taste-onboard-actions">
+          <button type="button" class="ht-btn ht-btn--primary" id="ht-taste-start">Pick 3</button>
+          <button type="button" class="ht-chip" id="ht-taste-skip">Not now</button>
+        </div>
+      </div>
+      <section class="ht-rail-section" id="section-continue_watching" data-mood-section="ALL" hidden>
+        <div class="ht-rail-header">
+          <div>
+            <h2>Continue Watching</h2>
+            <p class="ht-rail-sub" id="ht-continue-sub">Titles you opened in an OTT app, not yet marked watched</p>
+          </div>
+        </div>
+        <div id="rail-continue_watching" data-tv-row="rail"></div>
+      </section>
       {"".join(rails_parts)}
     </div>
 
@@ -5015,7 +5047,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       <div class="ht-likes-head">
         <div>
           <h2 id="ht-likes-title">Pick a few you like</h2>
-          <p class="ht-rail-sub">Saved on this device. No account, no upload.</p>
+          <p class="ht-rail-sub" id="ht-likes-sub">Saved on this device. No account, no upload.</p>
         </div>
         <button type="button" class="ht-chip" id="ht-likes-close">Close</button>
       </div>
@@ -5646,11 +5678,58 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       // Most-recent taste signal: rating or watch, so the for-you rail can name
       // the title the viewer JUST acted on instead of an older one.
       const SIGNAL_KEY = "ht_last_signal_v1";
+      const TASTE_DISMISS_KEY = "ht_taste_onboard_v1";
       function saveLastSignal(sig) {{
         try {{ localStorage.setItem(SIGNAL_KEY, JSON.stringify(sig)); }} catch (_) {{}}
       }}
       function getLastSignal() {{
         try {{ return JSON.parse(localStorage.getItem(SIGNAL_KEY) || "null"); }} catch (_) {{ return null; }}
+      }}
+
+      // Continue Watching shelf (launch-based, honest): the hub hands playback
+      // to external OTT apps, so it cannot know seek position. It records which
+      // titles were launched on this TV and keeps them until marked watched or
+      // dismissed with Not for me. Newest first, capped at 20 records.
+      const PROGRESS_KEY = "ht_in_progress_v1";
+      function getInProgress() {{
+        try {{
+          const raw = JSON.parse(localStorage.getItem(PROGRESS_KEY) || "[]");
+          if (!Array.isArray(raw)) return [];
+          return raw
+            .filter((rec) => rec && Number(rec.id))
+            .map((rec) => ({{
+              id: Number(rec.id),
+              ts: Number(rec.ts || 0),
+              platform: String(rec.platform || "")
+            }}))
+            .sort((a, b) => b.ts - a.ts);
+        }} catch (_) {{
+          return [];
+        }}
+      }}
+      function saveInProgress(list) {{
+        try {{
+          localStorage.setItem(PROGRESS_KEY, JSON.stringify((list || []).slice(0, 20)));
+        }} catch (_) {{}}
+      }}
+      function recordInProgress(movieId, platform) {{
+        const id = Number(movieId) || 0;
+        if (!id || !CATALOG[String(id)]) return;
+        const all = getInProgress();
+        const old = all.find((rec) => rec.id === id);
+        const next = [{{
+          id: id,
+          ts: Date.now(),
+          platform: String(platform || (old && old.platform) || "")
+        }}].concat(all.filter((rec) => rec.id !== id));
+        saveInProgress(next);
+        if (typeof renderContinueWatching === "function") renderContinueWatching();
+      }}
+      function clearInProgress(movieId) {{
+        const id = Number(movieId) || 0;
+        if (!id) return;
+        saveInProgress(getInProgress().filter((rec) => rec.id !== id));
+        if (typeof renderContinueWatching === "function") renderContinueWatching();
       }}
 
       function getLaunches() {{
@@ -6775,6 +6854,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const set = getHidden();
           set.add(Number(data.id));
           saveHidden(set);
+          clearInProgress(Number(data.id));
           saveLastSignal({{ type: "watched", id: Number(data.id), value: 0 }});
           applyFilters();
           renderLibrary();
@@ -6790,6 +6870,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           const set = getIgnored();
           set.add(Number(data.id));
           saveIgnored(set);
+          clearInProgress(Number(data.id));
           applyFilters();
           renderLibrary();
           closeMovieModal();
@@ -7258,6 +7339,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           }}
           if (playData && (playData.actions || []).length) {{
             const act = resolvePreferredAction(String(playData.id)) || playData.actions[0];
+            recordInProgress(Number(playData.id), (act && act.platform) || "");
             launchMovieAction(act, playData.trailer_url);
           }}
           return;
@@ -7470,6 +7552,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           e.stopPropagation();
           const mid = ottLaunch.getAttribute("data-movie-id");
           const plat = ottLaunch.getAttribute("data-platform");
+          if (mid) recordInProgress(Number(mid), plat || "");
           const resolved = mid ? resolvePreferredAction(mid, plat) : null;
           const act = resolved || {{
             platform: plat || "",
@@ -8556,6 +8639,64 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         return vec;
       }}
 
+      // Positive taste signals with weights + human titles, used as per-card
+      // evidence anchors (IMDb Top Picks / Netflix "Because you watched" rule).
+      function tasteSignalList(watchedIds, likedIds, ratings) {{
+        const byId = new Map();
+        const put = (id, kind, value, weight) => {{
+          const cand = CATALOG[String(id)];
+          if (!cand) return;
+          const key = Number(id);
+          const prev = byId.get(key);
+          if (!prev || weight > prev.weight) {{
+            byId.set(key, {{
+              id: key, kind: kind, value: value,
+              title: cand.title || "Untitled", weight: weight
+            }});
+          }}
+        }};
+        (likedIds || []).forEach((id) => put(id, "liked", 0, 1.35));
+        (watchedIds || []).slice().reverse().forEach((id, idx) => {{
+          const cand = CATALOG[String(id)];
+          const fresh = cand ? Number(cand.freshness || 0) : 0;
+          put(id, "watched", 0, 1 + fresh * 0.3 + Math.max(0, 4 - idx) * 0.05);
+        }});
+        Object.keys(ratings || {{}}).forEach((id) => {{
+          const value = Number(ratings[id]);
+          if (value >= 4) put(Number(id), "rated", value, value === 5 ? 1.5 : 1.1);
+          else if (value === 3) put(Number(id), "rated", value, 0.35);
+        }});
+        return Array.from(byId.values());
+      }}
+
+      function bestTasteAnchor(cand, signals) {{
+        if (!cand || !signals || !signals.length) return null;
+        const candMs = (cand.classifier && cand.classifier.mood_scores) || {{}};
+        const candGenres = new Set((cand.genres || []).map((g) => String(g).toLowerCase()));
+        let best = null;
+        let bestScore = 0;
+        signals.forEach((sig) => {{
+          if (Number(sig.id) === Number(cand.id)) return;
+          const anchor = CATALOG[String(sig.id)];
+          if (!anchor) return;
+          const anchorMs = (anchor.classifier && anchor.classifier.mood_scores) || {{}};
+          const moodCos = cosine(anchorMs, candMs);
+          const anchorGenres = new Set((anchor.genres || []).map((g) => String(g).toLowerCase()));
+          let shared = 0;
+          anchorGenres.forEach((g) => {{ if (candGenres.has(g)) shared += 1; }});
+          const union = new Set([...anchorGenres, ...candGenres]).size || 1;
+          const genreOverlap = shared / union;
+          if (moodCos < 0.35 && genreOverlap < 0.25) return;
+          const score = (moodCos * 2.0 + genreOverlap * 1.2)
+            * (0.6 + Math.min(2, Number(sig.weight) || 1) * 0.25);
+          if (score > bestScore) {{
+            bestScore = score;
+            best = {{ id: sig.id, title: sig.title, kind: sig.kind, value: sig.value }};
+          }}
+        }});
+        return best;
+      }}
+
       function forYouScore(cand, prof, topPlatform) {{
         const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
         let score = cosine(prof.moodW, mScores) * 2.6;
@@ -8581,16 +8722,150 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         return score;
       }}
 
-      function forYouReason(cand, prof, topPlatform, leadPrefix) {{
+      function forYouReason(cand, prof, topPlatform, leadPrefix, anchor) {{
         const bits = [];
-        if (leadPrefix) bits.push(leadPrefix);
+        if (leadPrefix) {{
+          bits.push(leadPrefix);
+        }} else if (anchor && anchor.title) {{
+          const shortTitle = anchor.title.length > 24
+            ? anchor.title.slice(0, 23).trim() + "…"
+            : anchor.title;
+          bits.push((anchor.kind === "liked" ? "More like " : "Like ") + shortTitle);
+        }}
         const ms = (cand.classifier && cand.classifier.mood_scores) || {{}};
         if (cosine(prof.moodW, ms) >= 0.55) bits.push("same mood");
         const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
         if (year && (prof.decW[Math.floor(year / 10) * 10] || 0) > 0) bits.push("matches your era");
         if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) bits.push("on " + topPlatform);
         if (cand.is_new) bits.push("new this week");
+        if (!bits.length) bits.push("matches your taste");
         return bits.slice(0, 2).join(", ");
+      }}
+
+      function isTasteOnboardDismissed() {{
+        try {{ return localStorage.getItem(TASTE_DISMISS_KEY) === "1"; }} catch (_) {{ return false; }}
+      }}
+
+      function syncTasteOnboard(hasSignals) {{
+        const el = document.getElementById("ht-taste-onboard");
+        if (!el) return;
+        el.hidden = Boolean(hasSignals) || isTasteOnboardDismissed() || activeMood !== "ALL";
+      }}
+
+      // Continue Watching shelf: launched titles still unseen in the library,
+      // filtered by the active language / OTT / profile, newest launch first.
+      function renderContinueWatching() {{
+        const sec = document.getElementById("section-continue_watching");
+        const rail = document.getElementById("rail-continue_watching");
+        const sub = document.getElementById("ht-continue-sub");
+        if (!sec || !rail) return;
+        const hiddenIds = allHidden();
+        const progress = getInProgress();
+        const seen = new Set();
+        const items = [];
+        for (let i = 0; i < progress.length && items.length < 12; i++) {{
+          const rec = progress[i];
+          if (seen.has(rec.id)) continue;
+          seen.add(rec.id);
+          const cand = CATALOG[String(rec.id)];
+          if (!cand || hiddenIds.has(rec.id)) continue;
+          if (!matchesActiveFilters(cand, hiddenIds, false)) continue;
+          items.push({{ cand: cand, rec: rec }});
+        }}
+        rail.textContent = "";
+        // Keep the empty shelf out of `.ht-rail` queries until it has cards, so
+        // the first rail in the DOM is always the live Just Added rail.
+        rail.classList.toggle("ht-rail", items.length > 0);
+        items.forEach((row) => {{
+          const plat = row.rec.platform || ((row.cand.actions || [])[0] || {{}}).platform || "";
+          const reason = plat
+            ? ("Continue on " + plat + " · not marked watched")
+            : "Opened on this TV · not marked watched";
+          rail.appendChild(cardFromCatalog(row.cand, "continue_watching", reason));
+        }});
+        sec.hidden = activeMood !== "ALL" || items.length === 0;
+        if (sub) {{
+          if (!items.length) {{
+            sub.textContent = "Titles you opened in an OTT app, not yet marked watched";
+          }} else {{
+            const topPlat = items[0].rec.platform || "";
+            sub.textContent = items.length + (items.length === 1 ? " title" : " titles")
+              + " opened on this TV, not yet marked watched"
+              + (topPlat ? " · latest on " + topPlat : "");
+          }}
+        }}
+        invalidateTvNavCache();
+      }}
+
+      // Taste-ordered discovery rails: the first editorial rows stay pinned;
+      // mood/genre rails plus Hidden Gems and 2000s Classics sort by affinity.
+      const TASTE_PINNED_RAILS = new Set([
+        "continue_watching", "new_arrivals", "fresh_ott", "nov_spotlight", "social_trending"
+      ]);
+      const RAIL_SECTION_IDS = (sec) => String(sec && sec.id || "").replace(/^section-/, "");
+
+      function railSectionChildren() {{
+        const wrap = document.getElementById("ht-rails-container");
+        if (!wrap) return [];
+        return Array.from(wrap.children).filter(
+          (el) => el && el.classList && el.classList.contains("ht-rail-section")
+        );
+      }}
+
+      function railTasteAffinity(sec, prof) {{
+        if (!sec || !prof) return 0;
+        const cards = Array.from(sec.querySelectorAll(".ht-card")).slice(0, 12);
+        let total = 0;
+        let count = 0;
+        cards.forEach((card) => {{
+          const cand = CATALOG[card.getAttribute("data-movie-id") || ""];
+          if (!cand) return;
+          const ms = (cand.classifier && cand.classifier.mood_scores) || {{}};
+          total += cosine(prof.moodW, ms) * 2.2
+            + cosine(prof.genreW, genresVector(cand.genres)) * 1.0
+            - cosine(prof.negMoodW || {{}}, ms) * 1.2;
+          count += 1;
+        }});
+        return count ? total / count : 0;
+      }}
+
+      function orderRailsForTaste(prof, hasSignals) {{
+        const wrap = document.getElementById("ht-rails-container");
+        if (!wrap) return;
+        const sections = railSectionChildren();
+        if (!sections.length) return;
+        sections.forEach((sec, idx) => {{
+          if (!sec.hasAttribute("data-base-order")) {{
+            sec.setAttribute("data-base-order", String(idx));
+          }}
+        }});
+        const libSection = sections.find((sec) => sec.id === "section-my_library") || null;
+        const others = sections.filter((sec) => sec !== libSection);
+        const baseOrder = (sec) => Number(sec.getAttribute("data-base-order") || 0);
+        const affinity = new Map();
+        if (hasSignals && prof) {{
+          others.forEach((sec) => {{
+            const id = RAIL_SECTION_IDS(sec);
+            if (!TASTE_PINNED_RAILS.has(id)) affinity.set(sec, railTasteAffinity(sec, prof));
+          }});
+        }}
+        others.sort((a, b) => {{
+          const ra = RAIL_SECTION_IDS(a);
+          const rb = RAIL_SECTION_IDS(b);
+          const pa = TASTE_PINNED_RAILS.has(ra);
+          const pb = TASTE_PINNED_RAILS.has(rb);
+          if (pa !== pb) return pa ? -1 : 1;
+          if (!hasSignals) return baseOrder(a) - baseOrder(b);
+          if (pa && pb) return baseOrder(a) - baseOrder(b);
+          const diff = (affinity.get(b) || 0) - (affinity.get(a) || 0);
+          if (Math.abs(diff) > 1e-6) return diff;
+          return baseOrder(a) - baseOrder(b);
+        }});
+        const ordered = libSection ? [...others, libSection] : others;
+        const current = railSectionChildren();
+        if (current.length === ordered.length && current.every((sec, i) => sec === ordered[i])) return;
+        ordered.forEach((sec) => wrap.appendChild(sec));
+        invalidateTvNavCache();
       }}
 
       function renderLibrary() {{
@@ -8599,6 +8874,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         const foryouHead = document.getElementById("ht-foryou-head");
         const foryouSub = document.getElementById("ht-foryou-sub");
         if (!libRail || !youRail) return;
+        renderContinueWatching();
 
         const hid = getHidden();
         const liked = getLikes();
@@ -8624,6 +8900,7 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
           ? {{ cand: CATALOG[String(ratedLeadId)], value: ratings[ratedLeadId] }}
           : null;
         const totalSignals = allWatched.length + likedIds.length + ratedIds.length;
+        syncTasteOnboard(totalSignals > 0 || getInProgress().length > 0);
         if (foryouHead) foryouHead.hidden = totalSignals === 0;
         const sig = getLastSignal();
         const sigCand = sig && sig.type === "rated" && CATALOG[String(sig.id)] ? CATALOG[String(sig.id)] : null;
@@ -8647,9 +8924,15 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         }}
         youRail.textContent = "";
         invalidateTvNavCache();
-        if (!totalSignals) return;
+        if (!totalSignals) {{
+          orderRailsForTaste(null, false);
+          return;
+        }}
 
-        const prof = tasteProfile(langWatched.length ? langWatched : allWatched, likedIds, ratings);
+        const watchedForTaste = langWatched.length ? langWatched : allWatched;
+        const prof = tasteProfile(watchedForTaste, likedIds, ratings);
+        orderRailsForTaste(prof, true);
+        const tasteSignals = tasteSignalList(watchedForTaste, likedIds, ratings);
         const topPlatform = topLaunchPlatform();
         const rows = [];
         CATALOG_LIST.forEach((cand) => {{
@@ -8692,7 +8975,8 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
                   : (leadRated ? "Because you rated " + leadRated.cand.title + " "
                     + leadRated.value + " stars" : ""))))
             : "";
-          const reason = forYouReason(cand, prof, topPlatform, leadPrefix);
+          const anchor = bestTasteAnchor(cand, tasteSignals);
+          const reason = forYouReason(cand, prof, topPlatform, leadPrefix, anchor);
           youRail.appendChild(cardFromCatalog(cand, "for_you", reason));
         }});
       }}
@@ -8756,7 +9040,16 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
         updateLikesCount();
       }}
 
-      function openLikesPicker() {{
+      function openLikesPicker(mode) {{
+        const likesTitle = document.getElementById("ht-likes-title");
+        const likesSub = document.getElementById("ht-likes-sub");
+        const onboarding = mode === "onboarding";
+        if (likesTitle) likesTitle.textContent = onboarding ? "Pick 3 you like" : "Pick a few you like";
+        if (likesSub) {{
+          likesSub.textContent = onboarding
+            ? "Tap three favourites. You can change these any time. Stored on this device only."
+            : "Saved on this device. No account, no upload.";
+        }}
         likeSelection = getLikes();
         renderLikesList();
         likesOverlay.hidden = false;
@@ -8777,7 +9070,15 @@ html.ht-tv .ht-likes-overlay {{ backdrop-filter: none !important; background: va
       }}
 
       const pickLikesBtn = document.getElementById("ht-pick-likes");
-      if (pickLikesBtn) pickLikesBtn.addEventListener("click", openLikesPicker);
+      if (pickLikesBtn) pickLikesBtn.addEventListener("click", () => openLikesPicker("default"));
+      const tasteStartBtn = document.getElementById("ht-taste-start");
+      if (tasteStartBtn) tasteStartBtn.addEventListener("click", () => openLikesPicker("onboarding"));
+      const tasteSkipBtn = document.getElementById("ht-taste-skip");
+      if (tasteSkipBtn) tasteSkipBtn.addEventListener("click", () => {{
+        try {{ localStorage.setItem(TASTE_DISMISS_KEY, "1"); }} catch (_) {{}}
+        syncTasteOnboard(false);
+        showToast("Pick likes any time from the header");
+      }});
       const likesCloseBtn = document.getElementById("ht-likes-close");
       if (likesCloseBtn) likesCloseBtn.addEventListener("click", closeLikesPicker);
       const likesCancelBtn = document.getElementById("ht-likes-cancel");

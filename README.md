@@ -16,6 +16,12 @@ Ad-free, Netflix-style **100% Telugu OTT cinema hub** hosted on GitHub Pages wit
   rail de-duplication (no three near-identical picks in a row), quality × social × freshness
   scoring shared by the build and the TV's "Recommended for your taste" row, plus a
   plain-language reason on every card.
+- **Recommendation Experience Upgrade (2026-12-15)**: a **Pick 3** cold-start prompt seeds taste on
+  first run, a **Continue Watching** shelf tracks OTT launches (and clears on Mark Watched / Not
+  for me), discovery mood rails reorder by taste affinity while editorial rows stay pinned, and
+  every For You card cites a concrete anchor title (`Like …` / `More like …`). Research and plan:
+  [docs/RECOMMENDATION_RESEARCH.md](docs/RECOMMENDATION_RESEARCH.md) §6 and
+  [docs/plans/2026-12-15-recommendation-experience-upgrade.md](docs/plans/2026-12-15-recommendation-experience-upgrade.md).
 - **Butter-Smooth 60fps TV Navigation (`index.html`)**: Custom velocity-preserving `requestAnimationFrame` glide scroller (`glideScroll`), deterministic 2D D-pad spatial navigation across horizontal rails, GPU-composited card elevation, and a focus-trapped **Movie Detail Modal** (`OK` to inspect any title, `Back` to close).
 - **Netflix-Style Telugu Moods**: Dedicated mood filter bar and rails for **Comedy**, **Thriller**, **Edge of Seat**, **Adventure & Action**, **Feel-Good & Romance**, **Family & Drama**, **Horror & Chills**, and **2000s Golden Telugu Classics (2000–2009)**.
 - **Free Classifier Ensemble (`telugu_classifier.py`)**: every title is scored by a three-tier, no-cost classifier — **HuggingFace zero-shot NLI** (`MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33`, the strongest free zero-shot classifier, used as a teacher on the most ambiguous titles) blended with a **supervised TF-IDF + Bernoulli-NB student** trained at build time on TMDB genres, curated Telugu seeds and Gemini labels (validated on a deterministic hold-out split), plus a genre/lexicon rules tier that always works offline. It answers three questions per movie: which **mood** bucket it belongs to, whether it is a genuine **Telugu original** (not a dubbed Tamil/Hindi release), and **which OTT the TV should open it in** (platform affinity learned from the catalog × deep-link availability). `HT_CLASSIFIER=auto|nli|embed|rules`, `HT_NLI_MAX=<n>`.

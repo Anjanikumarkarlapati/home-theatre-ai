@@ -1,6 +1,6 @@
 # Movie Section Recommendations — Research Report & Upgrade Plan
 
-Date: 2026-12-13
+Date: 2026-12-13 · updated 2026-12-15 (see §6 for the Agent Reach re-run and shipped recommendation-experience upgrade)
 Method: agent-reach channels `web` (Exa) + `reddit` (public-web) + local code audit of
 `generate_feed.py`, `recommender.py`, `agent_reach_sources.py`, `social_pulse.py`, `telugu_classifier.py`.
 
@@ -170,3 +170,54 @@ Gaps ranked by user value:
 - IMDb Help — "What to Watch FAQ" (Top Picks evidence, Fan Favorites, More Like This), community forum threads on already-watched recs and the (i) not-interested control
 - Dooms et al., RecSys 2014 — "MovieBrain: interactive settings and filters" (user control ↑ satisfaction)
 - r/AskReddit, r/MovieSuggestions, r/movies, r/MovieRecommendations, r/netflix, r/androidapps, r/Letterboxd — feature-want threads and decision-paralysis threads, 2021–2026
+
+---
+
+## 6. 2026-12-15 Agent Reach re-run — recommendation *experience* upgrade
+
+Method: Agent Reach 1.6.1 `web` channel (Exa search + Jina/Exa reader) across developer/design blogs, streaming UX playbooks, 2025–2026 product case studies, recommender-systems papers, and oss recommendation plugins. `reddit` and `twitter` channels returned `NEED_SETUP` (the OpenCLI browser extension was not installed in the Agent Reach browser), so community threads were sampled through Exa `site:reddit.com` queries; GitHub search returned no matches for the narrow query, and the Jellyfin Reco+ plugin was read directly. Verified against the shipped build on 2026-12-15: Hidden Gems, rating-driven alike, Roll for tonight, Pick Likes, 1–5 ratings, Not for me, and Just Added are already live; the four gaps below are what this pass implements.
+
+### 6.1 What newer platform work adds
+
+| Platform / source | Published finding | What this upgrade does |
+|---|---|---|
+| **Netflix Tech Blog — Foundation Model for Personalized Recommendation** (Mar 2025) & **FM-Intent** (May 2025) | Netflix runs specialized models per job, including a distinct **Continue Watching** ranker. FM-Intent predicts session intent across action type (discover vs continue), genre preference shift per session, movie/show type, and time-since-release. | Adds a dedicated **Continue Watching** shelf backed by local OTT-launch signals (honestly labelled; no fabricated resume position), keeping it separate from taste ranking. |
+| **JustWatch × Enjins** (Feb 2026) & **JustWatch Streaming Charts** | Two-tower metadata model fixes cold start and popularity bias; streaming charts expose daily/weekly/monthly rank **plus rank-change** (▲▼). | Cold start is already served by Hidden Gems + freshness; this pass closes the *user-side* cold start with a pick-three onboarding prompt (rank-change badges need a committed history snapshot — noted as next). |
+| **Tubi personalization foundation** (Sriram PK) | New users saw generic rows and spent 7+ minutes browsing; compact genre-preference **pills** collected preferences fastest, and personalization was treated as a continuous capability, not just an onboarding feature. | Pick-three prompt routes into the existing compact Pick Likes list; taste signals continue to update rails through likes, ratings, watched and launches. |
+| **HBO Max personalised onboarding** (Christina Eland, 2025–2026) | Across a 12-week, ~1.6M-profile-per-arm experiment, 35% started onboarding; genre-and-brands-first flows lifted My List adds after day one ~50% with no viewing loss. | Non-blocking first-run card asks for three titles before any watch history exists; copy states it is device-local and can be skipped with one button. |
+| **Accedo — streaming UX layout** (Nov 2025) | Row order dictates the journey: 83% of users choose from the first three homepage rows; mood/occasion themes increase discovery. | Pins editorial rows first, then orders mood/genre/Hidden Gems/Classics rails by computed taste affinity; reorders cheaply in DOM. |
+| **Fora Soft — streaming UX 2026** (Nov 2026) | Persistent **Continue Watching** shelf is the highest-value navigation element (48% say pinned Continue Watching would make them keep a subscription; 43% pinched watch list); recipe: Continue Watching → Trending/New → 6–10 personalized rows → themed rows; explain rows; give new users a pick-three card. | Continue Watching shelf goes first when non-empty; pinned Just Added/New/Spotlight/Trending stay next; mood rails become personalized; onboarding prompt is a pick-three card. |
+| **Cine.pick decision-energy rebuild** (Jul 2026) | Two entry modes — "decide for me" randomizer/mood test vs "analyze my DNA" swipe flow; 10-film like/skip works because recognition beats recall; "Why this film?" is the trust layer. | Roll for tonight already covers decide-for-me; configurable rails let viewers control how much work tonight takes; explanation anchors are added to every For You card. |
+| **Jellyfin Reco+ plugin** (crocodile13) | Taste profile weights watched, abandoned, rated, favourited, hidden and requested titles; **every recommendation states its reason**; freshness/popularity/ratings only break ties between taste matches; diversity and no row-to-row duplicates. | For You reasons now cite a concrete liked/rated/watched anchor per card; low ratings still subtract; list capped and deduped. |
+| **ACM 2025 explanation studies** — "Tell Me the Good Stuff" (Jun 2025), "When Recommendations are Explainable" (Dec 2025), "Contextualizing Recommendation Explanations with LLMs" (NUS, 2025) | Concrete per-item reasons (e.g., "because you watched X") improve understanding and trust more than generic labels or fake precision; overly long/global explanations do not. | Reasons stay two short bits max naming an actual anchor title ("Like Athadu, same mood" / "Because you liked X"), rather than adding more % scores. |
+
+### 6.2 Implementation mapping (this pass)
+
+1. **Continue Watching shelf** — local `ht_in_progress_v1` records OTT launches (id, timestamp, platform); rail renders above Just Added only when qualifying unseen-by-hidden titles exist; Mark Watched / Not for me clears the record; respects language, OTT, profile, and mood filters.
+2. **Pick 3 onboarding prompt** — first-run card only when no watched/liked/rated/in-progress signals exist; "Pick 3" opens the existing likes picker in onboarding copy; "Not now" persists dismissal; no overlay is auto-opened and TV focus stays on Hero Play.
+3. **Taste-ordered discovery rails** — first five editorial rows stay pinned; remaining mood rails plus Hidden Gems and 2000s Classics sort by taste affinity; Library always last; no-signal state restores the original order.
+4. **Per-card evidence anchors** — every For You card cites its strongest taste anchor (`Like X` / `More like X`) plus at most one secondary reason; first card keeps the existing lead phrase; empty fallback is "matches your taste".
+
+### 6.3 Still open after this pass
+
+- Trending **rank-change badges (▲▼)** need a committed day-over-day mention/rank snapshot; JustWatch's chart model is the reference.
+- Runtime-aware filtering / search filters need a `runtime` field in the catalog (not present in `.catalog_cache.json` today).
+- IMDb/Letterboxd paste-import and true playback progress need either user-supplied data or a player/telemetry integration; the current Continue Watching shelf is deliberately launch-based.
+- JustWatch Content Partner API remains an optional paid track for WhyToWatch blurbs and official chart ranks.
+
+### 6.4 Sources (2026-12-15 pass)
+- Netflix Tech Blog — Foundation Model for Personalized Recommendation (2025-03-21): https://netflixtechblog.com/foundation-model-for-personalized-recommendation-1a0bd8e02d39
+- Netflix Tech Blog — FM-Intent: Predicting User Session Intent (2025-05-21): https://netflixtechblog.com/fm-intent-predicting-user-session-intent-with-hierarchical-multi-task-learning-94c75e18f4b8
+- Netflix Tech Blog — Page Simulator (2019): https://netflixtechblog.com/page-simulator-fa02069fb269
+- JustWatch × Enjins case study (2026-02-07): https://enjins.com/case/justwatch/
+- JustWatch Streaming Charts (daily rank + position change): https://www.justwatch.com/us/streaming-charts
+- Tubi personalization foundation — Sriram PK: https://www.srirampk.com/personalization
+- HBO Max personalised onboarding — Christina Eland (2025–2026): https://www.christinaeland.co.uk/design-portfolio/hbo-max-personalised-onboarding
+- Accedo — Best streaming UX practices (2025-11-18): https://www.accedo.one/knowledge/user-experience-principles-for-ott-layout-design
+- Fora Soft — Best Streaming App UX in 2026 (2026-11-15): https://www.forasoft.com/blog/article/streaming-app-ux-best-practices
+- Cine.pick decision-energy rebuild — DesignGrounds (2026-07-08): https://design-grounds.com/blog/cinepick-decision-energy/
+- Jellyfin Reco+ plugin: https://github.com/crocodile13/jellyfin-plugin-recoplus
+- Movie Rails: Building a Streaming Recommendation Engine from Scratch (2026-03-27): https://lewiswcampbell.com/blog/movie-rails-capstone.html
+- ACM — "Tell Me the Good Stuff: User Preferences in Movie Recommendation Explanations" (2025-06-12): https://dl.acm.org/doi/10.1145/3708319.3733676
+- "When Recommendations are Explainable: an Eye-Tracking Study" (2025-12-27): https://dl.acm.org/doi/10.1007/s10796-025-10670-7
+- "Contextualizing Recommendation Explanations with LLMs: A User Study" (2025-08-19): https://arxiv.org/html/2501.12152

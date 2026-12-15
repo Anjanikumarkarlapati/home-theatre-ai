@@ -1,6 +1,21 @@
 # Home Theatre AI — Working State
 
-- **Last Updated**: 2026-12-01 10:05 IST
+- **Last Updated**: 2026-12-15 (recommendation experience upgrade)
+
+## 2026-12-15 — Recommendation experience upgrade (Agent Reach + gstack)
+
+Research re-run through Agent Reach 1.6.1 `web` channel (Exa search + Jina/Exa reader): Netflix Tech Blog Foundation Model + FM-Intent (2025), JustWatch × Enjins (2026), Tubi, HBO Max onboarding, Accedo, Fora Soft 2026 UX playbook, Cine.pick, Jellyfin Reco+, and 2025 explanation studies. `reddit`/`twitter` channels returned `NEED_SETUP` (OpenCLI extension missing); community posts were gathered via Exa `site:reddit.com` queries. Full research + sources: `docs/RECOMMENDATION_RESEARCH.md` §6; plan: `docs/plans/2026-12-15-recommendation-experience-upgrade.md`.
+
+Shipped in `generate_feed.py` + rebuilt `index.html`:
+
+1. **Continue Watching shelf** (`ht_in_progress_v1`) — records OTT launches (card quick-play, modal Play, hero Play, MediaPlay/Pause), newest first capped at 20, renders up to 12 cards above Just Added only when qualifying titles exist; respects language/OTT/profile/mood filters; cleared by Mark Watched and Not for me. Honest launch-based reason (“Continue on <OTT> · not marked watched”) because playback is external.
+2. **Pick 3 cold-start onboarding** — non-blocking `#ht-taste-onboard` card shows only with zero taste signals and no dismissal (`ht_taste_onboard_v1`), routes into the existing likes picker with “Pick 3 you like” copy; never auto-opens an overlay or steals TV focus.
+3. **Taste-ordered discovery rails** — pinned editorial rows (`continue_watching`, `new_arrivals`, `fresh_ott`, `nov_spotlight`, `social_trending`) keep order; mood rails plus Hidden Gems and 2000s Classics sort by taste affinity; Library always last; no-signal state restores `data-base-order`.
+4. **Per-card evidence anchors** — `tasteSignalList` + `bestTasteAnchor` feed `forYouReason` so every For You card cites a liked/rated/watched anchor (“Like X” / “More like X”) plus at most one secondary reason; first card keeps the existing lead phrase; fallback “matches your taste”.
+
+Verification: build tests 4 passed; new Playwright suite 8 passed (TV/desktop/mobile); targeted existing suites 59 passed; sloplint unchanged (1 waived FAIL — real title); CI suite lists + Pages smoke greps updated for the new static invariants.
+
+- **Previous update**: 2026-12-01 10:05 IST
 - **Active Goal**: v3.3.2 (versionCode 9) live on the TV — full live-test suite passed, mark-watched focus flow fixed end-to-end.
 
 ## Live Test Suite (2026-12-01, real TV 192.168.1.12, evidence in docs/shots/LT*.png + FIN*.png)

@@ -76,7 +76,8 @@ jobs:
               tests/test_search_similar.py \
               tests/test_ux_genre_and_scroll_lock.py \
               tests/test_rating_alike.py \
-              tests/test_ott_redirects.py
+              tests/test_ott_redirects.py \
+              tests/test_recommendation_experience.py
           else
             python -m pytest -q --junitxml=reports/unit.xml \
               --ignore=tests/test_scroll_smoothness.py \
@@ -85,7 +86,10 @@ jobs:
               --ignore=tests/test_likes_picker.py \
               --ignore=tests/test_ratings.py \
               --ignore=tests/test_search_similar.py \
-              --ignore=tests/test_ux_genre_and_scroll_lock.py
+              --ignore=tests/test_ux_genre_and_scroll_lock.py \
+              --ignore=tests/test_rating_alike.py \
+              --ignore=tests/test_ott_redirects.py \
+              --ignore=tests/test_recommendation_experience.py
           fi
 
       - name: Upload test report

@@ -17,3 +17,43 @@
   Files changed:
   - home-theatre-ai/generate_feed.py
   Verification: pytest tests -q -> 149 passed in 427s; sloplint 1 FAIL (pre-existing waived title)
+
+[2026-12-15T00:00:00Z] Task 22: Fresh Agent Reach research re-run (web/Exa + Jina reader across Netflix Tech Blog Foundation Model/FM-Intent, JustWatch × Enjins, Tubi, HBO Max onboarding, Accedo, Fora Soft 2026, Cine.pick, Jellyfin Reco+, 2025 explanation studies) and §6 appended to docs/RECOMMENDATION_RESEARCH.md; implementation plan doc added (docs/plans/2026-12-15-recommendation-experience-upgrade.md)
+  Files changed:
+  - home-theatre-ai/docs/RECOMMENDATION_RESEARCH.md
+  - home-theatre-ai/docs/plans/2026-12-15-recommendation-experience-upgrade.md
+  Verification: Select-String docs/RECOMMENDATION_RESEARCH.md -Pattern '2026-12-15 Agent Reach re-run' -> hit; plan doc present with 5 tasks
+
+[2026-12-15T00:00:00Z] Task 23: Continue Watching shelf (ht_in_progress_v1) recording OTT launches (card quick-play, modal Play, hero Play, MediaPlay/Pause), newest first capped at 20, rendered above Just Added only when qualifying unseen titles exist, filter-aware, cleared by Mark Watched / Not for me
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/index.html (rebuilt)
+  - home-theatre-ai/tests/test_recommendation_experience.py
+  - home-theatre-ai/tests/test_recommendation_experience_build.py
+  Verification: python -m pytest tests/test_recommendation_experience.py -q -> 8 passed (TV/desktop/mobile); shelf leads Just Added after launch and disappears after Mark Watched
+
+[2026-12-15T00:00:00Z] Task 24: Pick 3 cold-start onboarding prompt (ht_taste_onboard_v1) visible only with zero taste signals, opening the existing likes picker in onboarding mode, persistent Not now; no auto-opened overlay and no TV focus theft
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/index.html (rebuilt)
+  Verification: covered in tests/test_recommendation_experience.py (8 passed) across TV/desktop/mobile
+
+[2026-12-15T00:00:00Z] Task 25: Taste-ordered discovery rails: pinned editorial rows (continue_watching, new_arrivals, fresh_ott, nov_spotlight, social_trending), mood rails + Hidden Gems + 2000s Classics sorted by taste affinity, Library kept last, no-signal state restores data-base-order
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/index.html (rebuilt)
+  Verification: covered in tests/test_recommendation_experience.py (horror rail rises after a 5-star horror rating; library stays last)
+
+[2026-12-15T00:00:00Z] Task 26: Per-card For You evidence anchors (tasteSignalList + bestTasteAnchor feeding forYouReason) plus CI + Pages smoke wiring for new static invariants; rebuild index.html; full gate
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/index.html (rebuilt)
+  - home-theatre-ai/tests/test_recommendation_experience.py
+  - home-theatre-ai/tests/test_recommendation_experience_build.py
+  - home-theatre-ai/.github/workflows/_python-tests.yml
+  - home-theatre-ai/.github/workflows/ui-tests.yml
+  - home-theatre-ai/.github/workflows/weekly-update.yml
+  - home-theatre-ai/.github/workflows/pages-smoke.yml
+  - home-theatre-ai/README.md
+  - home-theatre-ai/working.md
+  Verification: build tests 4 passed; Playwright 8 passed; full suite 173 passed in 523.81s; sloplint unchanged (1 waived FAIL — real title); YAML parsed ok

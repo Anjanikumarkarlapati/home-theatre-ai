@@ -95,9 +95,12 @@ jobs:
           grep -q 'rail-taste_home' index.html
           grep -q 'buildTasteModel' index.html
           grep -q 'tasteDailyKey' index.html
+          grep -q 'ht_rating_ts_v1' index.html
+          grep -q 'ratingRecencyWeight' index.html
+          grep -q 'tasteSharedSignalsScore' index.html
           grep -q 'Definitely, Maybe' index.html
           grep -q 'The Girl Next Door' index.html
-          python -m pytest tests/test_taste_home_build.py -q
+          python -m pytest tests/test_taste_home_build.py tests/test_rating_alike_build.py -q
 
       - name: Commit and push updated index.html
         run: |

@@ -50,6 +50,9 @@ jobs:
               && grep -q 'buildTasteModel' /tmp/live.html \
               && grep -q 'tasteHomeScore' /tmp/live.html \
               && grep -q 'tasteDailyKey' /tmp/live.html \
+              && grep -q 'ht_rating_ts_v1' /tmp/live.html \
+              && grep -q 'ratingRecencyWeight' /tmp/live.html \
+              && grep -q 'tasteSharedSignalsScore' /tmp/live.html \
               && grep -q 'Daily edit · ' /tmp/live.html; then
               if [ "$event" != "workflow_run" ]; then
                 fresh="true"
@@ -88,6 +91,9 @@ jobs:
           grep -q 'buildTasteModel' /tmp/live.html
           grep -q 'tasteHomeScore' /tmp/live.html
           grep -q 'tasteDailyKey' /tmp/live.html
+          grep -q 'ht_rating_ts_v1' /tmp/live.html
+          grep -q 'ratingRecencyWeight' /tmp/live.html
+          grep -q 'tasteSharedSignalsScore' /tmp/live.html
           grep -q 'Daily edit · ' /tmp/live.html
           grep -q 'Daily 00:00 IST' /tmp/live.html
           test "$fresh" = "true"

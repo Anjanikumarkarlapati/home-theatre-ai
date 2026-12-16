@@ -86,8 +86,8 @@ OTT_PLATFORMS: dict[str, dict[str, Any]] = {
         "search_url": "https://www.netflix.com/search?q={q}",
     },
     "Amazon Prime Video": {
-        "provider_ids": (119, 9, 2100),
-        "aliases": ("amazon prime", "prime video"),
+        "provider_ids": (119, 9, 10, 2100),
+        "aliases": ("amazon prime", "prime video", "amazon video"),
         "package": "com.amazon.amazonvideo.livingroom",
         "search_url": "https://www.primevideo.com/search/ref=atv_nb_sr?phrase={q}",
         "tv_search_url": "https://app.primevideo.com/search?phrase={q}",
@@ -129,6 +129,36 @@ OTT_PLATFORMS: dict[str, dict[str, Any]] = {
         "package": "com.etvwin.mobile",
         "search_url": "https://www.etvwin.com/search?q={q}",
     },
+    "Apple TV": {
+        "provider_ids": (350, 2),
+        "aliases": ("apple tv", "apple tv+", "apple tv plus", "apple tv store", "itunes"),
+        "package": "com.apple.atve.androidtv.appletv",
+        "search_url": "https://tv.apple.com/in/search?term={q}",
+    },
+    "Lionsgate Play": {
+        "provider_ids": (561,),
+        "aliases": ("lionsgate play", "lionsgate"),
+        "package": "com.lionsgateplay.tv",
+        "search_url": "https://www.lionsgateplay.com/search?q={q}",
+    },
+    "MUBI": {
+        "provider_ids": (11,),
+        "aliases": ("mubi",),
+        "package": "com.mubi",
+        "search_url": "https://mubi.com/en/in/search/films?query={q}",
+    },
+    "Vi Movies & TV": {
+        "provider_ids": (200, 121),
+        "aliases": ("vi movies and tv", "vi movies & tv", "vodafone play"),
+        "package": "com.vodafone.vodafoneplay",
+        "search_url": "https://moviesandtv.myvi.in/search?q={q}",
+    },
+    "YouTube": {
+        "provider_ids": (192, 3),
+        "aliases": ("youtube", "youtube movies", "google play movies", "google play"),
+        "package": "com.google.android.youtube.tv",
+        "search_url": "https://www.youtube.com/results?search_query={q}+movie",
+    },
 }
 
 _ID_TO_PLATFORM = {
@@ -144,6 +174,11 @@ PLATFORM_ALLOWED_HOSTS: dict[str, frozenset[str]] = {
     "ZEE5": frozenset({"www.zee5.com", "zee5.com"}),
     "Sun NXT": frozenset({"www.sunnxt.com", "sunnxt.com"}),
     "ETV Win": frozenset({"www.etvwin.com", "etvwin.com"}),
+    "Apple TV": frozenset({"tv.apple.com", "itunes.apple.com"}),
+    "Lionsgate Play": frozenset({"www.lionsgateplay.com", "lionsgateplay.com"}),
+    "MUBI": frozenset({"mubi.com", "www.mubi.com"}),
+    "Vi Movies & TV": frozenset({"moviesandtv.myvi.in", "www.myvi.in"}),
+    "YouTube": frozenset({"www.youtube.com", "youtube.com", "play.google.com"}),
 }
 
 _CHANNEL_BLOCK_TOKENS = ("channel", "minitv", "mx player", "mxplayer", "imdbtv", "free with ads", "ultraplay")
@@ -382,16 +417,48 @@ def _is_host_allowed_for_platform(platform: str, url: str) -> bool:
     return bool(allowed and host in allowed)
 
 
-def extract_india_providers(session: requests.Session, api_key: str, movie_id: int) -> list[str]:
+def extract_india_provider_details(
+    session: requests.Session, api_key: str, movie_id: int
+) -> dict[str, Any]:
+    """Return India OTT platforms and access mode (Stream / Free / Rent / Buy) from TMDB."""
     payload = _tmdb_get(session, api_key, f"/movie/{int(movie_id)}/watch/providers")
     region = (payload.get("results") or {}).get("IN") or {}
     found: list[str] = []
-    for bucket in ("flatrate", "free", "ads"):
+    modes: list[str] = []
+    for bucket, label in (
+        ("flatrate", "Stream"),
+        ("free", "Free"),
+        ("ads", "Free"),
+        ("rent", "Rent"),
+        ("buy", "Buy"),
+    ):
         for item in region.get(bucket) or []:
             canon = normalize_provider(item.get("provider_id"), item.get("provider_name"))
             if canon and canon not in found:
                 found.append(canon)
-    return found
+            if canon and label not in modes:
+                modes.append(label)
+    return {
+        "platforms": found,
+        "ott_access": " / ".join(modes) if modes else "",
+    }
+
+
+def extract_india_providers(session: requests.Session, api_key: str, movie_id: int) -> list[str]:
+    return extract_india_provider_details(session, api_key, movie_id)["platforms"]
+
+
+def extract_movie_credits(session: requests.Session, api_key: str, movie_id: int) -> dict[str, str]:
+    """Return director and top-4 cast names from TMDB credits."""
+    payload = _tmdb_get(session, api_key, f"/movie/{int(movie_id)}/credits")
+    crew = payload.get("crew") or []
+    cast = payload.get("cast") or []
+    directors = [str(c.get("name") or "").strip() for c in crew if c.get("job") == "Director" and c.get("name")]
+    cast_names = [str(c.get("name") or "").strip() for c in cast[:4] if c.get("name")]
+    return {
+        "director": ", ".join(directors[:2]),
+        "cast": ", ".join(cast_names),
+    }
 
 
 _NON_TELUGU_DUB_TAGS = frozenset(
@@ -878,6 +945,8 @@ class CatalogEnricher:
         self.api_key = api_key
         self.live_reddit_hits = live_reddit_hits
         self.providers_cache: dict[int, list[str]] = {}
+        self.provider_details_cache: dict[int, dict[str, Any]] = {}
+        self.credits_cache: dict[int, dict[str, str]] = {}
         self.deeplinks_cache: dict[int, dict[str, dict[str, str]]] = {}
         self.search_cache: dict[str, dict[str, Any] | None] = {}
         self.prior_direct_deeplinks = _load_prior_direct_deeplinks()
@@ -939,11 +1008,14 @@ class CatalogEnricher:
         if missing_prov:
             with ThreadPoolExecutor(max_workers=8) as ex:
                 futs = {
-                    ex.submit(extract_india_providers, self.session, self.api_key, mid): mid
+                    ex.submit(extract_india_provider_details, self.session, self.api_key, mid): mid
                     for mid in missing_prov
                 }
                 for fut in as_completed(futs):
-                    self.providers_cache[futs[fut]] = fut.result()
+                    mid = futs[fut]
+                    det = fut.result()
+                    self.provider_details_cache[mid] = det
+                    self.providers_cache[mid] = list(det.get("platforms") or [])
 
         selected: list[dict[str, Any]] = []
         for m in pool:
@@ -952,9 +1024,33 @@ class CatalogEnricher:
             if require_ott and not plats:
                 continue
             item = self._decorate_movie(m, plats)
+            det = self.provider_details_cache.get(mid) or {}
+            if det.get("ott_access"):
+                item["ott_access"] = det["ott_access"]
             selected.append(item)
             if len(selected) >= limit:
                 break
+
+        missing_cred = [
+            int(item["id"])
+            for item in selected
+            if int(item["id"]) not in self.credits_cache
+            and (not item.get("director") or not item.get("cast"))
+        ]
+        if missing_cred:
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                cfuts = {
+                    ex.submit(extract_movie_credits, self.session, self.api_key, mid): mid
+                    for mid in missing_cred
+                }
+                for fut in as_completed(cfuts):
+                    self.credits_cache[cfuts[fut]] = fut.result()
+        for item in selected:
+            cred = self.credits_cache.get(int(item["id"])) or {}
+            if cred.get("director") and not item.get("director"):
+                item["director"] = cred["director"]
+            if cred.get("cast") and not item.get("cast"):
+                item["cast"] = cred["cast"]
 
         today_iso = datetime.now(timezone.utc).date().isoformat()
         need_dl = [
@@ -2323,6 +2419,7 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "poster_url": str(m.get("poster_url") or ""),
         "backdrop_url": str(m.get("backdrop_url") or m.get("poster_url") or ""),
         "platforms": platforms,
+        "ott_access": str(m.get("ott_access") or ("Stream" if platforms else "")),
         "actions": actions,
         "language": lang_label,
         "lang_code": str(m.get("lang_code") or lang_code).lower(),
@@ -2768,8 +2865,14 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     # A pill only renders when the catalog actually carries the platform: a
     # configured platform with zero titles (ETV Win in some builds) must never
     # lead the viewer to a dead, empty grid.
+    te_entries = [
+        entry for entry in modal_registry.values()
+        if str(entry.get("lang_code") or "te").lower() == "te"
+        and any(c != "genre_expansion" for c in (entry.get("categories") or []))
+    ]
+    pill_source = te_entries if te_entries else list(modal_registry.values())
     catalog_platforms = {
-        p for entry in modal_registry.values() for p in (entry.get("platforms") or [])
+        p for entry in pill_source for p in (entry.get("platforms") or [])
     }
     plat_buttons = [
         '<button type="button" class="ht-chip is-active" data-filter-plat="ALL">All OTTs</button>'
@@ -5644,7 +5747,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         "SonyLIV": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#1A237E"/><text x="12" y="16.1" font-family="Arial,Helvetica,sans-serif" font-size="9" font-weight="800" letter-spacing="-0.3" fill="#fff" text-anchor="middle">LIV</text></svg>',
         "ZEE5": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#2E1065"/><text x="12" y="15.9" font-family="Arial,Helvetica,sans-serif" font-size="7.4" font-weight="800" letter-spacing="-0.3" fill="#fff" text-anchor="middle">ZEE<tspan fill="#E879F9">5</tspan></text></svg>',
         "Sun NXT": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#F97A00"/><circle cx="12" cy="12" r="3.4" fill="#fff"/><g stroke="#fff" stroke-width="1.4" stroke-linecap="round"><path d="M12 4.6v2.4M12 17v2.4M4.6 12h2.4M17 12h2.4M6.9 6.9l1.7 1.7M15.4 15.4l1.7 1.7M17.1 6.9l-1.7 1.7M8.6 15.4l-1.7 1.7"/></g></svg>',
-        "ETV Win": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#B91C1C"/><text x="12" y="16" font-family="Arial,Helvetica,sans-serif" font-size="8.2" font-weight="800" fill="#fff" text-anchor="middle">ETV</text></svg>'
+        "ETV Win": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#B91C1C"/><text x="12" y="16" font-family="Arial,Helvetica,sans-serif" font-size="8.2" font-weight="800" fill="#fff" text-anchor="middle">ETV</text></svg>',
+        "Apple TV": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#111827"/><text x="12" y="15.8" font-family="Arial,Helvetica,sans-serif" font-size="7.5" font-weight="800" fill="#fff" text-anchor="middle">tv+</text></svg>',
+        "Lionsgate Play": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#1E293B"/><text x="12" y="15.8" font-family="Arial,Helvetica,sans-serif" font-size="7.6" font-weight="800" fill="#38BDF8" text-anchor="middle">LGP</text></svg>',
+        "MUBI": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#0F172A"/><text x="12" y="15.6" font-family="Arial,Helvetica,sans-serif" font-size="6.8" font-weight="800" fill="#fff" text-anchor="middle">MUBI</text></svg>',
+        "Vi Movies & TV": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#BE123C"/><text x="12" y="16" font-family="Arial,Helvetica,sans-serif" font-size="8.8" font-weight="800" fill="#fff" text-anchor="middle">Vi</text></svg>',
+        "YouTube": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#DC2626"/><path fill="#fff" d="M9.5 7.5v9l7-4.5z"/></svg>'
       }};
       const OTT_ICON_TEMPLATES = {{}};
       Object.keys(OTT_ICONS).forEach((plat) => {{
@@ -7169,10 +7277,14 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         document.getElementById("ht-modal-badge").textContent =
           (data.social.match_pct || 88) + "% AI match: " + (data.social.badge || "Telugu Cinema");
         document.getElementById("ht-modal-title").textContent = data.title;
+        const ottList = Array.isArray(data.platforms) && data.platforms.length
+          ? "India OTT: " + data.platforms.join(", ") + (data.ott_access ? " (" + data.ott_access + ")" : "")
+          : "India OTT: Theatrical / Coming Soon";
         document.getElementById("ht-modal-sub").textContent = [
           data.score,
           data.release_date,
-          data.is_dub ? (data.language || "Telugu") + " (Dub)" : (data.language || "Telugu")
+          data.is_dub ? (data.language || "Telugu") + " (Dub)" : (data.language || "Telugu"),
+          ottList
         ].filter(Boolean).join("  ·  ");
         currentRatingId = Number(data.id);
         paintRating(currentRatingId, false);
@@ -9497,7 +9609,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }});
         if (!rows.length) return [];
         const topRawScore = Math.max.apply(null, rows.map((row) => row.score));
-        const bandWidth = 0.15;
+        const bandWidth = 0.20;
         rows.forEach((row) => {{
           row.band = Math.floor(Math.max(0, topRawScore - row.score) / bandWidth);
           row.rankScore = (topRawScore - row.band * bandWidth) + row.dailyBoost * 0.05;

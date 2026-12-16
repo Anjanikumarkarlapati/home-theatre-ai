@@ -54,3 +54,11 @@ Three empirical findings from OTT engineering blogs and user research drive this
 1. **Unify UI Test Discovery**: Tag Playwright suites (including `tests/test_search.py`, which was previously skipped/unlisted) with `@pytest.mark.ui` so `ui-tests.yml` runs *every* browser test and `ci.yml` / `weekly-update.yml` run *every* unit test without 3-way `--ignore` drift.
 2. **IST Midnight Alignment**: Run `weekly-update.yml` daily refresh at `30 18 * * *` (00:00 IST) instead of `0 18 * * *` (23:30 IST) so server catalog updates and client `tasteDailyKey()` rollover align on the same IST day.
 3. **Release Gates**: Gate `weekly-update.yml` and `pages-smoke.yml` on English `>= 2000` compliance, feel-good romance/hidden-gem presence, classifier accuracy, and live Playwright verification.
+
+---
+
+## 5. India "Where to Watch" & Metadata UX Thesis (Agent Reach: JustWatch IN & Plex Discover)
+
+- **Three-Bucket India Availability (`Stream` / `Free` / `Rent / Buy`)**: Following JustWatch India's grouping across ~20 Indian services, `extract_india_provider_details` in `generate_feed.py` resolves `flatrate`, `free`/`ads`, and `rent`/`buy` buckets across 13 India platforms (`Netflix`, `Amazon Prime Video` incl. Amazon Video, `JioHotstar`, `aha`, `SonyLIV`, `ZEE5`, `Sun NXT`, `ETV Win`, `Apple TV`, `Lionsgate Play`, `MUBI`, `Vi Movies & TV`, `YouTube`).
+- **Complete Title Details in One Modal (Plex Discover pattern)**: Every title embeds `platforms`, `ott_access` (`Stream`, `Free`, `Rent / Buy`), direct/fallback `actions`, `director`, and top-4 `cast` from TMDB `/watch/providers` (`IN`) and `/credits`, rendered in `#ht-modal-sub` (`India OTT: …`) and `#ht-modal-credits` (`Director: … | Cast: …`) without cluttering 10-foot TV cards.
+- **No Dead Filter Pills**: Header OTT filter pills (`[data-filter-plat]`) render only platforms carried by visible Telugu rails so the default view never filters to an empty grid, while all 13 platforms render brand icons and launch buttons inside cards and modals.

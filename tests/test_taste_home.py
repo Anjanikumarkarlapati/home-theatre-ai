@@ -565,5 +565,14 @@ def test_taste_home_tablet_and_english_feel_good_romance(browser: Any) -> None:
             all_ids,
         )
         assert years_and_langs and all(x["lang"] == "en" and x["year"] >= 2000 for x in years_and_langs), years_and_langs
+
+        # Open spotlight Details modal via real click and verify India OTT + Director/Cast details.
+        page.locator("#ht-taste-home-spotlight .ht-taste-spot-details").click()
+        page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+        page.wait_for_timeout(250)
+        sub_txt = page.locator("#ht-modal-sub").inner_text()
+        cred_txt = page.locator("#ht-modal-credits").inner_text()
+        assert "India OTT:" in sub_txt, sub_txt
+        assert "Director:" in cred_txt and "Cast:" in cred_txt, cred_txt
     finally:
         ctx.close()

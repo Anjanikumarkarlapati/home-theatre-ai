@@ -8652,6 +8652,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const seedLang = String(data.lang_code || "te").toLowerCase();
         const seedIsDub = Boolean(data.is_dub);
         const hiddenIds = allHidden();
+        const ratings = getRatings();
+        const hasNegRatings = Object.keys(ratings).some((id) => {{
+          const v = Number(ratings[id] || 0);
+          return v >= 1 && v <= 2;
+        }});
+        const negProf = hasNegRatings ? tasteProfile([], [], ratings, getRatingTimestamps()) : null;
         const seedGenres = new Set(
           (data.genre_ids && data.genre_ids.length ? data.genre_ids : (data.genres || []))
             .map((g) => String(g).toLowerCase())
@@ -8674,6 +8680,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         CATALOG_LIST.forEach((cand) => {{
           if (String(cand.id) === String(data.id)) return;
           if (!cand || hiddenIds.has(Number(cand.id))) return;
+          if (Number(ratings[cand.id] || 0) > 0) return;
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (onlyLang) {{
             if (candLang !== onlyLang) return;
@@ -8727,6 +8734,26 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           score += Number(social.ig_buzz || 0) / 100 * 0.5;
           score += Number(social.bayesian || 0) / 10 * 0.6;
           score += Number(cand.freshness || 0) * 0.3;
+          if (negProf) {{
+            const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
+            score -= cosine(negProf.negMoodW || {{}}, mScores) * 1.8;
+            score -= cosine(negProf.negGenreW || {{}}, genresVector(cand.genres)) * 1.2;
+            if (negProf.negDirectorTotal) {{
+              let negDir = 0;
+              splitNormalizedNames(cand.director, 2).forEach((d) => {{
+                negDir += (negProf.negDirectorW[d] || 0) / negProf.negDirectorTotal;
+              }});
+              score -= Math.min(1, negDir) * 2.2;
+            }}
+            if (negProf.negCastTotal) {{
+              let negCast = 0;
+              splitNormalizedNames(cand.cast, 6).forEach((c, idx) => {{
+                const bill = idx === 0 ? 1.0 : (idx === 1 ? 0.8 : 0.55);
+                negCast += ((negProf.negCastW[c] || 0) / negProf.negCastTotal) * bill;
+              }});
+              score -= Math.min(1, negCast) * 1.2;
+            }}
+          }}
           if (score > 0.3) rows.push({{ id: cand.id, score: score, cand: cand }});
         }});
         rows.sort((a, b) => b.score - a.score);
@@ -9290,6 +9317,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         if (!cand || !signals || !signals.length) return null;
         const candMs = (cand.classifier && cand.classifier.mood_scores) || {{}};
         const candGenres = new Set((cand.genres || []).map((g) => String(g).toLowerCase()));
+        const candDirs = new Set(splitNormalizedNames(cand.director, 2));
+        const candCast = new Set(splitNormalizedNames(cand.cast, 6));
         let best = null;
         let bestScore = 0;
         signals.forEach((sig) => {{
@@ -9303,12 +9332,31 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           anchorGenres.forEach((g) => {{ if (candGenres.has(g)) shared += 1; }});
           const union = new Set([...anchorGenres, ...candGenres]).size || 1;
           const genreOverlap = shared / union;
-          if (moodCos < 0.35 && genreOverlap < 0.25) return;
-          const score = (moodCos * 2.0 + genreOverlap * 1.2)
-            * (0.6 + Math.min(2, Number(sig.weight) || 1) * 0.25);
+          let sharedDir = 0;
+          splitNormalizedNames(anchor.director, 2).forEach((d) => {{
+            if (candDirs.has(d)) sharedDir += 1;
+          }});
+          let sharedCast = 0;
+          splitNormalizedNames(anchor.cast, 6).forEach((c) => {{
+            if (candCast.has(c)) sharedCast += 1;
+          }});
+          if (moodCos < 0.35 && genreOverlap < 0.25 && !sharedDir && !sharedCast) return;
+          const score = (
+            moodCos * 2.0
+            + genreOverlap * 1.2
+            + (sharedDir ? 1.4 : 0)
+            + Math.min(sharedCast, 2) * 0.65
+          ) * (0.6 + Math.min(2, Number(sig.weight) || 1) * 0.25);
           if (score > bestScore) {{
             bestScore = score;
-            best = {{ id: sig.id, title: sig.title, kind: sig.kind, value: sig.value }};
+            best = {{
+              id: sig.id,
+              title: sig.title,
+              kind: sig.kind,
+              value: sig.value,
+              sharedDir: sharedDir > 0,
+              sharedCast: sharedCast > 0
+            }};
           }}
         }});
         return best;

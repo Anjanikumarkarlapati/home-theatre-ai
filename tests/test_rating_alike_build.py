@@ -100,3 +100,19 @@ def test_shared_scoring_helper_and_upgrades_ship() -> None:
         "bayesianNorm",
     ):
         assert token in out, token
+
+
+def test_find_similar_rating_aware_and_anchor_director_cast_ship() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-16 12:00 UTC")
+    for token in (
+        "if (Number(ratings[cand.id] || 0) > 0) return;",
+        "negProf.negMoodW",
+        "negProf.negGenreW",
+        "negProf.negDirectorTotal",
+        "negProf.negCastTotal",
+        "candDirs",
+        "candCast",
+        "sharedDir:",
+        "sharedCast:",
+    ):
+        assert token in out, token

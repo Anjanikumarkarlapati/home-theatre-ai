@@ -229,3 +229,137 @@ def test_director_affinity_and_aversion_shift_for_you_and_taste_home(browser: An
         assert pos_rank < neg_rank, f"expected 5-star director peer ({peer_id}) to rank better than 1-star ({pos_rank} vs {neg_rank})"
     finally:
         ctx.close()
+
+
+def test_find_similar_skips_rated_and_penalizes_negative_ratings(browser: Any) -> None:
+    ctx, page = _open(browser, 1280, 800, tv=False, mobile=False)
+    try:
+        _open_first_card(page)
+        seed_id = page.evaluate(
+            "() => document.querySelector('#ht-modal-title') && document.querySelector('#ht-rate-stars') ? "
+            "Array.from(document.querySelectorAll('.ht-similar-btn')).map(b => b.getAttribute('data-open-movie')) : []"
+        )
+        assert len(seed_id) >= 3, "expected at least 3 similar buttons on first card"
+        first_similar_id = seed_id[0]
+
+        # Open the first similar movie and rate it 1 star; it must be skipped in findSimilar
+        # and any shared director/genre/mood peers should be penalized.
+        page.locator(f'.ht-similar-btn[data-open-movie="{first_similar_id}"]').click()
+        page.wait_for_timeout(200)
+        page.locator("#ht-rate-stars .ht-rate-star[data-value='1']").click()
+        page.wait_for_timeout(250)
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+
+        _open_first_card(page)
+        after_ids = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.ht-similar-btn')).map(b => b.getAttribute('data-open-movie'))"
+        )
+        assert first_similar_id not in after_ids, "already-rated title must be skipped by findSimilar"
+
+        # Find a visible Telugu director pair where one is in a seed's similar strip or
+        # another movie by the same director is penalized after a 1-star rating.
+        trio = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent || '{}');
+                const cards = Array.from(document.querySelectorAll('.ht-card:not([hidden])'));
+                const visibleSet = new Set(cards.map((c) => c.getAttribute('data-movie-id')));
+                const byDir = {};
+                Object.values(cat).forEach((m) => {
+                    if (String(m.lang_code || '').toLowerCase() !== 'te') return;
+                    const d = String(m.director || '').split(',')[0].trim().toLowerCase();
+                    if (!d) return;
+                    if (!byDir[d]) byDir[d] = [];
+                    byDir[d].push(String(m.id));
+                });
+                for (const d of Object.keys(byDir)) {
+                    const list = byDir[d].filter((id) => visibleSet.has(id));
+                    if (list.length >= 3) return [list[0], list[1], list[2]];
+                }
+                return null;
+            }"""
+        )
+        if trio:
+            seed, peer, neg = trio
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+            card = page.locator(f'.ht-card:not([hidden])[data-movie-id="{seed}"]').first
+            card.scroll_into_view_if_needed()
+            card.click()
+            page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+            page.wait_for_timeout(200)
+            before_sim = page.evaluate(
+                "() => Array.from(document.querySelectorAll('.ht-similar-btn')).map(b => b.getAttribute('data-open-movie'))"
+            )
+            before_idx = before_sim.index(peer) if peer in before_sim else 999
+
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+            neg_card = page.locator(f'.ht-card:not([hidden])[data-movie-id="{neg}"]').first
+            neg_card.scroll_into_view_if_needed()
+            neg_card.click()
+            page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+            page.wait_for_timeout(200)
+            page.locator("#ht-rate-stars .ht-rate-star[data-value='1']").click()
+            page.wait_for_timeout(250)
+
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+            card.scroll_into_view_if_needed()
+            card.click()
+            page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+            page.wait_for_timeout(200)
+            after_sim = page.evaluate(
+                "() => Array.from(document.querySelectorAll('.ht-similar-btn')).map(b => b.getAttribute('data-open-movie'))"
+            )
+            assert neg not in after_sim, "1-star rated title must be skipped in findSimilar"
+            after_idx = after_sim.index(peer) if peer in after_sim else 999
+            assert after_idx >= before_idx, f"expected penalized director peer to drop or stay demoted ({before_idx} -> {after_idx})"
+    finally:
+        ctx.close()
+
+
+def test_best_taste_anchor_matches_director_or_cast(browser: Any) -> None:
+    ctx, page = _open(browser, 1280, 800, tv=False, mobile=False)
+    try:
+        pair = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent || '{}');
+                const cards = Array.from(document.querySelectorAll('.ht-card:not([hidden])'));
+                const visibleSet = new Set(cards.map((c) => c.getAttribute('data-movie-id')));
+                const byDir = {};
+                Object.values(cat).forEach((m) => {
+                    if (String(m.lang_code || '').toLowerCase() !== 'te') return;
+                    const d = String(m.director || '').split(',')[0].trim().toLowerCase();
+                    if (!d) return;
+                    if (!byDir[d]) byDir[d] = [];
+                    byDir[d].push(String(m.id));
+                });
+                for (const d of Object.keys(byDir)) {
+                    const vis = byDir[d].filter((id) => visibleSet.has(id));
+                    if (vis.length >= 2) return [vis[0], vis[1], cat[vis[0]].title];
+                }
+                return null;
+            }"""
+        )
+        assert pair, "expected a visible Telugu director pair"
+        seed_id, peer_id, seed_title = pair
+
+        card = page.locator(f'.ht-card:not([hidden])[data-movie-id="{seed_id}"]').first
+        card.scroll_into_view_if_needed()
+        card.click()
+        page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+        page.wait_for_timeout(200)
+        page.locator("#ht-rate-stars .ht-rate-star[data-value='5']").click()
+        page.wait_for_timeout(300)
+
+        reasons = page.evaluate(
+            """() => Array.from(document.querySelectorAll('#rail-for_you .ht-card, #ht-taste-home [data-movie-id]'))
+                .map((el) => ({
+                    id: el.getAttribute('data-movie-id'),
+                    text: el.textContent || ''
+                }))"""
+        )
+        assert any(seed_title[:12] in r["text"] for r in reasons), "expected rated anchor title in For You / Taste Home reasons"
+    finally:
+        ctx.close()

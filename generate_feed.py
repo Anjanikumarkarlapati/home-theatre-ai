@@ -9314,14 +9314,72 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         return best;
       }}
 
+      function tasteSharedSignalsScore(cand, prof, weights) {{
+        if (!cand || !prof) return 0;
+        const w = weights || {{}};
+        let delta = 0;
+        const dirs = splitNormalizedNames(cand.director, 2);
+        if (dirs.length) {{
+          if (prof.directorTotal) {{
+            let posDir = 0;
+            dirs.forEach((d) => {{ posDir += (prof.directorW[d] || 0) / prof.directorTotal; }});
+            delta += Math.min(1, posDir) * (w.dirPos != null ? w.dirPos : 0.8);
+          }}
+          if (prof.negDirectorTotal) {{
+            let negDir = 0;
+            dirs.forEach((d) => {{ negDir += (prof.negDirectorW[d] || 0) / prof.negDirectorTotal; }});
+            delta -= Math.min(1, negDir) * (w.dirNeg != null ? w.dirNeg : 0.65);
+          }}
+        }}
+        const cast = splitNormalizedNames(cand.cast, 6);
+        if (cast.length) {{
+          if (prof.castTotal) {{
+            let posCast = 0;
+            cast.forEach((c, idx) => {{
+              const bill = idx === 0 ? 1.0 : (idx === 1 ? 0.8 : 0.55);
+              posCast += ((prof.castW[c] || 0) / prof.castTotal) * bill;
+            }});
+            delta += Math.min(1, posCast) * (w.castPos != null ? w.castPos : 0.55);
+          }}
+          if (prof.negCastTotal) {{
+            let negCast = 0;
+            cast.forEach((c, idx) => {{
+              const bill = idx === 0 ? 1.0 : (idx === 1 ? 0.8 : 0.55);
+              negCast += ((prof.negCastW[c] || 0) / prof.negCastTotal) * bill;
+            }});
+            delta -= Math.min(1, negCast) * (w.castNeg != null ? w.castNeg : 0.45);
+          }}
+        }}
+        const year = tasteYear(cand);
+        if (year) {{
+          const decade = Math.floor(year / 10) * 10;
+          if (prof.decTotal) delta += ((prof.decW[decade] || 0) / prof.decTotal) * (w.decPos != null ? w.decPos : 0.35);
+          if (prof.negDecTotal) delta -= ((prof.negDecW[decade] || 0) / prof.negDecTotal) * (w.decNeg != null ? w.decNeg : 0.35);
+        }}
+        const lang = String(cand.lang_code || "te").toLowerCase();
+        if (prof.langTotal) delta += ((prof.langW[lang] || 0) / prof.langTotal) * (w.langPos != null ? w.langPos : 0.25);
+        if (prof.negLangTotal) delta -= ((prof.negLangW[lang] || 0) / prof.negLangTotal) * (w.langNeg != null ? w.langNeg : 0.22);
+        const social = cand.social || {{}};
+        const bayesianNorm = Math.max(0, Math.min(1, ((Number(social.bayesian) || 6.5) - 5.5) / 3.5));
+        delta += bayesianNorm * (w.bayesian != null ? w.bayesian : 0.45);
+        return delta;
+      }}
+
       function forYouScore(cand, prof, topPlatform) {{
         const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
         let score = cosine(prof.moodW, mScores) * 2.6;
         score += cosine(prof.genreW, genresVector(cand.genres)) * 1.2;
-        const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
-        if (year && prof.decTotal) {{
-          score += ((prof.decW[Math.floor(year / 10) * 10] || 0) / prof.decTotal) * 0.35;
-        }}
+        score += tasteSharedSignalsScore(cand, prof, {{
+          dirPos: 0.8,
+          dirNeg: 0.65,
+          castPos: 0.55,
+          castNeg: 0.45,
+          decPos: 0.35,
+          decNeg: 0.35,
+          langPos: 0.25,
+          langNeg: 0.22,
+          bayesian: 0.45
+        }});
         (cand.moods || []).slice(0, 2).forEach((m, i) => {{
           if (prof.moodTotal) score += ((prof.moodW[m] || 0) / prof.moodTotal) * (0.18 - i * 0.04);
         }});
@@ -9536,17 +9594,17 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           const share = prof.moodTotal ? net / prof.moodTotal : 0;
           score += Math.max(-0.5, Math.min(0.8, share)) * (0.24 - i * 0.05);
         }});
-        const year = tasteYear(cand);
-        if (year && prof.decTotal) {{
-          const decade = Math.floor(year / 10) * 10;
-          score += ((prof.decW[decade] || 0) / prof.decTotal) * 0.55;
-          if (prof.negDecTotal) score -= ((prof.negDecW[decade] || 0) / prof.negDecTotal) * 0.35;
-        }}
-        const lang = String(cand.lang_code || "te").toLowerCase();
-        if (prof.langTotal) {{
-          score += ((prof.langW[lang] || 0) / prof.langTotal) * 0.28;
-          if (prof.negLangTotal) score -= ((prof.negLangW[lang] || 0) / prof.negLangTotal) * 0.22;
-        }}
+        score += tasteSharedSignalsScore(cand, prof, {{
+          dirPos: 0.85,
+          dirNeg: 0.7,
+          castPos: 0.6,
+          castNeg: 0.5,
+          decPos: 0.55,
+          decNeg: 0.35,
+          langPos: 0.28,
+          langNeg: 0.22,
+          bayesian: 0.5
+        }});
         const plats = cand.platforms && cand.platforms.length
           ? cand.platforms
           : (cand.actions || []).map((a) => a.platform);
@@ -9557,7 +9615,6 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           score += 0.16 + share * 0.5;
         }}
         const social = cand.social || {{}};
-        score += Math.max(0, Math.min(1, ((Number(social.bayesian) || 6.5) - 5.5) / 3.5)) * 0.5;
         score += (Number(social.match_pct) || 70) / 100 * 0.18;
         if ((cand.actions || []).length) score += 0.12;
         score += Number(cand.freshness || 0) * 0.28;

@@ -84,3 +84,19 @@ def test_taste_profile_director_cast_and_recency_ship() -> None:
         "castRanked:",
     ):
         assert token in out, token
+
+
+def test_shared_scoring_helper_and_upgrades_ship() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-16 12:00 UTC")
+    assert "function tasteSharedSignalsScore" in out
+    assert out.count("tasteSharedSignalsScore(cand, prof, {") == 2
+    for token in (
+        "prof.directorTotal",
+        "prof.negDirectorTotal",
+        "prof.castTotal",
+        "prof.negCastTotal",
+        "prof.negDecTotal",
+        "prof.negLangTotal",
+        "bayesianNorm",
+    ):
+        assert token in out, token

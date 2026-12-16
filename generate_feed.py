@@ -6332,6 +6332,52 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }} catch (_) {{}}
       }}
 
+      // Optional per-movie rating timestamps for recency weighting; kept separate
+      // from ht_ratings_v2_* so the compact numeric ratings map stays untouched.
+      const RATING_TS_KEY = "ht_rating_ts_v1";
+      function getRatingTimestamps() {{
+        try {{
+          const raw = JSON.parse(localStorage.getItem(RATING_TS_KEY) || "{{}}");
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {{}};
+          const out = {{}};
+          Object.keys(raw).forEach((k) => {{
+            const id = Number(k);
+            const ts = Number(raw[k] || 0);
+            if (id && ts > 0) out[id] = ts;
+          }});
+          return out;
+        }} catch (_) {{
+          return {{}};
+        }}
+      }}
+
+      function saveRatingTimestamps(map) {{
+        try {{
+          localStorage.setItem(RATING_TS_KEY, JSON.stringify(map || {{}}));
+        }} catch (_) {{}}
+      }}
+
+      function ratingRecencyWeight(ts, nowMs) {{
+        const stamp = Number(ts || 0);
+        if (!stamp || stamp <= 0) return 1.0;
+        const now = Number(nowMs || Date.now());
+        const ageDays = Math.max(0, (now - stamp) / 86400000);
+        return 0.75 + 0.5 * Math.exp(-ageDays / 45);
+      }}
+
+      function splitNormalizedNames(raw, limit) {{
+        const items = Array.isArray(raw) ? raw : String(raw || "").split(",");
+        const out = [];
+        const seen = new Set();
+        items.forEach((part) => {{
+          const name = String(part || "").trim().toLowerCase();
+          if (!name || seen.has(name)) return;
+          seen.add(name);
+          out.push(name);
+        }});
+        return limit ? out.slice(0, limit) : out;
+      }}
+
       function saveHidden(set) {{
         try {{
           localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
@@ -9060,16 +9106,22 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         return card;
       }}
 
-      function tasteProfile(watchedIds, likedIds, ratings) {{
+      function tasteProfile(watchedIds, likedIds, ratings, ratingTimestamps) {{
         const ratingMap = ratings || {{}};
+        const tsMap = ratingTimestamps || getRatingTimestamps();
+        const now = Date.now();
         const moodW = {{}};
         const genreW = {{}};
         const decW = {{}};
         const langW = {{}};
+        const directorW = {{}};
+        const castW = {{}};
         const negMoodW = {{}};
         const negGenreW = {{}};
         const negDecW = {{}};
         const negLangW = {{}};
+        const negDirectorW = {{}};
+        const negCastW = {{}};
         const add = (id, weight) => {{
           const cand = CATALOG[String(id)];
           if (!cand) return;
@@ -9086,6 +9138,13 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             const decade = Math.floor(year / 10) * 10;
             decW[decade] = (decW[decade] || 0) + weight;
           }}
+          splitNormalizedNames(cand.director, 2).forEach((d) => {{
+            directorW[d] = (directorW[d] || 0) + weight;
+          }});
+          splitNormalizedNames(cand.cast, 6).forEach((c, idx) => {{
+            const bill = idx === 0 ? 1.0 : (idx === 1 ? 0.8 : 0.55);
+            castW[c] = (castW[c] || 0) + weight * bill;
+          }});
         }};
         const addNeg = (id, weight) => {{
           const cand = CATALOG[String(id)];
@@ -9103,6 +9162,13 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             const decade = Math.floor(year / 10) * 10;
             negDecW[decade] = (negDecW[decade] || 0) + weight;
           }}
+          splitNormalizedNames(cand.director, 2).forEach((d) => {{
+            negDirectorW[d] = (negDirectorW[d] || 0) + weight;
+          }});
+          splitNormalizedNames(cand.cast, 6).forEach((c, idx) => {{
+            const bill = idx === 0 ? 1.0 : (idx === 1 ? 0.8 : 0.55);
+            negCastW[c] = (negCastW[c] || 0) + weight * bill;
+          }});
         }};
         // An explicit low rating overrides the implied interest of a like or watch.
         (likedIds || []).forEach((id) => {{
@@ -9118,34 +9184,47 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }});
         Object.keys(ratingMap).forEach((id) => {{
           const value = Number(ratingMap[id]);
-          if (value >= 4) add(id, value === 5 ? 1.5 : 1.1);
-          else if (value === 3) add(id, 0.35);
-          else if (value > 0) addNeg(id, value === 1 ? 1.4 : 1.0);
+          const recency = ratingRecencyWeight(tsMap[id], now);
+          if (value >= 4) add(id, (value === 5 ? 1.5 : 1.1) * recency);
+          else if (value === 3) add(id, 0.35 * recency);
+          else if (value > 0) addNeg(id, (value === 1 ? 1.4 : 1.0) * recency);
         }});
         const sumMap = (map) => Object.keys(map).reduce((sum, k) => sum + map[k], 0);
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
         const moodTotal = sumMap(moodW);
         const decTotal = sumMap(decW);
         const langTotal = sumMap(langW);
+        const directorTotal = sumMap(directorW);
+        const castTotal = sumMap(castW);
         const negMoodTotal = sumMap(negMoodW);
         const negDecTotal = sumMap(negDecW);
         const negLangTotal = sumMap(negLangW);
+        const negDirectorTotal = sumMap(negDirectorW);
+        const negCastTotal = sumMap(negCastW);
         return {{
           moodW: moodW,
           genreW: genreW,
           decW: decW,
           langW: langW,
+          directorW: directorW,
+          castW: castW,
           topMood: topMood,
           moodTotal: moodTotal,
           decTotal: decTotal,
           langTotal: langTotal,
+          directorTotal: directorTotal,
+          castTotal: castTotal,
           negMoodW: negMoodW,
           negGenreW: negGenreW,
           negDecW: negDecW,
           negLangW: negLangW,
+          negDirectorW: negDirectorW,
+          negCastW: negCastW,
           negMoodTotal: negMoodTotal,
           negDecTotal: negDecTotal,
-          negLangTotal: negLangTotal
+          negLangTotal: negLangTotal,
+          negDirectorTotal: negDirectorTotal,
+          negCastTotal: negCastTotal
         }};
       }}
 
@@ -9169,8 +9248,10 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
 
       // Positive taste signals with weights + human titles, used as per-card
       // evidence anchors (IMDb Top Picks / Netflix "Because you watched" rule).
-      function tasteSignalList(watchedIds, likedIds, ratings) {{
+      function tasteSignalList(watchedIds, likedIds, ratings, ratingTimestamps) {{
         const byId = new Map();
+        const tsMap = ratingTimestamps || getRatingTimestamps();
+        const now = Date.now();
         const put = (id, kind, value, weight) => {{
           const cand = CATALOG[String(id)];
           if (!cand) return;
@@ -9198,8 +9279,9 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }});
         Object.keys(ratingMap).forEach((id) => {{
           const value = Number(ratingMap[id]);
-          if (value >= 4) put(Number(id), "rated", value, value === 5 ? 1.5 : 1.1);
-          else if (value === 3) put(Number(id), "rated", value, 0.35);
+          const recency = ratingRecencyWeight(tsMap[id], now);
+          if (value >= 4) put(Number(id), "rated", value, (value === 5 ? 1.5 : 1.1) * recency);
+          else if (value === 3) put(Number(id), "rated", value, 0.35 * recency);
         }});
         return Array.from(byId.values());
       }}
@@ -9342,18 +9424,24 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         return out;
       }}
 
-      function buildTasteModel(watchedIds, likedIds, ratings, progress) {{
+      function buildTasteModel(watchedIds, likedIds, ratings, progress, ratingTimestamps) {{
         const ratingMap = ratings || {{}};
+        const tsMap = ratingTimestamps || getRatingTimestamps();
+        const now = Date.now();
         const watched = (watchedIds || []).filter((id) => CATALOG[String(id)]);
         const liked = (likedIds || []).filter((id) => CATALOG[String(id)]);
         const ratingIds = Object.keys(ratingMap).filter((id) => CATALOG[String(id)]);
         const ratingValues = ratingIds.map((id) => Number(ratingMap[id]) || 0).filter((v) => v >= 1);
-        const prof = tasteProfile(watched, liked, ratingMap);
+        const prof = tasteProfile(watched, liked, ratingMap, tsMap);
         const moodRanked = tasteRankMap(prof.moodW, prof.negMoodW, 0.85);
         const genreRanked = tasteRankMap(prof.genreW, prof.negGenreW, 0.85);
         const decRanked = tasteRankMap(prof.decW, prof.negDecW, 0.8);
         const langRanked = tasteRankMap(prof.langW, prof.negLangW, 0.8);
+        const directorRanked = tasteRankMap(prof.directorW, prof.negDirectorW, 0.85);
+        const castRanked = tasteRankMap(prof.castW, prof.negCastW, 0.85);
         const negMoodRanked = tasteRankMap(prof.negMoodW, null, 0);
+        const negDirectorRanked = tasteRankMap(prof.negDirectorW, null, 0);
+        const negCastRanked = tasteRankMap(prof.negCastW, null, 0);
 
         // OTT affinity: launches first, then in-progress titles, then the
         // platforms carrying the viewer's favourite rated/liked/watched films.
@@ -9383,9 +9471,10 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }});
         ratingIds.forEach((id) => {{
           const rv = Number(ratingMap[id]) || 0;
+          const recency = ratingRecencyWeight(tsMap[id], now);
           const cand = CATALOG[String(id)];
           ((cand && cand.platforms) || []).forEach((p) => {{
-            addPlat(p, rv === 5 ? 0.32 : (rv === 4 ? 0.22 : (rv === 3 ? 0.06 : -0.18 * rv)));
+            addPlat(p, (rv === 5 ? 0.32 : (rv === 4 ? 0.22 : (rv === 3 ? 0.06 : -0.18 * rv))) * recency);
           }});
         }});
         const platRanked = Object.keys(platformW)
@@ -9399,7 +9488,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const negMoodSum = sumScores(negMoodRanked);
         return {{
           prof: prof,
-          signals: tasteSignalList(watched, liked, ratingMap),
+          signals: tasteSignalList(watched, liked, ratingMap, tsMap),
           counts: {{
             ratings: ratingIds.length,
             liked: liked.length,
@@ -9411,7 +9500,11 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           genreRanked: genreRanked,
           decRanked: decRanked,
           langRanked: langRanked,
+          directorRanked: directorRanked,
+          castRanked: castRanked,
           negMoodRanked: negMoodRanked,
+          negDirectorRanked: negDirectorRanked,
+          negCastRanked: negCastRanked,
           topMood: moodRanked.length ? moodRanked[0].key : "",
           topMoodShare: moodSum ? moodRanked[0].score / moodSum : 0,
           topGenre: genreRanked.length ? genreRanked[0].key : "",
@@ -9419,6 +9512,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           topDec: decRanked.length ? decRanked[0].key : 0,
           decShare: decSum ? decRanked[0].score / decSum : 0,
           topLang: langRanked.length ? langRanked[0].key : "",
+          topDirector: directorRanked.length ? directorRanked[0].key : "",
+          topCast: castRanked.length ? castRanked[0].key : "",
+          directorW: prof.directorW,
+          negDirectorW: prof.negDirectorW,
+          castW: prof.castW,
+          negCastW: prof.negCastW,
           topPlatform: (platRanked[0] && platRanked[0].score > 0) ? platRanked[0].key : "",
           platformW: platformW,
           platformTotal: platRanked.reduce((s, x) => s + Math.max(0, x.score), 0),
@@ -10314,6 +10413,10 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         if (next > 0) map[currentRatingId] = next;
         else delete map[currentRatingId];
         saveRatings(map);
+        const tsMap = getRatingTimestamps();
+        if (next > 0) tsMap[currentRatingId] = Date.now();
+        else delete tsMap[currentRatingId];
+        saveRatingTimestamps(tsMap);
         saveLastSignal({{ type: "rated", id: currentRatingId, value: next }});
         paintRating(currentRatingId, true);
         renderLibrary();

@@ -100,6 +100,37 @@ def test_rating_surfaces_alike_and_anchors_for_you(
         ctx.close()
 
 
+def test_rating_timestamps_persist_and_clear(browser: Any) -> None:
+    ctx, page = _open(browser, 1280, 800, tv=False, mobile=False)
+    try:
+        _open_first_card(page)
+        page.locator("#ht-rate-stars .ht-rate-star[data-value='5']").click()
+        page.wait_for_timeout(250)
+
+        ts_map = page.evaluate("() => JSON.parse(localStorage.getItem('ht_rating_ts_v1') || '{}')")
+        assert ts_map, "rating timestamp map must be populated after rating"
+        assert any(int(v) > 0 for v in ts_map.values())
+        sig = page.evaluate("() => JSON.parse(localStorage.getItem('ht_last_signal_v1'))")
+        assert int(sig["value"]) == 5
+
+        # Timestamp survives reload alongside the existing ratings map.
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => document.documentElement.classList.contains('has-js')")
+        page.wait_for_timeout(200)
+        ts_reloaded = page.evaluate("() => JSON.parse(localStorage.getItem('ht_rating_ts_v1') || '{}')")
+        assert ts_reloaded == ts_map
+
+        # Clear rating and verify timestamp entry is removed.
+        _open_first_card(page)
+        page.locator("#ht-rate-control").focus()
+        page.keyboard.press("Home")
+        page.wait_for_timeout(200)
+        ts_after = page.evaluate("() => JSON.parse(localStorage.getItem('ht_rating_ts_v1') || '{}')")
+        assert len(ts_after) == 0
+    finally:
+        ctx.close()
+
+
 def test_dice_button_opens_a_fresh_pick(browser: Any) -> None:
     ctx, page = _open(browser, 1280, 800, tv=False, mobile=False)
     try:

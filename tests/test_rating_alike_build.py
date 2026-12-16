@@ -67,3 +67,20 @@ def test_dice_button_ships() -> None:
     assert 'id="ht-dice-btn"' in out
     assert "function rollForTonight" in out
     assert "Tonight's pick" in out
+
+
+def test_taste_profile_director_cast_and_recency_ship() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-16 12:00 UTC")
+    for token in (
+        "ht_rating_ts_v1",
+        "function getRatingTimestamps",
+        "function saveRatingTimestamps",
+        "function ratingRecencyWeight",
+        "directorW:",
+        "negDirectorW:",
+        "castW:",
+        "negCastW:",
+        "directorRanked:",
+        "castRanked:",
+    ):
+        assert token in out, token

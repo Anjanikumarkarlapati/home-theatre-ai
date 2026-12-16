@@ -20,7 +20,11 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable, Iterable, Sequence
 
 __all__ = [
+    "MIN_ENGLISH_YEAR",
     "parse_date",
+    "movie_release_year",
+    "is_valid_english_year",
+    "detect_catalog_outliers",
     "freshness_score",
     "is_new",
     "is_hidden_gem",
@@ -34,6 +38,58 @@ __all__ = [
 
 DEFAULT_HALF_LIFE_DAYS = 30.0
 DEFAULT_NEW_WINDOW_DAYS = 21
+MIN_ENGLISH_YEAR = 2000
+
+
+def movie_release_year(movie: dict[str, Any]) -> int | None:
+    """Return 4-digit release year from ``release_date`` or ``year``, else None."""
+    raw = str(movie.get("release_date") or movie.get("year") or "").strip()[:4]
+    return int(raw) if raw.isdigit() and len(raw) == 4 else None
+
+
+def is_valid_english_year(movie: dict[str, Any], min_year: int = MIN_ENGLISH_YEAR) -> bool:
+    """Return False when an English title is missing a year or released before ``min_year``."""
+    lang = str(movie.get("lang_code") or movie.get("original_language") or "").lower()
+    if lang != "en":
+        return True
+    yr = movie_release_year(movie)
+    return yr is not None and yr >= min_year
+
+
+def detect_catalog_outliers(
+    movies: Iterable[dict[str, Any]],
+    *,
+    min_english_year: int = MIN_ENGLISH_YEAR,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Segregate clean catalog titles from outliers (pre-2000 English, bad ratings, dub leaks)."""
+    clean: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for movie in movies:
+        mid = movie.get("id")
+        title = str(movie.get("title") or "").strip()
+        if not mid or not title:
+            rejected.append({"id": mid, "title": title, "reason": "missing_id_or_title"})
+            continue
+        lang = str(movie.get("lang_code") or movie.get("original_language") or "").lower()
+        if lang == "en" and not is_valid_english_year(movie, min_year=min_english_year):
+            rejected.append({"id": mid, "title": title, "reason": "english_pre_2000"})
+            continue
+        va = movie.get("vote_average")
+        vc = movie.get("vote_count")
+        if va is not None:
+            try:
+                va_f = float(va)
+                vc_i = int(vc or 0)
+            except (TypeError, ValueError):
+                va_f, vc_i = -1.0, 0
+            if va_f < 0.0 or va_f > 10.0 or (0 < vc_i < 3 and va_f >= 9.5):
+                rejected.append({"id": mid, "title": title, "reason": "invalid_rating_outlier"})
+                continue
+        if lang == "te" and movie.get("is_dub"):
+            rejected.append({"id": mid, "title": title, "reason": "language_dub_leak"})
+            continue
+        clean.append(movie)
+    return clean, rejected
 
 
 def parse_date(value: Any) -> date | None:

@@ -50,6 +50,7 @@ import re
 from typing import Any, Callable, Iterable
 
 from agent_reach_sources import extract_mentions, run_channel
+from recommender import is_valid_english_year
 
 __all__ = [
     "SELECTABLE_GENRES",
@@ -516,6 +517,8 @@ def passes_rating_gate(
     relaxed: bool = False,
 ) -> bool:
     """Acclaimed-by-fans gate. Relaxed still requires real audience evidence."""
+    if not is_valid_english_year(movie):
+        return False
     va = float(movie.get("vote_average") or 0.0)
     vc = int(movie.get("vote_count") or 0)
     bayes = bayesian_rating(va, vc)
@@ -756,6 +759,8 @@ def expand_genres(
             if lang is None and original not in CATALOG_LANGS:
                 return
             if raw.get("adult"):
+                return
+            if not is_valid_english_year(raw):
                 return
             pool[mid] = dict(raw)
 

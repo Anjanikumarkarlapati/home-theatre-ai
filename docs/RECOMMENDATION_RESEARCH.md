@@ -221,3 +221,19 @@ Method: Agent Reach 1.6.1 `web` channel (Exa search + Jina/Exa reader) across de
 - ACM — "Tell Me the Good Stuff: User Preferences in Movie Recommendation Explanations" (2025-06-12): https://dl.acm.org/doi/10.1145/3708319.3733676
 - "When Recommendations are Explainable: an Eye-Tracking Study" (2025-12-27): https://dl.acm.org/doi/10.1007/s10796-025-10670-7
 - "Contextualizing Recommendation Explanations with LLMs: A User Study" (2025-08-19): https://arxiv.org/html/2501.12152
+
+
+## 7. 2026-12-16 English Feel-Good Romance, Cross-Device TV/Mobile/Tablet/Laptop & OTT Blog Research
+
+Method: `agent-reach` (`web` channel) + web search across Netflix Tech Blog, JioHotstar Design/Engineering, MX Player Blog, Android TV 10-foot UI guidelines, and Reddit (`r/movies`, `r/MovieSuggestions`). Full design thesis: `docs/plans/2026-12-16-english-ux-design-thesis.md`.
+
+### 7.1 Engineering & UX Findings (Netflix, JioHotstar/MX Player, Android TV)
+- **Netflix Tech Blog — *Bringing Rich Experiences to Memory-Constrained TV Devices*** (`netflixtechblog.com`): Smart TVs span high-end consoles to low-memory embedded panels; UI features must degrade gracefully (no heavy GPU blurs on TV cards, deterministic key responsiveness, fallback experiences designed upfront).
+- **Netflix Tech Blog — *Decision Making at Netflix*** & ***System Architectures for Personalization and Recommendation*** (`netflixtechblog.com`): Decompose recommendation stages (offline/nearline/online) and validate layout changes empirically.
+- **JioHotstar Design — *From "Not For Me" to "Hotstar Knows Me": Designing Content Reactions*** (`jiohotstar.design/stories/content-rating`, Nov 2025): Watch time alone is a false positive ("finished a show just to see how badly it ended"). Explicit reactions (love / not-for-me) paired with immediate visible re-ranking ("Because You Loved") build a Trust-Engagement Loop.
+- **MX Player Engineering & Design** (`blog.mxplayer.in`) & **Android TV 10-Foot UI Guidelines**: Keep critical controls inside a 5% overscan safe zone, enforce a single visible D-pad focus ring (`4px` + inner rim), avoid hover-only actions, and provide voice / phone-mic (`remote.html`) alternatives to D-pad typing.
+
+### 7.2 Reddit English Feel-Good Romance & 2000s+ Hidden Gems (`r/movies`, `r/MovieSuggestions`)
+Anchor vibe: *Definitely, Maybe* (2008) & *The Girl Next Door* (2004) — warm, nostalgic, energetic 2000s+ rom-coms and hidden gems:
+- *Definitely, Maybe* (2008), *The Girl Next Door* (2004), *A Lot Like Love* (2005), *Just Like Heaven* (2005), *Music and Lyrics* (2007), *Chasing Liberty* (2004), *First Daughter* (2004), *Win a Date with Tad Hamilton!* (2004), *It's a Boy Girl Thing* (2006), *Nick and Norah's Infinite Playlist* (2008), *She's Out of My League* (2010), *Take Me Home Tonight* (2011).
+- All English recommendations and category pools must enforce `release_year >= 2000` (pre-2000 English outliers excluded).

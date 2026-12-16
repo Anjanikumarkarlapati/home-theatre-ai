@@ -19,6 +19,7 @@ on:
       - "tests/test_rating_alike.py"
       - "tests/test_ott_redirects.py"
       - "tests/test_recommendation_experience.py"
+      - "tests/test_search.py"
       - "tests/test_taste_home.py"
       - ".github/workflows/ui-tests.yml"
       - ".github/workflows/_python-tests.yml"

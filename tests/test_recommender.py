@@ -5,11 +5,13 @@ from __future__ import annotations
 from datetime import date
 
 from recommender import (
+    detect_catalog_outliers,
     diverse_pick,
     freshness_score,
     interleave_rail_by_language,
     is_hidden_gem,
     is_new,
+    is_valid_english_year,
     quality_score,
     rank_rail,
     similarity,
@@ -176,3 +178,28 @@ def test_interleave_rail_single_language_keeps_ranking() -> None:
         items, 4, bucket_fn=_bucket_by_lang, score_fn=lambda m: m["_score"]
     )
     assert [m["id"] for m in rail] == [5, 4, 3, 2]
+
+
+def test_is_valid_english_year_and_outlier_segregation() -> None:
+    assert is_valid_english_year({"id": 1, "title": "Definitely, Maybe", "lang_code": "en", "release_date": "2008-02-08"})
+    assert not is_valid_english_year({"id": 2, "title": "Pulp Fiction", "lang_code": "en", "release_date": "1994-09-10"})
+    assert not is_valid_english_year({"id": 3, "title": "No Year", "lang_code": "en", "release_date": ""})
+    # Non-English titles are not filtered by the English >= 2000 rule.
+    assert is_valid_english_year({"id": 4, "title": "Shiva", "lang_code": "te", "release_date": "1989-10-05"})
+
+    clean, rejected = detect_catalog_outliers(
+        [
+            {"id": 10, "title": "Definitely, Maybe", "lang_code": "en", "release_date": "2008-02-08", "vote_average": 7.1, "vote_count": 1200},
+            {"id": 11, "title": "Old English", "lang_code": "en", "release_date": "1995-09-22", "vote_average": 8.4, "vote_count": 5000},
+            {"id": 12, "title": "Brigaded", "lang_code": "te", "release_date": "2025-01-01", "vote_average": 9.8, "vote_count": 2},
+            {"id": 13, "title": "Dubbed Leak", "lang_code": "te", "release_date": "2024-01-01", "is_dub": True},
+            {"id": 0, "title": ""},
+        ]
+    )
+    assert [m["id"] for m in clean] == [10]
+    assert [r["reason"] for r in rejected] == [
+        "english_pre_2000",
+        "invalid_rating_outlier",
+        "language_dub_leak",
+        "missing_id_or_title",
+    ]

@@ -524,3 +524,46 @@ def test_daily_rollover_rerenders_live_session(browser: Any) -> None:
         assert day2_order != day1_order, "live rollover must re-rank the shelf without a reload"
     finally:
         ctx.close()
+
+
+def test_taste_home_tablet_and_english_feel_good_romance(browser: Any) -> None:
+    """Tablet viewport fits cleanly and 5-star English romance surfaces 2000+ rom-com peers."""
+    ctx, page = _open(browser, 768, 1024, ua=MOBILE_UA)
+    try:
+        seed_info = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                const list = Object.values(cat);
+                const dm = list.find((m) => m.title === 'Definitely, Maybe' && m.lang_code === 'en');
+                return dm ? { id: String(dm.id) } : null;
+            }"""
+        )
+        assert seed_info and seed_info["id"], "Definitely, Maybe must exist in English catalog"
+        _seed(
+            page,
+            "mobile",
+            ratings={seed_info["id"]: 5},
+            last={"type": "rated", "id": int(seed_info["id"]), "value": 5},
+        )
+        _reload(page)
+        page.select_option("#ht-movie-lang", "en")
+        page.wait_for_timeout(450)
+        assert page.locator("#section-taste-home").is_visible()
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+
+        spot = _spot_state(page)
+        all_ids = [spot["id"]] + [c["id"] for c in spot["cards"] if c["id"]]
+        years_and_langs = page.evaluate(
+            """(ids) => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                return ids.map((id) => ({
+                    title: (cat[id] || {}).title || '',
+                    lang: (cat[id] || {}).lang_code || '',
+                    year: Number(String((cat[id] || {}).release_date || '').slice(0, 4) || 0),
+                }));
+            }""",
+            all_ids,
+        )
+        assert years_and_langs and all(x["lang"] == "en" and x["year"] >= 2000 for x in years_and_langs), years_and_langs
+    finally:
+        ctx.close()

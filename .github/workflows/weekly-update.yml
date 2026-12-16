@@ -16,9 +16,9 @@ on:
       - "requirements.txt"
       - ".github/workflows/weekly-update.yml"
   schedule:
-    # Daily at 00:00 IST (18:00 UTC): refresh every movie, rebuild the "Just Added"
+    # Daily at 00:00 IST (18:30 UTC): refresh every movie, rebuild the "Just Added"
     # rail, re-rank all mood/genre rails and refresh live Reddit/Agent Reach pulse.
-    - cron: "0 18 * * *"
+    - cron: "30 18 * * *"
     # Twice weekly, six hours later, for the full Gemini + link-verification rebuild.
     - cron: "0 0 * * 0,3"
     # Monthly: month rollover — the Telugu releases calendar resets on the 1st.
@@ -67,6 +67,7 @@ jobs:
           --ignore=tests/test_rating_alike.py
           --ignore=tests/test_ott_redirects.py
           --ignore=tests/test_recommendation_experience.py
+          --ignore=tests/test_search.py
           --ignore=tests/test_taste_home.py
 
       - name: Generate Telugu OTT movie feed
@@ -94,6 +95,8 @@ jobs:
           grep -q 'rail-taste_home' index.html
           grep -q 'buildTasteModel' index.html
           grep -q 'tasteDailyKey' index.html
+          grep -q 'Definitely, Maybe' index.html
+          grep -q 'The Girl Next Door' index.html
           python -m pytest tests/test_taste_home_build.py -q
 
       - name: Commit and push updated index.html

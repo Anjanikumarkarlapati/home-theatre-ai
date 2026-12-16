@@ -39,11 +39,13 @@ from genre_expansion import (
     fetch_agent_signals,
 )
 from recommender import (
+    detect_catalog_outliers,
     diverse_pick,
     freshness_score,
     interleave_rail_by_language,
     is_hidden_gem,
     is_new,
+    is_valid_english_year,
     parse_date,
     quality_score,
     rank_rail,
@@ -1775,6 +1777,8 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
                 }
                 if lang:
                     q_params["with_original_language"] = lang
+                    if lang == "en":
+                        q_params["primary_release_date.gte"] = "2000-01-01"
                 if ott_only:
                     q_params["watch_region"] = "IN"
                     q_params["with_watch_monetization_types"] = "flatrate|free|ads"
@@ -1840,6 +1844,26 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
     language truth (Telugu original vs dubbed), mood labels and best-OTT pick that the
     cards show all come from one place: the free classifier ensemble.
     """
+    outlier_counts: dict[str, int] = {}
+    for key in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "genre_expansion", "nov_spotlight"):
+        if isinstance(catalog.get(key), list):
+            clean, rejected = detect_catalog_outliers(catalog[key])
+            catalog[key] = clean
+            for item in rejected:
+                r = str(item.get("reason") or "outlier")
+                outlier_counts[r] = outlier_counts.get(r, 0) + 1
+    for mood_key, rail_items in list((catalog.get("mood_rails") or {}).items()):
+        if isinstance(rail_items, list):
+            clean, rejected = detect_catalog_outliers(rail_items)
+            catalog["mood_rails"][mood_key] = clean
+            for item in rejected:
+                r = str(item.get("reason") or "outlier")
+                outlier_counts[r] = outlier_counts.get(r, 0) + 1
+    if catalog.get("hero") and not is_valid_english_year(catalog["hero"]):
+        outlier_counts["english_pre_2000"] = outlier_counts.get("english_pre_2000", 0) + 1
+        catalog["hero"] = (catalog.get("fresh_ott") or [None])[0]
+    catalog["outlier_report"] = outlier_counts
+
     tv_packages = {name: str(meta.get("package") or "") for name, meta in OTT_PLATFORMS.items()}
     metrics = classify_catalog(catalog, tv_packages)
     classifier: TeluguClassifier = metrics["classifier"]

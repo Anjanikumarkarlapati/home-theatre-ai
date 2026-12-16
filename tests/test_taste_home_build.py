@@ -105,3 +105,28 @@ def test_explicit_low_ratings_override_watched_likes_in_profile() -> None:
     assert "An explicit low rating overrides the implied interest of a like or watch." in out
     assert "negLangW" in out
     assert "negDecW" in out
+
+
+def test_built_index_english_catalog_is_2000_plus_and_has_feel_good_romance() -> None:
+    import json
+    import re
+
+    index_path = REPO_ROOT / "index.html"
+    if not index_path.exists():
+        return
+    html_text = index_path.read_text(encoding="utf-8")
+    m = re.search(r'<script id="ht-catalog-data" type="application/json">(.*?)</script>', html_text, re.S)
+    assert m, "embedded catalog JSON missing from index.html"
+    catalog = json.loads(m.group(1))
+    en_movies = [v for v in catalog.values() if v.get("lang_code") == "en"]
+    assert en_movies, "expected English movies in catalog"
+    pre_2000 = [
+        (v.get("title"), v.get("release_date"))
+        for v in en_movies
+        if not str(v.get("release_date") or "")[:4].isdigit()
+        or int(str(v.get("release_date"))[:4]) < 2000
+    ]
+    assert not pre_2000, f"pre-2000 English titles leaked into index.html: {pre_2000[:10]}"
+    titles = {v.get("title") for v in en_movies}
+    assert "Definitely, Maybe" in titles
+    assert "The Girl Next Door" in titles

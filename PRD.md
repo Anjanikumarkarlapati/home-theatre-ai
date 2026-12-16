@@ -1,0 +1,9 @@
+# Home Theatre AI — English Upgrade, ML Hygiene, Cross-Device UX & CI/CD PRD
+
+Design thesis: `docs/plans/2026-12-16-english-ux-design-thesis.md`
+
+- [x] Task 1: Document 2026-12-16 Reddit/blog/cross-device research in `docs/RECOMMENDATION_RESEARCH.md` and verify `docs/plans/2026-12-16-english-ux-design-thesis.md` -> verify: `python -c "from pathlib import Path; assert Path('docs/plans/2026-12-16-english-ux-design-thesis.md').exists()"`
+- [x] Task 2: Remove pre-2000 English (`lang_code == 'en'`) movies from English catalog/expansion/rails and seed *Definitely, Maybe* (2008), *The Girl Next Door* (2004), and Reddit-backed 2000s+ feel-good romance & hidden-gem English titles in `generate_feed.py` / `genre_expansion.py` -> verify: `python -m pytest tests/test_genre_expansion.py tests/test_generate_feed.py -q`
+- [x] Task 3: Add outlier detection, strict English/Telugu data segregation, and category/hidden-gem model validation across `recommender.py`, `genre_expansion.py`, and `telugu_classifier.py` with unit tests -> verify: `python -m pytest tests/test_recommender.py tests/test_telugu_classifier.py tests/test_genre_expansion.py -q`
+- [x] Task 4: Rebuild `index.html` (`HT_RENDER_ONLY=1 python generate_feed.py`) and add Playwright tests covering English feel-good romance, `>= 2000` English filter, hidden gems, and cross-device viewports (TV `1280x720`, laptop `1280x800`, tablet `768x1024`, mobile `390x844`) -> verify: `python -m pytest tests/test_taste_home.py tests/test_taste_home_build.py -q`
+- [x] Task 5: Unify UI test routing with `@pytest.mark.ui` (fixing `tests/test_search.py` CI gap), align `weekly-update.yml` cron to `30 18 * * *` (00:00 IST), add English/year/romance CI gates, run full `pytest tests -q`, and push to `origin/main` -> verify: `python -m pytest tests -q`

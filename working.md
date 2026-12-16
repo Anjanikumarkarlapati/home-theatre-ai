@@ -1,6 +1,19 @@
 # Home Theatre AI — Working State
 
-- **Last Updated**: 2026-12-15 (recommendation experience upgrade)
+- **Last Updated**: 2026-12-16 (home "Movies for your taste" shelf)
+
+## 2026-12-16 — Home "Movies for your taste" shelf (rating-driven, live)
+
+Added `#section-taste-home` between the hero and the rail stack in `generate_feed.py` + rebuilt `index.html`:
+
+1. **Cold start stays clean** — the shelf ships `hidden` and appears only once the viewer rates, likes or marks a title watched; the existing Pick 3 onboarding stays the zero-signal state.
+2. **Live taste profile** — `buildTasteModel` + `tasteHomeScore` blend ratings (5★ strongest positive, 4★ positive, 3★ mild, 1–2★ explicit steer-away), likes, watched titles, decade, language, launch history and in-progress OTT affinity. Low ratings also cancel the implied interest of a like/watch on the same title.
+3. **Spotlight + ranked rail** — the top unseen pick gets a backdrop spotlight with a personal match %, a reason anchored to the latest rating/like/watch, Play on the preferred OTT, Details, and Not for me. The next 12 picks render as a compact rail with personalised match pills (`data-taste-match`) and evidence lines; already rated/liked/watched/ignored/in-progress titles never resurface.
+4. **Taste DNA strip** — top mood, top genre, era, home OTT and an optional "Less of" cell, each with share bars derived from the viewer's own signals.
+5. **Live everywhere** — rating in the modal, saving likes via Tune taste, changing language/OTT/Family filters, switching moods, launching a title or dismissing with Not for me all re-rank the shelf; D-pad enters it from the hero actions without changing the existing rail-order contract.
+6. **Verification** — `tests/test_taste_home_build.py` + `tests/test_taste_home.py` (cold start, 5★ vs 1★ steering, profile/filter/tune/dismiss, TV D-pad + daily-edit cue + launch hand-off, mobile fit, daily top-pick rotation, relevance-band clamping, live 60s IST-midnight rollover). Full `pytest tests -q` (184 passed), `py_compile`, workflow YAML validation, `git diff --check`, and `sloplint.mjs` (1 pre-existing waived FAIL) all verified.
+7. **Daily edit & CI/CD** — picks re-rank at IST midnight via `tasteDailyKey`/`tasteDailyHash`: a bounded deterministic boost shuffles only titles inside a relevance band (`bandWidth = 0.15`), so 5★ affinity still wins and low-rated moods stay suppressed. The railhead shows “Daily edit · 16 Dec · …”, the shelf carries `data-taste-daily`, and a 60s rollover check re-renders long-lived TV sessions. `weekly-update.yml` gates on the taste shelf surviving the rebuild, and `pages-smoke.yml` runs a live Playwright check asserting `#section-taste-home` visibility, ≥5 picks, `data-taste-daily`, and the `Daily edit · ` label.
+8. **Stitch & Git state** — `.stitch` does not exist in this repo and StitchMCP tools are not loaded in this session (Stitch baton inapplicable). `main` branch protection is not enabled (`HTTP 404`); pre-existing stashes (`stash@{0}`–`stash@{2}`) preserved untouched.
 
 ## 2026-12-15 — Recommendation experience upgrade (Agent Reach + gstack)
 

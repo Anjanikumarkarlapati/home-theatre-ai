@@ -67,6 +67,7 @@ jobs:
           --ignore=tests/test_rating_alike.py
           --ignore=tests/test_ott_redirects.py
           --ignore=tests/test_recommendation_experience.py
+          --ignore=tests/test_taste_home.py
 
       - name: Generate Telugu OTT movie feed
         env:
@@ -86,6 +87,14 @@ jobs:
 
       - name: Launch-URL gate (fresh build)
         run: python -m pytest tests/test_ott_platforms.py -q
+
+      - name: Taste shelf gate (fresh build)
+        run: |
+          grep -q 'section-taste-home' index.html
+          grep -q 'rail-taste_home' index.html
+          grep -q 'buildTasteModel' index.html
+          grep -q 'tasteDailyKey' index.html
+          python -m pytest tests/test_taste_home_build.py -q
 
       - name: Commit and push updated index.html
         run: |

@@ -44,7 +44,13 @@ jobs:
               && grep -q 'section-continue_watching' /tmp/live.html \
               && grep -q 'ht-taste-onboard' /tmp/live.html \
               && grep -q 'orderRailsForTaste' /tmp/live.html \
-              && grep -q 'bestTasteAnchor' /tmp/live.html; then
+              && grep -q 'bestTasteAnchor' /tmp/live.html \
+              && grep -q 'section-taste-home' /tmp/live.html \
+              && grep -q 'rail-taste_home' /tmp/live.html \
+              && grep -q 'buildTasteModel' /tmp/live.html \
+              && grep -q 'tasteHomeScore' /tmp/live.html \
+              && grep -q 'tasteDailyKey' /tmp/live.html \
+              && grep -q 'Daily edit · ' /tmp/live.html; then
               if [ "$event" != "workflow_run" ]; then
                 fresh="true"
                 break
@@ -77,5 +83,49 @@ jobs:
           grep -q 'ht-taste-onboard' /tmp/live.html
           grep -q 'orderRailsForTaste' /tmp/live.html
           grep -q 'bestTasteAnchor' /tmp/live.html
+          grep -q 'section-taste-home' /tmp/live.html
+          grep -q 'rail-taste_home' /tmp/live.html
+          grep -q 'buildTasteModel' /tmp/live.html
+          grep -q 'tasteHomeScore' /tmp/live.html
+          grep -q 'tasteDailyKey' /tmp/live.html
+          grep -q 'Daily edit · ' /tmp/live.html
           grep -q 'Daily 00:00 IST' /tmp/live.html
           test "$fresh" = "true"
+
+      - name: Set up Python for runtime daily-edit check
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify runtime daily-edit taste shelf (Playwright)
+        shell: bash
+        run: |
+          python -m pip install --quiet playwright
+          playwright install chromium
+          python - <<'PY'
+          import re
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={"width": 1280, "height": 800})
+              page.goto("file:///tmp/live.html", wait_until="domcontentloaded")
+              page.wait_for_function("() => document.documentElement.classList.contains('has-js')")
+              card = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
+              card.scroll_into_view_if_needed()
+              card.click()
+              page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+              page.locator("#ht-rate-stars .ht-rate-star[data-value='5']").click()
+              page.wait_for_timeout(350)
+              page.keyboard.press("Escape")
+              page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+              page.wait_for_timeout(350)
+              daily_key = page.locator("#section-taste-home").get_attribute("data-taste-daily") or ""
+              count_text = page.locator("#ht-taste-home-count").inner_text().strip()
+              assert page.locator("#section-taste-home").is_visible(), "taste shelf did not open after rating"
+              assert page.locator("#rail-taste_home .ht-card").count() >= 5, "taste rail has too few picks"
+              assert re.match(r"^\d{4}-\d{2}-\d{2}$", daily_key), f"bad data-taste-daily: {daily_key!r}"
+              assert count_text.startswith("Daily edit · "), f"bad daily count label: {count_text!r}"
+              print(f"Runtime daily-edit OK: {daily_key} | {count_text}")
+              browser.close()
+          PY

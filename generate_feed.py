@@ -4834,6 +4834,337 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 .ht-genre-grid {{
   margin-top: 8px;
 }}
+
+/* --- Home taste section: "Movies for your taste" (rating-driven, live) --- */
+.ht-taste-home {{
+  margin: 22px var(--gutter) 28px;
+  scroll-margin-top: 190px;
+}}
+.ht-taste-home-shell {{
+  padding: 14px 22px 10px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-subtle);
+  background:
+    radial-gradient(120% 150% at 100% 0%, var(--gold-a12) 0%, transparent 56%),
+    var(--bg-elevated);
+  overflow: hidden;
+}}
+.ht-taste-home-head {{
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 8px;
+}}
+.ht-taste-home-copy {{ min-width: 0; }}
+.ht-taste-home-live {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-subtle);
+  background: var(--paper-a06);
+  color: var(--accent-match);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}}
+.ht-taste-home-live .ht-live-dot {{
+  width: 7px;
+  height: 7px;
+  background: var(--accent-match);
+}}
+.ht-taste-home-head h2 {{
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}}
+.ht-taste-home-sub {{
+  margin: 3px 0 0;
+  max-width: 64ch;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}}
+.ht-taste-home-actions {{ display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }}
+.ht-taste-tune {{ gap: 6px; }}
+.ht-taste-home-dna {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin-bottom: 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--paper-a06);
+  overflow: hidden;
+}}
+.ht-taste-dna-cell {{
+  min-width: 0;
+  padding: 7px 12px 9px;
+  border-right: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}}
+.ht-taste-dna-cell:last-child {{ border-right: 0; }}
+.ht-taste-dna-label {{
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}}
+.ht-taste-dna-value {{
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}}
+.ht-taste-dna-text {{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}}
+.ht-taste-dna-dot {{ flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }}
+.ht-taste-dna-value .ht-ott-ico {{ width: 20px; height: 20px; flex: 0 0 auto; }}
+.ht-taste-dna-pct {{
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}}
+.ht-taste-dna-track {{
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-a10);
+  overflow: hidden;
+}}
+.ht-taste-dna-track i {{
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dna-color, var(--accent-cinema));
+  transform-origin: left center;
+  transition: transform var(--duration-medium) var(--ease-entrance);
+}}
+.ht-taste-dna-cell.is-avoid .ht-taste-dna-value {{ color: var(--ink-secondary); }}
+.ht-taste-home-body {{
+  display: grid;
+  grid-template-columns: minmax(330px, 0.8fr) minmax(0, 1.9fr);
+  gap: 16px;
+  align-items: stretch;
+}}
+.ht-taste-spotlight {{
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-card);
+  overflow: hidden;
+}}
+.ht-taste-spot-media {{
+  position: relative;
+  flex: 1 1 210px;
+  min-height: 200px;
+  background: linear-gradient(140deg, var(--bg-card-hover) 0%, var(--bg-deep) 100%);
+  overflow: hidden;
+}}
+.ht-taste-spot-media img {{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 24%;
+  display: block;
+}}
+.ht-taste-spot-media::after {{
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, var(--scrim-32) 0%, transparent 36%, var(--scrim-95) 100%);
+  pointer-events: none;
+}}
+.ht-taste-spot-kicker {{
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 1;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-cinema);
+  color: var(--ink-on-gold);
+  font-size: 0.7rem;
+  font-weight: 700;
+}}
+.ht-taste-spot-match {{
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  background: var(--scrim-84);
+  border: 1px solid var(--match-a45);
+  color: var(--accent-match);
+  font-variant-numeric: tabular-nums;
+}}
+.ht-taste-spot-match strong {{ font-size: 1.12rem; font-weight: 700; line-height: 1; }}
+.ht-taste-spot-match span {{ font-size: 0.7rem; font-weight: 600; }}
+.ht-taste-spot-body {{
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 12px 14px 14px;
+}}
+.ht-taste-spot-meta {{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  min-height: 1.2em;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}}
+.ht-taste-spot-meta .ht-meta-score {{ color: var(--accent-cinema); }}
+.ht-taste-spot-title {{
+  margin: 0;
+  font-size: 1.36rem;
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
+.ht-taste-spot-reason {{
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.86rem;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
+.ht-taste-spot-actions {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+}}
+.ht-taste-spot-actions .ht-btn {{
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 0.84rem;
+}}
+.ht-taste-spot-actions .ht-taste-spot-dismiss {{
+  padding-inline: 10px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-muted);
+  font-weight: 500;
+}}
+.ht-taste-spot-actions .ht-taste-spot-dismiss:hover {{
+  color: var(--ink-primary);
+  background: var(--paper-a06);
+  border-color: var(--line-subtle);
+}}
+.ht-taste-home-picks {{
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}}
+.ht-taste-home-railhead {{
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
+}}
+.ht-taste-home-railhead h3 {{
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}}
+.ht-taste-home-count {{
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.ht-taste-rail {{
+  --card-w: 236px;
+  gap: 14px;
+  margin: 0 -22px 0 -4px;
+  padding: 4px 22px 4px 4px;
+}}
+.ht-taste-rail .ht-card {{
+  --card-w: 236px;
+  flex: 0 0 236px;
+  width: 236px;
+  animation: none;
+}}
+/* The personal reason is the point of this shelf: keep it visible even on
+   short living-room viewports where the other rails drop their why-lines. */
+.ht-taste-rail .ht-why-line {{ display: -webkit-box; }}
+.ht-taste-rail .ht-card-body {{ padding: 8px 10px 9px; gap: 3px; }}
+.ht-taste-rail .ht-movie-title {{ font-size: 0.94rem; }}
+.ht-taste-rail .ht-why-line {{ font-size: 0.8rem; margin-bottom: 2px; }}
+/* The whole card opens the detail modal, so the per-card CTA row is redundant
+   in this shelf; keeping OTT chips on one line holds the section to one screen. */
+.ht-taste-rail .ht-card-cta-row {{ display: none; }}
+.ht-taste-rail .ht-ott-row {{ flex-wrap: nowrap; overflow: hidden; padding-top: 2px; }}
+.ht-taste-rail .ht-ott-chip {{ flex: 0 0 auto; }}
+.ht-match-pill--taste {{
+  background: var(--scrim-95);
+  border-color: var(--accent-match);
+}}
+html.ht-easy .ht-taste-home-head h2 {{ font-size: 1.9rem; }}
+html.ht-easy .ht-taste-dna-value {{ font-size: 1.05rem; }}
+html.ht-easy .ht-taste-spot-title {{ font-size: 1.72rem; }}
+html.ht-tv .ht-taste-spotlight,
+html.ht-tv .ht-taste-home-shell,
+html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
+@media (max-width: 1180px) {{
+  html:not(.is-tv) .ht-taste-home-body {{ grid-template-columns: minmax(0, 1fr); }}
+  html:not(.is-tv) .ht-taste-spot-media {{ flex: none; aspect-ratio: 16 / 9; min-height: 0; }}
+  html:not(.is-tv) .ht-taste-home-dna {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+  html:not(.is-tv) .ht-taste-dna-cell:nth-child(2n) {{ border-right: 0; }}
+  html:not(.is-tv) .ht-taste-dna-cell:nth-child(n + 3) {{ border-top: 1px solid var(--line-subtle); }}
+}}
+@media (max-width: 760px) {{
+  html:not(.is-tv) .ht-taste-home {{ margin: 16px 12px 22px; }}
+  html:not(.is-tv) .ht-taste-home-shell {{ padding: 16px 14px 14px; }}
+  html:not(.is-tv) .ht-taste-home-head {{ flex-direction: column; align-items: flex-start; gap: 10px; }}
+  html:not(.is-tv) .ht-taste-home-head h2 {{ font-size: 1.4rem; }}
+  html:not(.is-tv) .ht-taste-home-sub {{ font-size: 0.82rem; }}
+  html:not(.is-tv) .ht-taste-home-actions {{ width: 100%; }}
+  html:not(.is-tv) .ht-taste-rail {{ margin-right: -14px; padding-right: 14px; }}
+  html:not(.is-tv) .ht-taste-rail .ht-card {{ --card-w: 180px; flex-basis: 180px; width: 180px; }}
+  html:not(.is-tv) .ht-taste-spot-actions {{ gap: 6px; }}
+  html:not(.is-tv) .ht-taste-spot-actions .ht-taste-spot-dismiss {{ width: 100%; }}
+}}
   </style>
 </head>
 <body>
@@ -4920,6 +5251,35 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
     </section>
 
     {hero_html}
+
+    <section class="ht-taste-home" id="section-taste-home" aria-labelledby="ht-taste-home-title" hidden>
+      <div class="ht-taste-home-shell">
+        <div class="ht-taste-home-head" data-tv-row="controls">
+          <div class="ht-taste-home-copy">
+            <h2 id="ht-taste-home-title">Movies for your taste</h2>
+            <p class="ht-taste-home-sub" id="ht-taste-home-sub"></p>
+          </div>
+          <div class="ht-taste-home-actions">
+            <span class="ht-taste-home-live" title="Updates as soon as you rate, like or finish a title"><span class="ht-live-dot" aria-hidden="true"></span>Live</span>
+            <button type="button" class="ht-chip ht-taste-tune" id="ht-taste-home-tune" title="Edit the titles you like to retune these picks">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="15" cy="7" r="2" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="17" r="2" stroke="currentColor" stroke-width="1.6"/></svg>
+              <span>Tune taste</span>
+            </button>
+          </div>
+        </div>
+        <div class="ht-taste-home-dna" id="ht-taste-home-dna" aria-label="Your taste profile" hidden></div>
+        <div class="ht-taste-home-body">
+          <article class="ht-taste-spotlight" id="ht-taste-home-spotlight" aria-live="polite"></article>
+          <div class="ht-taste-home-picks">
+            <div class="ht-taste-home-railhead">
+              <h3>More matches for you</h3>
+              <span class="ht-taste-home-count" id="ht-taste-home-count"></span>
+            </div>
+            <div class="ht-rail ht-taste-rail" id="rail-taste_home" data-tv-row="rail"></div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <div id="ht-rails-container">
       <div class="ht-taste-onboard" id="ht-taste-onboard" hidden data-tv-row="controls">
@@ -5724,6 +6084,9 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
         }}].concat(all.filter((rec) => rec.id !== id));
         saveInProgress(next);
         if (typeof renderContinueWatching === "function") renderContinueWatching();
+        // A launched title moves to Continue Watching, so it must not stay the
+        // top taste pick; re-rank the shelf immediately.
+        if (typeof renderTasteHome === "function") renderTasteHome();
       }}
       function clearInProgress(movieId) {{
         const id = Number(movieId) || 0;
@@ -8415,7 +8778,8 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
       /* ---------------------------------------------------------------
        * 7. My Library (watch list) + classifier taste recommendations
        * --------------------------------------------------------------- */
-      function cardFromCatalog(cand, sectionKey, reason) {{
+      function cardFromCatalog(cand, sectionKey, reason, opts) {{
+        opts = opts || {{}};
         const card = document.createElement("article");
         card.className = "ht-card";
         card.tabIndex = 0;
@@ -8470,8 +8834,14 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
           poster.appendChild(mt);
         }}
         const match = document.createElement("span");
-        match.className = "ht-match-pill";
-        match.textContent = ((cand.social && cand.social.match_pct) || 80) + "% Match";
+        const baseMatch = (cand.social && cand.social.match_pct) || 80;
+        const shownMatch = opts.matchPct ? Math.max(1, Math.min(99, Math.round(Number(opts.matchPct)))) : baseMatch;
+        match.className = "ht-match-pill" + (opts.matchPct ? " ht-match-pill--taste" : "");
+        match.textContent = shownMatch + "% Match";
+        if (opts.matchPct) {{
+          card.setAttribute("data-taste-match", String(shownMatch));
+          match.setAttribute("aria-label", shownMatch + "% match to your taste");
+        }}
         if (cand.is_new) {{
           const newBadge = document.createElement("span");
           newBadge.className = "ht-new-badge";
@@ -8555,12 +8925,15 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
       }}
 
       function tasteProfile(watchedIds, likedIds, ratings) {{
+        const ratingMap = ratings || {{}};
         const moodW = {{}};
         const genreW = {{}};
         const decW = {{}};
+        const langW = {{}};
         const negMoodW = {{}};
         const negGenreW = {{}};
         const negDecW = {{}};
+        const negLangW = {{}};
         const add = (id, weight) => {{
           const cand = CATALOG[String(id)];
           if (!cand) return;
@@ -8570,7 +8943,9 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
           (cand.genres || []).forEach((g) => {{
             genreW[g] = (genreW[g] || 0) + weight;
           }});
-          const year = Number(String(cand.release_date || "").slice(0, 4) || 0);
+          const lang = String(cand.lang_code || "te").toLowerCase();
+          langW[lang] = (langW[lang] || 0) + weight;
+          const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
           if (year) {{
             const decade = Math.floor(year / 10) * 10;
             decW[decade] = (decW[decade] || 0) + weight;
@@ -8585,39 +8960,56 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
           (cand.genres || []).forEach((g) => {{
             negGenreW[g] = (negGenreW[g] || 0) + weight;
           }});
-          const year = Number(String(cand.release_date || "").slice(0, 4) || 0);
+          const lang = String(cand.lang_code || "te").toLowerCase();
+          negLangW[lang] = (negLangW[lang] || 0) + weight;
+          const year = Number(cand.year || String(cand.release_date || "").slice(0, 4) || 0);
           if (year) {{
             const decade = Math.floor(year / 10) * 10;
             negDecW[decade] = (negDecW[decade] || 0) + weight;
           }}
         }};
-        (likedIds || []).forEach((id) => add(id, 1.35));
+        // An explicit low rating overrides the implied interest of a like or watch.
+        (likedIds || []).forEach((id) => {{
+          if (Number(ratingMap[id] || 0) >= 1 && Number(ratingMap[id] || 0) <= 2) return;
+          add(id, 1.35);
+        }});
         // Set order is oldest-first; the newest watch must dominate.
         watchedIds.slice().reverse().forEach((id, idx) => {{
+          if (Number(ratingMap[id] || 0) >= 1 && Number(ratingMap[id] || 0) <= 2) return;
           const cand = CATALOG[String(id)];
           const fresh = cand ? Number(cand.freshness || 0) : 0;
           add(id, 1 + fresh * 0.6 + Math.max(0, 4 - idx) * 0.05);
         }});
-        Object.keys(ratings || {{}}).forEach((id) => {{
-          const value = Number(ratings[id]);
+        Object.keys(ratingMap).forEach((id) => {{
+          const value = Number(ratingMap[id]);
           if (value >= 4) add(id, value === 5 ? 1.5 : 1.1);
           else if (value === 3) add(id, 0.35);
           else if (value > 0) addNeg(id, value === 1 ? 1.4 : 1.0);
         }});
+        const sumMap = (map) => Object.keys(map).reduce((sum, k) => sum + map[k], 0);
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
-        const moodTotal = Object.keys(moodW).reduce((sum, k) => sum + moodW[k], 0);
-        const decTotal = Object.keys(decW).reduce((sum, k) => sum + decW[k], 0);
-        const negMoodTotal = Object.keys(negMoodW).reduce((sum, k) => sum + negMoodW[k], 0);
+        const moodTotal = sumMap(moodW);
+        const decTotal = sumMap(decW);
+        const langTotal = sumMap(langW);
+        const negMoodTotal = sumMap(negMoodW);
+        const negDecTotal = sumMap(negDecW);
+        const negLangTotal = sumMap(negLangW);
         return {{
           moodW: moodW,
           genreW: genreW,
           decW: decW,
+          langW: langW,
           topMood: topMood,
           moodTotal: moodTotal,
           decTotal: decTotal,
+          langTotal: langTotal,
           negMoodW: negMoodW,
           negGenreW: negGenreW,
-          negMoodTotal: negMoodTotal
+          negDecW: negDecW,
+          negLangW: negLangW,
+          negMoodTotal: negMoodTotal,
+          negDecTotal: negDecTotal,
+          negLangTotal: negLangTotal
         }};
       }}
 
@@ -8655,14 +9047,21 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
             }});
           }}
         }};
-        (likedIds || []).forEach((id) => put(id, "liked", 0, 1.35));
+        const ratingMap = ratings || {{}};
+        (likedIds || []).forEach((id) => {{
+          const rv = Number(ratingMap[id] || 0);
+          if (rv >= 1 && rv <= 2) return;
+          put(id, "liked", 0, 1.35);
+        }});
         (watchedIds || []).slice().reverse().forEach((id, idx) => {{
+          const rv = Number(ratingMap[id] || 0);
+          if (rv >= 1 && rv <= 2) return;
           const cand = CATALOG[String(id)];
           const fresh = cand ? Number(cand.freshness || 0) : 0;
           put(id, "watched", 0, 1 + fresh * 0.3 + Math.max(0, 4 - idx) * 0.05);
         }});
-        Object.keys(ratings || {{}}).forEach((id) => {{
-          const value = Number(ratings[id]);
+        Object.keys(ratingMap).forEach((id) => {{
+          const value = Number(ratingMap[id]);
           if (value >= 4) put(Number(id), "rated", value, value === 5 ? 1.5 : 1.1);
           else if (value === 3) put(Number(id), "rated", value, 0.35);
         }});
@@ -8740,6 +9139,625 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
         if (cand.is_new) bits.push("new this week");
         if (!bits.length) bits.push("matches your taste");
         return bits.slice(0, 2).join(", ");
+      }}
+
+      /* ---------------------------------------------------------------
+       * 7a. Home taste section: "Movies for your taste"
+       * Ratings, likes, watched titles and where playback actually
+       * happens rank unseen titles. The top pick gets a spotlight; the
+       * rest fill a rail. Every number shown is derived from the
+       * viewer's own signals, and every pick explains itself.
+       * --------------------------------------------------------------- */
+      function tasteMoodLabel(key) {{
+        return MOOD_COLORS[String(key || "") + "_label"] || String(key || "").replace(/_/g, " ");
+      }}
+
+      function tasteYear(cand) {{
+        return Number((cand && cand.year) || String((cand && cand.release_date) || "").slice(0, 4) || 0);
+      }}
+
+      function tasteMoodVector(cand) {{
+        const ms = cand && cand.classifier && cand.classifier.mood_scores;
+        if (ms && Object.keys(ms).length) return ms;
+        const vec = {{}};
+        ((cand && cand.moods) || []).forEach((m) => {{ vec[m] = 0.8; }});
+        return vec;
+      }}
+
+      function tasteDominantMood(cand) {{
+        const ms = tasteMoodVector(cand);
+        let best = "";
+        let bestValue = 0;
+        Object.keys(ms).forEach((m) => {{
+          const v = Number(ms[m] || 0);
+          if (v > bestValue) {{ bestValue = v; best = m; }}
+        }});
+        return bestValue >= 0.45 ? best : "";
+      }}
+
+      function tasteShortText(text, max) {{
+        const s = String(text || "").trim();
+        const n = max || 28;
+        return s.length > n ? s.slice(0, n - 1).trim() + "…" : s;
+      }}
+
+      function tastePlural(n, one, many) {{
+        return n + " " + (n === 1 ? one : many);
+      }}
+
+      function tasteJoinAnd(parts) {{
+        if (parts.length <= 1) return parts.join("");
+        if (parts.length === 2) return parts[0] + " and " + parts[1];
+        return parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+      }}
+
+      function tastePlatformShort(name) {{
+        return name === "Amazon Prime Video" ? "Prime Video" : String(name || "");
+      }}
+
+      function tasteRankMap(pos, neg, negScale) {{
+        const out = [];
+        const scale = negScale == null ? 0.85 : negScale;
+        Object.keys(pos || {{}}).forEach((key) => {{
+          const value = Number(pos[key] || 0) - Number((neg || {{}})[key] || 0) * scale;
+          if (value > 0.001) out.push({{ key: key, score: value }});
+        }});
+        out.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+        return out;
+      }}
+
+      function buildTasteModel(watchedIds, likedIds, ratings, progress) {{
+        const ratingMap = ratings || {{}};
+        const watched = (watchedIds || []).filter((id) => CATALOG[String(id)]);
+        const liked = (likedIds || []).filter((id) => CATALOG[String(id)]);
+        const ratingIds = Object.keys(ratingMap).filter((id) => CATALOG[String(id)]);
+        const ratingValues = ratingIds.map((id) => Number(ratingMap[id]) || 0).filter((v) => v >= 1);
+        const prof = tasteProfile(watched, liked, ratingMap);
+        const moodRanked = tasteRankMap(prof.moodW, prof.negMoodW, 0.85);
+        const genreRanked = tasteRankMap(prof.genreW, prof.negGenreW, 0.85);
+        const decRanked = tasteRankMap(prof.decW, prof.negDecW, 0.8);
+        const langRanked = tasteRankMap(prof.langW, prof.negLangW, 0.8);
+        const negMoodRanked = tasteRankMap(prof.negMoodW, null, 0);
+
+        // OTT affinity: launches first, then in-progress titles, then the
+        // platforms carrying the viewer's favourite rated/liked/watched films.
+        const platformW = {{}};
+        const addPlat = (p, w) => {{
+          if (!p || !w) return;
+          platformW[p] = (platformW[p] || 0) + w;
+        }};
+        const launches = getLaunches();
+        Object.keys(launches).forEach((p) => {{
+          addPlat(p, Math.min(6, Number(launches[p]) || 0) * 0.8);
+        }});
+        (progress || []).forEach((rec, i) => {{
+          addPlat(rec.platform, Math.max(0.15, 0.7 - i * 0.05));
+        }});
+        liked.forEach((id) => {{
+          const rv = Number(ratingMap[id] || 0);
+          if (rv >= 1 && rv <= 2) return;
+          const cand = CATALOG[String(id)];
+          ((cand && cand.platforms) || []).forEach((p) => addPlat(p, 0.28));
+        }});
+        watched.forEach((id) => {{
+          const rv = Number(ratingMap[id] || 0);
+          if (rv >= 1 && rv <= 2) return;
+          const cand = CATALOG[String(id)];
+          ((cand && cand.platforms) || []).forEach((p) => addPlat(p, 0.16));
+        }});
+        ratingIds.forEach((id) => {{
+          const rv = Number(ratingMap[id]) || 0;
+          const cand = CATALOG[String(id)];
+          ((cand && cand.platforms) || []).forEach((p) => {{
+            addPlat(p, rv === 5 ? 0.32 : (rv === 4 ? 0.22 : (rv === 3 ? 0.06 : -0.18 * rv)));
+          }});
+        }});
+        const platRanked = Object.keys(platformW)
+          .sort((a, b) => platformW[b] - platformW[a] || a.localeCompare(b))
+          .map((p) => ({{ key: p, score: platformW[p] }}));
+
+        const sumScores = (list) => list.reduce((s, x) => s + x.score, 0);
+        const moodSum = sumScores(moodRanked);
+        const genreSum = sumScores(genreRanked);
+        const decSum = sumScores(decRanked);
+        const negMoodSum = sumScores(negMoodRanked);
+        return {{
+          prof: prof,
+          signals: tasteSignalList(watched, liked, ratingMap),
+          counts: {{
+            ratings: ratingIds.length,
+            liked: liked.length,
+            watched: watched.length,
+            average: ratingValues.length ? ratingValues.reduce((s, v) => s + v, 0) / ratingValues.length : 0,
+            low: ratingValues.filter((v) => v <= 2).length
+          }},
+          moodRanked: moodRanked,
+          genreRanked: genreRanked,
+          decRanked: decRanked,
+          langRanked: langRanked,
+          negMoodRanked: negMoodRanked,
+          topMood: moodRanked.length ? moodRanked[0].key : "",
+          topMoodShare: moodSum ? moodRanked[0].score / moodSum : 0,
+          topGenre: genreRanked.length ? genreRanked[0].key : "",
+          topGenreShare: genreSum ? genreRanked[0].score / genreSum : 0,
+          topDec: decRanked.length ? decRanked[0].key : 0,
+          decShare: decSum ? decRanked[0].score / decSum : 0,
+          topLang: langRanked.length ? langRanked[0].key : "",
+          topPlatform: (platRanked[0] && platRanked[0].score > 0) ? platRanked[0].key : "",
+          platformW: platformW,
+          platformTotal: platRanked.reduce((s, x) => s + Math.max(0, x.score), 0),
+          negMoodTotal: negMoodSum
+        }};
+      }}
+
+      function tasteHomeScore(cand, model) {{
+        const prof = model.prof;
+        const ms = tasteMoodVector(cand);
+        const gv = genresVector(cand.genres);
+        let score = cosine(prof.moodW, ms) * 2.8;
+        score += cosine(prof.genreW, gv) * 1.5;
+        (cand.moods || []).slice(0, 2).forEach((m, i) => {{
+          const net = Number(prof.moodW[m] || 0) - Number(prof.negMoodW[m] || 0) * 0.9;
+          const share = prof.moodTotal ? net / prof.moodTotal : 0;
+          score += Math.max(-0.5, Math.min(0.8, share)) * (0.24 - i * 0.05);
+        }});
+        const year = tasteYear(cand);
+        if (year && prof.decTotal) {{
+          const decade = Math.floor(year / 10) * 10;
+          score += ((prof.decW[decade] || 0) / prof.decTotal) * 0.55;
+          if (prof.negDecTotal) score -= ((prof.negDecW[decade] || 0) / prof.negDecTotal) * 0.35;
+        }}
+        const lang = String(cand.lang_code || "te").toLowerCase();
+        if (prof.langTotal) {{
+          score += ((prof.langW[lang] || 0) / prof.langTotal) * 0.28;
+          if (prof.negLangTotal) score -= ((prof.negLangW[lang] || 0) / prof.negLangTotal) * 0.22;
+        }}
+        const plats = cand.platforms && cand.platforms.length
+          ? cand.platforms
+          : (cand.actions || []).map((a) => a.platform);
+        if (model.topPlatform && plats.indexOf(model.topPlatform) !== -1) {{
+          const share = model.platformTotal
+            ? Math.max(0, model.platformW[model.topPlatform] || 0) / model.platformTotal
+            : 0;
+          score += 0.16 + share * 0.5;
+        }}
+        const social = cand.social || {{}};
+        score += Math.max(0, Math.min(1, ((Number(social.bayesian) || 6.5) - 5.5) / 3.5)) * 0.5;
+        score += (Number(social.match_pct) || 70) / 100 * 0.18;
+        if ((cand.actions || []).length) score += 0.12;
+        score += Number(cand.freshness || 0) * 0.28;
+        if (cand.is_new) score += 0.12;
+        if (DEVICE_CLASS === "tv"
+          && ((cand.moods || []).indexOf("family") !== -1 || (cand.moods || []).indexOf("comedy") !== -1)) {{
+          score += 0.08;
+        }}
+        if (DEVICE_CLASS === "mobile") score += Number(cand.freshness || 0) * 0.06;
+        score -= cosine(prof.negMoodW || {{}}, ms) * 2.35;
+        score -= cosine(prof.negGenreW || {{}}, gv) * 1.05;
+        return score;
+      }}
+
+      function tasteMatchPct(score, topScore) {{
+        const abs = Math.max(0, Math.min(1, Number(score) / 5.2));
+        const rel = topScore > 0 ? Math.max(0, Math.min(1, Number(score) / topScore)) : abs;
+        return Math.max(58, Math.min(99, Math.round(66 + abs * 22 + rel * 11)));
+      }}
+
+      function tasteLeadSignal(model) {{
+        const sig = getLastSignal();
+        if (sig && CATALOG[String(sig.id)]) {{
+          const cand = CATALOG[String(sig.id)];
+          const title = tasteShortText(cand.title, 26);
+          if (sig.type === "rated") {{
+            const value = Number(sig.value) || 0;
+            if (value >= 4) return {{ phrase: "Because you rated " + title + " " + value + "★", kind: "rated" }};
+            if (value >= 1) return {{ phrase: "Less like " + title + ", more of what you love", kind: "rated", negative: true }};
+          }}
+          if (sig.type === "watched") return {{ phrase: "Because you watched " + title, kind: "watched" }};
+        }}
+        const top = (model.signals || []).slice().sort((a, b) => Number(b.weight) - Number(a.weight))[0];
+        if (!top) {{
+          const neg = (model.negMoodRanked || [])[0];
+          if (neg) return {{ phrase: "Steering clear of " + tasteMoodLabel(neg.key), kind: "steer", negative: true }};
+          return null;
+        }}
+        const title = tasteShortText(top.title, 26);
+        if (top.kind === "liked") return {{ phrase: "Because you liked " + title, kind: "liked" }};
+        if (top.kind === "rated") return {{ phrase: "Because you rated " + title + " " + Number(top.value) + "★", kind: "rated" }};
+        return {{ phrase: "Because you watched " + title, kind: "watched" }};
+      }}
+
+      function tasteHomeReason(item, index, model) {{
+        const cand = item.cand;
+        const bits = [];
+        if (index === 0) {{
+          const lead = tasteLeadSignal(model);
+          if (lead && lead.phrase) bits.push(lead.phrase);
+        }}
+        if (!bits.length) {{
+          const anchor = bestTasteAnchor(cand, model.signals);
+          if (anchor) {{
+            bits.push((anchor.kind === "liked" ? "More like " : "Like ") + tasteShortText(anchor.title, 26));
+          }}
+        }}
+        if (bits.length < 2) {{
+          const topMood = model.topMood;
+          const moodScores = tasteMoodVector(cand);
+          const candMoods = (cand.moods || []).map((m) => String(m).toLowerCase());
+          const genresLower = (cand.genres || []).map((g) => String(g).toLowerCase());
+          const domMood = tasteDominantMood(cand);
+          if (domMood && Number(model.prof.moodW[domMood] || 0) > 0) {{
+            bits.push(tasteMoodLabel(domMood) + " mood");
+          }} else if (topMood && (candMoods.indexOf(topMood) !== -1 || Number(moodScores[topMood] || 0) >= 0.6)) {{
+            bits.push(tasteMoodLabel(topMood) + " mood");
+          }} else if (model.topDec && tasteYear(cand) && Math.floor(tasteYear(cand) / 10) * 10 === model.topDec) {{
+            bits.push("matches your era");
+          }} else if (model.topPlatform && (cand.platforms || []).indexOf(model.topPlatform) !== -1) {{
+            bits.push("on " + tastePlatformShort(model.topPlatform));
+          }} else if (model.topGenre && genresLower.indexOf(String(model.topGenre).toLowerCase()) !== -1) {{
+            bits.push(model.topGenre + " fan");
+          }}
+        }}
+        const neg = (model.negMoodRanked || [])[0];
+        if (!bits.length && neg) bits.push("Steers clear of " + tasteMoodLabel(neg.key));
+        if (!bits.length) bits.push("matches your taste");
+        return bits.slice(0, 2).join(" · ");
+      }}
+
+      function tasteHomeSummary(model) {{
+        const c = model.counts || {{}};
+        const parts = [];
+        if (c.ratings) parts.push(tastePlural(c.ratings, "rating", "ratings"));
+        if (c.liked) parts.push(tastePlural(c.liked, "like", "likes"));
+        if (c.watched) parts.push(tastePlural(c.watched, "watched title", "watched titles"));
+        if (!parts.length) return "Rate, like or finish a title to tune this shelf.";
+        return "Tailored from your " + tasteJoinAnd(parts) + ". Updates the moment you rate.";
+      }}
+
+      /* Daily edit: the shelf re-ranks at IST midnight (the same moment the
+       * catalog refresh runs) even when the viewer has not rated anything
+       * new. The rotation is a deterministic hash of the IST date and the
+       * title, bounded so it only shuffles titles inside a relevance band:
+       * a 5-star affinity still beats a weak match every day. */
+      function tasteDailyKey() {{
+        const override = window.__HT_TASTE_DAILY_KEY__;
+        if (typeof override === "string" && /^\\d{{4}}-\\d{{2}}-\\d{{2}}$/.test(override)) return override;
+        try {{
+          return new Intl.DateTimeFormat("en-CA", {{
+            timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+          }}).format(new Date());
+        }} catch (_) {{
+          const ist = new Date(Date.now() + (5 * 60 + 30) * 60000);
+          const pad = (n) => String(n).padStart(2, "0");
+          return ist.getUTCFullYear() + "-" + pad(ist.getUTCMonth() + 1) + "-" + pad(ist.getUTCDate());
+        }}
+      }}
+
+      function tasteDailyHash(text) {{
+        let h = 2166136261;
+        const s = String(text || "");
+        for (let i = 0; i < s.length; i += 1) {{
+          h ^= s.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }}
+        return ((h >>> 0) % 10000) / 10000;
+      }}
+
+      function tasteDailyLabel(key) {{
+        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const m = String(key || "").match(/^(\\d{{4}})-(\\d{{2}})-(\\d{{2}})$/);
+        if (!m) return String(key || "");
+        return Number(m[3]) + " " + (months[Number(m[2]) - 1] || "");
+      }}
+
+      let tasteDailyRenderedKey = "";
+      function syncTasteDailyRollover() {{
+        const key = tasteDailyKey();
+        if (tasteDailyRenderedKey && tasteDailyRenderedKey !== key) renderTasteHome();
+        tasteDailyRenderedKey = key;
+      }}
+      if (typeof setInterval === "function") setInterval(syncTasteDailyRollover, 60000);
+
+      function pickTasteHome(model, skip) {{
+        const dailyKey = tasteDailyKey();
+        const rows = [];
+        CATALOG_LIST.forEach((cand) => {{
+          const id = Number(cand.id);
+          if (!id || skip.has(id)) return;
+          if (!matchesActiveFilters(cand, skip, false)) return;
+          const score = tasteHomeScore(cand, model);
+          if (score > 0.2) {{
+            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.45;
+            rows.push({{ cand: cand, score: score, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: score }});
+          }}
+        }});
+        if (!rows.length) return [];
+        const topRawScore = Math.max.apply(null, rows.map((row) => row.score));
+        const bandWidth = 0.15;
+        rows.forEach((row) => {{
+          row.band = Math.floor(Math.max(0, topRawScore - row.score) / bandWidth);
+          row.rankScore = (topRawScore - row.band * bandWidth) + row.dailyBoost * 0.05;
+        }});
+        rows.sort((a, b) => a.band - b.band
+          || b.dailyBoost - a.dailyBoost
+          || b.score - a.score
+          || Number((((b.cand.social || {{}}).match_pct) || 0)) - Number((((a.cand.social || {{}}).match_pct) || 0)));
+        const picked = [];
+        const backup = [];
+        const seenLead = new Set();
+        const runMoods = [];
+        for (let i = 0; i < rows.length; i += 1) {{
+          const row = rows[i];
+          const leadWord = String(row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
+          if (leadWord && seenLead.has(leadWord)) {{ backup.push(row); continue; }}
+          const moodKey = (row.cand.moods && row.cand.moods[0]) || ((row.cand.genres && row.cand.genres[0]) || "x");
+          const repeats = runMoods.length >= 2
+            && runMoods[runMoods.length - 1] === moodKey
+            && runMoods[runMoods.length - 2] === moodKey;
+          if (repeats) {{ backup.push(row); continue; }}
+          if (leadWord) seenLead.add(leadWord);
+          runMoods.push(moodKey);
+          picked.push(row);
+          if (picked.length >= 13) break;
+        }}
+        if (picked.length < 13) {{
+          for (let i = 0; i < backup.length && picked.length < 13; i += 1) picked.push(backup[i]);
+        }}
+        if (!picked.length) return [];
+        const topScore = Math.max.apply(null, picked.map((row) => row.score));
+        return picked.map((row, index) => {{
+          const item = {{
+            cand: row.cand, score: row.score, rankScore: row.rankScore,
+            dailyKey: row.dailyKey, dailyBoost: row.dailyBoost,
+            matchPct: tasteMatchPct(row.score, topScore)
+          }};
+          item.reason = tasteHomeReason(item, index, model);
+          return item;
+        }});
+      }}
+
+      function tasteHomeDnaCell(dna, label, value, opts) {{
+        opts = opts || {{}};
+        const cell = document.createElement("div");
+        cell.className = "ht-taste-dna-cell" + (opts.avoid ? " is-avoid" : "");
+        const lab = document.createElement("span");
+        lab.className = "ht-taste-dna-label";
+        lab.textContent = label;
+        const val = document.createElement("span");
+        val.className = "ht-taste-dna-value";
+        if (opts.dotColor) {{
+          const dot = document.createElement("i");
+          dot.className = "ht-taste-dna-dot";
+          dot.setAttribute("aria-hidden", "true");
+          dot.style.background = opts.dotColor;
+          val.appendChild(dot);
+        }}
+        if (opts.platform) {{
+          const ico = ottIconSpan(opts.platform);
+          if (ico) val.appendChild(ico);
+        }}
+        const txt = document.createElement("span");
+        txt.className = "ht-taste-dna-text";
+        txt.textContent = value;
+        val.appendChild(txt);
+        if (opts.pct != null) {{
+          const pct = document.createElement("span");
+          pct.className = "ht-taste-dna-pct";
+          pct.textContent = opts.pct + "%";
+          val.appendChild(pct);
+        }}
+        cell.append(lab, val);
+        if (typeof opts.fill === "number") {{
+          const track = document.createElement("span");
+          track.className = "ht-taste-dna-track";
+          track.setAttribute("aria-hidden", "true");
+          const bar = document.createElement("i");
+          bar.style.setProperty("--dna-color", opts.barColor || "var(--accent-cinema)");
+          bar.style.transform = "scaleX(" + Math.max(0.04, Math.min(1, opts.fill)).toFixed(2) + ")";
+          track.appendChild(bar);
+          cell.appendChild(track);
+        }}
+        dna.appendChild(cell);
+      }}
+
+      function renderTasteHomeDna(dna, model) {{
+        dna.textContent = "";
+        if (model.topMood) {{
+          const moodColor = MOOD_COLORS[model.topMood] || "var(--accent-cinema)";
+          tasteHomeDnaCell(dna, "Top mood", tasteMoodLabel(model.topMood), {{
+            fill: model.topMoodShare,
+            pct: Math.round(model.topMoodShare * 100),
+            dotColor: moodColor,
+            barColor: moodColor
+          }});
+        }}
+        if (model.topGenre) {{
+          tasteHomeDnaCell(dna, "Top genre", model.topGenre, {{
+            fill: model.topGenreShare,
+            pct: Math.round(model.topGenreShare * 100)
+          }});
+        }}
+        if (model.topDec) {{
+          tasteHomeDnaCell(dna, "Era", model.topDec + "s", {{
+            fill: model.decShare,
+            pct: Math.round(model.decShare * 100)
+          }});
+        }}
+        if (model.topPlatform) {{
+          tasteHomeDnaCell(dna, "Home OTT", tastePlatformShort(model.topPlatform), {{ platform: model.topPlatform }});
+        }} else if (model.topLang) {{
+          tasteHomeDnaCell(dna, "Language", LANG_LABELS[model.topLang] || String(model.topLang).toUpperCase(), {{}});
+        }}
+        const neg = (model.negMoodRanked || [])[0];
+        const negShare = neg && model.negMoodTotal ? neg.score / model.negMoodTotal : 0;
+        if (neg && neg.score >= 0.35 && negShare >= 0.15) {{
+          tasteHomeDnaCell(dna, "Less of", tasteMoodLabel(neg.key), {{
+            fill: negShare,
+            pct: Math.round(negShare * 100),
+            avoid: true,
+            dotColor: "var(--ink-muted)"
+          }});
+        }}
+        dna.hidden = !dna.children.length;
+      }}
+
+      function renderTasteSpotlight(spot, item, model) {{
+        spot.textContent = "";
+        const cand = item.cand;
+        spot.setAttribute("data-movie-id", String(cand.id));
+        const media = document.createElement("div");
+        media.className = "ht-taste-spot-media";
+        const art = cand.backdrop_url || cand.poster_url || "";
+        if (art) {{
+          const img = document.createElement("img");
+          img.src = art;
+          img.alt = "";
+          img.loading = "lazy";
+          img.decoding = "async";
+          media.appendChild(img);
+        }}
+        const kicker = document.createElement("span");
+        kicker.className = "ht-taste-spot-kicker";
+        kicker.textContent = "Tonight's top pick";
+        const match = document.createElement("div");
+        match.className = "ht-taste-spot-match";
+        match.id = "ht-taste-spot-match";
+        match.setAttribute("aria-label", item.matchPct + "% match to your taste");
+        const mNum = document.createElement("strong");
+        mNum.textContent = item.matchPct + "%";
+        const mLbl = document.createElement("span");
+        mLbl.textContent = "match";
+        match.append(mNum, mLbl);
+        media.append(kicker, match);
+        const body = document.createElement("div");
+        body.className = "ht-taste-spot-body";
+        const meta = document.createElement("div");
+        meta.className = "ht-taste-spot-meta";
+        const genres = (cand.genres || []).slice(0, 2);
+        if (genres.length) {{
+          const gs = document.createElement("span");
+          gs.textContent = genres.join(" · ");
+          meta.appendChild(gs);
+        }}
+        const year = tasteYear(cand);
+        if (year) {{
+          const ys = document.createElement("span");
+          ys.textContent = String(year);
+          meta.appendChild(ys);
+        }}
+        if (cand.score && String(cand.score).indexOf("/") !== -1) {{
+          const sc = document.createElement("span");
+          sc.className = "ht-meta-score";
+          sc.textContent = "★ " + String(cand.score).split("/")[0].trim();
+          meta.appendChild(sc);
+        }}
+        const title = document.createElement("h3");
+        title.className = "ht-taste-spot-title";
+        title.id = "ht-taste-spot-title";
+        title.textContent = cand.title || "Untitled";
+        const reason = document.createElement("p");
+        reason.className = "ht-taste-spot-reason";
+        reason.id = "ht-taste-spot-reason";
+        reason.textContent = item.reason;
+        const actions = document.createElement("div");
+        actions.className = "ht-taste-spot-actions";
+        actions.setAttribute("data-tv-row", "controls");
+        const act = resolvePreferredAction(String(cand.id));
+        if (act) {{
+          const play = document.createElement("a");
+          play.className = "ht-btn ht-btn--primary ht-ott-launch ht-taste-spot-play";
+          play.rel = "noopener noreferrer";
+          applyLaunchAttrs(play, cand.id, act);
+          setLaunchText(play, "Play on " + tastePlatformShort(act.platform));
+          actions.appendChild(play);
+        }} else if (cand.trailer_url) {{
+          const trailer = document.createElement("a");
+          trailer.className = "ht-btn ht-btn--primary ht-taste-spot-play";
+          trailer.href = cand.trailer_url;
+          trailer.rel = "noopener noreferrer";
+          trailer.textContent = "Watch Trailer";
+          actions.appendChild(trailer);
+        }}
+        const details = document.createElement("button");
+        details.type = "button";
+        details.className = "ht-btn ht-btn--secondary ht-taste-spot-details";
+        details.setAttribute("data-open-movie", String(cand.id));
+        details.textContent = "Details";
+        actions.appendChild(details);
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "ht-btn ht-btn--ghost ht-taste-spot-dismiss";
+        dismiss.textContent = "Not for me";
+        dismiss.addEventListener("click", () => {{
+          const set = getIgnored();
+          set.add(Number(cand.id));
+          saveIgnored(set);
+          clearInProgress(Number(cand.id));
+          applyFilters();
+          renderLibrary();
+          showToast("Hidden from recommendations — picks updated");
+        }});
+        actions.appendChild(dismiss);
+        body.append(meta, title, reason, actions);
+        spot.append(media, body);
+      }}
+
+      function renderTasteHome() {{
+        const sec = document.getElementById("section-taste-home");
+        const sub = document.getElementById("ht-taste-home-sub");
+        const dna = document.getElementById("ht-taste-home-dna");
+        const spot = document.getElementById("ht-taste-home-spotlight");
+        const rail = document.getElementById("rail-taste_home");
+        const count = document.getElementById("ht-taste-home-count");
+        if (!sec || !spot || !rail) return;
+        const liked = getLikes();
+        const ratings = getRatings();
+        const likedIds = Array.from(liked).filter((id) => CATALOG[String(id)]);
+        const ratedIds = Array.from(new Set(Object.keys(ratings).map(Number))).filter((id) => CATALOG[String(id)]);
+        const watchedIds = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
+        const totalSignals = watchedIds.length + likedIds.length + ratedIds.length;
+        const onHome = activeMood === "ALL" && activeGenre === "ALL";
+        const hideSection = () => {{
+          sec.hidden = true;
+          spot.textContent = "";
+          spot.removeAttribute("data-movie-id");
+          rail.textContent = "";
+          rail.hidden = true;
+          if (dna) {{ dna.textContent = ""; dna.hidden = true; }}
+          if (sub) sub.textContent = "";
+          if (count) count.textContent = "";
+          invalidateTvNavCache();
+        }};
+        if (!totalSignals || !onHome) {{ hideSection(); return; }}
+
+        const progress = getInProgress();
+        const model = buildTasteModel(watchedIds, likedIds, ratings, progress);
+        const skip = allHidden();
+        likedIds.forEach((id) => skip.add(Number(id)));
+        ratedIds.forEach((id) => skip.add(Number(id)));
+        progress.forEach((rec) => skip.add(Number(rec.id)));
+        const picked = pickTasteHome(model, skip);
+        if (!picked.length) {{ hideSection(); return; }}
+
+        sec.hidden = false;
+        tasteDailyRenderedKey = picked[0].dailyKey || tasteDailyKey();
+        sec.setAttribute("data-taste-daily", tasteDailyRenderedKey);
+        if (sub) sub.textContent = tasteHomeSummary(model);
+        if (dna) renderTasteHomeDna(dna, model);
+        renderTasteSpotlight(spot, picked[0], model);
+        rail.textContent = "";
+        const rest = picked.slice(1);
+        rest.forEach((item) => {{
+          rail.appendChild(cardFromCatalog(item.cand, "taste_home", item.reason, {{ matchPct: item.matchPct }}));
+        }});
+        rail.hidden = rest.length === 0;
+        if (count) {{
+          const dailyPrefix = "Daily edit · " + tasteDailyLabel(tasteDailyRenderedKey) + " · ";
+          count.textContent = rest.length
+            ? dailyPrefix + picked.length + " picks · ranked from your ratings"
+            : dailyPrefix + "Top pick only · rate more titles for more matches";
+        }}
+        invalidateTvNavCache();
       }}
 
       function isTasteOnboardDismissed() {{
@@ -8924,6 +9942,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
         }}
         youRail.textContent = "";
         invalidateTvNavCache();
+        renderTasteHome();
         if (!totalSignals) {{
           orderRailsForTaste(null, false);
           return;
@@ -8979,6 +9998,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
           const reason = forYouReason(cand, prof, topPlatform, leadPrefix, anchor);
           youRail.appendChild(cardFromCatalog(cand, "for_you", reason));
         }});
+        renderTasteHome();
       }}
 
       /* ---------------------------------------------------------------
@@ -9071,6 +10091,8 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 
       const pickLikesBtn = document.getElementById("ht-pick-likes");
       if (pickLikesBtn) pickLikesBtn.addEventListener("click", () => openLikesPicker("default"));
+      const tasteTuneBtn = document.getElementById("ht-taste-home-tune");
+      if (tasteTuneBtn) tasteTuneBtn.addEventListener("click", () => openLikesPicker("default"));
       const tasteStartBtn = document.getElementById("ht-taste-start");
       if (tasteStartBtn) tasteStartBtn.addEventListener("click", () => openLikesPicker("onboarding"));
       const tasteSkipBtn = document.getElementById("ht-taste-skip");

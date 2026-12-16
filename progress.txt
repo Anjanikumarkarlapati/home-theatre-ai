@@ -57,3 +57,17 @@
   - home-theatre-ai/README.md
   - home-theatre-ai/working.md
   Verification: build tests 4 passed; Playwright 8 passed; full suite 173 passed in 523.81s; sloplint unchanged (1 waived FAIL — real title); YAML parsed ok
+
+[2026-12-16T17:30:00+05:30] Taste-home daily edit, band-clamped ranking, Playwright QA & CI/CD gates
+  Files changed:
+  - home-theatre-ai/generate_feed.py
+  - home-theatre-ai/index.html (rebuilt via HT_RENDER_ONLY=1)
+  - home-theatre-ai/tests/test_taste_home.py
+  - home-theatre-ai/tests/test_taste_home_build.py
+  - home-theatre-ai/.github/workflows/_python-tests.yml
+  - home-theatre-ai/.github/workflows/pages-smoke.yml
+  - home-theatre-ai/.github/workflows/ui-tests.yml
+  - home-theatre-ai/.github/workflows/weekly-update.yml
+  - home-theatre-ai/README.md
+  - home-theatre-ai/working.md
+  Verification: pytest tests -q -> 184 passed; taste-home suite (12 tests) re-verified with live rollover & TV daily-edit cue; py_compile ok; YAML ok; git diff --check ok; sloplint 1 pre-existing waived FAIL

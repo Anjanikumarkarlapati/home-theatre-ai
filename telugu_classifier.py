@@ -993,6 +993,12 @@ def classify_catalog(
         classify_movie(rep, classifier, None)
         rep["categories"] = _merge_unique([*rep.get("categories", []), *bucket_cats.get(mid, [])])
         rep["classifier_engine"] = str(rep.get("classifier_engine") or classifier.tier)
+        best_why = str(rep.get("why") or "").strip() or next(
+            (str(x.get("why") or "").strip() for x in group if str(x.get("why") or "").strip()),
+            "",
+        )
+        if best_why and not str(rep.get("why") or "").strip():
+            rep["why"] = best_why
         for m in group:
             if m is rep:
                 continue
@@ -1007,6 +1013,8 @@ def classify_catalog(
             m["telugu_conf"] = rep["telugu_conf"]
             m["telugu_verdict"] = rep["telugu_verdict"]
             m["classifier_engine"] = rep["classifier_engine"]
+            if best_why and not str(m.get("why") or "").strip():
+                m["why"] = best_why
             if "zero_shot" in rep:
                 m["zero_shot"] = dict(rep["zero_shot"])
             if "fan_consensus" in rep and "fan_consensus" not in m:

@@ -1,18 +1,20 @@
 """Build-time Gemini enrichment for Home Theatre AI (Telugu Cinema).
 
-One batched JSON call per ~40 movies (gemini-2.0-flash, free tier) that:
+One batched JSON call per ~40 movies (uses GEMINI_MODEL_CHAIN, starting with
+gemini-3.8-flash and falling back cleanly) that:
   1. Corrects the language label (TMDB mis-tags Telugu films as Tamil & vice versa).
   2. Flags Telugu dubs of Tamil/Hindi originals so cards can say "Telugu (Dub)".
   3. Verifies mood tags against the app's mood keys.
   4. Writes a short "Why this pick" line for every card (anti-black-box trust).
 
-Runs ONLY at build time (GitHub Actions weekly / local). The API key never
-reaches index.html, the TV, or the APK. Falls back gracefully: if the key is
-missing or any call fails, the catalog passes through unchanged.
+Runs ONLY at build time (GitHub Actions weekly / local). The API key travels in
+the ``x-goog-api-key`` header and never reaches index.html, the TV, or the APK.
+Unchanged items are skipped via a content-hash disk cache (``.gemini_cache.json``).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -21,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 import requests
+
+from recommender import lead_word
 
 GEMINI_MODEL_CHAIN = (
     # gemini-2.5-flash is 404'd for new keys; 3.8-flash intermittently 503s under demand.
@@ -39,6 +43,7 @@ LANGUAGE_LABELS: dict[str, str] = {
 }
 MOOD_KEYS = ("comedy", "thriller", "adventure", "romance", "family", "horror")
 BATCH_SIZE = 40
+_PROMPT_VERSION = "v2"
 _SLEEP_BETWEEN_BATCHES = 4.0
 _WORKING_MODEL = ""
 _BUZZWORD_RE = re.compile(
@@ -74,15 +79,25 @@ def load_gemini_key() -> str:
     return ""
 
 
-def _collect_movies(catalog: dict[str, Any]) -> dict[int, dict[str, Any]]:
-    seen: dict[int, dict[str, Any]] = {}
+def _collect_movie_groups(catalog: dict[str, Any]) -> dict[int, list[dict[str, Any]]]:
+    groups: dict[int, list[dict[str, Any]]] = {}
 
     def visit(m: Any) -> None:
-        if isinstance(m, dict) and m.get("id") and int(m["id"]) < 9_000_000:
-            seen.setdefault(int(m["id"]), m)
+        if isinstance(m, dict) and m.get("id"):
+            try:
+                mid = int(m["id"])
+            except (TypeError, ValueError):
+                return
+            if mid < 9_000_000:
+                groups.setdefault(mid, []).append(m)
 
     visit(catalog.get("hero") or {})
-    for bucket in (catalog.get("fresh_ott") or [], catalog.get("classics_2000s") or [], catalog.get("social_trending") or [], catalog.get("genre_expansion") or []):
+    for bucket in (
+        catalog.get("fresh_ott") or [],
+        catalog.get("classics_2000s") or [],
+        catalog.get("social_trending") or [],
+        catalog.get("genre_expansion") or [],
+    ):
         for m in bucket:
             visit(m)
     for rail in (catalog.get("mood_rails") or {}).values():
@@ -91,7 +106,58 @@ def _collect_movies(catalog: dict[str, Any]) -> dict[int, dict[str, Any]]:
     for bucket in (catalog.get("monthly") or {}).values():
         for m in bucket:
             visit(m)
-    return seen
+    return groups
+
+
+def _collect_movies(catalog: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    groups = _collect_movie_groups(catalog)
+    return {
+        mid: max(
+            items,
+            key=lambda x: (
+                len(str(x.get("overview") or "")),
+                bool(x.get("director")),
+                bool(x.get("cast")),
+            ),
+        )
+        for mid, items in groups.items()
+    }
+
+
+def _item_cache_key(item: dict[str, Any]) -> str:
+    payload = "|".join(
+        [
+            _PROMPT_VERSION,
+            str(item.get("title") or "").strip(),
+            str(item.get("release_date") or "")[:4],
+            str(item.get("original_language") or "").strip().lower(),
+            str(item.get("overview") or "").strip(),
+            str(item.get("director") or "").strip(),
+            str(item.get("cast") or "").strip(),
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _load_cache(cache_path: str | Path) -> dict[str, dict[str, Any]]:
+    path = Path(cache_path)
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache(cache_path: str | Path, cache: dict[str, dict[str, Any]]) -> None:
+    try:
+        path = Path(cache_path)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        return
 
 
 def _call_gemini(key: str, batch: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
@@ -103,6 +169,9 @@ def _call_gemini(key: str, batch: list[dict[str, Any]]) -> list[dict[str, Any]] 
             "tmdb_language": m.get("original_language") or "",
             "year": str(m.get("release_date") or "")[:4],
             "genres": [str(g) for g in (m.get("genre_ids") or [])],
+            "director": str(m.get("director") or ""),
+            "cast": str(m.get("cast") or ""),
+            "overview": str(m.get("overview") or "")[:320],
         }
         for m in batch
     ]
@@ -117,7 +186,7 @@ def _call_gemini(key: str, batch: list[dict[str, Any]]) -> list[dict[str, Any]] 
             try:
                 resp = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    params={"key": key},
+                    headers={"x-goog-api-key": key},
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {
@@ -148,61 +217,100 @@ def _diversify(movies: list[dict[str, Any]], max_per_franchise: int = 2) -> list
     head: list[dict[str, Any]] = []
     tail: list[dict[str, Any]] = []
     for m in movies:
-        words = re.findall(r"[a-z0-9]+", str(m.get("title") or "").lower())
-        # Franchise heuristic: sequels share the lead word ("Pushpa", "KGF").
-        fkey = words[0] if words else f"id-{m.get('id')}"
+        # Franchise heuristic: article-stripped lead word ("The Dark Knight" -> "dark", not "the").
+        fkey = lead_word(m) or f"id-{m.get('id')}"
         n = franchise_count.get(fkey, 0)
         franchise_count[fkey] = n + 1
         (head if n < max_per_franchise else tail).append(m)
     return head + tail
 
 
-def apply_gemini_enrichment(catalog: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """Enrich the whole catalog in place. Returns (catalog, status_string)."""
+def apply_gemini_enrichment(
+    catalog: dict[str, Any],
+    *,
+    cache_path: str | Path = ".gemini_cache.json",
+) -> tuple[dict[str, Any], str]:
+    """Enrich the whole catalog in place with content-hash caching. Returns (catalog, status_string)."""
     key = load_gemini_key()
-    movies = _collect_movies(catalog)
-    if not key:
-        return catalog, "gemini: skipped (no GEMINI_API_KEY)"
+    groups = _collect_movie_groups(catalog)
+    movies = {
+        mid: max(
+            items,
+            key=lambda x: (
+                len(str(x.get("overview") or "")),
+                bool(x.get("director")),
+                bool(x.get("cast")),
+            ),
+        )
+        for mid, items in groups.items()
+    }
     if not movies:
         return catalog, "gemini: skipped (no movies)"
+    if not key:
+        return catalog, "gemini: skipped (no GEMINI_API_KEY)"
 
-    ids = sorted(movies)
+    cache = _load_cache(cache_path)
+    cache_hashes = {mid: _item_cache_key(movies[mid]) for mid in movies}
     enriched: dict[int, dict[str, Any]] = {}
+    missing_ids: list[int] = []
+    for mid in sorted(movies):
+        cached = cache.get(cache_hashes[mid])
+        if isinstance(cached, dict):
+            enriched[mid] = cached
+        else:
+            missing_ids.append(mid)
+
     ok_batches = 0
-    for i in range(0, len(ids), BATCH_SIZE):
-        batch = [movies[j] for j in ids[i : i + BATCH_SIZE]]
-        result = _call_gemini(key, batch)
-        if result:
-            ok_batches += 1
-            for entry in result:
-                try:
-                    mid = int(entry.get("id"))
-                except (TypeError, ValueError):
-                    continue
-                if mid in movies:
-                    enriched[mid] = entry
-        if i + BATCH_SIZE < len(ids):
-            time.sleep(_SLEEP_BETWEEN_BATCHES)
+    cache_hits = len(enriched)
+    if missing_ids:
+        for i in range(0, len(missing_ids), BATCH_SIZE):
+            batch = [movies[j] for j in missing_ids[i : i + BATCH_SIZE]]
+            result = _call_gemini(key, batch)
+            if result:
+                ok_batches += 1
+                for entry in result:
+                    try:
+                        mid = int(entry.get("id"))
+                    except (TypeError, ValueError):
+                        continue
+                    if mid in movies and isinstance(entry, dict):
+                        enriched[mid] = entry
+                        cache[cache_hashes[mid]] = entry
+            if i + BATCH_SIZE < len(missing_ids):
+                time.sleep(_SLEEP_BETWEEN_BATCHES)
+        if ok_batches:
+            _save_cache(cache_path, cache)
 
     if not enriched:
         return catalog, "gemini: FAILED (all batches) — catalog unchanged"
 
     orig_langs = {mid: str(movies[mid].get("original_language") or "") for mid in enriched}
     for mid, entry in enriched.items():
-        item = movies[mid]
+        rep = movies[mid]
+        has_evidence = bool(
+            str(rep.get("overview") or "").strip()
+            or str(rep.get("director") or "").strip()
+            or str(rep.get("cast") or "").strip()
+        )
         lang = str(entry.get("language") or "").lower()
-        if lang in LANGUAGE_LABELS:
-            item["original_language"] = lang
-        item["is_dub"] = bool(entry.get("is_dub")) and str(item.get("original_language") or "").lower() not in ("en", "hi")
+        final_lang = lang if lang in LANGUAGE_LABELS else str(rep.get("original_language") or "").lower()
+        if bool(entry.get("is_dub")) and not has_evidence:
+            is_dub_val: bool | None = None
+        else:
+            is_dub_val = bool(entry.get("is_dub")) and final_lang not in ("en", "hi")
         gemini_moods = [str(mo).lower() for mo in (entry.get("moods") or []) if str(mo).lower() in MOOD_KEYS]
-        if gemini_moods:
-            merged = list(dict.fromkeys(gemini_moods + list(item.get("moods") or [])))
-            item["moods"] = merged[:3]
-        why = str(entry.get("why") or "").strip()
-        why = re.sub(r"\s+", " ", why)
-        # Reject marketing buzzword why-lines rather than shipping slop.
-        if why and not _BUZZWORD_RE.search(why):
-            item["why"] = why
+        why = re.sub(r"\s+", " ", str(entry.get("why") or "").strip())
+        valid_why = why if (why and not _BUZZWORD_RE.search(why)) else ""
+
+        for item in groups[mid]:
+            if lang in LANGUAGE_LABELS:
+                item["original_language"] = lang
+            item["is_dub"] = is_dub_val
+            if gemini_moods:
+                merged = list(dict.fromkeys(gemini_moods + list(item.get("moods") or [])))
+                item["moods"] = merged[:3]
+            if valid_why:
+                item["why"] = valid_why
 
     # Diversity pass per section (max 2 per franchise per rail)
     for rail_key in (catalog.get("mood_rails") or {}):
@@ -213,4 +321,7 @@ def apply_gemini_enrichment(catalog: dict[str, Any]) -> tuple[dict[str, Any], st
     corrected = sum(
         1 for mid, e in enriched.items() if str(e.get("language") or "") != orig_langs[mid] and str(e.get("language") or "") in LANGUAGE_LABELS
     )
-    return catalog, f"gemini: enriched {len(enriched)}/{len(movies)} movies ({corrected} language corrections, {ok_batches} batches)"
+    return (
+        catalog,
+        f"gemini: enriched {len(enriched)}/{len(movies)} movies ({corrected} language corrections, {cache_hits} cache hits, {ok_batches} batches)",
+    )

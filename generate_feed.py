@@ -203,6 +203,8 @@ GENRE_NAMES: dict[int, str] = {
     10749: "Romance",
     878: "Sci-Fi",
     53: "Thriller",
+    10752: "War",
+    99: "Documentary",
 }
 
 LANGUAGE_LABELS: dict[str, str] = {
@@ -1239,23 +1241,23 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
             ])),
             "thriller": tuple(dict.fromkeys([
                 *(EXTRA_LANG_MOOD_SEEDS.get("en") or {}).get("thriller", ()),
-                "Zodiac", "Nightcrawler", "The Silence of the Lambs",
+                "Zodiac", "Nightcrawler",
                 "Conclave", "Memento", "Carry-On", "Mystic River",
             ])),
             "edge_of_seat": tuple(dict.fromkeys([
                 *(EXTRA_LANG_MOOD_SEEDS.get("en") or {}).get("edge_of_seat", ()),
-                "Prisoners", "Gone Girl", "Se7en", "Shutter Island",
+                "Prisoners", "Gone Girl", "Shutter Island",
                 "Nightcrawler", "Whiplash", "Mad Max: Fury Road", "A Quiet Place", "Get Out",
             ])),
             "adventure": tuple(dict.fromkeys([
                 *(EXTRA_LANG_MOOD_SEEDS.get("en") or {}).get("adventure", ()),
                 "Avengers: Endgame", "Avatar: The Way of Water", "Inception",
-                "The Dark Knight", "The Batman", "Jurassic Park",
+                "The Dark Knight", "The Batman",
             ])),
             "romance": tuple(dict.fromkeys([
                 *(EXTRA_LANG_MOOD_SEEDS.get("en") or {}).get("romance", ()),
-                "Pride & Prejudice", "The Notebook", "Notting Hill",
-                "10 Things I Hate About You", "Little Women", "500 Days of Summer",
+                "Pride & Prejudice", "The Notebook",
+                "Little Women", "500 Days of Summer",
             ])),
             "family": tuple(dict.fromkeys([
                 *(EXTRA_LANG_MOOD_SEEDS.get("en") or {}).get("family", ()),
@@ -1264,7 +1266,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
             ])),
             "horror": tuple(dict.fromkeys([
                 *(EXTRA_LANG_MOOD_SEEDS.get("en") or {}).get("horror", ()),
-                "The Shining", "It", "Smile", "Talk to Me", "Nope", "28 Days Later", "Don't Breathe",
+                "It", "Smile", "Talk to Me", "Nope", "28 Days Later", "Don't Breathe",
             ])),
         },
     }
@@ -1937,6 +1939,22 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     }
 
 
+def _resolve_build_day(
+    catalog: dict[str, Any],
+    *,
+    today: date | None = None,
+    now_day: date | None = None,
+) -> date:
+    """Resolve the catalog build day without letting future unreleased titles pull freshness forward."""
+    if today is not None:
+        return today
+    real_today = now_day or datetime.now(timezone.utc).date()
+    # Anchor to the newest *already-released* streaming title at or before real_today
+    # only when real_today itself is missing data; never jump forward past real_today.
+    _ = catalog
+    return real_today
+
+
 def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> dict[str, Any]:
     """Classifier pass: tag every title, then rebuild the rails it feeds.
 
@@ -1973,7 +1991,11 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
             dropped_old = len(month_items) - len(modern_items)
             if dropped_old:
                 outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
-            catalog["monthly"][month_key] = modern_items
+            clean, rejected = detect_catalog_outliers(modern_items, min_year=MIN_RELEASE_YEAR)
+            catalog["monthly"][month_key] = clean
+            for item in rejected:
+                r = str(item.get("reason") or "outlier")
+                outlier_counts[r] = outlier_counts.get(r, 0) + 1
     if catalog.get("hero") and not is_modern_release(catalog["hero"], min_year=MIN_RELEASE_YEAR):
         outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + 1
         catalog["hero"] = (catalog.get("fresh_ott") or [None])[0]
@@ -2018,24 +2040,7 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
 
     # 1. Build Just Added (daily 00:00 IST section) first so its top 6 titles can
     #    be soft-penalized in adjacent discovery rails (avoiding duplicate openers).
-    build_day = today or datetime.now(timezone.utc).date()
-    if today is None:
-        # Scheduled runners can sit a year behind a 2026 catalog. Anchor "today"
-        # to the newest streaming release when it is ahead, so the daily rail
-        # still marks genuinely new titles instead of going quiet.
-        stream_dates = [
-            parse_date(m.get("release_date"))
-            for bucket in (
-                catalog.get("fresh_ott") or [],
-                catalog.get("social_trending") or [],
-                *(catalog.get("monthly") or {}).values(),
-            )
-            for m in bucket
-            if m.get("platforms")
-        ]
-        latest_stream = max((d for d in stream_dates if d), default=None)
-        if latest_stream and timedelta(0) < latest_stream - build_day <= timedelta(days=365):
-            build_day = latest_stream
+    build_day = _resolve_build_day(catalog, today=today)
 
     # Pick the hero billboard from fresh Telugu originals before soft-penalizing
     # new_arrivals overlaps so the featured premiere stays the newest Telugu drop.
@@ -2055,6 +2060,7 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
         catalog.get("social_trending") or [],
         catalog.get("nov_spotlight") or [],
         catalog.get("classics_2000s") or [],
+        catalog.get("genre_expansion") or [],
         *mood_rails.values(),
         *(catalog.get("monthly") or {}).values(),
     ):
@@ -2293,15 +2299,9 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
             rail_openers.add(int(m["id"]))
 
     for mood, rail in list(mood_rails.items()):
-        def key(m: dict[str, Any], _mood: str = mood) -> tuple[float, float]:
-            mood_score = float((m.get("mood_scores") or {}).get(_mood, 0.0))
-            social = float((m.get("social") or {}).get("social_score") or 0.0) / 100.0
-            edge = float(m.get("edge_score") or 0) / 100.0 if _mood == "edge_of_seat" else 0.5
-            return (0.60 * mood_score + 0.30 * social + 0.10 * edge, float(m.get("edge_score") or 0))
-
-        ranked = sorted([m for m in rail if is_catalog_original(m)], key=key, reverse=True)
+        ranked = [m for m in rail if is_catalog_original(m)]
         if len(ranked) < 8:  # never empty a rail because of a language re-tag
-            ranked = sorted(rail, key=key, reverse=True)
+            ranked = list(rail)
         # Relevance alone produces rows of near-identical picks (the classic
         # overspecialisation failure). Break genre/mood runs and sequel clusters
         # while keeping the classifier mood score dominant.
@@ -2310,7 +2310,7 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
             len(ranked),
             score_fn=lambda m, _mood=mood: (
                 float((m.get("mood_scores") or {}).get(_mood, 0.0)) * 1.35
-                + float((m.get("social") or {}).get("social_score") or 0.0) / 100.0
+                + float((m.get("social") or {}).get("bayesian") or 6.6) / 10.0
                 + freshness_score(m.get("release_date"), build_day) * 0.8
             ),
             penalty=0.45,
@@ -2327,7 +2327,8 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
     #    deliberate anti-overlap rule per language so it does not read as a copy of Thriller.
     edge_pool: dict[int, dict[str, Any]] = {}
     for bucket in (catalog.get("fresh_ott") or [], catalog.get("social_trending") or [],
-                   catalog.get("classics_2000s") or [], *mood_rails.values()):
+                   catalog.get("classics_2000s") or [], catalog.get("genre_expansion") or [],
+                   *mood_rails.values()):
         for m in bucket:
             if m.get("id") and is_catalog_original(m) and (m.get("platforms") or []):
                 edge_pool.setdefault(int(m["id"]), m)
@@ -2524,8 +2525,18 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
             )
     title = str(m.get("title") or "Untitled")
     year = str(m.get("release_date") or "")[:4] or "2026"
-    lang_code = str(m.get("original_language") or "te").lower()
-    lang_label = GEMINI_LANGUAGE_LABELS.get(lang_code, "Telugu")
+    lang_code = str(m.get("lang_code") or m.get("original_language") or "te").lower()
+    lang_label = LANGUAGE_LABELS.get(lang_code, GEMINI_LANGUAGE_LABELS.get(lang_code, lang_code.upper() or "Unknown"))
+    is_lang_verified = lang_code in ("te", "hi", "en") and (
+        lang_code != "te"
+        or "verify before" not in str(m.get("telugu_verdict") or "").lower()
+    )
+    raw_ott_access = str(m.get("ott_access") or "").strip()
+    ott_access = raw_ott_access if raw_ott_access else "Unknown"
+    raw_runtime = m.get("runtime")
+    runtime_val = int(raw_runtime) if isinstance(raw_runtime, (int, float)) and raw_runtime > 0 else None
+    raw_keywords = m.get("keywords") or []
+    keywords_val = [str(k).strip() for k in raw_keywords if str(k).strip()] if isinstance(raw_keywords, (list, tuple)) else []
     yt_query = quote_plus(f"{title} {year} {lang_label} trailer")
     mood_scores = dict(m.get("mood_scores") or {})
     ott_pick = dict(m.get("ott_pick") or {})
@@ -2565,11 +2576,19 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "poster_url": str(m.get("poster_url") or ""),
         "backdrop_url": str(m.get("backdrop_url") or m.get("poster_url") or ""),
         "platforms": platforms,
-        "ott_access": str(m.get("ott_access") or ("Stream" if platforms else "")),
+        "ott_access": ott_access,
+        "runtime": runtime_val,
+        "vote_count": int(m.get("vote_count") or 0),
+        "keywords": keywords_val,
+        "original_title": str(m.get("original_title") or title),
+        "media_type": str(m.get("media_type") or "movie"),
         "actions": actions,
         "language": lang_label,
-        "lang_code": str(m.get("lang_code") or lang_code).lower(),
+        "lang_code": lang_code,
+        "is_lang_verified": is_lang_verified,
         "is_dub": bool(m.get("is_dub")),
+        "real_buzz_mentions": int(social.get("real_buzz_mentions") or 0),
+        "buzz_source": str(social.get("buzz_source") or "none"),
         "trailer_url": f"https://www.youtube.com/results?search_query={yt_query}",
         "social": social,
         "fan_consensus": dict(m.get("fan_consensus") or {}),

@@ -112,7 +112,7 @@ def test_collect_signals_merges_imdb_and_mentions() -> None:
 
 def test_bayesian_shrinks_low_vote_outliers() -> None:
     assert ge.bayesian_rating(10.0, 3) < ge.bayesian_rating(8.0, 5000)
-    assert ge.bayesian_rating(0, 0) == 6.5
+    assert ge.bayesian_rating(0, 0) == 6.6
 
 
 def test_rating_gate_strict_and_relaxed() -> None:

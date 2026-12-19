@@ -50,7 +50,13 @@ import re
 from typing import Any, Callable, Iterable
 
 from agent_reach_sources import extract_mentions, run_channel
-from recommender import MIN_RELEASE_YEAR, is_modern_release
+from recommender import (
+    DEFAULT_BAYES_PRIOR_C,
+    DEFAULT_BAYES_PRIOR_M,
+    MIN_RELEASE_YEAR,
+    bayesian_quality,
+    is_modern_release,
+)
 
 __all__ = [
     "MIN_RELEASE_YEAR",
@@ -629,17 +635,21 @@ def fetch_agent_signals(
 # Fan-consensus classifier
 # --------------------------------------------------------------------------
 
-BAYES_PRIOR_M = 55.0
-BAYES_PRIOR_C = 6.6
+BAYES_PRIOR_M = DEFAULT_BAYES_PRIOR_M
+BAYES_PRIOR_C = DEFAULT_BAYES_PRIOR_C
 
 
 def bayesian_rating(vote_average: float, vote_count: int) -> float:
-    """Shrunk TMDB rating; mirrors social_pulse.compute_social_pulse (m=55, C=6.6)."""
-    vc = max(0, int(vote_count or 0))
-    if vc == 0:
-        return 6.5
-    va = float(vote_average or 0.0)
-    return round((vc / (vc + BAYES_PRIOR_M)) * va + (BAYES_PRIOR_M / (vc + BAYES_PRIOR_M)) * BAYES_PRIOR_C, 2)
+    """Shrunk TMDB rating via shared recommender.bayesian_quality (m=55, C=6.6)."""
+    return round(
+        bayesian_quality(
+            vote_average,
+            vote_count,
+            prior_mean=BAYES_PRIOR_C,
+            min_votes=BAYES_PRIOR_M,
+        ),
+        2,
+    )
 
 
 def passes_rating_gate(

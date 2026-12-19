@@ -259,9 +259,9 @@ def is_hidden_gem(
 _LEAD_ARTICLES = frozenset({"the", "a", "an"})
 
 
-def _lead_word(movie: dict[str, Any]) -> str:
+def lead_word(title_or_movie: str | dict[str, Any]) -> str:
     """Normalized leading content word of a title for sequel/franchise dedupe."""
-    raw = str(movie.get("title") or "").strip().lower()
+    raw = str(title_or_movie.get("title") or "" if isinstance(title_or_movie, dict) else title_or_movie or "").strip().lower()
     if not raw:
         return ""
     tokens = [re.sub(r"[^a-z0-9]+", "", tok) for tok in re.split(r"[\s:\-–—]+", raw)]
@@ -271,6 +271,11 @@ def _lead_word(movie: dict[str, Any]) -> str:
     if tokens[0] in _LEAD_ARTICLES and len(tokens) > 1:
         return tokens[1]
     return tokens[0]
+
+
+def _lead_word(movie: dict[str, Any]) -> str:
+    """Back-compat wrapper around :func:`lead_word`."""
+    return lead_word(movie)
 
 
 def _split_people(value: Any, limit: int) -> list[str]:
@@ -594,12 +599,17 @@ def quality_score(
         )
     else:
         bayesian = float(movie.get("vote_average") or 0.0)
-    social_score = float(social.get("social_score") or 0.0)
     popularity = float(movie.get("popularity") or 0.0)
     fresh = freshness_score(movie.get("release_date"), today)
+    buzz_source = str(social.get("buzz_source") or "none").lower()
+    real_mentions = max(0, int(social.get("real_buzz_mentions") or 0))
+    # Only reward verified/curated buzz; never double-count synthetic formula social_score.
+    real_buzz_boost = (
+        min(real_mentions * 0.12, 0.9) + (0.25 if buzz_source in ("curated", "reddit") else 0.0)
+    )
     return round(
         (bayesian * 1.35)
-        + (social_score * 0.085)
+        + real_buzz_boost
         + min(popularity * 0.025, 1.4)
         + (fresh * 1.6)
         + seed_boost,

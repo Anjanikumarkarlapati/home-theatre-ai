@@ -12,6 +12,7 @@ import feedparser
 import requests
 
 from agent_reach_sources import load_snapshot, merge_mentions
+from recommender import DEFAULT_BAYES_PRIOR_C, DEFAULT_BAYES_PRIOR_M, bayesian_quality
 
 WIKIPEDIA_TELUGU_YEAR_URL = "https://en.wikipedia.org/wiki/List_of_Telugu_films_of_{year}"
 
@@ -757,44 +758,50 @@ def scrape_monthly_telugu_releases(year: int | None = None) -> dict[int, list[di
     return {m: [] for m in range(1, 13)}
 
 
+def extract_social_mentions(text: str, catalog_titles: dict[int, str]) -> dict[int, int]:
+    """Count word-boundary title mentions, safely supporting short acronyms like RRR/MAD/KA."""
+    raw_text = str(text or "")
+    if not raw_text:
+        return {}
+    hits: dict[int, int] = {}
+    for mid, title in catalog_titles.items():
+        clean = str(title or "").strip()
+        if not clean:
+            continue
+        if len(clean) <= 3:
+            # Require exact case match for short titles so "ok"/"love" never collide.
+            pattern = rf"(?<![A-Za-z0-9]){re.escape(clean)}(?![A-Za-z0-9])"
+            count = len(re.findall(pattern, raw_text))
+        else:
+            pattern = rf"(?<![A-Za-z0-9]){re.escape(clean)}(?![A-Za-z0-9])"
+            count = len(re.findall(pattern, raw_text, flags=re.IGNORECASE))
+        if count > 0:
+            hits[mid] = count
+    return hits
+
+
 def fetch_live_reddit_mentions() -> dict[str, int]:
-    """Use Agent Reach CLI (with feedparser fallback) to gather live Telugu community buzz."""
+    """Fetch live Telugu/Indian cinema community mentions via Reddit RSS + optional Agent Reach snapshot."""
     corpus_chunks: list[str] = []
     for _label, rss_url in REDDIT_FEEDS:
-        fetched_text = ""
         try:
-            proc = subprocess.run(
-                ["agent-reach", "get", "rss.read", rss_url, "--max-tokens", "1200", "--json"],
-                capture_output=True,
-                text=True,
-                timeout=6,
-                check=False,
+            parsed = feedparser.parse(rss_url)
+            entries = getattr(parsed, "entries", []) or []
+            fetched_text = " ".join(
+                f"{getattr(e, 'title', '')} {getattr(e, 'summary', '')}" for e in entries[:25]
             )
-            if proc.returncode == 0 and proc.stdout.strip():
-                data = json.loads(proc.stdout.strip().splitlines()[-1])
-                fetched_text = json.dumps(data)
+            if fetched_text.strip():
+                corpus_chunks.append(fetched_text)
         except Exception:
-            fetched_text = ""
+            continue
 
-        if not fetched_text:
-            try:
-                parsed = feedparser.parse(rss_url)
-                entries = getattr(parsed, "entries", []) or []
-                fetched_text = " ".join(
-                    f"{getattr(e, 'title', '')} {getattr(e, 'summary', '')}" for e in entries[:25]
-                )
-            except Exception:
-                fetched_text = ""
-
-        if fetched_text:
-            corpus_chunks.append(fetched_text.lower())
-
-    full_blob = norm_title_key(" ".join(corpus_chunks))
+    raw_blob = " ".join(corpus_chunks)
     hits: dict[str, int] = {}
-    if full_blob:
-        for key in CURATED_SOCIAL_BUZZ:
-            if len(key) >= 4 and key in full_blob:
-                hits[key] = full_blob.count(key)
+    if raw_blob:
+        title_map = {idx: key for idx, key in enumerate(CURATED_SOCIAL_BUZZ.keys())}
+        raw_hits = extract_social_mentions(raw_blob, title_map)
+        for idx, count in raw_hits.items():
+            hits[title_map[idx]] = count
     # Optional cached Agent Reach snapshot (HT_AGENT_REACH_SNAPSHOT). Best-effort:
     # ranking must still work when no snapshot exists or the file is malformed.
     return merge_mentions(hits, load_snapshot())
@@ -838,15 +845,17 @@ def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int]
     year = int(year_str) if year_str.isdigit() else 2026
     genres = set(int(g) for g in (movie.get("genre_ids") or []))
 
-    # Bayesian shrinkage rating (solves low-vote outlier & Day-1 brigading bias)
-    prior_m = 55.0
-    prior_c = 6.6
-    bayesian = ((vote_count / (vote_count + prior_m)) * vote_avg) + ((prior_m / (vote_count + prior_m)) * prior_c)
-    if vote_count == 0:
-        bayesian = 6.5
+    # Single source of truth for Bayesian shrinkage (m=55, C=6.6).
+    bayesian = bayesian_quality(
+        vote_avg,
+        vote_count,
+        prior_mean=DEFAULT_BAYES_PRIOR_C,
+        min_votes=DEFAULT_BAYES_PRIOR_M,
+    )
 
     curated = CURATED_SOCIAL_BUZZ.get(key)
-    live_mentions = (live_reddit_hits or {}).get(key, 0)
+    live_mentions = int((live_reddit_hits or {}).get(key, 0))
+    buzz_source = "reddit" if live_mentions > 0 else ("curated" if curated else "none")
 
     if curated:
         x_buzz = min(99, int(curated["x"]) + min(live_mentions * 2, 4))
@@ -890,6 +899,8 @@ def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int]
         "match_pct": match_pct,
         "badge": badge,
         "note": note,
+        "buzz_source": buzz_source,
+        "real_buzz_mentions": live_mentions,
     }
 
 

@@ -982,6 +982,7 @@ def evaluate_catalog_model(
         "outlier_count": outlier_count,
         "catalog_mean_rating": catalog_mean,
         "modern_ratio": modern_ratio,
+        "mode": "fixture_only",
         "passed": passed,
     }
 

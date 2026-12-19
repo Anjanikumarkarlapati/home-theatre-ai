@@ -1,0 +1,193 @@
+"""Non-circular expanding-window temporal CV and Stage 1 GBDT promotion gate.
+
+Never reports synthetic self-grading as real user accuracy: empty or unlogged event
+histories are explicitly tagged ``mode = "fixture_only"``.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections import Counter
+from typing import Any, Callable
+
+from scipy.stats import spearmanr
+
+
+def _genre_dist(items: list[dict[str, Any]]) -> dict[str, float]:
+    counts: Counter[str] = Counter()
+    for m in items:
+        for g in (m.get("genres") or []):
+            counts[str(g).lower()] += 1
+    total = sum(counts.values())
+    if total <= 0:
+        return {}
+    return {k: v / total for k, v in counts.items()}
+
+
+def _kl_divergence(p: dict[str, float], q: dict[str, float], eps: float = 1e-4) -> float:
+    keys = set(p) | set(q)
+    if not keys:
+        return 0.0
+    kl = 0.0
+    for k in keys:
+        pk = max(eps, p.get(k, 0.0))
+        qk = max(eps, q.get(k, 0.0))
+        kl += pk * math.log(pk / qk)
+    return float(max(0.0, kl))
+
+
+def _ild(top_items: list[dict[str, Any]]) -> float:
+    if len(top_items) < 2:
+        return 0.0
+    pairs = 0
+    total_dist = 0.0
+    for i in range(len(top_items)):
+        gi = {str(g).lower() for g in (top_items[i].get("genres") or [])}
+        for j in range(i + 1, len(top_items)):
+            gj = {str(g).lower() for g in (top_items[j].get("genres") or [])}
+            jacc = (len(gi & gj) / len(gi | gj)) if (gi and gj) else 0.0
+            total_dist += 1.0 - jacc
+            pairs += 1
+    return float(total_dist / max(1, pairs))
+
+
+def temporal_cv(
+    events: list[dict[str, Any]],
+    catalog_items: list[dict[str, Any]],
+    scorer_fn: Callable[[list[dict[str, Any]], list[dict[str, Any]]], dict[int, float]],
+    *,
+    min_train: int = 5,
+    k: int = 10,
+) -> dict[str, Any]:
+    """Expanding-window chronological CV; future events never enter training history."""
+    ordered = sorted(
+        [e for e in events if e.get("itemId") and e.get("ts") is not None],
+        key=lambda e: int(e["ts"]),
+    )
+    if len(ordered) <= min_train or not catalog_items:
+        return {
+            "mode": "fixture_only",
+            "evaluated_steps": 0,
+            "ndcg_at_k": 0.0,
+            "hit_rate_at_k": 0.0,
+            "rating_mae": 0.0,
+            "rating_spearman": 0.0,
+            "calibration_kl": 0.0,
+            "ild": 0.0,
+            "catalog_coverage": 0.0,
+            "pop_lift": 0.0,
+        }
+
+    item_by_id = {int(m["id"]): m for m in catalog_items if m.get("id")}
+    cat_mean_pop = sum(float(m.get("popularity") or 0.0) for m in catalog_items) / len(catalog_items)
+
+    ndcgs: list[float] = []
+    hits: list[float] = []
+    y_true: list[float] = []
+    y_pred: list[float] = []
+    kls: list[float] = []
+    ilds: list[float] = []
+    pops: list[float] = []
+    recommended_ids: set[int] = set()
+
+    for idx in range(min_train, len(ordered)):
+        train_ev = ordered[:idx]
+        target = ordered[idx]
+        tid = int(target["itemId"])
+        if tid not in item_by_id:
+            continue
+
+        scores = scorer_fn(train_ev, catalog_items)
+        ranked = sorted(catalog_items, key=lambda m: -float(scores.get(int(m["id"]), -1e9)))
+        top_k = ranked[:k]
+        top_ids = [int(m["id"]) for m in top_k]
+        recommended_ids.update(top_ids)
+
+        is_pos = (
+            target.get("type") in ("like", "watch", "watchlist_add")
+            or (target.get("type") == "rate" and float(target.get("value") or 0.0) >= 4.0)
+        )
+        if is_pos:
+            if tid in top_ids:
+                rank_pos = top_ids.index(tid) + 1
+                ndcgs.append(1.0 / math.log2(rank_pos + 1.0))
+                hits.append(1.0)
+            else:
+                ndcgs.append(0.0)
+                hits.append(0.0)
+
+        if target.get("type") == "rate" and target.get("value") is not None:
+            y_true.append(float(target["value"]))
+            y_pred.append(float(scores.get(tid, 0.0)))
+
+        train_pos_items = [
+            item_by_id[int(e["itemId"])]
+            for e in train_ev
+            if int(e["itemId"]) in item_by_id
+            and (e.get("type") in ("like", "watch") or (e.get("type") == "rate" and float(e.get("value") or 0.0) >= 4.0))
+        ]
+        kls.append(_kl_divergence(_genre_dist(train_pos_items), _genre_dist(top_k)))
+        ilds.append(_ild(top_k))
+        if top_k:
+            pops.append(sum(float(m.get("popularity") or 0.0) for m in top_k) / len(top_k))
+
+    mae = (sum(abs(a - b) for a, b in zip(y_true, y_pred)) / len(y_true)) if y_true else 0.0
+    sp_corr = 0.0
+    if len(y_true) >= 3 and len(set(y_true)) > 1 and len(set(y_pred)) > 1:
+        corr_val = spearmanr(y_true, y_pred).statistic
+        sp_corr = 0.0 if math.isnan(corr_val) else float(corr_val)
+
+    mean_pop = (sum(pops) / len(pops)) if pops else cat_mean_pop
+    return {
+        "mode": "real",
+        "evaluated_steps": len(kls),
+        "ndcg_at_k": round(sum(ndcgs) / len(ndcgs), 4) if ndcgs else 0.0,
+        "hit_rate_at_k": round(sum(hits) / len(hits), 4) if hits else 0.0,
+        "rating_mae": round(mae, 4),
+        "rating_spearman": round(sp_corr, 4),
+        "calibration_kl": round(sum(kls) / len(kls), 4) if kls else 0.0,
+        "ild": round(sum(ilds) / len(ilds), 4) if ilds else 0.0,
+        "catalog_coverage": round(len(recommended_ids) / max(1, len(catalog_items)), 4),
+        "pop_lift": round(mean_pop - cat_mean_pop, 4),
+    }
+
+
+def stage1_gate_ready(
+    events: list[dict[str, Any]],
+    impressions: list[dict[str, Any]],
+    *,
+    candidate_metrics: dict[str, float] | None = None,
+    baseline_metrics: dict[str, float] | None = None,
+    min_labeled_rows: int = 500,
+    min_negatives: int = 50,
+    max_regression: float = 0.02,
+) -> tuple[bool, dict[str, Any]]:
+    """Gate promotion of shadow Stage 1 LightGBM/CatBoost reranker over Stage 0 linear+LinUCB."""
+    imp_count = len(impressions)
+    neg_count = sum(
+        1
+        for e in events
+        if e.get("type") in ("ignore", "skip")
+        or (e.get("type") == "rate" and float(e.get("value") or 0.0) <= 2.0)
+    ) + sum(1 for imp in impressions if imp.get("clicked") is False and imp.get("skipped") is True)
+
+    summary = {"impressions": imp_count, "negatives": neg_count, "events": len(events)}
+    if imp_count < min_labeled_rows:
+        return False, {**summary, "reason": "insufficient_impressions"}
+    if neg_count < min_negatives:
+        return False, {**summary, "reason": "insufficient_negatives"}
+    if not candidate_metrics or not baseline_metrics:
+        return False, {**summary, "reason": "missing_shadow_metrics"}
+
+    if candidate_metrics.get("ndcg_at_k", 0.0) <= baseline_metrics.get("ndcg_at_k", 0.0):
+        return False, {**summary, "reason": "ndcg_not_improved"}
+    if candidate_metrics.get("calibration_kl", 0.0) > baseline_metrics.get("calibration_kl", 0.0) + max_regression:
+        return False, {**summary, "reason": "calibration_regression"}
+    if candidate_metrics.get("ild", 0.0) < baseline_metrics.get("ild", 0.0) - max_regression:
+        return False, {**summary, "reason": "ild_regression"}
+    return True, {**summary, "reason": "ready_for_promotion"}
+
+
+if __name__ == "__main__":
+    print(json.dumps({"mode": "fixture_only", "note": "Pass exported user_events + impressions to run real temporal CV"}, indent=2))

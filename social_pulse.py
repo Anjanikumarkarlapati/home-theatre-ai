@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 import feedparser
 import requests
 
 from agent_reach_sources import load_snapshot, merge_mentions
-from recommender import DEFAULT_BAYES_PRIOR_C, DEFAULT_BAYES_PRIOR_M, bayesian_quality
+from recommender import DEFAULT_BAYES_PRIOR_C, DEFAULT_BAYES_PRIOR_M, bayesian_quality, is_released
 
 WIKIPEDIA_TELUGU_YEAR_URL = "https://en.wikipedia.org/wiki/List_of_Telugu_films_of_{year}"
 
@@ -832,7 +832,12 @@ _FALLBACK_PULSE_COPY: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int] | None = None) -> dict[str, Any]:
+def compute_social_pulse(
+    movie: dict[str, Any],
+    live_reddit_hits: dict[str, int] | None = None,
+    *,
+    today: date | str | None = None,
+) -> dict[str, Any]:
     """Compute X, Instagram Reels, and Reddit composite buzz + anti-PR-hype signals for a movie."""
     title = str(movie.get("title") or "")
     key = norm_title_key(title)
@@ -841,8 +846,10 @@ def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int]
     vote_avg = float(movie.get("vote_average") or 0.0)
     vote_count = int(movie.get("vote_count") or 0)
     popularity = float(movie.get("popularity") or 0.0)
-    year_str = str(movie.get("release_date") or "")[:4]
-    year = int(year_str) if year_str.isdigit() else 2026
+    release_date = movie.get("release_date")
+    year_str = str(release_date or "")[:4]
+    year = int(year_str) if year_str.isdigit() else 0
+    released = is_released(release_date, today)
     genres = set(int(g) for g in (movie.get("genre_ids") or []))
 
     # Single source of truth for Bayesian shrinkage (m=55, C=6.6).
@@ -866,7 +873,7 @@ def compute_social_pulse(movie: dict[str, Any], live_reddit_hits: dict[str, int]
     else:
         # Derive realistic signal strengths from release recency, mood rewatchability & vote confidence
         is_2000s = 2000 <= year <= 2009
-        is_fresh = year >= 2025
+        is_fresh = released and year >= 2025
         is_comedy_or_rom = bool(genres & {35, 10749, 10751})
         is_thriller = bool(genres & {53, 80, 9648, 27})
 

@@ -28,6 +28,8 @@ __all__ = [
     "parse_date",
     "movie_release_year",
     "is_modern_release",
+    "is_released",
+    "is_recommendable",
     "filter_modern_releases",
     "is_valid_english_year",
     "detect_catalog_outliers",
@@ -65,7 +67,7 @@ def movie_release_year(movie: Any) -> int | None:
     """
     if not isinstance(movie, Mapping):
         return None
-    for field in ("release_date", "year"):
+    for field in ("primary_release_date", "release_date", "year"):
         val = movie.get(field)
         if val is None or val is False or val is True:
             continue
@@ -203,21 +205,43 @@ def _today(today: date | str | None = None) -> date:
     return parsed or datetime.now(timezone.utc).date()
 
 
+def is_released(release_date: Any, today: date | str | None = None) -> bool:
+    """Return True iff ``release_date`` parses to a real calendar date <= ``today``."""
+    released = parse_date(release_date)
+    if released is None:
+        return False
+    return released <= _today(today)
+
+
+def is_recommendable(
+    movie: dict[str, Any],
+    today: date | str | None = None,
+    *,
+    min_year: int = MIN_RELEASE_YEAR,
+) -> bool:
+    """Return True iff ``movie`` is year >= ``min_year`` and already released (<= ``today``)."""
+    if not isinstance(movie, Mapping):
+        return False
+    return is_modern_release(movie, min_year=min_year) and is_released(movie.get("release_date"), today)
+
+
 def freshness_score(
     release_date: Any,
     today: date | str | None = None,
     half_life_days: float = DEFAULT_HALF_LIFE_DAYS,
 ) -> float:
-    """Bounded 0..1 recency score.
+    """Bounded 0..1 recency score for already-released titles.
 
-    Same day = 1.0, one half-life old = 0.5, very old ≈ 0. Future dates count as
-    brand new (a confirmed upcoming release is still a discovery signal).
+    Same day = 1.0, one half-life old = 0.5, very old ≈ 0. Unreleased / future
+    or invalid dates return 0.0 so upcoming titles never outrank released picks.
     """
     released = parse_date(release_date)
     if released is None:
         return 0.0
     age = (_today(today) - released).days
-    if age <= 0:
+    if age < 0:
+        return 0.0
+    if age == 0:
         return 1.0
     if half_life_days <= 0:
         return 0.0
@@ -229,12 +253,12 @@ def is_new(
     today: date | str | None = None,
     window_days: int = DEFAULT_NEW_WINDOW_DAYS,
 ) -> bool:
-    """True when a title is inside the 'Just Added' window (future titles included)."""
+    """True when an already-released title is inside the 'Just Added' window."""
     released = parse_date(release_date)
     if released is None:
         return False
     age = (_today(today) - released).days
-    return -1 <= age <= window_days or 0 < -age <= 90
+    return 0 <= age <= window_days
 
 
 def is_hidden_gem(
@@ -247,6 +271,8 @@ def is_hidden_gem(
     """High quality, low noise: strong Bayesian score, modest popularity, past
     the new-release window. The cap comes from the caller (a pool percentile) so
     this gate stays a pure, offline-testable function."""
+    if not is_released(movie.get("release_date"), today):
+        return False
     social = movie.get("social") or {}
     bayesian = float(social.get("bayesian") or movie.get("vote_average") or 0.0)
     if bayesian < min_bayesian:
@@ -1072,8 +1098,11 @@ def build_profile_context(
     item_by_id: dict[int, dict[str, Any]],
     launches: dict[str, int] | None = None,
     emb_map: dict[int, Any] | None = None,
+    today: date | str | None = None,
+    min_year: int = MIN_RELEASE_YEAR,
 ) -> dict[str, Any]:
     """Build multi-modal single-profile taste context preserving eclectic positive & hard negative anchors."""
+    ref_day = _today(today)
     pos_anchors: list[tuple[dict[str, Any], float]] = []
     neg_anchors: list[tuple[dict[str, Any], float]] = []
     genre_w: dict[str, float] = {}
@@ -1111,7 +1140,7 @@ def build_profile_context(
     rated_ids = set(ratings.keys())
     for mid, (stars, age_days) in ratings.items():
         item = item_by_id.get(int(mid))
-        if not item:
+        if not item or not is_released(item.get("release_date"), ref_day):
             continue
         dw = compute_decay_weight(age_days, "explicit")
         if stars >= 4:
@@ -1129,7 +1158,7 @@ def build_profile_context(
         if mid in rated_ids and ratings[mid][0] <= 2:
             continue
         item = item_by_id.get(int(mid))
-        if not item:
+        if not item or not is_released(item.get("release_date"), ref_day):
             continue
         sw = 1.2 * compute_decay_weight(0.0, "implicit")
         pos_anchors.append((item, sw))
@@ -1141,7 +1170,7 @@ def build_profile_context(
         if mid in likes:
             continue
         item = item_by_id.get(int(mid))
-        if not item:
+        if not item or not is_released(item.get("release_date"), ref_day):
             continue
         sw = 0.75 * compute_decay_weight(0.0, "implicit")
         pos_anchors.append((item, sw))
@@ -1151,7 +1180,7 @@ def build_profile_context(
         if mid in rated_ids and ratings[mid][0] >= 3:
             continue
         item = item_by_id.get(int(mid))
-        if not item:
+        if not item or not is_released(item.get("release_date"), ref_day):
             continue
         neg_anchors.append((item, 0.85))
         _accum(item, -0.85)
@@ -1163,6 +1192,7 @@ def build_profile_context(
     return {
         "pos_anchors": pos_anchors,
         "neg_anchors": neg_anchors,
+        "has_personal_anchors": bool(pos_anchors),
         "genre_w": genre_w,
         "mood_w": mood_w,
         "lang_w": lang_w,
@@ -1173,6 +1203,8 @@ def build_profile_context(
         "runtime_pref": (sum(rt_samples) / len(rt_samples)) if rt_samples else 0.0,
         "top_platform": top_plat,
         "emb_map": emb_map,
+        "today": ref_day,
+        "min_year": int(min_year),
     }
 
 
@@ -1241,7 +1273,11 @@ def build_feature_vector(
     fv[20] = max(0.0, min(1.0, fc_score / 100.0))
     pop = max(0.0, float(item.get("popularity") or 0.0))
     fv[21] = min(1.0, math.log1p(pop) / 6.0)
-    fv[22] = max(0.0, min(1.0, float(item.get("freshness") or 0.0)))
+    raw_fresh = max(0.0, min(1.0, float(item.get("freshness") or 0.0)))
+    if item.get("release_date") is not None and not is_released(item.get("release_date"), profile_ctx.get("today")):
+        fv[22] = 0.0
+    else:
+        fv[22] = raw_fresh
     top_p = str(profile_ctx.get("top_platform") or "")
     plats = list(item.get("platforms") or [])
     fv[23] = 1.0 if (top_p and top_p in plats) else 0.0
@@ -1313,17 +1349,34 @@ class FewShotLinearBandit:
 
 
 _STAGE0_PRIOR_W = (
-    2.40, 1.35, -2.50,          # sim_pos_max, sim_pos_top3, sim_neg_max
-    0.45, 0.45, 0.45, 0.50, 0.45,  # genres
-    0.50, 0.50, 0.45, 0.40, 0.65,  # moods
-    0.35, 0.70, 0.45, 0.35, 0.25, 0.15,  # lang, dir, cast, kw, dec, runtime
-    0.85, 0.25, -0.18, 0.30, 0.22, 0.10, # bayes, fan_consensus, pop_pen, fresh, ott, cold
+    3.40, 2.00, -3.20,                   # sim_pos_max, sim_pos_top3, sim_neg_max
+    0.70, 0.70, 0.70, 0.75, 0.70,        # genres
+    0.80, 0.80, 0.75, 0.65, 0.90,        # moods
+    0.50, 1.15, 0.75, 0.55, 0.30, 0.25,  # lang, dir, cast, kw, dec, runtime
+    0.40, 0.14, -0.22, 0.10, 0.14, 0.10, # bayes, fan_consensus, pop_pen, fresh, ott, cold
 )
+_STAGE0_GENERIC_POS_IDX = frozenset({19, 20, 22, 23})
 
 
-def score_stage0_features(fv: Any, bandit: FewShotLinearBandit | None = None) -> float:
-    """Combine interpretable few-shot anchor prior with learned LinUCB delta once updated."""
-    base = sum(float(fv[i]) * _STAGE0_PRIOR_W[i] for i in range(len(_STAGE0_PRIOR_W)))
+def score_stage0_features(
+    fv: Any,
+    bandit: FewShotLinearBandit | None = None,
+    *,
+    has_pos_anchors: bool | None = None,
+) -> float:
+    """Combine interpretable few-shot anchor prior with learned LinUCB delta once updated.
+
+    Personal anchor similarity and director/cast/genre/mood weights dominate generic
+    Bayesian/freshness/popularity priors. Passing ``has_pos_anchors=True`` sharpens
+    that custom-tailoring tilt consistently across all candidates in a user session.
+    """
+    if has_pos_anchors:
+        base = sum(
+            float(fv[i]) * (w * 0.5 if i in _STAGE0_GENERIC_POS_IDX else (w * 1.15 if i <= 18 else w))
+            for i, w in enumerate(_STAGE0_PRIOR_W)
+        )
+    else:
+        base = sum(float(fv[i]) * _STAGE0_PRIOR_W[i] for i in range(len(_STAGE0_PRIOR_W)))
     if bandit is not None and bandit.n_updates > 0:
         mean, ucb = bandit.predict(fv)
         base += 0.5 * mean + 0.2 * (ucb - mean)
@@ -1340,14 +1393,24 @@ def calibrated_mmr_select(
     cal_weight: float = 0.18,
     pop_penalty: float = 0.06,
     explore_slots: int = 2,
+    today: date | str | None = None,
+    min_year: int = MIN_RELEASE_YEAR,
 ) -> list[int]:
-    """Select diverse, genre-calibrated, anti-popularity top-k IDs with reserved exploration slots."""
+    """Select diverse, genre-calibrated, anti-popularity top-k IDs with reserved exploration slots.
+
+    Drops any candidate that fails ``is_recommendable`` (year < ``min_year`` or unreleased/TBA).
+    """
     if not candidates or k <= 0:
+        return []
+    remaining = [
+        m for m in candidates
+        if isinstance(m, dict) and is_recommendable(m, today=today, min_year=min_year)
+    ]
+    if not remaining:
         return []
     exploit_k = max(1, k - max(0, explore_slots))
     picked: list[int] = []
     picked_items: list[dict[str, Any]] = []
-    remaining = list(candidates)
     genre_counts: dict[str, int] = {}
     lead_counts: dict[str, int] = {}
     dir_counts: dict[str, int] = {}

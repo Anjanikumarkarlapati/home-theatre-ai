@@ -51,7 +51,7 @@ def _movie(mid: int, mood: str, *, released: str = "2026-12-01", score: float = 
 
 def test_freshness_is_bounded_and_decays() -> None:
     assert freshness_score("2026-12-10", TODAY) == 1.0
-    assert freshness_score("2026-12-11", TODAY) == 1.0  # upcoming counts as new
+    assert freshness_score("2026-12-11", TODAY) == 0.0  # unreleased/future gets zero boost
     half = freshness_score("2026-11-10", TODAY)  # 30 days
     quarter = freshness_score("2026-10-11", TODAY)  # 60 days
     assert 0.49 <= half <= 0.51
@@ -61,11 +61,12 @@ def test_freshness_is_bounded_and_decays() -> None:
     assert freshness_score(None, TODAY) == 0.0
 
 
-def test_is_new_window_includes_upcoming_and_recent() -> None:
+def test_is_new_window_only_includes_released_recent_titles() -> None:
     assert is_new("2026-12-05", TODAY)
     assert is_new("2026-11-25", TODAY)  # 15 days
     assert not is_new("2026-11-01", TODAY)  # 39 days
-    assert is_new("2027-01-10", TODAY)  # up to 90 days ahead
+    assert not is_new("2026-12-11", TODAY)  # tomorrow (unreleased)
+    assert not is_new("2027-01-10", TODAY)  # future unreleased
     assert not is_new("2027-06-01", TODAY)
     assert not is_new("not-a-date", TODAY)
 

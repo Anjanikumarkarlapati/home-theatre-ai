@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 from typing import Any, Callable, Iterable
 
 from agent_reach_sources import extract_mentions, run_channel
@@ -55,7 +56,7 @@ from recommender import (
     DEFAULT_BAYES_PRIOR_M,
     MIN_RELEASE_YEAR,
     bayesian_quality,
-    is_modern_release,
+    is_recommendable,
 )
 
 __all__ = [
@@ -657,9 +658,10 @@ def passes_rating_gate(
     signal: dict[str, Any] | None = None,
     *,
     relaxed: bool = False,
+    today: date | str | None = None,
 ) -> bool:
-    """Acclaimed-by-fans gate. Enforces global year >= 2000 across all languages."""
-    if not is_modern_release(movie, min_year=MIN_RELEASE_YEAR):
+    """Acclaimed-by-fans gate. Enforces year >= 2000 and released-only across all languages."""
+    if not is_recommendable(movie, today=today, min_year=MIN_RELEASE_YEAR):
         return False
     va = float(movie.get("vote_average") or 0.0)
     vc = int(movie.get("vote_count") or 0)
@@ -733,7 +735,11 @@ def _movie_lang(movie: dict[str, Any]) -> str:
     return str(movie.get("lang_code") or movie.get("original_language") or "").lower()
 
 
-def count_by_genre_language(movies: Iterable[dict[str, Any]]) -> dict[str, dict[str, int]]:
+def count_by_genre_language(
+    movies: Iterable[dict[str, Any]],
+    *,
+    today: date | str | None = None,
+) -> dict[str, dict[str, int]]:
     """Genre x language counts mirroring the UI showcase filter.
 
     Telugu dubs are excluded from Telugu counts (the showcase hides them);
@@ -754,7 +760,7 @@ def count_by_genre_language(movies: Iterable[dict[str, Any]]) -> dict[str, dict[
             continue
         if lang == "te" and movie.get("is_dub"):
             continue
-        if not is_modern_release(movie, min_year=MIN_RELEASE_YEAR):
+        if not is_recommendable(movie, today=today, min_year=MIN_RELEASE_YEAR):
             continue
         gids = set()
         for raw in movie.get("genre_ids") or []:
@@ -831,6 +837,7 @@ def expand_genres(
     target: int | None = None,
     genres: Iterable[str] = SELECTABLE_GENRES,
     max_agent_calls: int = 40,
+    today: date | str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Top up every selectable genre to ``target``. Returns (new_movies, report).
 
@@ -842,7 +849,7 @@ def expand_genres(
     genre_list = [g for g in genres]
     existing = [m for m in (existing_movies or []) if isinstance(m, dict)]
     existing_ids = {int(m["id"]) for m in existing if m.get("id")}
-    counts = count_by_genre_language(existing)
+    counts = count_by_genre_language(existing, today=today)
     counts_before = {g: dict(v) for g, v in counts.items()}
 
     new_movies: list[dict[str, Any]] = []
@@ -904,7 +911,7 @@ def expand_genres(
                 return
             if raw.get("adult"):
                 return
-            if not is_modern_release(raw, min_year=MIN_RELEASE_YEAR):
+            if not is_recommendable(raw, today=today, min_year=MIN_RELEASE_YEAR):
                 return
             pool[mid] = dict(raw)
 
@@ -965,7 +972,7 @@ def expand_genres(
             passed = []
             for raw in pool.values():
                 sig = _signal_for(signals, raw)
-                if passes_rating_gate(raw, sig, relaxed=relaxed):
+                if passes_rating_gate(raw, sig, relaxed=relaxed, today=today):
                     passed.append(raw)
             passed.sort(
                 key=lambda r: fan_consensus_score(r, _signal_for(signals, r), include_watch=False)["score"],
@@ -991,7 +998,7 @@ def expand_genres(
                 # Re-gate after enrichment (providers may reveal a dub or pre-2000 date only).
                 if lang == "te" and item.get("is_dub"):
                     continue
-                if not is_modern_release(item, min_year=MIN_RELEASE_YEAR):
+                if not is_recommendable(item, today=today, min_year=MIN_RELEASE_YEAR):
                     continue
                 sig = _signal_for(signals, item)
                 item["fan_consensus"] = fan_consensus_score(item, sig, include_watch=True)

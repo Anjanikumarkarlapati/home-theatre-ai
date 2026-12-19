@@ -26,18 +26,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: feed-${{ github.ref }}
-  # A new push supersedes an older build, but a scheduled build (queueing
-  # instead of cancelling) is never dropped by a push arriving mid-run.
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  # Never cancel an in-flight scheduled/deploy feed update mid-run to avoid partial deploys.
+  cancel-in-progress: false
 
 jobs:
   update-feed:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -69,12 +70,139 @@ jobs:
           --ignore=tests/test_recommendation_experience.py
           --ignore=tests/test_search.py
           --ignore=tests/test_taste_home.py
+          --ignore=tests/test_tv_nav_and_mobile_polish.py
+          --ignore=tests/test_ui_rating_and_animations.py
 
       - name: Generate Telugu OTT movie feed
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python generate_feed.py
+
+      - name: Year-floor gate (all languages >= 2000)
+        run: |
+          python - <<'PY'
+          import json, os, re, sys
+
+          MIN_YEAR = 2000
+
+          def parse_year(movie):
+              for key in ("year", "release_date"):
+                  raw = str(movie.get(key) or "").strip()
+                  if len(raw) >= 4 and raw[:4].isdigit():
+                      return int(raw[:4])
+              return None
+
+          def iter_cache_movies(obj):
+              skip = {
+                  "classifier_model",
+                  "classifier_stats",
+                  "genre_expansion_report",
+                  "genre_counts",
+                  "outlier_report",
+                  "nov_stats",
+              }
+              if isinstance(obj, dict):
+                  if "title" in obj and ("id" in obj or "release_date" in obj or "year" in obj):
+                      yield obj
+                  else:
+                      for k, v in obj.items():
+                          if k in skip:
+                              continue
+                          yield from iter_cache_movies(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      yield from iter_cache_movies(item)
+
+          def check_movies(label, movies):
+              bad = []
+              for m in movies:
+                  yr = parse_year(m)
+                  if yr is None or yr < MIN_YEAR:
+                      lang = m.get("original_language") or m.get("lang_code") or m.get("lang") or "unknown"
+                      bad.append((m.get("title"), lang, m.get("year"), m.get("release_date")))
+              if bad:
+                  print(f"FAIL [{label}]: {len(bad)} movie(s) below year {MIN_YEAR} or missing valid year (all languages checked)")
+                  for row in bad[:15]:
+                      print("  -", row)
+                  return False
+              print(f"OK [{label}]: {len(movies)} movies, 0 pre-{MIN_YEAR} titles across all languages")
+              return True
+
+          ok = True
+          html = open("index.html", encoding="utf-8").read()
+          match = re.search(r'<script[^>]*id="ht-catalog-data"[^>]*>(.*?)</script>', html, re.S)
+          if not match:
+              print("FAIL [index.html]: missing #ht-catalog-data embedded JSON")
+              ok = False
+          else:
+              catalog = json.loads(match.group(1) or "{}")
+              items = list(catalog.values()) if isinstance(catalog, dict) else list(catalog)
+              ok = check_movies("index.html", items) and ok
+
+          if os.path.exists(".catalog_cache.json"):
+              cache = json.load(open(".catalog_cache.json", encoding="utf-8"))
+              seen = {}
+              for idx, m in enumerate(iter_cache_movies(cache)):
+                  seen[m.get("id") or f"title:{m.get('title')}:{idx}"] = m
+              ok = check_movies(".catalog_cache.json", list(seen.values())) and ok
+
+          if not ok:
+              sys.exit(1)
+          PY
+
+      - name: Model-quality gate (recommender.evaluate_catalog_model)
+        run: |
+          python - <<'PY'
+          import inspect, json, re, sys
+          import recommender
+
+          fn = getattr(recommender, "evaluate_catalog_model", None)
+          if fn is None:
+              print("FAIL: recommender.evaluate_catalog_model is not defined")
+              sys.exit(1)
+
+          html = open("index.html", encoding="utf-8").read()
+          match = re.search(r'<script[^>]*id="ht-catalog-data"[^>]*>(.*?)</script>', html, re.S)
+          if not match:
+              print("FAIL: missing #ht-catalog-data in index.html")
+              sys.exit(1)
+
+          catalog = json.loads(match.group(1) or "{}")
+          movies = list(catalog.values()) if isinstance(catalog, dict) else list(catalog)
+
+          sig = inspect.signature(fn)
+          params = list(sig.parameters.values())
+          if not params:
+              report = fn()
+          elif params[0].kind in (
+              inspect.Parameter.POSITIONAL_ONLY,
+              inspect.Parameter.POSITIONAL_OR_KEYWORD,
+              inspect.Parameter.VAR_POSITIONAL,
+          ):
+              report = fn(movies)
+          else:
+              report = fn(**{params[0].name: movies})
+
+          print("Model evaluation:", json.dumps(report, sort_keys=True, default=str))
+          if not isinstance(report, dict):
+              print(f"FAIL: expected dict report, got {type(report).__name__}")
+              sys.exit(1)
+
+          pre_2000 = report.get("pre_2000_count")
+          assert pre_2000 == 0, f"expected pre_2000_count == 0, got {pre_2000!r}"
+
+          gc = report.get("genre_coverage")
+          if isinstance(gc, (int, float)):
+              threshold = 0.50 if gc <= 1.0 else 50.0
+              assert gc >= threshold, f"genre_coverage too low: {gc!r} (min {threshold})"
+
+          div = report.get("diversity_score")
+          if isinstance(div, (int, float)):
+              assert div >= 0.30, f"diversity_score too low: {div!r} (min 0.30)"
+
+          print("OK: model-quality gate passed")
+          PY
 
       # Accuracy gate: the freshly built catalog must classify coherently with
       # the menu (every mood-rail card advertises its rail mood, cold-rebuild
@@ -100,7 +228,12 @@ jobs:
           grep -q 'tasteSharedSignalsScore' index.html
           grep -q 'Definitely, Maybe' index.html
           grep -q 'The Girl Next Door' index.html
-          python -m pytest tests/test_taste_home_build.py tests/test_rating_alike_build.py -q
+          grep -q 'ht-taste-home-empty' index.html
+          grep -q 'ht-taste-home-reset-filters' index.html
+          grep -q 'ht-global-empty' index.html
+          grep -q '#ht-rate-control' index.html
+          grep -q 'ht-taste-home-paddles' index.html
+          python -m pytest tests/test_recommendation_experience_build.py tests/test_new_arrivals_build.py tests/test_taste_home_build.py tests/test_rating_alike_build.py tests/test_recommender.py -q
 
       - name: Commit and push updated index.html
         run: |
@@ -114,3 +247,15 @@ jobs:
             git commit -m "chore: update Telugu OTT moods, monthly releases & social pulse"
             git push
           fi
+
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-update-diagnostics
+          path: |
+            index.html
+            reports/
+            *.log
+          if-no-files-found: ignore
+          retention-days: 7

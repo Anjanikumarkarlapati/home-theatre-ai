@@ -21,6 +21,10 @@ on:
       - "tests/test_recommendation_experience.py"
       - "tests/test_search.py"
       - "tests/test_taste_home.py"
+      - "tests/test_tv_nav_and_mobile_polish.py"
+      - "tests/test_ui_rating_and_animations.py"
+      - "remote.html"
+      - "voice-config.js"
       - ".github/workflows/ui-tests.yml"
       - ".github/workflows/_python-tests.yml"
   pull_request:
@@ -46,6 +50,6 @@ jobs:
     uses: ./.github/workflows/_python-tests.yml
     with:
       suite: ui
-      ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      ref: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.head_branch || 'main') || github.sha }}
       playwright: true
       timeout: 30

@@ -9,67 +9,106 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#07090e">
+<meta name="theme-color" content="#0b0d12">
 <title>Home Theatre AI · Phone Remote</title>
 <script src="voice-config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg-canvas: #0b0d12;
+    --bg-elevated: #12161f;
+    --bg-card: #161b26;
+    --ink-primary: #eef0f5;
+    --ink-secondary: #a3a9b8;
+    --ink-muted: #7a8296;
+    --line-subtle: rgba(238, 240, 245, 0.08);
+    --line-strong: rgba(238, 240, 245, 0.22);
+    --accent-cinema: #e5a93c;
+    --accent-cinema-hover: #eeb954;
+    --accent-match: #4cc38a;
+    --ink-on-gold: #14110a;
+    --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; }
   body {
-    min-height: 100vh; background: #07090e; color: #eef2f8;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh; background: var(--bg-canvas); color: var(--ink-primary);
+    font-family: var(--font-sans); -webkit-font-smoothing: antialiased;
     display: flex; flex-direction: column; align-items: center;
-    padding: max(20px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
+    padding: max(24px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
   }
-  h1 { font-size: 1.25rem; margin: 8px 0 2px; }
-  .sub { color: #8b97ab; font-size: 0.9rem; margin: 0 0 18px; text-align: center; }
+  .ht-mark {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: var(--accent-cinema); color: var(--ink-on-gold);
+    display: grid; place-items: center; font-weight: 800; font-size: 0.95rem;
+    letter-spacing: -0.02em; margin-bottom: 10px;
+  }
+  h1 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; }
+  .sub { color: var(--ink-secondary); font-size: 0.92rem; margin: 0 0 20px; text-align: center; }
   .card {
-    width: 100%; max-width: 420px; background: #10151f;
-    border: 1px solid #232c3d; border-radius: 16px; padding: 18px;
+    width: 100%; max-width: 420px; background: var(--bg-elevated);
+    border: 1px solid var(--line-subtle); border-radius: 16px; padding: 20px;
     display: flex; flex-direction: column; gap: 14px;
   }
   .row { display: flex; gap: 10px; }
   input[type="text"], input[type="tel"], select {
-    flex: 1 1 auto; width: 100%; background: #0a0e16; color: #eef2f8;
-    border: 1px solid #2a3548; border-radius: 12px; padding: 14px;
-    font-size: 1.25rem; outline: none; min-height: 52px;
+    flex: 1 1 auto; width: 100%; min-width: 0; background: var(--bg-canvas); color: var(--ink-primary);
+    border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px;
+    font-family: inherit; font-size: 1.15rem; outline: none; min-height: 52px;
   }
-  input:focus, select:focus { border-color: #4ea3ff; }
-  .code-input { letter-spacing: 0.4em; font-size: 1.7rem; text-align: center; font-weight: 800; }
+  input:focus, select:focus { border-color: var(--accent-cinema); box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.2); }
+  .code-input {
+    font-family: var(--font-mono); letter-spacing: 0.4em; font-size: 1.7rem;
+    text-align: center; font-weight: 700; color: var(--accent-cinema);
+  }
   button {
-    border: 1px solid #2a3548; background: #182234; color: #eef2f8;
-    border-radius: 12px; padding: 12px 16px; font-size: 1rem; min-height: 52px;
-    cursor: pointer; user-select: none; -webkit-user-select: none;
+    border: 1px solid var(--line-strong); background: var(--bg-card); color: var(--ink-primary);
+    border-radius: 12px; padding: 12px 16px; font-family: inherit; font-size: 0.98rem;
+    font-weight: 600; min-height: 52px; cursor: pointer; user-select: none; -webkit-user-select: none;
+    transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease;
   }
+  button:hover { border-color: var(--accent-cinema); }
   button:active { transform: scale(0.98); }
-  .primary { background: #1746d1; border-color: #1746d1; font-weight: 700; }
-  .send { background: #1746d1; border-color: #1746d1; font-weight: 700; flex: 0 0 auto; }
-  .mic {
-    width: 100%; min-height: 96px; font-size: 1.15rem; font-weight: 700;
-    background: #0f1b33; border-color: #2c4d8f; touch-action: none;
+  button:focus-visible { outline: 3px solid var(--accent-cinema); outline-offset: 2px; }
+  .primary, .send {
+    background: var(--accent-cinema); border-color: var(--accent-cinema);
+    color: var(--ink-on-gold); font-weight: 700;
   }
-  .mic.is-listening { background: #1746d1; border-color: #7fb2ff; animation: pulse 1.2s ease-in-out infinite; }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(23, 70, 209, 0.25); } }
-  .status { font-size: 0.92rem; color: #8b97ab; min-height: 1.2em; text-align: center; }
-  .status.ok { color: #59d98c; font-weight: 700; }
-  .status.err { color: #ff7d7d; }
-  .interim { min-height: 1.4em; color: #aebacd; font-size: 1rem; text-align: center; font-style: italic; }
-  .hint { color: #6b7890; font-size: 0.85rem; text-align: center; }
+  .primary:hover, .send:hover { background: var(--accent-cinema-hover); border-color: var(--accent-cinema-hover); }
+  .send { flex: 0 0 auto; }
+  .mic {
+    width: 100%; min-height: 98px; font-size: 1.08rem; font-weight: 600;
+    background: var(--bg-card); border-color: rgba(229, 169, 60, 0.45);
+    color: var(--ink-primary); touch-action: none;
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  }
+  .mic svg { width: 26px; height: 26px; color: var(--accent-cinema); }
+  .mic.is-listening {
+    background: rgba(229, 169, 60, 0.16); border-color: var(--accent-cinema);
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(229, 169, 60, 0.18); } }
+  .status { font-size: 0.9rem; color: var(--ink-secondary); min-height: 1.2em; text-align: center; }
+  .status.ok { color: var(--accent-match); font-weight: 600; }
+  .status.err { color: #ff8080; }
+  .interim { min-height: 1.4em; color: var(--ink-secondary); font-size: 0.96rem; text-align: center; font-style: italic; }
+  .hint { color: var(--ink-muted); font-size: 0.85rem; text-align: center; }
   .hidden { display: none !important; }
   .langs { display: flex; gap: 8px; }
   select { flex: 1 1 auto; }
-  footer { margin-top: 18px; color: #55617a; font-size: 0.8rem; text-align: center; }
+  footer { margin-top: auto; padding-top: 20px; color: var(--ink-muted); font-size: 0.8rem; text-align: center; line-height: 1.5; }
 </style>
 </head>
 <body>
-  <h1>🏠 Home Theatre AI · Phone Remote</h1>
-  <p class="sub">Your phone becomes the TV's mic &amp; keyboard</p>
+  <div class="ht-mark" aria-hidden="true">HT</div>
+  <h1>Home Theatre AI</h1>
+  <p class="sub">Phone Remote · Mic &amp; Keyboard</p>
 
   <div class="card" id="connect-card">
-    <label for="code" style="font-size:0.9rem;color:#8b97ab;">Pairing code (shown on the TV)</label>
-    <input type="tel" id="code" class="code-input" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="····">
+    <label for="code" style="font-size:0.88rem;color:var(--ink-secondary);font-weight:500;">Pairing code (shown on the TV)</label>
+    <input type="tel" id="code" class="code-input" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="····" aria-describedby="status">
     <button type="button" class="primary" id="connect-btn">Connect to TV</button>
     <div class="status" id="status" role="status">Enter the 4-digit code on the TV screen</div>
   </div>
@@ -82,13 +121,17 @@
         <option value="hi-IN">हिन्दी (Hindi)</option>
       </select>
     </div>
-    <button type="button" class="mic" id="mic-btn">🎤 Hold to speak</button>
+    <button type="button" class="mic" id="mic-btn">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Hold to speak</span>
+    </button>
     <div class="interim" id="interim" aria-live="polite"></div>
     <div class="row">
       <input type="text" id="text" placeholder="…or type here and Send" autocomplete="off" enterkeyhint="send" aria-label="Type to search on TV">
       <button type="button" class="send" id="send-btn">Send</button>
     </div>
     <div class="status ok" id="connected-status">Connected to the TV</div>
+    <button type="button" id="disconnect-btn">Disconnect</button>
   </div>
 
   <footer>Push-to-talk only · nothing is recorded or stored · channel dies with the TV session</footer>
@@ -106,8 +149,10 @@
   var interimEl = document.getElementById("interim");
   var textEl = document.getElementById("text");
   var sendBtn = document.getElementById("send-btn");
+  var disconnectBtn = document.getElementById("disconnect-btn");
   var langSel = document.getElementById("lang");
   var client = null, channel = null, connected = false, connecting = false;
+  var stopRec = function () {};
 
   function setStatus(msg, cls) {
     statusEl.textContent = msg;
@@ -174,9 +219,10 @@
 
   // --- Push-to-talk speech recognition (phone-side mic = the near-field
   //     mic every TV voice setup really relies on). ---
+  var micLabel = micBtn.querySelector("span") || micBtn;
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
-    micBtn.textContent = "🎤 Speech not supported — use typing below";
+    micLabel.textContent = "Speech not supported · type below";
     micBtn.disabled = true;
   } else {
     var rec = null, listening = false, finalText = "";
@@ -202,7 +248,7 @@
         rec.onend = function () {
           listening = false;
           micBtn.classList.remove("is-listening");
-          micBtn.textContent = "🎤 Hold to speak";
+          micLabel.textContent = "Hold to speak";
           if (finalText && finalText.trim()) {
             send("transcript", finalText);
             interimEl.textContent = "";
@@ -210,27 +256,56 @@
         };
         rec.onerror = function (ev) {
           if (ev.error === "not-allowed") {
-            micBtn.textContent = "🎤 Mic blocked — allow mic access";
+            micLabel.textContent = "Mic blocked · allow access";
             setStatus("Allow microphone access in the browser settings", "err");
           }
         };
         rec.start();
         listening = true;
         micBtn.classList.add("is-listening");
-        micBtn.textContent = "🔴 Listening… release to send";
+        micLabel.textContent = "Listening… release to send";
       } catch (_) {
         setStatus("Could not start the mic — try again", "err");
       }
     }
-    function stopRec() {
+    stopRec = function () {
       if (!listening || !rec) return;
       try { rec.stop(); } catch (_) {}
-    }
+    };
     micBtn.addEventListener("pointerdown", function (e) { e.preventDefault(); startRec(); });
     micBtn.addEventListener("pointerup", stopRec);
     micBtn.addEventListener("pointercancel", stopRec);
     micBtn.addEventListener("pointerleave", stopRec);
+    micBtn.addEventListener("keydown", function (e) {
+      if (e.key === " " || e.key === "Spacebar" || e.key === "Enter") {
+        e.preventDefault();
+        if (!e.repeat) startRec();
+      }
+    });
+    micBtn.addEventListener("keyup", function (e) {
+      if (e.key === " " || e.key === "Spacebar" || e.key === "Enter") {
+        e.preventDefault();
+        stopRec();
+      }
+    });
+    micBtn.addEventListener("blur", stopRec);
   }
+
+  function disconnect() {
+    stopRec();
+    if (client && channel) {
+      try { client.removeChannel(channel); } catch (_) {}
+    }
+    channel = null;
+    connected = false;
+    connecting = false;
+    connectBtn.textContent = "Connect to TV";
+    inputCard.classList.add("hidden");
+    connectCard.classList.remove("hidden");
+    setStatus("Disconnected — enter code to reconnect", "");
+    codeInput.focus({ preventScroll: true });
+  }
+  if (disconnectBtn) disconnectBtn.addEventListener("click", disconnect);
 
   function submitTyped() {
     if (send("text", textEl.value)) {

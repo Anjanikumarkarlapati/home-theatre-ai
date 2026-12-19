@@ -36,14 +36,18 @@ from gemini_enrich import LANGUAGE_LABELS as GEMINI_LANGUAGE_LABELS, apply_gemin
 from genre_expansion import (
     count_by_genre_language,
     expand_genres,
+    fan_consensus_score,
     fetch_agent_signals,
 )
 from recommender import (
+    MIN_RELEASE_YEAR,
     detect_catalog_outliers,
     diverse_pick,
+    filter_modern_releases,
     freshness_score,
     interleave_rail_by_language,
     is_hidden_gem,
+    is_modern_release,
     is_new,
     is_valid_english_year,
     parse_date,
@@ -1943,21 +1947,56 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
     outlier_counts: dict[str, int] = {}
     for key in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "genre_expansion", "nov_spotlight"):
         if isinstance(catalog.get(key), list):
-            clean, rejected = detect_catalog_outliers(catalog[key])
+            modern_items = filter_modern_releases(catalog[key], min_year=MIN_RELEASE_YEAR)
+            dropped_old = len(catalog[key]) - len(modern_items)
+            if dropped_old:
+                outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
+            clean, rejected = detect_catalog_outliers(modern_items, min_year=MIN_RELEASE_YEAR)
             catalog[key] = clean
             for item in rejected:
                 r = str(item.get("reason") or "outlier")
                 outlier_counts[r] = outlier_counts.get(r, 0) + 1
     for mood_key, rail_items in list((catalog.get("mood_rails") or {}).items()):
         if isinstance(rail_items, list):
-            clean, rejected = detect_catalog_outliers(rail_items)
+            modern_items = filter_modern_releases(rail_items, min_year=MIN_RELEASE_YEAR)
+            dropped_old = len(rail_items) - len(modern_items)
+            if dropped_old:
+                outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
+            clean, rejected = detect_catalog_outliers(modern_items, min_year=MIN_RELEASE_YEAR)
             catalog["mood_rails"][mood_key] = clean
             for item in rejected:
                 r = str(item.get("reason") or "outlier")
                 outlier_counts[r] = outlier_counts.get(r, 0) + 1
-    if catalog.get("hero") and not is_valid_english_year(catalog["hero"]):
-        outlier_counts["english_pre_2000"] = outlier_counts.get("english_pre_2000", 0) + 1
+    for month_key, month_items in list((catalog.get("monthly") or {}).items()):
+        if isinstance(month_items, list):
+            modern_items = filter_modern_releases(month_items, min_year=MIN_RELEASE_YEAR)
+            dropped_old = len(month_items) - len(modern_items)
+            if dropped_old:
+                outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
+            catalog["monthly"][month_key] = modern_items
+    if catalog.get("hero") and not is_modern_release(catalog["hero"], min_year=MIN_RELEASE_YEAR):
+        outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + 1
         catalog["hero"] = (catalog.get("fresh_ott") or [None])[0]
+    _fc_by_id: dict[int, dict[str, Any]] = {}
+    for _ge_item in catalog.get("genre_expansion") or []:
+        if isinstance(_ge_item, dict):
+            if not (_ge_item.get("fan_consensus") or {}).get("score"):
+                _ge_item["fan_consensus"] = fan_consensus_score(_ge_item)
+            if _ge_item.get("id"):
+                _fc_by_id[int(_ge_item["id"])] = _ge_item["fan_consensus"]
+    if _fc_by_id:
+        for _bk in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "nov_spotlight"):
+            for _m in catalog.get(_bk) or []:
+                if isinstance(_m, dict) and _m.get("id") and int(_m["id"]) in _fc_by_id and not (_m.get("fan_consensus") or {}).get("score"):
+                    _m["fan_consensus"] = _fc_by_id[int(_m["id"])]
+        for _mv in (catalog.get("mood_rails") or {}).values():
+            for _m in _mv or []:
+                if isinstance(_m, dict) and _m.get("id") and int(_m["id"]) in _fc_by_id and not (_m.get("fan_consensus") or {}).get("score"):
+                    _m["fan_consensus"] = _fc_by_id[int(_m["id"])]
+        for _mv in (catalog.get("monthly") or {}).values():
+            for _m in _mv or []:
+                if isinstance(_m, dict) and _m.get("id") and int(_m["id"]) in _fc_by_id and not (_m.get("fan_consensus") or {}).get("score"):
+                    _m["fan_consensus"] = _fc_by_id[int(_m["id"])]
     catalog["outlier_report"] = outlier_counts
 
     tv_packages = {name: str(meta.get("package") or "") for name, meta in OTT_PLATFORMS.items()}
@@ -1977,7 +2016,282 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
             str(m.get("original_language") or "").lower() in ("en", "hi") and not m.get("is_dub")
         )
 
-    # 1. Re-rank each mood rail with the classifier score that defines it.
+    # 1. Build Just Added (daily 00:00 IST section) first so its top 6 titles can
+    #    be soft-penalized in adjacent discovery rails (avoiding duplicate openers).
+    build_day = today or datetime.now(timezone.utc).date()
+    if today is None:
+        # Scheduled runners can sit a year behind a 2026 catalog. Anchor "today"
+        # to the newest streaming release when it is ahead, so the daily rail
+        # still marks genuinely new titles instead of going quiet.
+        stream_dates = [
+            parse_date(m.get("release_date"))
+            for bucket in (
+                catalog.get("fresh_ott") or [],
+                catalog.get("social_trending") or [],
+                *(catalog.get("monthly") or {}).values(),
+            )
+            for m in bucket
+            if m.get("platforms")
+        ]
+        latest_stream = max((d for d in stream_dates if d), default=None)
+        if latest_stream and timedelta(0) < latest_stream - build_day <= timedelta(days=365):
+            build_day = latest_stream
+
+    # Pick the hero billboard from fresh Telugu originals before soft-penalizing
+    # new_arrivals overlaps so the featured premiere stays the newest Telugu drop.
+    hero_pool = [m for m in (catalog.get("fresh_ott") or []) if m.get("backdrop_url")]
+    telugu_heroes = (
+        [m for m in hero_pool if is_telugu(m) and str(m.get("original_language") or "te").lower() == "te"]
+        or [m for m in hero_pool if is_telugu(m)]
+    )
+    if telugu_heroes:
+        catalog["hero"] = telugu_heroes[0]
+    elif hero_pool and not is_telugu(catalog.get("hero") or {}):
+        catalog["hero"] = hero_pool[0]
+
+    just_added_pool: dict[int, dict[str, Any]] = {}
+    for bucket in (
+        catalog.get("fresh_ott") or [],
+        catalog.get("social_trending") or [],
+        catalog.get("nov_spotlight") or [],
+        catalog.get("classics_2000s") or [],
+        *mood_rails.values(),
+        *(catalog.get("monthly") or {}).values(),
+    ):
+        for m in bucket:
+            mid = int(m.get("id") or 0)
+            if mid and is_new(m.get("release_date"), build_day):
+                just_added_pool.setdefault(mid, m)
+
+    if not just_added_pool:
+        # Never ship an empty daily rail: fall back to the freshest streaming titles.
+        for m in (catalog.get("fresh_ott") or []):
+            if int(m.get("id") or 0):
+                just_added_pool.setdefault(int(m["id"]), m)
+
+    # Interleave languages so the rail is never empty after the default Telugu
+    # filter (or after a switch to Hindi/English). Telugu leads because that is
+    # the hub's default language.
+    def _just_added_bucket(m: dict[str, Any]) -> str:
+        lang = str(m.get("original_language") or "te").lower()
+        if is_telugu(m):
+            return "te"
+        if lang == "hi" and not m.get("is_dub"):
+            return "hi"
+        if lang == "en" and not m.get("is_dub"):
+            return "en"
+        return ""
+
+    buckets: dict[str, list[dict[str, Any]]] = {"te": [], "hi": [], "en": []}
+    for m in just_added_pool.values():
+        bucket = _just_added_bucket(m)
+        if bucket:
+            buckets[bucket].append(m)
+
+    def _just_added_subscore(m: dict[str, Any]) -> float:
+        return quality_score(m, build_day) + (0.9 if m.get("platforms") else 0.0)
+
+    ranked_buckets = {
+        lang: diverse_pick(
+            items,
+            12,
+            score_fn=_just_added_subscore,
+            penalty=0.5,
+            dedupe_lead_words=True,
+        )
+        for lang, items in buckets.items()
+    }
+    interleaved: list[dict[str, Any]] = []
+    depth = max((len(items) for items in ranked_buckets.values()), default=0)
+    for index in range(depth):
+        for lang in ("te", "hi", "en"):
+            items = ranked_buckets[lang]
+            if index < len(items):
+                interleaved.append(items[index])
+                if len(interleaved) >= 24:
+                    break
+        if len(interleaved) >= 24:
+            break
+
+    catalog["new_arrivals"] = interleaved
+    catalog["new_arrivals_day"] = build_day.isoformat()
+    new_top6_ids: set[int] = {
+        int(m["id"]) for m in (catalog.get("new_arrivals") or [])[:6] if m.get("id")
+    }
+
+    # 2. Re-rank fresh_ott & social_trending with soft penalty for Just Added top-6
+    #    and franchise/lead-word dedupe, keeping Telugu originals first on fresh_ott.
+    fresh_items = list(catalog.get("fresh_ott") or [])
+    if fresh_items:
+        fresh_te = [m for m in fresh_items if is_telugu(m)]
+        fresh_other = [m for m in fresh_items if not is_telugu(m)]
+        fresh_score = lambda m: quality_score(m, build_day) + (1.4 if m.get("platforms") else 0.0)
+        catalog["fresh_ott"] = (
+            diverse_pick(
+                fresh_te,
+                len(fresh_te),
+                score_fn=fresh_score,
+                penalty=0.45,
+                max_run=2,
+                soft_penalize_ids=new_top6_ids,
+                soft_penalty=3.5,
+                dedupe_lead_words=True,
+            )
+            + diverse_pick(
+                fresh_other,
+                len(fresh_other),
+                score_fn=fresh_score,
+                penalty=0.45,
+                max_run=2,
+                soft_penalize_ids=new_top6_ids,
+                soft_penalty=3.5,
+                dedupe_lead_words=True,
+            )
+        )
+
+    social_items = list(catalog.get("social_trending") or [])
+    if social_items:
+        catalog["social_trending"] = diverse_pick(
+            social_items,
+            len(social_items),
+            score_fn=lambda m: (
+                float((m.get("social") or {}).get("social_score") or 0.0) / 10.0
+                + float((m.get("social") or {}).get("bayesian") or 0.0) * 0.5
+                + (0.6 if is_telugu(m) else 0.0)
+            ),
+            penalty=0.45,
+            max_run=2,
+            soft_penalize_ids=new_top6_ids,
+            soft_penalty=3.5,
+            dedupe_lead_words=True,
+        )
+
+    # 3. {Month} Spotlight rail: the current month's titles, streaming ones first.
+    month = int(catalog.get("current_month") or 1)
+    year = int(catalog.get("year") or 2026)
+    month_items = list((catalog.get("monthly") or {}).get(str(month)) or [])
+    fresh_month = [
+        m for m in (catalog.get("fresh_ott") or [])
+        if str(m.get("release_date") or "").startswith(f"{year:04d}-{month:02d}")
+    ]
+    spotlight_pool: dict[int, dict[str, Any]] = {}
+    for m in (*fresh_month, *month_items):
+        if m.get("id"):
+            spotlight_pool.setdefault(int(m["id"]), m)
+
+    def spotlight_key(m: dict[str, Any]) -> tuple:
+        # Streaming Telugu originals first, then anything streaming (even a dubbed
+        # release), then the month's still-in-theatres Telugu titles, then the rest —
+        # so the "Streaming Now" promise and the Telugu-correctness check both hold.
+        tier = (
+            2 if (m.get("platforms") and is_telugu(m))
+            else 1 if m.get("platforms")
+            else 0 if is_telugu(m)
+            else -1
+        )
+        return (
+            tier,
+            1 if (m.get("ott_pick") or {}).get("platform") else 0,
+            int(m.get("edge_score") or 0) // 4,
+            round(float((m.get("social") or {}).get("match_pct") or 0)),
+        )
+
+    def _spotlight_pick_score(m: dict[str, Any]) -> float:
+        tier = (
+            2 if (m.get("platforms") and is_telugu(m))
+            else 1 if m.get("platforms")
+            else 0 if is_telugu(m)
+            else -1
+        )
+        return (
+            tier * 10.0
+            + (1.0 if (m.get("ott_pick") or {}).get("platform") else 0.0)
+            + (int(m.get("edge_score") or 0) // 4) * 0.1
+            + float((m.get("social") or {}).get("match_pct") or 0.0) * 0.02
+        )
+
+    spotlight = sorted(spotlight_pool.values(), key=spotlight_key, reverse=True)
+    streaming = [m for m in spotlight if m.get("platforms")]
+    theatrical = [m for m in spotlight if not m.get("platforms")]
+    te_spot_pure = [m for m in spotlight if str(m.get("original_language") or "te").lower() == "te" and not m.get("is_dub")]
+    te_spot = te_spot_pure if len(te_spot_pure) >= 8 else [
+        m for m in spotlight if is_telugu(m) or str(m.get("original_language") or "").lower() not in ("en", "hi")
+    ]
+
+    def _lang_spotlight(target_lang: str, cap: int = 10) -> list[dict[str, Any]]:
+        cands = [
+            m for m in spotlight
+            if not is_telugu(m) and str(m.get("original_language") or "").lower() == target_lang and not m.get("is_dub")
+        ]
+        seen_ids = {int(m["id"]) for m in cands if m.get("id")}
+        # Early in a new month, backfill with recent fresh_ott drops in that language so the rail is never sparse
+        if len(cands) < cap:
+            for m in (catalog.get("fresh_ott") or []):
+                mid = int(m.get("id") or 0)
+                if (
+                    mid and mid not in seen_ids
+                    and str(m.get("original_language") or "").lower() == target_lang
+                    and not m.get("is_dub")
+                ):
+                    seen_ids.add(mid)
+                    cands.append(m)
+                    if len(cands) >= cap:
+                        break
+        return cands[:cap]
+
+    te_spot_ranked = diverse_pick(
+        te_spot,
+        min(16, len(te_spot)),
+        score_fn=_spotlight_pick_score,
+        penalty=0.45,
+        soft_penalize_ids=new_top6_ids,
+        soft_penalty=3.5,
+        dedupe_lead_words=True,
+    )
+    hi_spot = diverse_pick(
+        _lang_spotlight("hi", 10),
+        10,
+        score_fn=_spotlight_pick_score,
+        penalty=0.45,
+        soft_penalize_ids=new_top6_ids,
+        soft_penalty=3.5,
+        dedupe_lead_words=True,
+    )
+    en_spot = diverse_pick(
+        _lang_spotlight("en", 10),
+        10,
+        score_fn=_spotlight_pick_score,
+        penalty=0.45,
+        soft_penalize_ids=new_top6_ids,
+        soft_penalty=3.5,
+        dedupe_lead_words=True,
+    )
+    seen_spot: set[int] = set()
+    final_spotlight: list[dict[str, Any]] = []
+    for m in [*te_spot_ranked, *hi_spot, *en_spot]:
+        mid = int(m["id"])
+        if mid not in seen_spot:
+            seen_spot.add(mid)
+            final_spotlight.append(m)
+            if len(final_spotlight) >= 36:
+                break
+    catalog["nov_spotlight"] = final_spotlight
+    catalog["nov_stats"] = {
+        "month": month,
+        "year": year,
+        "total": len(spotlight),
+        "streaming": len(streaming),
+        "theatrical": len(theatrical),
+        "ott_titles": sum(1 for m in month_items if m.get("platforms")),
+        "telugu_verified": sum(1 for m in spotlight if is_telugu(m)),
+    }
+
+    # 4. Re-rank each mood rail with classifier score + diversity + anti-opener overlap.
+    rail_openers: set[int] = set(new_top6_ids)
+    for m in (*(catalog.get("fresh_ott") or [])[:3], *(catalog.get("nov_spotlight") or [])[:3], *(catalog.get("social_trending") or [])[:3]):
+        if m.get("id"):
+            rail_openers.add(int(m["id"]))
+
     for mood, rail in list(mood_rails.items()):
         def key(m: dict[str, Any], _mood: str = mood) -> tuple[float, float]:
             mood_score = float((m.get("mood_scores") or {}).get(_mood, 0.0))
@@ -1989,21 +2303,27 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
         if len(ranked) < 8:  # never empty a rail because of a language re-tag
             ranked = sorted(rail, key=key, reverse=True)
         # Relevance alone produces rows of near-identical picks (the classic
-        # overspecialisation failure). Break genre/mood runs while keeping the
-        # classifier mood score dominant.
+        # overspecialisation failure). Break genre/mood runs and sequel clusters
+        # while keeping the classifier mood score dominant.
         mood_rails[mood] = diverse_pick(
             ranked,
             len(ranked),
             score_fn=lambda m, _mood=mood: (
                 float((m.get("mood_scores") or {}).get(_mood, 0.0)) * 1.35
                 + float((m.get("social") or {}).get("social_score") or 0.0) / 100.0
-                + freshness_score(m.get("release_date")) * 0.8
+                + freshness_score(m.get("release_date"), build_day) * 0.8
             ),
             penalty=0.45,
             max_run=2,
+            soft_penalize_ids=rail_openers,
+            soft_penalty=1.35,
+            dedupe_lead_words=True,
         )
+        for m in (*mood_rails[mood][:3], *[x for x in mood_rails[mood] if is_telugu(x)][:3]):
+            if m.get("id"):
+                rail_openers.add(int(m["id"]))
 
-    # 2. Edge-of-seat rail: highest classifier tension across the whole catalog, with a
+    # 5. Edge-of-seat rail: highest classifier tension across the whole catalog, with a
     #    deliberate anti-overlap rule per language so it does not read as a copy of Thriller.
     edge_pool: dict[int, dict[str, Any]] = {}
     for bucket in (catalog.get("fresh_ott") or [], catalog.get("social_trending") or [],
@@ -2062,187 +2382,13 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
         catalog["mood_rails"] = mood_rails
         stamp_rail_moods(catalog)
 
-    # 3. {Month} Spotlight rail: the current month's titles, streaming ones first.
-    month = int(catalog.get("current_month") or 1)
-    year = int(catalog.get("year") or 2026)
-    month_items = list((catalog.get("monthly") or {}).get(str(month)) or [])
-    fresh_month = [
-        m for m in (catalog.get("fresh_ott") or [])
-        if str(m.get("release_date") or "").startswith(f"{year:04d}-{month:02d}")
-    ]
-    spotlight_pool: dict[int, dict[str, Any]] = {}
-    for m in (*fresh_month, *month_items):
-        if m.get("id"):
-            spotlight_pool.setdefault(int(m["id"]), m)
-
-    def spotlight_key(m: dict[str, Any]) -> tuple:
-        # Streaming Telugu originals first, then anything streaming (even a dubbed
-        # release), then the month's still-in-theatres Telugu titles, then the rest —
-        # so the "Streaming Now" promise and the Telugu-correctness check both hold.
-        tier = (
-            2 if (m.get("platforms") and is_telugu(m))
-            else 1 if m.get("platforms")
-            else 0 if is_telugu(m)
-            else -1
-        )
-        return (
-            tier,
-            1 if (m.get("ott_pick") or {}).get("platform") else 0,
-            int(m.get("edge_score") or 0) // 4,
-            round(float((m.get("social") or {}).get("match_pct") or 0)),
-        )
-
-    spotlight = sorted(spotlight_pool.values(), key=spotlight_key, reverse=True)
-    streaming = [m for m in spotlight if m.get("platforms")]
-    theatrical = [m for m in spotlight if not m.get("platforms")]
-    te_spot_pure = [m for m in spotlight if str(m.get("original_language") or "te").lower() == "te" and not m.get("is_dub")]
-    te_spot = te_spot_pure if len(te_spot_pure) >= 8 else [
-        m for m in spotlight if is_telugu(m) or str(m.get("original_language") or "").lower() not in ("en", "hi")
-    ]
-
-    def _lang_spotlight(target_lang: str, cap: int = 10) -> list[dict[str, Any]]:
-        cands = [
-            m for m in spotlight
-            if not is_telugu(m) and str(m.get("original_language") or "").lower() == target_lang and not m.get("is_dub")
-        ]
-        seen_ids = {int(m["id"]) for m in cands if m.get("id")}
-        # Early in a new month, backfill with recent fresh_ott drops in that language so the rail is never sparse
-        if len(cands) < cap:
-            for m in (catalog.get("fresh_ott") or []):
-                mid = int(m.get("id") or 0)
-                if (
-                    mid and mid not in seen_ids
-                    and str(m.get("original_language") or "").lower() == target_lang
-                    and not m.get("is_dub")
-                ):
-                    seen_ids.add(mid)
-                    cands.append(m)
-                    if len(cands) >= cap:
-                        break
-        return cands[:cap]
-
-    hi_spot = _lang_spotlight("hi", 10)
-    en_spot = _lang_spotlight("en", 10)
-    seen_spot: set[int] = set()
-    final_spotlight: list[dict[str, Any]] = []
-    for m in [*te_spot[:16], *hi_spot, *en_spot]:
-        mid = int(m["id"])
-        if mid not in seen_spot:
-            seen_spot.add(mid)
-            final_spotlight.append(m)
-            if len(final_spotlight) >= 36:
-                break
-    catalog["nov_spotlight"] = final_spotlight
-    catalog["nov_stats"] = {
-        "month": month,
-        "year": year,
-        "total": len(spotlight),
-        "streaming": len(streaming),
-        "theatrical": len(theatrical),
-        "ott_titles": sum(1 for m in month_items if m.get("platforms")),
-        "telugu_verified": sum(1 for m in spotlight if is_telugu(m)),
-    }
-
-    # Hero billboard: never lead with a dubbed/non-Telugu release when a verified
-    # Telugu original with a backdrop is available in the fresh rail.
-    hero_pool = [m for m in (catalog.get("fresh_ott") or []) if m.get("backdrop_url")]
-    telugu_heroes = (
-        [m for m in hero_pool if is_telugu(m) and str(m.get("original_language") or "te").lower() == "te"]
-        or [m for m in hero_pool if is_telugu(m)]
-    )
-    if telugu_heroes:
-        catalog["hero"] = telugu_heroes[0]
-    elif hero_pool and not is_telugu(catalog.get("hero") or {}):
-        catalog["hero"] = hero_pool[0]
-
-    # 4. Just Added (daily 00:00 IST section): newest verified titles, streaming
-    #    first, with a diversity pass so it never reads as one franchise block.
-    build_day = today or datetime.now(timezone.utc).date()
-    if today is None:
-        # Scheduled runners can sit a year behind a 2026 catalog. Anchor "today"
-        # to the newest streaming release when it is ahead, so the daily rail
-        # still marks genuinely new titles instead of going quiet.
-        stream_dates = [
-            parse_date(m.get("release_date"))
-            for bucket in (
-                catalog.get("fresh_ott") or [],
-                catalog.get("social_trending") or [],
-                *(catalog.get("monthly") or {}).values(),
-            )
-            for m in bucket
-            if m.get("platforms")
-        ]
-        latest_stream = max((d for d in stream_dates if d), default=None)
-        if latest_stream and timedelta(0) < latest_stream - build_day <= timedelta(days=365):
-            build_day = latest_stream
-    just_added_pool: dict[int, dict[str, Any]] = {}
-    for bucket in (
-        catalog.get("fresh_ott") or [],
-        catalog.get("social_trending") or [],
-        catalog.get("nov_spotlight") or [],
-        catalog.get("classics_2000s") or [],
-        *mood_rails.values(),
-        *(catalog.get("monthly") or {}).values(),
-    ):
-        for m in bucket:
-            mid = int(m.get("id") or 0)
-            if mid and is_new(m.get("release_date"), build_day):
-                just_added_pool.setdefault(mid, m)
-
-    if not just_added_pool:
-        # Never ship an empty daily rail: fall back to the freshest streaming titles.
-        for m in (catalog.get("fresh_ott") or []):
-            if int(m.get("id") or 0):
-                just_added_pool.setdefault(int(m["id"]), m)
-
-    # Interleave languages so the rail is never empty after the default Telugu
-    # filter (or after a switch to Hindi/English). Telugu leads because that is
-    # the hub's default language.
-    def _just_added_bucket(m: dict[str, Any]) -> str:
-        lang = str(m.get("original_language") or "te").lower()
-        if is_telugu(m):
-            return "te"
-        if lang == "hi" and not m.get("is_dub"):
-            return "hi"
-        if lang == "en" and not m.get("is_dub"):
-            return "en"
-        return ""
-
-    buckets: dict[str, list[dict[str, Any]]] = {"te": [], "hi": [], "en": []}
-    for m in just_added_pool.values():
-        bucket = _just_added_bucket(m)
-        if bucket:
-            buckets[bucket].append(m)
-
-    def _just_added_subscore(m: dict[str, Any]) -> float:
-        return quality_score(m, build_day) + (0.9 if m.get("platforms") else 0.0)
-
-    ranked_buckets = {
-        lang: diverse_pick(items, 12, score_fn=_just_added_subscore, penalty=0.5)
-        for lang, items in buckets.items()
-    }
-    interleaved: list[dict[str, Any]] = []
-    depth = max((len(items) for items in ranked_buckets.values()), default=0)
-    for index in range(depth):
-        for lang in ("te", "hi", "en"):
-            items = ranked_buckets[lang]
-            if index < len(items):
-                interleaved.append(items[index])
-                if len(interleaved) >= 24:
-                    break
-        if len(interleaved) >= 24:
-            break
-
-    catalog["new_arrivals"] = interleaved
-    catalog["new_arrivals_day"] = build_day.isoformat()
-
     # Every copy (monthly merge duplicates dicts) gets the same freshness facts and
     # a plain-language reason, so the card and the modal cannot disagree.
     def _decorate(m: dict[str, Any]) -> None:
         m["freshness"] = freshness_score(m.get("release_date"), build_day)
         m["is_new"] = is_new(m.get("release_date"), build_day)
         existing_why = str(m.get("why") or "").strip()
-        if not existing_why:
+        if not existing_why or re.search(r"\b\d+%\s*match\b", existing_why, re.IGNORECASE):
             m["why"] = why_text(m, build_day)
         elif " · " in existing_why:
             # Migrate reasons cached by the previous build: middle-dot meta strings
@@ -2623,6 +2769,22 @@ def _render_rail_section(
 
 def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     catalog = _normalize_legacy_feeds(feeds)
+    # Hard global year >= 2000 hygiene before rendering any card or embedding CATALOG.
+    for _bk in ("new_arrivals", "fresh_ott", "nov_spotlight", "edge_of_seat", "social_trending", "classics_2000s", "genre_expansion"):
+        if isinstance(catalog.get(_bk), list):
+            catalog[_bk] = filter_modern_releases(catalog[_bk], min_year=MIN_RELEASE_YEAR)
+    if isinstance(catalog.get("mood_rails"), dict):
+        catalog["mood_rails"] = {
+            _mk: filter_modern_releases(_mv, min_year=MIN_RELEASE_YEAR) if isinstance(_mv, list) else _mv
+            for _mk, _mv in catalog["mood_rails"].items()
+        }
+    if isinstance(catalog.get("monthly"), dict):
+        catalog["monthly"] = {
+            _mk: filter_modern_releases(_mv, min_year=MIN_RELEASE_YEAR) if isinstance(_mv, list) else _mv
+            for _mk, _mv in catalog["monthly"].items()
+        }
+    if catalog.get("hero") and not is_modern_release(catalog["hero"], min_year=MIN_RELEASE_YEAR):
+        catalog["hero"] = (catalog.get("fresh_ott") or [None])[0]
     stamp_date = updated_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     year = int(catalog.get("year") or datetime.now(timezone.utc).year)
     current_month = int(catalog.get("current_month") or datetime.now(timezone.utc).month)
@@ -2634,11 +2796,15 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
 
     def _register_list(items: list[dict[str, Any]], section_key: str = "") -> None:
         for item in items:
+            if not is_modern_release(item, min_year=MIN_RELEASE_YEAR):
+                continue
             mid = str(int(item.get("id") or 0))
             if not mid:
                 continue
             if mid not in modal_registry:
                 modal_registry[mid] = _serialize_movie_for_modal(item)
+            elif (item.get("fan_consensus") or {}).get("score") and not (modal_registry[mid].get("fan_consensus") or {}).get("score"):
+                modal_registry[mid]["fan_consensus"] = dict(item["fan_consensus"])
             if section_key:
                 cats = modal_registry[mid].setdefault("categories", [])
                 if section_key not in cats:
@@ -2862,13 +3028,19 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
 
     # Platform filter buttons + Family Safe profile toggle (keeps Family (Telugu Focus) & My Taste accessible!)
     # data-platform is stamped on each pill so injectOttIcon draws the brand logo.
-    # A pill only renders when the catalog actually carries the platform: a
-    # configured platform with zero titles (ETV Win in some builds) must never
-    # lead the viewer to a dead, empty grid.
+    # A pill only renders when the catalog actually carries the platform on a
+    # rendered rail/monthly card in the default view (a platform appearing only on
+    # unrendered genre_expansion entries must never lead to an empty grid).
+    _rail_rendered_cats = {
+        "new_arrivals", "fresh_ott", "nov_spotlight", "edge_of_seat",
+        "social_trending", "classics_2000s",
+    } | {f"mood_{mk}" for mk in (catalog.get("mood_rails") or {})} | {
+        f"month_{mk}" for mk in (catalog.get("monthly") or {})
+    }
     te_entries = [
         entry for entry in modal_registry.values()
         if str(entry.get("lang_code") or "te").lower() == "te"
-        and any(c != "genre_expansion" for c in (entry.get("categories") or []))
+        and any(c in _rail_rendered_cats for c in (entry.get("categories") or []))
     ]
     pill_source = te_entries if te_entries else list(modal_registry.values())
     catalog_platforms = {
@@ -2966,9 +3138,10 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     pop_values = sorted(float(m.get("popularity") or 0.0) for m in gem_pool)
     gem_cap = pop_values[int(len(pop_values) * 0.6)] if pop_values else 0.0
     hidden_gems = interleave_rail_by_language(
-        [m for m in gem_pool if is_hidden_gem(m, gem_cap)],
+        [m for m in gem_pool if is_hidden_gem(m, gem_cap, today=catalog.get("new_arrivals_day"))],
         18,
         bucket_fn=_gem_lang_bucket,
+        dedupe_lead_words=True,
     )
     if len(hidden_gems) >= 8:
         rails_parts.append(
@@ -3630,13 +3803,8 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   scroll-behavior: auto;
 }}
 .ht-rail::-webkit-scrollbar {{ display: none; }}
-/* Staggered rail reveal (GPU-only: opacity + transform, capped at the 6th card) */
-.ht-rail .ht-card {{ animation: htScaleIn var(--duration-medium) var(--ease-entrance) forwards; }}
-.ht-rail .ht-card:nth-child(2) {{ animation-delay: 60ms; }}
-.ht-rail .ht-card:nth-child(3) {{ animation-delay: 120ms; }}
-.ht-rail .ht-card:nth-child(4) {{ animation-delay: 180ms; }}
-.ht-rail .ht-card:nth-child(5) {{ animation-delay: 240ms; }}
-.ht-rail .ht-card:nth-child(n + 6) {{ animation-delay: 300ms; }}
+/* Cards render immediately at full opacity — no replaying fade/scale on rail reorder or re-render. */
+.ht-rail .ht-card {{ opacity: 1; transform: translate3d(0, 0, 0) scale(1); }}
 
 /* GPU-Animated TV Movie Card */
 .ht-card {{
@@ -4075,8 +4243,15 @@ a.ht-ott-chip:hover {{
 .ht-rate-control:focus-visible {{ outline: 3px solid var(--focus-ring); outline-offset: 3px; }}
 .ht-rate-stars {{ display: flex; align-items: center; gap: 2px; }}
 .ht-rate-star {{
-  position: relative; width: 40px; height: 40px;
+  position: relative; width: 44px; height: 44px;
   display: grid; place-items: center; color: var(--ink-muted); cursor: pointer;
+  border-radius: 50%;
+  transition: transform var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}}
+.ht-rate-star:active {{ transform: scale(0.92); }}
+@media (hover: none) and (pointer: coarse) {{
+  .ht-rate-star {{ width: 48px; height: 48px; }}
+  .ht-modal-primary .ht-btn, .ht-modal-actions .ht-btn, .ht-taste-spot-actions .ht-btn {{ min-height: 44px; }}
 }}
 .ht-rate-star svg {{ width: 30px; height: 30px; overflow: visible; }}
 .ht-star-outline {{ fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }}
@@ -4146,18 +4321,39 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 @keyframes htFadeOut {{ from {{ opacity: 1; }} to {{ opacity: 0; }} }}
 @keyframes htScaleOut {{ from {{ opacity: 1; transform: scale(1) translateY(0); }} to {{ opacity: 0; transform: scale(0.97) translateY(6px); }} }}
 
+@media (max-width: 960px) and (min-width: 761px) {{
+  html:not(.is-tv) .ht-modal {{
+    grid-template-columns: 210px minmax(0, 1fr);
+    gap: 20px;
+    padding: 22px;
+  }}
+  html:not(.is-tv) .ht-modal-title {{ font-size: 1.65rem; }}
+  html:not(.is-tv) .ht-taste-home-body {{ gap: 16px; }}
+}}
 @media (max-width: 760px) {{
-  html:not(.is-tv) :root {{ --card-w: 176px; }}
+  :root:not(.is-tv) {{ --card-w: 176px; --gutter: 16px; font-size: 16px; }}
   html:not(.is-tv) .ht-header {{ position: static; }}
-  html:not(.is-tv) .ht-modal {{ grid-template-columns: minmax(0, 1fr); padding: 18px; }}
-  html:not(.is-tv) .ht-modal-poster {{ max-width: 180px; }}
+  html:not(.is-tv) .ht-hero {{ height: auto; min-height: 240px; max-height: none; padding: 20px 16px; margin: 12px var(--gutter) 18px; }}
+  html:not(.is-tv) .ht-hero-title {{ font-size: 1.75rem; }}
+  html:not(.is-tv) .ht-hero-meta {{ flex-wrap: wrap; }}
+  html:not(.is-tv) .ht-monthly-section {{ margin: 24px var(--gutter); padding: 16px; }}
+  html:not(.is-tv) .ht-month-search-row {{ flex-wrap: wrap; width: 100%; }}
+  html:not(.is-tv) .ht-search-input {{ min-width: 0; font-size: 1rem; min-height: 48px; padding: 10px 14px; }}
+  html:not(.is-tv) .ht-insights-section {{ margin: 24px var(--gutter) 0; padding: 16px; }}
+  html:not(.is-tv) .ht-modal {{ grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px; max-height: calc(var(--vh-fit, 100vh) * 0.92); }}
+  html:not(.is-tv) .ht-modal > div:first-child {{ position: static; }}
+  html:not(.is-tv) .ht-modal-poster {{ max-width: 160px; margin: 0 auto; display: block; }}
+  html:not(.is-tv) .ht-modal-title {{ font-size: 1.5rem; }}
+  html:not(.is-tv) .ht-rate-control {{ flex-wrap: wrap; gap: 8px; }}
+  html:not(.is-tv) .ht-rate-stars {{ gap: 0; }}
+  html:not(.is-tv) .ht-modal-primary .ht-btn, html:not(.is-tv) .ht-modal-actions .ht-btn {{ min-height: 44px; }}
   html:not(.is-tv) .ht-pulse-bars {{ grid-template-columns: minmax(0, 1fr); }}
 }}
 /* Short living-room viewports (720p/1080p TV windows): keep cards compact so
    each focused title fits cleanly between the sticky header and bottom fold,
    while keeping interactive OTT chips & Details accessible. */
 @media (max-height: 880px) and (min-width: 761px) {{
-  html:not(.is-tv) :root {{ --card-w: clamp(160px, 14.5vw, 190px); }}
+  :root:not(.is-tv) {{ --card-w: clamp(160px, 14.5vw, 190px); }}
   .ht-card-body {{ padding: 10px; gap: 4px; }}
   .ht-why-line, .ht-quick-play, .ht-rail-sub {{ display: none; }}
   .ht-card-cta-row {{ margin-top: 4px; }}
@@ -4753,7 +4949,7 @@ html.ht-easy .ht-meta-row {{ font-size: 1rem; }}
 html.ht-easy .ht-movie-title {{ font-size: 1.45rem; }}
 html.ht-easy .ht-ott-ico {{ transform: scale(1.25); transform-origin: left center; }}
 html.ht-easy .ht-helper-dock {{ font-size: 1.1rem; }}
-html.ht-easy.is-tv {{ font-size: 26px; }}
+html.ht-easy.is-tv, html.ht-easy.ht-tv {{ font-size: 26px; }}
 
 /* --- Quick-search chips row (monthly + global overlays) --- */
 .ht-quick-chips {{
@@ -5221,7 +5417,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 }}
 .ht-taste-home-railhead {{
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 2px 2px 0;
@@ -5233,12 +5429,28 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   color: var(--ink-primary);
 }}
 .ht-taste-home-count {{
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 0.72rem;
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}}
+.ht-taste-home-empty, .ht-global-empty {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+}}
+.ht-global-empty {{
+  margin: 16px var(--gutter) 24px;
+}}
+.ht-empty-msg {{
+  margin: 0;
+  color: var(--ink-secondary);
 }}
 .ht-taste-rail {{
   --card-w: 236px;
@@ -5287,21 +5499,606 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
   html:not(.is-tv) .ht-taste-home-head h2 {{ font-size: 1.4rem; }}
   html:not(.is-tv) .ht-taste-home-sub {{ font-size: 0.82rem; }}
   html:not(.is-tv) .ht-taste-home-actions {{ width: 100%; }}
+  html:not(.is-tv) .ht-taste-home-railhead {{ flex-wrap: wrap; }}
   html:not(.is-tv) .ht-taste-rail {{ margin-right: -14px; padding-right: 14px; }}
   html:not(.is-tv) .ht-taste-rail .ht-card {{ --card-w: 180px; flex-basis: 180px; width: 180px; }}
   html:not(.is-tv) .ht-taste-spot-actions {{ gap: 6px; }}
   html:not(.is-tv) .ht-taste-spot-actions .ht-taste-spot-dismiss {{ width: 100%; }}
+  html:not(.is-tv) .ht-search-overlay,
+  html:not(.is-tv) .ht-viewall-overlay,
+  html:not(.is-tv) .ht-likes-overlay,
+  html:not(.is-tv) .ht-pair-overlay,
+  html:not(.is-tv) .ht-modal-backdrop {{ padding: 12px; }}
+  html:not(.is-tv) .ht-search-panel,
+  html:not(.is-tv) .ht-viewall-panel,
+  html:not(.is-tv) .ht-likes-panel,
+  html:not(.is-tv) .ht-pair-panel {{ padding: 16px; }}
+  html:not(.is-tv) .ht-search-top {{ flex-wrap: wrap; }}
+  html:not(.is-tv) .ht-search-top .ht-search-input {{ min-width: 0; font-size: 1.1rem; min-height: 52px; padding: 10px 14px; }}
+  html:not(.is-tv) .ht-search-top .ht-chip {{ font-size: 0.95rem; padding: 8px 14px; min-height: 44px; }}
 }}
+
+/* =====================================================================
+ * Direction B: Left navigation rail + clean canvas + mobile bottom tabs
+ * ===================================================================== */
+.ht-brand-mark {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 9px;
+  background: var(--accent-cinema);
+  color: var(--ink-on-gold);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}}
+.ht-brand-text {{ min-width: 0; display: flex; flex-direction: column; gap: 1px; }}
+.ht-nav-toggle,
+.ht-drawer-head,
+.ht-nav-backdrop,
+.ht-bottom-nav {{ display: none; }}
+.ht-header-quick {{ display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }}
+.ht-header-quick .ht-lang-select {{ min-height: 40px; padding: 6px 10px; font-size: 0.84rem; }}
+.ht-nav-drawer {{ display: contents; }}
+
+/* --- Shared vertical sidebar layout (TV 1080p logical + Laptop 1:1) --- */
+html.ht-tv .ht-header,
+html:not(.ht-tv) .ht-header {{
+  scrollbar-width: none;
+}}
+html.ht-tv .ht-header::-webkit-scrollbar,
+html:not(.ht-tv) .ht-header::-webkit-scrollbar {{ display: none; }}
+
+/* TV (calibrated 1920x1080 logical -> 1280x720 physical) */
+html.ht-tv {{
+  --gutter: 40px;
+  --tv-overscan-y: 22px;
+  scroll-padding-top: 24px;
+}}
+html.ht-tv .ht-header {{
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 268px;
+  z-index: 45;
+  padding: 24px 14px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-right: 1px solid var(--line-subtle);
+  border-bottom: 0;
+  background: var(--bg-elevated) !important;
+}}
+html.ht-tv .ht-topbar {{
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 0 4px 10px;
+  border-bottom: 1px solid var(--line-subtle);
+}}
+html.ht-tv .ht-brand {{ gap: 10px; }}
+html.ht-tv .ht-brand h1 {{ font-size: 1.02rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+html.ht-tv .ht-header-tagline {{ font-size: 0.68rem; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+html.ht-tv .ht-header-meta {{ display: none; }}
+html.ht-tv .ht-header-quick {{ width: 100%; }}
+html.ht-tv .ht-header-quick .ht-lang-select {{ width: 100%; min-height: 44px; font-size: 0.85rem; }}
+html.ht-tv .ht-mood-bar,
+html.ht-tv .ht-mood-pills,
+html.ht-tv .ht-filter-bar {{
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: visible;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}}
+html.ht-tv .ht-filter-bar {{
+  padding-top: 10px;
+  border-top: 1px solid var(--line-subtle);
+}}
+html.ht-tv .ht-filter-sep {{
+  flex: 0 0 1px;
+  height: 1px;
+  width: 100%;
+  margin: 6px 0;
+  background: var(--line-subtle);
+}}
+html.ht-tv .ht-mood-bar .ht-chip,
+html.ht-tv .ht-mood-pill,
+html.ht-tv .ht-filter-bar .ht-chip,
+html.ht-tv .ht-filter-bar .ht-profile-btn {{
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 46px;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  border-radius: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+html.ht-tv .ht-mood-pill.is-active {{
+  background: var(--gold-a14);
+  color: var(--ink-primary);
+  border-color: var(--gold-a35);
+  box-shadow: inset 3px 0 0 var(--accent-cinema);
+}}
+html.ht-tv .ht-filter-bar .ht-chip .ht-ott-ico {{ width: 20px; height: 20px; }}
+html.ht-tv #ht-main,
+html.ht-tv .ht-footer {{
+  margin-left: 268px;
+  width: calc(100% - 268px);
+}}
+html.ht-tv .ht-hero {{
+  margin: 22px var(--gutter) 12px;
+  height: 360px;
+  min-height: 360px;
+  max-height: 360px;
+  padding: 34px 38px;
+}}
+html.ht-tv .ht-genre-bar {{
+  padding: 4px var(--gutter) 8px;
+  min-height: 44px;
+}}
+html.ht-tv .ht-genre-bar .ht-genre-pill {{
+  min-height: 40px;
+  padding: 6px 14px;
+  font-size: 0.78rem;
+}}
+html.ht-tv .ht-taste-onboard {{
+  margin: 6px var(--gutter) 10px;
+  padding: 10px 16px;
+  gap: 12px;
+}}
+html.ht-tv .ht-taste-onboard-title {{ font-size: 0.9rem; }}
+html.ht-tv .ht-taste-onboard-sub {{ font-size: 0.74rem; }}
+html.ht-tv .ht-taste-onboard-actions .ht-btn,
+html.ht-tv .ht-taste-onboard-actions .ht-chip {{ min-height: 40px; padding: 6px 14px; font-size: 0.78rem; }}
+html.ht-tv .ht-rail-section {{ margin-bottom: 24px; }}
+html.ht-tv .ht-rail-header {{ margin-bottom: 6px; }}
+html.ht-tv .ht-rail-header h2 {{ font-size: 1.2rem; }}
+html.ht-tv .ht-rail {{
+  padding: 8px var(--gutter) 18px;
+  gap: 16px;
+}}
+html.ht-tv .ht-rail .ht-card {{
+  --card-w: 226px;
+  flex: 0 0 226px;
+  width: 226px;
+}}
+html.ht-tv .ht-card-body {{ padding: 8px 10px 10px; gap: 3px; }}
+html.ht-tv .ht-movie-title {{ font-size: 0.88rem; -webkit-line-clamp: 1; }}
+html.ht-tv .ht-meta-row {{ font-size: 0.68rem; }}
+html.ht-tv .ht-ott-chip {{ font-size: 0.68rem; padding: 2px 7px; }}
+html.ht-tv .ht-helper-dock {{
+  left: auto;
+  right: var(--gutter);
+  bottom: 16px;
+  transform: none;
+  font-size: 0.78rem;
+  padding: 8px 14px;
+  max-width: 52%;
+}}
+html.ht-tv.ht-easy .ht-header {{ width: 310px; }}
+html.ht-tv.ht-easy #ht-main,
+html.ht-tv.ht-easy .ht-footer {{ margin-left: 310px; width: calc(100% - 310px); }}
+html.ht-tv.ht-easy .ht-mood-bar .ht-chip,
+html.ht-tv.ht-easy .ht-mood-pill,
+html.ht-tv.ht-easy .ht-filter-bar .ht-chip,
+html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size: 0.96rem; }}
+
+/* Laptop / Desktop (native 1:1 scale, zero TV zoom) */
+@media (min-width: 1025px) {{
+  html:not(.ht-tv):not(.is-tv) {{
+    font-size: 16px;
+    --gutter: 28px;
+    --card-w: 196px;
+    scroll-padding-top: 24px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-header {{
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 220px;
+    padding: 18px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--bg-elevated);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-right: 1px solid var(--line-subtle);
+    border-bottom: 0;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-topbar {{
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    margin: 0;
+    padding: 0 4px 10px;
+    border-bottom: 1px solid var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand {{ gap: 9px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 1.02rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-tagline {{ font-size: 0.72rem; max-width: 100%; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-meta {{ display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 0.68rem; margin-top: 2px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick {{ width: 100%; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select {{ width: 100%; min-height: 40px; font-size: 0.85rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-bar,
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pills,
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    overflow: visible;
+    gap: 4px;
+    padding: 0;
+    margin: 0;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
+    padding-top: 10px;
+    border-top: 1px solid var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-filter-sep {{
+    flex: 0 0 1px;
+    height: 1px;
+    width: 100%;
+    margin: 6px 0;
+    background: var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-bar .ht-chip,
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill,
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-chip,
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-profile-btn {{
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 0.84rem;
+    border-radius: 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill.is-active {{
+    background: var(--gold-a14);
+    color: var(--ink-primary);
+    border-color: var(--gold-a35);
+    box-shadow: inset 3px 0 0 var(--accent-cinema);
+  }}
+  html:not(.ht-tv):not(.is-tv) #ht-main,
+  html:not(.ht-tv):not(.is-tv) .ht-footer {{
+    margin-left: 220px;
+    width: calc(100% - 220px);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero {{
+    margin: 18px var(--gutter) 12px;
+    height: 340px;
+    min-height: 340px;
+    max-height: 340px;
+    padding: 32px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 2.65rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 10px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 36px; padding: 5px 12px; font-size: 0.8rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 6px var(--gutter) 10px; padding: 12px 16px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 10px var(--gutter) 18px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal {{ width: min(920px, 100%); grid-template-columns: 240px minmax(0, 1fr); }}
+}}
+
+/* Tablet (761px..1024px): crisp native scale + icon-only left rail (expands on tap) */
+@media (max-width: 1024px) and (min-width: 761px) {{
+  html:not(.ht-tv):not(.is-tv) {{
+    font-size: 15.5px;
+    --gutter: 20px;
+    --card-w: 192px;
+    scroll-padding-top: 20px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-header {{
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 68px;
+    z-index: 55;
+    padding: 14px 10px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    overflow: hidden;
+    background: var(--bg-elevated);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-right: 1px solid var(--line-subtle);
+    border-bottom: 0;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-topbar {{
+    flex-direction: column;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand-text,
+  html:not(.ht-tv):not(.is-tv) .ht-header-tagline,
+  html:not(.ht-tv):not(.is-tv) .ht-header-meta,
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select,
+  html:not(.ht-tv):not(.is-tv) .ht-nav-drawer {{ display: none; }}
+  html:not(.ht-tv):not(.is-tv) .ht-nav-toggle {{
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    min-height: 44px;
+    justify-content: center;
+  }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header {{
+    width: 280px;
+    align-items: stretch;
+    padding: 16px 14px 24px;
+    overflow-y: auto;
+    box-shadow: 24px 0 48px rgba(0, 0, 0, 0.55);
+  }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-topbar {{ flex-direction: row; justify-content: space-between; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-brand-text,
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header-tagline {{ display: flex; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-brand h1 {{ font-size: 1rem; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header-quick {{ width: 100%; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header-quick .ht-lang-select {{ display: block; flex: 1; min-height: 44px; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-nav-drawer {{ display: flex; flex-direction: column; gap: 10px; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-drawer-head {{ display: flex; align-items: center; justify-content: space-between; font-size: 0.86rem; font-weight: 600; color: var(--ink-secondary); padding-bottom: 6px; border-bottom: 1px solid var(--line-subtle); }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-mood-bar,
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-mood-pills,
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-filter-bar {{
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    overflow: visible;
+    gap: 6px;
+    padding: 0;
+    margin: 0;
+  }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-mood-bar .ht-chip,
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-mood-pill,
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-filter-bar .ht-chip,
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-filter-bar .ht-profile-btn {{
+    width: 100%;
+    justify-content: flex-start;
+    min-height: 44px;
+    font-size: 0.9rem;
+  }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-nav-backdrop {{
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(4, 6, 11, 0.6);
+  }}
+  html:not(.ht-tv):not(.is-tv) #ht-main,
+  html:not(.ht-tv):not(.is-tv) .ht-footer {{
+    margin-left: 68px;
+    width: calc(100% - 68px);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero {{
+    margin: 16px var(--gutter) 12px;
+    height: 310px;
+    min-height: 310px;
+    max-height: 310px;
+    padding: 24px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 2.15rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 8px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 44px; font-size: 0.85rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 6px var(--gutter) 10px; padding: 12px 16px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal {{
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 20px;
+    padding: 22px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-pulse-bars {{ grid-template-columns: minmax(0, 1fr); }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal-primary .ht-btn,
+  html:not(.ht-tv):not(.is-tv) .ht-modal-actions .ht-btn {{ min-height: 44px; }}
+}}
+
+/* Mobile (<= 760px): slim 56px top bar + bottom-sheet drawer + fixed bottom tab bar */
+@media (max-width: 760px) {{
+  html:not(.ht-tv):not(.is-tv) {{
+    font-size: 16px;
+    --card-w: 162px;
+    --gutter: 16px;
+    scroll-padding-top: 64px;
+  }}
+  html:not(.ht-tv):not(.is-tv) body {{
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-header {{
+    position: sticky;
+    top: 0;
+    z-index: 45;
+    padding: 8px 14px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 56px;
+    background: var(--bg-glass);
+    border-bottom: 1px solid var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-topbar {{
+    margin: 0;
+    min-width: 0;
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand {{ gap: 8px; min-width: 0; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand-mark {{ width: 30px; height: 30px; flex-basis: 30px; font-size: 0.72rem; border-radius: 8px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 0.96rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-tagline,
+  html:not(.ht-tv):not(.is-tv) .ht-header-meta {{ display: none; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick {{ gap: 6px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select {{
+    min-height: 40px;
+    max-width: 96px;
+    padding: 4px 6px;
+    font-size: 0.8rem;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-nav-toggle {{
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    gap: 4px;
+    font-size: 0.8rem;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-nav-drawer {{
+    display: none;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 95;
+    max-height: 82vh;
+    overflow-y: auto;
+    padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+    background: var(--bg-elevated);
+    border-top: 1px solid var(--line-strong);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -24px 48px rgba(0, 0, 0, 0.65);
+    flex-direction: column;
+    gap: 12px;
+  }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-nav-drawer {{ display: flex; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-nav-backdrop {{
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(4, 6, 11, 0.72);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-drawer-head {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--ink-primary);
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-bar,
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pills,
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
+    display: flex;
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 8px;
+    padding: 0;
+    margin: 0;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
+    padding-top: 10px;
+    border-top: 1px solid var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-filter-sep {{ display: none; }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-bar .ht-chip,
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill,
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-chip,
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-profile-btn {{
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 0.88rem;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero {{
+    margin: 12px var(--gutter) 10px;
+    min-height: 228px;
+    padding: 18px 16px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 2px var(--gutter) 8px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 40px; padding: 6px 12px; font-size: 0.82rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 10px; padding: 12px 14px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal-primary {{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal-primary .ht-btn:first-child {{
+    grid-column: 1 / -1;
+    width: 100%;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal-primary .ht-btn {{
+    width: 100%;
+    min-height: 46px;
+    padding: 10px 10px;
+    font-size: 0.88rem;
+    justify-content: center;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-bottom-nav {{
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    min-height: calc(64px + env(safe-area-inset-bottom));
+    padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg-glass);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--line-subtle);
+  }}
+  .ht-bottom-tab {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 48px;
+    padding: 4px 2px;
+    background: transparent;
+    border: 0;
+    color: var(--ink-muted);
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+  }}
+  .ht-bottom-tab.is-active {{ color: var(--accent-cinema); font-weight: 600; }}
+  .ht-bottom-tab svg {{ width: 20px; height: 20px; }}
+}}
+html.ht-tv .ht-bottom-nav {{ display: none !important; }}
   </style>
 </head>
 <body>
-  <header class="ht-header">
+  <header class="ht-header" id="ht-sidebar">
     <div class="ht-topbar">
       <div class="ht-brand">
-              <div>
+        <span class="ht-brand-mark" aria-hidden="true">HT</span>
+        <div class="ht-brand-text">
           <h1>Home Theatre AI</h1>
+          <span class="ht-header-tagline" id="ht-header-tagline">Picked for your mood · Telugu Cinema</span>
         </div>
-        <span class="ht-header-tagline" id="ht-header-tagline">Picked for your mood · Telugu Cinema</span>
       </div>
       <div class="ht-header-meta">
         <span class="ht-updated">Refreshed {html.escape(stamp_date)} · Daily 00:00 IST</span>
@@ -5309,44 +6106,59 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       </div>
     </div>
 
-    <div class="ht-mood-bar" id="ht-mood-bar" role="tablist" aria-label="Mood and genre categories" data-tv-row="controls">
-      <canvas class="ht-menu-canvas" id="ht-menu-canvas" aria-hidden="true"></canvas>
-      <button type="button" class="ht-chip ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search movies" aria-haspopup="dialog" aria-expanded="false">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <span class="ht-search-trigger-label">Search</span>
-      </button>
-      <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn" title="Search by voice with the TV remote mic" aria-label="Search movies by voice" hidden>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <span>Voice</span>
-      </button>
-      <button type="button" class="ht-chip ht-phone-btn" id="ht-phone-btn" title="Use your phone as the mic and keyboard" aria-label="Pair your phone for voice and typing" hidden>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <span>Phone</span>
-      </button>
-      <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
-    </div>
-
-    <div class="ht-filter-bar" aria-label="Viewer profile and OTT filter" data-tv-row="controls">
-      <button type="button" class="ht-profile-btn is-active" data-profile-mode="all_telugu">My Taste (All Telugu)</button>
-      <button type="button" class="ht-profile-btn" data-profile-mode="family_telugu">Family (Telugu Focus)</button>
+    <div class="ht-header-quick">
       <select id="ht-movie-lang" class="ht-lang-select" aria-label="Preferred movie language">
         <option value="te" selected>Telugu</option>
         <option value="hi">Hindi</option>
         <option value="en">English</option>
         <option value="ALL">All Languages</option>
       </select>
-      <button type="button" class="ht-chip" id="ht-easy-toggle" title="A+ Easy Mode: larger buttons, simpler screens" aria-pressed="false">A+ Easy</button>
-      <button type="button" class="ht-chip" id="ht-pick-likes" title="Pick movies you like to tune this device's recommendations">Pick Likes</button>
-      <div class="ht-filter-sep" role="separator" aria-label="OTT apps filter group"></div>
-      {"".join(plat_buttons)}
-      <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
-      <button type="button" class="ht-chip" id="reset-ignored" title="My Library: bring back titles you hid with Not for me">Reset Hidden</button>
-      <button type="button" class="ht-chip" id="ht-dice-btn" title="Can't decide? Roll one quality pick for tonight">Roll for tonight</button>
-      <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">Top</button>
+      <button type="button" class="ht-chip ht-nav-toggle" id="ht-nav-toggle" aria-label="Open navigation and filters" aria-expanded="false" aria-controls="ht-nav-drawer">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span class="ht-nav-toggle-label">Filters</span>
+      </button>
+    </div>
+
+    <div class="ht-nav-drawer" id="ht-nav-drawer">
+      <div class="ht-drawer-head">
+        <span>Browse &amp; Filters</span>
+        <button type="button" class="ht-chip ht-drawer-close" id="ht-nav-close">Close</button>
+      </div>
+      <div class="ht-mood-bar" id="ht-mood-bar" role="tablist" aria-label="Mood and genre categories" data-tv-row="controls">
+        <canvas class="ht-menu-canvas" id="ht-menu-canvas" aria-hidden="true"></canvas>
+        <button type="button" class="ht-chip ht-search-trigger" id="ht-search-trigger" title="Search titles, genres or moods" aria-label="Search movies" aria-haspopup="dialog" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M16.2 16.2L21 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span class="ht-search-trigger-label">Search</span>
+        </button>
+        <button type="button" class="ht-chip ht-voice-btn" id="ht-voice-btn" title="Search by voice with the TV remote mic" aria-label="Search movies by voice" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>Voice</span>
+        </button>
+        <button type="button" class="ht-chip ht-phone-btn" id="ht-phone-btn" title="Use your phone as the mic and keyboard" aria-label="Pair your phone for voice and typing" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>Phone</span>
+        </button>
+        <div class="ht-mood-pills" id="ht-mood-pills">{"".join(mood_buttons)}</div>
+      </div>
+
+      <div class="ht-filter-bar" aria-label="Viewer profile and OTT filter" data-tv-row="controls">
+        <button type="button" class="ht-profile-btn is-active" data-profile-mode="all_telugu">My Taste (All Telugu)</button>
+        <button type="button" class="ht-profile-btn" data-profile-mode="family_telugu">Family (Telugu Focus)</button>
+        <button type="button" class="ht-chip" id="ht-easy-toggle" title="A+ Easy Mode: larger buttons, simpler screens" aria-pressed="false">A+ Easy</button>
+        <button type="button" class="ht-chip" id="ht-pick-likes" title="Pick movies you like to tune this device's recommendations">Pick Likes</button>
+        <div class="ht-filter-sep" role="separator" aria-label="OTT apps filter group"></div>
+        {"".join(plat_buttons)}
+        <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
+        <button type="button" class="ht-chip" id="reset-ignored" title="My Library: bring back titles you hid with Not for me">Reset Hidden</button>
+        <button type="button" class="ht-chip" id="ht-dice-btn" title="Can't decide? Roll one quality pick for tonight">Roll for tonight</button>
+        <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">Top</button>
+      </div>
     </div>
   </header>
 
   <main id="ht-main">
+    {hero_html}
+
     <nav class="ht-genre-bar" id="ht-genre-bar" aria-label="Classifier genre filter" data-tv-row="controls">
       <button type="button" class="ht-chip ht-genre-pill is-active" data-genre-filter="ALL" aria-pressed="true"><span class="ht-pill-label">All Genres</span><span class="ht-pill-count"></span></button>
       <button type="button" class="ht-chip ht-genre-pill" data-genre-filter="Action" aria-pressed="false"><span class="ht-pill-label">Action</span><span class="ht-pill-count"></span></button>
@@ -5377,8 +6189,6 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       <div class="ht-viewall-grid ht-genre-grid" id="ht-genre-grid" data-tv-row="grid"></div>
     </section>
 
-    {hero_html}
-
     <section class="ht-taste-home" id="section-taste-home" aria-labelledby="ht-taste-home-title" hidden>
       <div class="ht-taste-home-shell">
         <div class="ht-taste-home-head" data-tv-row="controls">
@@ -5401,9 +6211,17 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             <div class="ht-taste-home-railhead">
               <h3>More matches for you</h3>
               <span class="ht-taste-home-count" id="ht-taste-home-count"></span>
+              <div class="ht-rail-paddles" id="ht-taste-home-paddles" aria-hidden="true">
+                <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-taste_home" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-taste_home" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              </div>
             </div>
             <div class="ht-rail ht-taste-rail" id="rail-taste_home" data-tv-row="rail"></div>
           </div>
+        </div>
+        <div class="ht-empty ht-taste-home-empty" id="ht-taste-home-empty" hidden data-tv-row="controls">
+          <p class="ht-empty-msg">No personalized matches for the active OTT or language filter.</p>
+          <button type="button" class="ht-chip" id="ht-taste-home-reset-filters">Reset OTT &amp; language filters</button>
         </div>
       </div>
     </section>
@@ -5412,12 +6230,16 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       <div class="ht-taste-onboard" id="ht-taste-onboard" hidden data-tv-row="controls">
         <div class="ht-taste-onboard-text">
           <p class="ht-taste-onboard-title">Sharper picks start with three titles</p>
-          <p class="ht-taste-onboard-sub">Pick three you love and this TV tunes its rails to your taste. Stored on this device only.</p>
+          <p class="ht-taste-onboard-sub" id="ht-taste-onboard-sub">Pick three you love and this device tunes its rails to your taste. Stored on this device only.</p>
         </div>
         <div class="ht-taste-onboard-actions">
           <button type="button" class="ht-btn ht-btn--primary" id="ht-taste-start">Pick 3</button>
           <button type="button" class="ht-chip" id="ht-taste-skip">Not now</button>
         </div>
+      </div>
+      <div class="ht-empty ht-global-empty" id="ht-global-empty" hidden data-tv-row="controls">
+        <p class="ht-empty-msg">No discovery titles match the active OTT, language, or profile filters.</p>
+        <button type="button" class="ht-chip" id="ht-global-reset-filters">Reset filters</button>
       </div>
       <section class="ht-rail-section" id="section-continue_watching" data-mood-section="ALL" hidden>
         <div class="ht-rail-header">
@@ -5479,6 +6301,30 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
     <span class="ht-footer-credit">Made by <strong>ANJANI KUMAR</strong></span>
   </footer>
 
+  <div class="ht-nav-backdrop" id="ht-nav-backdrop" hidden></div>
+  <nav class="ht-bottom-nav" id="ht-bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="ht-bottom-tab is-active" id="ht-tab-home" aria-label="Home">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span>Home</span>
+    </button>
+    <button type="button" class="ht-bottom-tab" id="ht-tab-moods" aria-label="Browse moods">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span>Moods</span>
+    </button>
+    <button type="button" class="ht-bottom-tab" id="ht-tab-filters" aria-label="Open filters">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Filters</span>
+    </button>
+    <button type="button" class="ht-bottom-tab" id="ht-tab-library" aria-label="My Library">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v17H7.5A2.5 2.5 0 0 0 5 22z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span>Library</span>
+    </button>
+    <button type="button" class="ht-bottom-tab" id="ht-tab-remote" aria-label="Search or Phone Remote">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Remote</span>
+    </button>
+  </nav>
+
   <div class="ht-search-overlay" id="ht-search-overlay" hidden>
     <div class="ht-search-panel" role="dialog" aria-modal="true" aria-label="Search Telugu, Hindi and English cinema">
       <div class="ht-search-top" data-tv-row="controls">
@@ -5531,7 +6377,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
 
   <div class="ht-likes-overlay" id="ht-likes-overlay" hidden>
     <div class="ht-likes-panel" role="dialog" aria-modal="true" aria-labelledby="ht-likes-title">
-      <div class="ht-likes-head">
+      <div class="ht-likes-head" data-tv-row="controls">
         <div>
           <h2 id="ht-likes-title">Pick a few you like</h2>
           <p class="ht-rail-sub" id="ht-likes-sub">Saved on this device. No account, no upload.</p>
@@ -5539,7 +6385,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         <button type="button" class="ht-chip" id="ht-likes-close">Close</button>
       </div>
       <div class="ht-likes-list" id="ht-likes-list" data-tv-row="grid"></div>
-      <div class="ht-likes-actions">
+      <div class="ht-likes-actions" data-tv-row="controls">
         <span class="ht-likes-count" id="ht-likes-count" aria-live="polite"></span>
         <button type="button" class="ht-btn ht-btn--secondary" id="ht-likes-cancel">Cancel</button>
         <button type="button" class="ht-btn ht-btn--primary" id="ht-likes-save">Save likes</button>
@@ -5556,7 +6402,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       <p class="ht-pair-sub">Scan with any phone, or open the link and enter the code. The phone becomes the TV’s mic &amp; keyboard.</p>
       <div class="ht-pair-qr" id="ht-pair-qr" aria-hidden="true"></div>
       <p class="ht-pair-url" id="ht-pair-url"></p>
-      <div class="ht-pair-code-row">
+      <div class="ht-pair-code-row" data-tv-row="controls">
         <span aria-hidden="true">Code</span>
         <strong class="ht-pair-code" id="ht-pair-code">••••</strong>
         <button type="button" class="ht-chip" id="ht-pair-shuffle" title="Generate a fresh pairing code">Shuffle</button>
@@ -5587,7 +6433,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         <div class="ht-rate-box" id="ht-rate-box">
           <div class="ht-rate-head">
             <span class="ht-rate-title">Your rating</span>
-            <span class="ht-rate-hint">Left / Right to rate</span>
+            <span class="ht-rate-hint" id="ht-rate-hint">Left / Right to rate</span>
           </div>
           <div class="ht-rate-control" id="ht-rate-control" role="slider" tabindex="0"
                aria-label="Rate this title from 0 to 5 stars"
@@ -5700,6 +6546,13 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const hasUserZoom = !isNaN(saved) && saved >= 0.5 && saved <= 3;
         function applyScale() {{
           try {{
+            if (!hasUserZoom && !IS_LOW_RAM_TV) {{
+              document.documentElement.style.zoom = "";
+              document.documentElement.classList.remove("is-tv");
+              document.documentElement.style.setProperty("--vh-fit", window.innerHeight + "px");
+              document.documentElement.style.setProperty("--vw-fit", window.innerWidth + "px");
+              return;
+            }}
             let scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
             if (!isFinite(scale) || scale <= 0) return;
             scale = Math.min(2.4, Math.max(0.45, scale));
@@ -5708,6 +6561,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             // Calibrated panels keep the 1080p design: opt every viewport-dependent
             // media query out for them (is-tv), and expose a zoom-safe viewport unit.
             if (Math.abs(scale - 1) > 0.01) document.documentElement.classList.add("is-tv");
+            else document.documentElement.classList.remove("is-tv");
             const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
             document.documentElement.style.setProperty("--vh-fit", Math.round(window.innerHeight / z) + "px");
             document.documentElement.style.setProperty("--vw-fit", Math.round(window.innerWidth / z) + "px");
@@ -5818,6 +6672,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       let activeMonth = "{current_month}";
       let searchQuery = "";
       let lastFocusedBeforeModal = null;
+      let modalReturnContext = null;
+      let pendingTasteHomeSync = false;
+      let lastTasteHomeSig = "";
+      let swapPillTimer = 0;
+      let swapRailsTimer = 0;
+      let revealCardTimers = [];
 
       /* ---------------------------------------------------------------
        * 1. Butter-Smooth 60fps Velocity-Preserving Glide Scroller
@@ -5951,9 +6811,18 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         st[rafKey] = requestAnimationFrame(step);
       }}
 
-      function stickyHeaderHeight() {{
+      function isSidebarHeader() {{
         const header = document.querySelector(".ht-header");
-        return header ? Math.round(header.getBoundingClientRect().height) : 152;
+        if (!header) return false;
+        const cs = getComputedStyle(header);
+        const r = header.getBoundingClientRect();
+        return cs.position === "fixed" && r.width > 0 && r.width <= 360 && r.height >= window.innerHeight * 0.65;
+      }}
+
+      function stickyHeaderHeight() {{
+        if (isSidebarHeader()) return 16;
+        const header = document.querySelector(".ht-header");
+        return header ? Math.round(header.getBoundingClientRect().height) : 64;
       }}
 
       function centerElementInRow(el) {{
@@ -5986,7 +6855,9 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       function getVerticalComfortBand() {{
         const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
         const headerEl = document.querySelector(".ht-header");
-        const headerBottom = headerEl ? Math.round(headerEl.getBoundingClientRect().bottom) : stickyHeaderHeight();
+        const headerBottom = isSidebarHeader()
+          ? 0
+          : (headerEl ? Math.round(headerEl.getBoundingClientRect().bottom) : stickyHeaderHeight());
         const comfortTop = Math.max(0, headerBottom) + 16 * z;
         let comfortBottom = window.innerHeight - 20 * z;
         const dockEl = document.getElementById("ht-helper-dock") || document.querySelector(".ht-helper-dock");
@@ -6001,13 +6872,14 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
 
       function frameElementVertically(el) {{
         if (el.closest("#ht-modal")) return;
+        if (el.closest(".ht-header") && isSidebarHeader()) return;
         if (el.closest(".ht-header") || el.closest(".ht-hero")) {{
           if (getGlideTarget(window, "y") > 2 || window.scrollY > 2) {{
             glideScroll(window, "y", 0);
           }}
           return;
         }}
-        const scroller = el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel");
+        const scroller = el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel, .ht-likes-panel");
         if (scroller) {{
           const sRect = scroller.getBoundingClientRect();
           const eRect = el.getBoundingClientRect();
@@ -6599,7 +7471,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           const skip = hiddenIds || allHidden();
           liked.forEach((id) => skip.add(id));
           rated.forEach((id) => skip.add(id));
-          const prof = tasteProfile(watched, liked, ratings);
+          const prof = tasteProfile(watched, liked, ratings, getRatingTimestamps(), Array.from(getIgnored()));
           const topPlatform = topLaunchPlatform();
           const rows = [];
           CATALOG_LIST.forEach((cand) => {{
@@ -7012,7 +7884,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }}
       }}
 
-      function applyFilters() {{
+      function applyFilters(opts) {{
+        opts = opts || {{}};
         const hiddenIds = allHidden();
         const langLabel = LANG_LABELS[activeMovieLang] || "Telugu";
         const platformChanged = activePlatform !== lastAppliedPlatform;
@@ -7044,6 +7917,32 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         document.querySelectorAll("[data-month-panel]").forEach((panel) => {{
           panel.hidden = panel.getAttribute("data-month-panel") !== String(activeMonth);
         }});
+
+        // Hide platform pills that have 0 matching cards under active language/profile/search
+        // so no visible pill can ever filter to an empty grid.
+        const availPlats = new Set();
+        document.querySelectorAll(".ht-card").forEach((card) => {{
+          const id = Number(card.getAttribute("data-movie-id"));
+          if (hiddenIds.has(id)) return;
+          const moods = (card.getAttribute("data-moods") || "").split(",");
+          const famSafe = card.getAttribute("data-family-safe") !== "0";
+          const cardLang = (card.getAttribute("data-lang") || "te").toLowerCase();
+          if (activeProfile === "family_telugu" && (!famSafe || moods.includes("horror"))) return;
+          if (!CATALOG_LANGS.has(cardLang) || (activeMovieLang !== "ALL" && cardLang !== activeMovieLang)) return;
+          (card.getAttribute("data-platforms") || "").split(",").forEach((p) => {{
+            if (p && p !== "THEATRICAL") availPlats.add(p);
+          }});
+        }});
+        document.querySelectorAll("[data-filter-plat]").forEach((btn) => {{
+          const p = btn.getAttribute("data-filter-plat") || "ALL";
+          btn.hidden = p !== "ALL" && !availPlats.has(p);
+        }});
+        if (activePlatform !== "ALL" && !availPlats.has(activePlatform)) {{
+          activePlatform = "ALL";
+          document.querySelectorAll("[data-filter-plat]").forEach((btn) => {{
+            btn.classList.toggle("is-active", btn.getAttribute("data-filter-plat") === "ALL");
+          }});
+        }}
 
         document.querySelectorAll(".ht-card").forEach((card) => {{
           const id = Number(card.getAttribute("data-movie-id"));
@@ -7252,14 +8151,24 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         // v3.3 Focus must NEVER vanish on a D-pad device (Netflix TechBlog rule):
         // after watched/filter changes hide cards, re-land focus on the nearest
         // visible sibling in the same row, else the first visible card on screen.
-        if (typeof renderLibrary === "function") renderLibrary();
-        recoverFocus();
+        if (typeof renderLibrary === "function") renderLibrary({{ deferRailReorder: Boolean(opts.deferRailReorder) }});
+        const globalEmptyEl = document.getElementById("ht-global-empty");
+        if (globalEmptyEl) {{
+          const discoveryCardsVis = document.querySelectorAll(
+            "#ht-rails-container .ht-rail-section:not([hidden]) .ht-card:not([hidden])"
+          ).length;
+          globalEmptyEl.hidden = !(activeMood === "ALL" && !showcaseActive && discoveryCardsVis === 0);
+        }}
+        if (!opts.skipRecoverFocus) recoverFocus();
         syncAllRailPaddles();
       }}
 
       let currentTvFocusedEl = null;
 
       function recoverFocus() {{
+        if (pairOverlayOpen) return;
+        const likesEl = document.getElementById("ht-likes-overlay");
+        if (likesEl && !likesEl.hidden) return;
         if (typeof searchOpen !== "undefined" && searchOpen) return;
         if (typeof viewAllOpen !== "undefined" && viewAllOpen) return;
         const active = document.activeElement;
@@ -7310,11 +8219,28 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       const backdrop = document.getElementById("ht-modal-backdrop");
       const modalActions = document.getElementById("ht-modal-actions");
 
-      function openMovieModal(movieId, pushHash = true) {{
+      function openMovieModal(movieId, pushHash = true, triggerEl = null) {{
         const data = CATALOG[String(movieId)];
         if (!data || !backdrop) return;
 
-        lastFocusedBeforeModal = document.activeElement;
+        const originEl = (triggerEl && triggerEl.nodeType === 1) ? triggerEl : document.activeElement;
+        lastFocusedBeforeModal = originEl;
+        const originRow = (originEl && originEl.closest) ? originEl.closest("[data-tv-row]") : null;
+        const originSec = (originEl && originEl.closest) ? originEl.closest(".ht-rail-section") : null;
+        let cardIndex = 0;
+        if (originRow) {{
+          const rowItems = getFocusableInRow(originRow).filter((el) => !el.hidden && el.offsetParent !== null);
+          const idx = rowItems.indexOf(originEl);
+          if (idx >= 0) cardIndex = idx;
+        }}
+        modalReturnContext = {{
+          rowId: (originRow && originRow.id) || "",
+          sectionId: (originSec && originSec.id) || "",
+          movieId: Number(movieId),
+          cardIndex: cardIndex,
+          scrollY: window.scrollY || window.pageYOffset || 0
+        }};
+        pendingTasteHomeSync = false;
         const posterEl = document.getElementById("ht-modal-poster");
         posterEl.src = data.poster_url || data.backdrop_url || "";
         posterEl.alt = data.title + " poster";
@@ -7470,7 +8396,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           // pre-modal card may have been hidden by the action inside (e.g.
           // "Mark Watched"), and while the exit animation runs the buttons are
           // still visible, which would make recoverFocus() bail out early.
-          restoreFocusAfterModalClose();
+          const savedCtx = modalReturnContext;
+          if (pendingTasteHomeSync) {{
+            pendingTasteHomeSync = false;
+            applyFilters({{ skipRecoverFocus: true, deferRailReorder: false }});
+          }}
+          restoreFocusAfterModalClose(savedCtx);
         }};
         const onEnd = (e) => {{
           if (!finished && e.target === backdrop) {{
@@ -7485,36 +8416,76 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }}
       }}
 
-      function restoreFocusAfterModalClose() {{
+      function restoreFocusAfterModalClose(ctxOverride) {{
         const prevFocus = lastFocusedBeforeModal;
+        const ctx = ctxOverride || modalReturnContext;
         lastFocusedBeforeModal = null;
-        if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.offsetParent !== null) {{
+        modalReturnContext = null;
+        const restoreScrollIfDrifted = (fallbackEl) => {{
+          if (!ctx || typeof ctx.scrollY !== "number") return;
+          const nowY = window.scrollY || window.pageYOffset || 0;
+          if (Math.abs(nowY - ctx.scrollY) > 36) {{
+            if (fallbackEl && fallbackEl.closest && ctx.rowId) {{
+              const rect = fallbackEl.getBoundingClientRect();
+              const targetTop = Math.max(0, (window.scrollY || 0) + rect.top - Math.max(120, Math.round(window.innerHeight * 0.32)));
+              if (Math.abs(targetTop - ctx.scrollY) <= window.innerHeight * 0.85) {{
+                window.scrollTo({{ top: ctx.scrollY, behavior: "instant" }});
+              }} else {{
+                window.scrollTo({{ top: targetTop, behavior: "instant" }});
+              }}
+            }} else {{
+              window.scrollTo({{ top: ctx.scrollY, behavior: "instant" }});
+            }}
+          }}
+        }};
+        if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === "function" && prevFocus.offsetParent !== null) {{
           prevFocus.focus({{ preventScroll: true }});
           if (document.documentElement.classList.contains("ht-tv") && prevFocus.classList) {{
             if (currentTvFocusedEl && currentTvFocusedEl !== prevFocus) currentTvFocusedEl.classList.remove("is-tv-focused");
             prevFocus.classList.add("is-tv-focused");
             currentTvFocusedEl = prevFocus;
           }}
+          restoreScrollIfDrifted(prevFocus);
           return;
         }}
-        // Prefer re-landing inside the same rail the user was browsing (the next
-        // visible card there) instead of teleporting to the header controls.
-        if (prevFocus && prevFocus.closest) {{
-          const row = prevFocus.closest("[data-tv-row]");
-          if (row && isRowVisible(row)) {{
-            const items = getFocusableInRow(row).filter((el) => !el.hidden && el.offsetParent !== null);
-            if (items.length) {{
-              items[0].focus({{ preventScroll: true }});
-              if (document.documentElement.classList.contains("ht-tv")) {{
-                if (currentTvFocusedEl && currentTvFocusedEl !== items[0]) currentTvFocusedEl.classList.remove("is-tv-focused");
-                items[0].classList.add("is-tv-focused");
-                currentTvFocusedEl = items[0];
-              }}
-              centerElementInRow(items[0]);
-              frameElementVertically(items[0]);
-              return;
+        // Re-locate the user's browsing row even when a re-render detached prevFocus
+        // (e.g. after rating a title inside the modal), instead of jumping to top.
+        let row = (ctx && ctx.rowId) ? document.getElementById(ctx.rowId) : null;
+        if (!row && prevFocus && prevFocus.closest) {{
+          row = prevFocus.closest("[data-tv-row]");
+        }}
+        if (!row && ctx && ctx.sectionId) {{
+          const sec = document.getElementById(ctx.sectionId);
+          if (sec) row = sec.querySelector("[data-tv-row]");
+        }}
+        if (row && isRowVisible(row)) {{
+          const items = getFocusableInRow(row).filter((el) => !el.hidden && el.offsetParent !== null);
+          if (items.length) {{
+            let target = (ctx && ctx.movieId)
+              ? items.find((el) => Number(el.getAttribute("data-movie-id") || 0) === ctx.movieId)
+              : null;
+            if (!target) {{
+              const idx = ctx && typeof ctx.cardIndex === "number"
+                ? Math.max(0, Math.min(ctx.cardIndex, items.length - 1))
+                : 0;
+              target = items[idx];
             }}
+            target.focus({{ preventScroll: true }});
+            if (document.documentElement.classList.contains("ht-tv")) {{
+              if (currentTvFocusedEl && currentTvFocusedEl !== target) currentTvFocusedEl.classList.remove("is-tv-focused");
+              target.classList.add("is-tv-focused");
+              currentTvFocusedEl = target;
+            }}
+            centerElementInRow(target);
+            restoreScrollIfDrifted(target);
+            syncAllRailPaddles();
+            return;
           }}
+        }}
+        if (ctx && typeof ctx.scrollY === "number" && ctx.scrollY > 80) {{
+          window.scrollTo({{ top: ctx.scrollY, behavior: "instant" }});
+          syncAllRailPaddles();
+          return;
         }}
         recoverFocus();
         syncAllRailPaddles();
@@ -7568,11 +8539,20 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         return items;
       }}
 
+      let pairOverlayOpen = false;
+      let pairReturnFocus = null;
+
       function getVisibleRows() {{
         if (cachedVisibleRows) return cachedVisibleRows;
+        const likesEl = document.getElementById("ht-likes-overlay");
+        const likesOpen = Boolean(likesEl && !likesEl.hidden);
+        const sidebarMode = isSidebarHeader();
         cachedVisibleRows = Array.from(document.querySelectorAll("[data-tv-row]")).filter((row) => {{
+          if (pairOverlayOpen && !row.closest("#ht-pair-overlay")) return false;
+          if (likesOpen && !row.closest("#ht-likes-overlay")) return false;
           if (searchOpen && !row.closest("#ht-search-overlay")) return false;
           if (typeof viewAllOpen !== "undefined" && viewAllOpen && !row.closest("#ht-viewall-overlay")) return false;
+          if (sidebarMode && !pairOverlayOpen && !likesOpen && !searchOpen && !(typeof viewAllOpen !== "undefined" && viewAllOpen) && row.closest(".ht-header")) return false;
           if (!isRowVisible(row)) return false;
           return getFocusableInRow(row).length > 0;
         }});
@@ -7609,7 +8589,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         reframeTimer = setTimeout(() => {{
           if (document.activeElement !== target) return;
           if (target.closest(".ht-header") || target.closest("#ht-modal") || target.closest(".ht-hero")) return;
-          const scroller = target.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel");
+          const scroller = target.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel, .ht-likes-panel");
           if (scroller) {{
             const sRect = scroller.getBoundingClientRect();
             const eRect = target.getBoundingClientRect();
@@ -7759,6 +8739,14 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }}
         if (key === "Enter" && !isRepeat) playRemoteSound("click");
 
+        if (pairOverlayOpen && (!backdrop || backdrop.hidden)) {{
+          if (key === "Escape" || key === "GoBack" || key === "Backspace") {{
+            e.preventDefault();
+            closePairOverlayUi();
+            return;
+          }}
+        }}
+
         if (typeof viewAllOpen !== "undefined" && viewAllOpen && (!backdrop || backdrop.hidden)) {{
           if (key === "Escape" || key === "GoBack" || key === "Backspace") {{
             e.preventDefault();
@@ -7794,8 +8782,17 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             return;
           }}
           if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(key)) {{
+            if ((key === "ArrowLeft" || key === "ArrowRight")
+                && document.activeElement && document.activeElement.id === "ht-rate-control") {{
+              e.preventDefault();
+              const nextRating = key === "ArrowRight"
+                ? Math.min(5, currentRatingValue + 1)
+                : Math.max(0, currentRatingValue - 1);
+              setRating(nextRating);
+              return;
+            }}
             const items = Array.from(
-              document.querySelectorAll("#ht-modal-genres button, #ht-modal-primary a, #ht-modal-primary button, #ht-modal-actions a, #ht-modal-actions button")
+              document.querySelectorAll("#ht-rate-control, #ht-modal-genres button, #ht-modal-primary a, #ht-modal-primary button, #ht-modal-actions a, #ht-modal-actions button")
             ).filter(isVisible);
             if (!items.length) return;
             e.preventDefault();
@@ -7969,6 +8966,37 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const rows = getVisibleRows();
         if (!rows.length) return;
 
+        // Vertical left-rail D-pad routing (TV & Laptop sidebar mode)
+        const sidebarEl = document.querySelector(".ht-header");
+        if (sidebarEl && isSidebarHeader() && document.activeElement && sidebarEl.contains(document.activeElement)) {{
+          const sItems = Array.from(sidebarEl.querySelectorAll("button:not([disabled]), select:not([disabled])")).filter((el) => isVisible(el));
+          const sIdx = sItems.indexOf(document.activeElement);
+          if (key === "ArrowDown" || key === "ArrowUp") {{
+            e.preventDefault();
+            const nextS = Math.max(0, Math.min(sItems.length - 1, sIdx + (key === "ArrowDown" ? 1 : -1)));
+            if (sItems[nextS]) {{
+              sItems[nextS].focus({{ preventScroll: true }});
+              sItems[nextS].scrollIntoView({{ block: "nearest", behavior: "auto" }});
+              updateHelperDock(sItems[nextS]);
+            }}
+            return;
+          }}
+          if (key === "ArrowRight") {{
+            e.preventDefault();
+            const heroPlay = document.getElementById("ht-hero-play-btn");
+            const fallbackRow = rows[0];
+            const returnEl = (lastFocusTargetEl && !sidebarEl.contains(lastFocusTargetEl) && isVisible(lastFocusTargetEl))
+              ? lastFocusTargetEl
+              : ((heroPlay && isVisible(heroPlay)) ? heroPlay : (fallbackRow ? getFocusableInRow(fallbackRow)[0] : null));
+            if (returnEl) focusTarget(returnEl, returnEl.closest("[data-tv-row]"));
+            return;
+          }}
+          if (key === "ArrowLeft") {{
+            e.preventDefault();
+            return;
+          }}
+        }}
+
         const currentRow = document.activeElement ? document.activeElement.closest("[data-tv-row]") : null;
         if (!currentRow || !rows.includes(currentRow)) {{
           e.preventDefault();
@@ -7988,6 +9016,16 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
 
         if (key === "ArrowRight" || key === "ArrowLeft") {{
           e.preventDefault();
+          if (key === "ArrowLeft" && curIdx === 0 && isSidebarHeader() && sidebarEl && !searchOpen && !(typeof viewAllOpen !== "undefined" && viewAllOpen) && !pairOverlayOpen) {{
+            const activePill = sidebarEl.querySelector(".ht-mood-pill.is-active");
+            const firstCtrl = (activePill && isVisible(activePill)) ? activePill : sidebarEl.querySelector("button:not([disabled]), select:not([disabled])");
+            if (firstCtrl && isVisible(firstCtrl)) {{
+              firstCtrl.focus({{ preventScroll: true }});
+              firstCtrl.scrollIntoView({{ block: "nearest", behavior: "auto" }});
+              updateHelperDock(firstCtrl);
+              return;
+            }}
+          }}
           const nextIdx = Math.max(0, Math.min(items.length - 1, curIdx + (key === "ArrowRight" ? 1 : -1)));
           focusTarget(items[nextIdx], currentRow);
           updateVerticalAnchorX(items[nextIdx]);
@@ -8116,7 +9154,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           e.stopPropagation();
           const ownerCard = quickTrailer.closest(".ht-card");
           const mid = quickTrailer.getAttribute("data-movie-id") || (ownerCard && ownerCard.getAttribute("data-movie-id"));
-          if (mid) openMovieModal(mid);
+          if (mid) openMovieModal(mid, true, ownerCard || quickTrailer);
           return;
         }}
 
@@ -8124,7 +9162,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         if (openTrigger) {{
           e.preventDefault();
           e.stopPropagation();
-          openMovieModal(openTrigger.getAttribute("data-open-movie"));
+          const ownerCard = openTrigger.closest(".ht-card");
+          openMovieModal(openTrigger.getAttribute("data-open-movie"), true, ownerCard || openTrigger);
           return;
         }}
 
@@ -8152,7 +9191,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           // "▶ Play on X" action. Silent OTT-launch failures (app missing / scheme
           // blocked) made cards feel unclickable — direct launch stays on the
           // quick-play chip and the modal action row.
-          openMovieModal(card.getAttribute("data-movie-id"));
+          openMovieModal(card.getAttribute("data-movie-id"), true, card);
         }}
       }});
 
@@ -8200,9 +9239,11 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         if (document.documentElement.classList.contains("ht-tv") && e.target && e.target.classList) {{
           if (currentTvFocusedEl && currentTvFocusedEl !== e.target) currentTvFocusedEl.classList.remove("is-tv-focused");
           if (e.target.classList.contains("ht-card")
+            || e.target.id === "ht-rate-control"
             || e.target.tagName === "BUTTON"
             || e.target.tagName === "A"
-            || e.target.tagName === "INPUT") {{
+            || e.target.tagName === "INPUT"
+            || e.target.tagName === "SELECT") {{
             e.target.classList.add("is-tv-focused");
             currentTvFocusedEl = e.target;
           }} else {{
@@ -8454,9 +9495,14 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       //   Tier 3: scrolled deep → jump to the top mood bar + "Back again to exit"
       //   else: return false → the shell backgrounds the app (go home, not kill).
       window.htHandleBack = function () {{
+        if (document.documentElement.classList.contains("ht-nav-open")) {{
+          if (typeof window.htCloseNavDrawer === "function") window.htCloseNavDrawer();
+          else document.documentElement.classList.remove("ht-nav-open");
+          return true;
+        }}
         if (pairOverlayOpen) {{ closePairOverlayUi(); return true; }}
         const likesOpenEl = document.getElementById("ht-likes-overlay");
-        if (likesOpenEl && !likesOpenEl.hidden) {{ likesOpenEl.hidden = true; return true; }}
+        if (likesOpenEl && !likesOpenEl.hidden) {{ closeLikesPicker(); return true; }}
         if (typeof viewAllOpen !== "undefined" && viewAllOpen) {{ closeViewAll(); return true; }}
         if (typeof searchOpen !== "undefined" && searchOpen) {{ closeSearch(); return true; }}
         if (backdrop && !backdrop.hidden) {{ closeMovieModal(true); return true; }}
@@ -8657,7 +9703,10 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           const v = Number(ratings[id] || 0);
           return v >= 1 && v <= 2;
         }});
-        const negProf = hasNegRatings ? tasteProfile([], [], ratings, getRatingTimestamps()) : null;
+        const ignoredIds = Array.from(getIgnored());
+        const negProf = (hasNegRatings || ignoredIds.length)
+          ? tasteProfile([], [], ratings, getRatingTimestamps(), ignoredIds)
+          : null;
         const seedGenres = new Set(
           (data.genre_ids && data.genre_ids.length ? data.genre_ids : (data.genres || []))
             .map((g) => String(g).toLowerCase())
@@ -8826,6 +9875,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       function announceMoodSwap(key, index, color) {{
         setMoodAccent(key);
         MENU_SCENE.active = Math.max(0, index | 0);
+        if (swapPillTimer) {{ clearTimeout(swapPillTimer); swapPillTimer = 0; }}
+        if (swapRailsTimer) {{ clearTimeout(swapRailsTimer); swapRailsTimer = 0; }}
+        if (revealCardTimers.length) {{
+          revealCardTimers.forEach((t) => clearTimeout(t));
+          revealCardTimers = [];
+        }}
         if (IS_LOW_RAM_TV) {{
           if (color) document.documentElement.style.setProperty("--mood-accent", color);
           return;
@@ -8835,23 +9890,24 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           pill.classList.remove("is-swapping");
           void pill.offsetWidth;
           pill.classList.add("is-swapping");
-          setTimeout(() => pill.classList.remove("is-swapping"), 520);
+          swapPillTimer = setTimeout(() => {{ pill.classList.remove("is-swapping"); swapPillTimer = 0; }}, 520);
         }}
         const rails = document.getElementById("ht-rails-container");
         if (rails) {{
           rails.classList.remove("is-swapping");
           void rails.offsetWidth;
           rails.classList.add("is-swapping");
-          setTimeout(() => rails.classList.remove("is-swapping"), 760);
+          swapRailsTimer = setTimeout(() => {{ rails.classList.remove("is-swapping"); swapRailsTimer = 0; }}, 760);
         }}
-        document.querySelectorAll(".ht-card").forEach((c) => {{
+        document.querySelectorAll(".ht-card.is-revealing").forEach((c) => {{
           c.classList.remove("is-revealing");
         }});
         document.querySelectorAll("[data-mood-section]:not([hidden]) .ht-card").forEach((c, i) => {{
           if (i > 14) return;
-          c.style.animationDelay = Math.min(i * 26, 320) + "ms";
+          const delay = Math.min(i * 26, 320);
+          c.style.animationDelay = delay + "ms";
           c.classList.add("is-revealing");
-          setTimeout(() => c.classList.remove("is-revealing"), 700 + Math.min(i * 26, 320));
+          revealCardTimers.push(setTimeout(() => c.classList.remove("is-revealing"), 700 + delay));
         }});
         if (color) document.documentElement.style.setProperty("--mood-accent", color);
       }}
@@ -8860,9 +9916,19 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
        * is too old for import maps / WebGL, when offline, or with reduced motion —
        * the CSS spring menu above is fully animated on its own. */
       async function bootMenu3D() {{
-        if (IS_LOW_RAM_TV || (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2)) return;
         const canvas = document.getElementById("ht-menu-canvas");
-        if (!canvas || !MENU.length) return;
+        if (!canvas) return;
+        const hideCanvas = () => {{ canvas.style.display = "none"; }};
+        if (IS_LOW_RAM_TV || (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2)) {{
+          hideCanvas();
+          return;
+        }}
+        if (!MENU.length) {{ hideCanvas(); return; }}
+        if ((typeof navigator !== "undefined" && navigator.onLine === false)
+            || (typeof location !== "undefined" && location.protocol === "file:")) {{
+          hideCanvas();
+          return;
+        }}
         const importMapOk = typeof HTMLScriptElement !== "undefined"
           && typeof HTMLScriptElement.supports === "function"
           && HTMLScriptElement.supports("importmap");
@@ -8874,7 +9940,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }})();
         const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         const optOut = (() => {{ try {{ return localStorage.getItem("ht_reduce3d") === "1"; }} catch (_) {{ return false; }} }})();
-        if (!importMapOk || !webglOk || reduced || optOut) return;
+        if (!importMapOk || !webglOk || reduced || optOut) {{ hideCanvas(); return; }}
 
         try {{
           const ReactMod = await import("react");
@@ -8967,8 +10033,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           }});
           root3d.render(h(Crystals));
           canvas.classList.add("is-live");
-        }} catch (err) {{
-          console.warn("menu3D unavailable:", err && err.message);
+        }} catch (_err) {{
+          hideCanvas();
         }}
       }}
 
@@ -9133,9 +10199,10 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         return card;
       }}
 
-      function tasteProfile(watchedIds, likedIds, ratings, ratingTimestamps) {{
+      function tasteProfile(watchedIds, likedIds, ratings, ratingTimestamps, ignoredIds) {{
         const ratingMap = ratings || {{}};
         const tsMap = ratingTimestamps || getRatingTimestamps();
+        const ignoredList = ignoredIds !== undefined ? (ignoredIds || []) : Array.from(getIgnored());
         const now = Date.now();
         const moodW = {{}};
         const genreW = {{}};
@@ -9197,25 +10264,50 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             negCastW[c] = (negCastW[c] || 0) + weight * bill;
           }});
         }};
+        const posById = new Map();
+        const negById = new Map();
+        const addPosSignal = (id, weight) => {{
+          const nid = Number(id);
+          if (!nid || !CATALOG[String(nid)] || weight <= 0) return;
+          const prev = posById.get(nid);
+          if (!prev) posById.set(nid, {{ maxW: weight, count: 1 }});
+          else posById.set(nid, {{ maxW: Math.max(prev.maxW, weight), count: prev.count + 1 }});
+        }};
+        const addNegSignal = (id, weight) => {{
+          const nid = Number(id);
+          if (!nid || !CATALOG[String(nid)] || weight <= 0) return;
+          const prev = negById.get(nid) || 0;
+          if (weight > prev) negById.set(nid, weight);
+        }};
         // An explicit low rating overrides the implied interest of a like or watch.
         (likedIds || []).forEach((id) => {{
           if (Number(ratingMap[id] || 0) >= 1 && Number(ratingMap[id] || 0) <= 2) return;
-          add(id, 1.35);
+          addPosSignal(id, 1.35);
         }});
         // Set order is oldest-first; the newest watch must dominate.
         watchedIds.slice().reverse().forEach((id, idx) => {{
           if (Number(ratingMap[id] || 0) >= 1 && Number(ratingMap[id] || 0) <= 2) return;
           const cand = CATALOG[String(id)];
           const fresh = cand ? Number(cand.freshness || 0) : 0;
-          add(id, 1 + fresh * 0.6 + Math.max(0, 4 - idx) * 0.05);
+          addPosSignal(id, 1 + fresh * 0.6 + Math.max(0, 4 - idx) * 0.05);
         }});
         Object.keys(ratingMap).forEach((id) => {{
           const value = Number(ratingMap[id]);
           const recency = ratingRecencyWeight(tsMap[id], now);
-          if (value >= 4) add(id, (value === 5 ? 1.5 : 1.1) * recency);
-          else if (value === 3) add(id, 0.35 * recency);
-          else if (value > 0) addNeg(id, (value === 1 ? 1.4 : 1.0) * recency);
+          if (value >= 4) addPosSignal(id, (value === 5 ? 1.5 : 1.1) * recency);
+          else if (value === 3) addPosSignal(id, 0.35 * recency);
+          else if (value > 0) addNegSignal(id, (value === 1 ? 1.4 : 1.0) * recency);
         }});
+        ignoredList.forEach((id) => {{
+          const nid = Number(id);
+          if (!nid || Number(ratingMap[nid] || 0) >= 3) return;
+          addNegSignal(nid, 0.55);
+        }});
+        posById.forEach((entry, id) => {{
+          const synergy = entry.count > 1 ? Math.min(0.35, (entry.count - 1) * 0.18) : 0;
+          add(id, Math.min(2.2, entry.maxW + synergy));
+        }});
+        negById.forEach((weight, id) => addNeg(id, weight));
         const sumMap = (map) => Object.keys(map).reduce((sum, k) => sum + map[k], 0);
         const topMood = Object.keys(moodW).sort((a, b) => moodW[b] - moodW[a])[0] || "family";
         const moodTotal = sumMap(moodW);
@@ -9308,7 +10400,6 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           const value = Number(ratingMap[id]);
           const recency = ratingRecencyWeight(tsMap[id], now);
           if (value >= 4) put(Number(id), "rated", value, (value === 5 ? 1.5 : 1.1) * recency);
-          else if (value === 3) put(Number(id), "rated", value, 0.35 * recency);
         }});
         return Array.from(byId.values());
       }}
@@ -9418,23 +10509,23 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         let score = cosine(prof.moodW, mScores) * 2.6;
         score += cosine(prof.genreW, genresVector(cand.genres)) * 1.2;
         score += tasteSharedSignalsScore(cand, prof, {{
-          dirPos: 0.8,
-          dirNeg: 0.65,
+          dirPos: 1.15,
+          dirNeg: 0.9,
           castPos: 0.55,
           castNeg: 0.45,
           decPos: 0.35,
           decNeg: 0.35,
           langPos: 0.25,
           langNeg: 0.22,
-          bayesian: 0.45
+          bayesian: 0.65
         }});
         (cand.moods || []).slice(0, 2).forEach((m, i) => {{
           if (prof.moodTotal) score += ((prof.moodW[m] || 0) / prof.moodTotal) * (0.18 - i * 0.04);
         }});
-        if ((cand.actions || []).length) score += 0.25;
+        if ((cand.actions || []).length) score += 0.45;
         score += ((cand.social && cand.social.match_pct) || 70) / 400;
-        if (Number(cand.freshness || 0) > 0) score += Number(cand.freshness || 0) * 1.4;
-        if (cand.is_new) score += 0.6;
+        if (Number(cand.freshness || 0) > 0) score += Number(cand.freshness || 0) * 0.45;
+        if (cand.is_new) score += 0.2;
         if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) score += 0.45;
         const moods = cand.moods || [];
         if (DEVICE_CLASS === "tv" && (moods.includes("family") || moods.includes("comedy"))) score += 0.25;
@@ -9530,15 +10621,16 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         return out;
       }}
 
-      function buildTasteModel(watchedIds, likedIds, ratings, progress, ratingTimestamps) {{
+      function buildTasteModel(watchedIds, likedIds, ratings, progress, ratingTimestamps, ignoredIds) {{
         const ratingMap = ratings || {{}};
         const tsMap = ratingTimestamps || getRatingTimestamps();
+        const ignoredList = ignoredIds !== undefined ? (ignoredIds || []) : Array.from(getIgnored());
         const now = Date.now();
         const watched = (watchedIds || []).filter((id) => CATALOG[String(id)]);
         const liked = (likedIds || []).filter((id) => CATALOG[String(id)]);
         const ratingIds = Object.keys(ratingMap).filter((id) => CATALOG[String(id)]);
         const ratingValues = ratingIds.map((id) => Number(ratingMap[id]) || 0).filter((v) => v >= 1);
-        const prof = tasteProfile(watched, liked, ratingMap, tsMap);
+        const prof = tasteProfile(watched, liked, ratingMap, tsMap, ignoredList);
         const moodRanked = tasteRankMap(prof.moodW, prof.negMoodW, 0.85);
         const genreRanked = tasteRankMap(prof.genreW, prof.negGenreW, 0.85);
         const decRanked = tasteRankMap(prof.decW, prof.negDecW, 0.8);
@@ -9691,7 +10783,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           if (sig.type === "rated") {{
             const value = Number(sig.value) || 0;
             if (value >= 4) return {{ phrase: "Because you rated " + title + " " + value + "★", kind: "rated" }};
-            if (value >= 1) return {{ phrase: "Less like " + title + ", more of what you love", kind: "rated", negative: true }};
+            if (value >= 1 && value <= 2) return {{ phrase: "Less like " + title + ", more of what you love", kind: "rated", negative: true }};
           }}
           if (sig.type === "watched") return {{ phrase: "Because you watched " + title, kind: "watched" }};
         }}
@@ -9714,28 +10806,35 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           const lead = tasteLeadSignal(model);
           if (lead && lead.phrase) bits.push(lead.phrase);
         }}
+        let anchor = null;
         if (!bits.length) {{
-          const anchor = bestTasteAnchor(cand, model.signals);
+          anchor = bestTasteAnchor(cand, model.signals);
           if (anchor) {{
             bits.push((anchor.kind === "liked" ? "More like " : "Like ") + tasteShortText(anchor.title, 26));
           }}
         }}
         if (bits.length < 2) {{
-          const topMood = model.topMood;
-          const moodScores = tasteMoodVector(cand);
-          const candMoods = (cand.moods || []).map((m) => String(m).toLowerCase());
-          const genresLower = (cand.genres || []).map((g) => String(g).toLowerCase());
-          const domMood = tasteDominantMood(cand);
-          if (domMood && Number(model.prof.moodW[domMood] || 0) > 0) {{
-            bits.push(tasteMoodLabel(domMood) + " mood");
-          }} else if (topMood && (candMoods.indexOf(topMood) !== -1 || Number(moodScores[topMood] || 0) >= 0.6)) {{
-            bits.push(tasteMoodLabel(topMood) + " mood");
-          }} else if (model.topDec && tasteYear(cand) && Math.floor(tasteYear(cand) / 10) * 10 === model.topDec) {{
-            bits.push("matches your era");
-          }} else if (model.topPlatform && (cand.platforms || []).indexOf(model.topPlatform) !== -1) {{
-            bits.push("on " + tastePlatformShort(model.topPlatform));
-          }} else if (model.topGenre && genresLower.indexOf(String(model.topGenre).toLowerCase()) !== -1) {{
-            bits.push(model.topGenre + " fan");
+          if (anchor && anchor.sharedDir) {{
+            bits.push("same director");
+          }} else if (anchor && anchor.sharedCast) {{
+            bits.push("same cast");
+          }} else {{
+            const topMood = model.topMood;
+            const moodScores = tasteMoodVector(cand);
+            const candMoods = (cand.moods || []).map((m) => String(m).toLowerCase());
+            const genresLower = (cand.genres || []).map((g) => String(g).toLowerCase());
+            const domMood = tasteDominantMood(cand);
+            if (domMood && Number(model.prof.moodW[domMood] || 0) > 0) {{
+              bits.push(tasteMoodLabel(domMood) + " mood");
+            }} else if (topMood && (candMoods.indexOf(topMood) !== -1 || Number(moodScores[topMood] || 0) >= 0.6)) {{
+              bits.push(tasteMoodLabel(topMood) + " mood");
+            }} else if (model.topDec && tasteYear(cand) && Math.floor(tasteYear(cand) / 10) * 10 === model.topDec) {{
+              bits.push("matches your era");
+            }} else if (model.topPlatform && (cand.platforms || []).indexOf(model.topPlatform) !== -1) {{
+              bits.push("on " + tastePlatformShort(model.topPlatform));
+            }} else if (model.topGenre && genresLower.indexOf(String(model.topGenre).toLowerCase()) !== -1) {{
+              bits.push(model.topGenre + " fan");
+            }}
           }}
         }}
         const neg = (model.negMoodRanked || [])[0];
@@ -9798,6 +10897,27 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       }}
       if (typeof setInterval === "function") setInterval(syncTasteDailyRollover, 60000);
 
+      function tastePairSimilarity(a, b) {{
+        if (!a || !b) return 0;
+        let sim = 0;
+        const gA = new Set((a.genres || []).map((g) => String(g).toLowerCase()));
+        const gB = new Set((b.genres || []).map((g) => String(g).toLowerCase()));
+        if (gA.size && gB.size) {{
+          let shared = 0;
+          gA.forEach((g) => {{ if (gB.has(g)) shared += 1; }});
+          const union = new Set([...gA, ...gB]).size || 1;
+          sim += (shared / union) * 0.45;
+        }}
+        sim += cosine(tasteMoodVector(a), tasteMoodVector(b)) * 0.35;
+        const dA = String(a.director || "").trim().toLowerCase();
+        const dB = String(b.director || "").trim().toLowerCase();
+        if (dA && dB && dA === dB) sim += 0.25;
+        const leadA = String(a.title || "").toLowerCase().split(/[\\s:]+/)[0];
+        const leadB = String(b.title || "").toLowerCase().split(/[\\s:]+/)[0];
+        if (leadA && leadB && leadA.length >= 2 && leadA === leadB) sim += 0.35;
+        return Math.min(1, sim);
+      }}
+
       function pickTasteHome(model, skip) {{
         const dailyKey = tasteDailyKey();
         const rows = [];
@@ -9811,36 +10931,100 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             rows.push({{ cand: cand, score: score, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: score }});
           }}
         }});
+        const seenRowIds = new Set(rows.map((r) => Number(r.cand.id)));
+        if (rows.length < 13) {{
+          const prof = (model && model.prof) || {{}};
+          const cleanFallback = [];
+          const anyFallback = [];
+          CATALOG_LIST.forEach((cand) => {{
+            const id = Number(cand.id);
+            if (!id || skip.has(id) || seenRowIds.has(id)) return;
+            if (!matchesActiveFilters(cand, skip, false)) return;
+            const ms = tasteMoodVector(cand);
+            const gv = genresVector(cand.genres);
+            const negCos = cosine(prof.negMoodW || {{}}, ms) * 2.35 + cosine(prof.negGenreW || {{}}, gv) * 1.05;
+            const social = cand.social || {{}};
+            const bayesian = Math.max(0, Math.min(1, ((Number(social.bayesian) || Number(cand.vote_average) || 6.5) - 5.5) / 3.5));
+            const fresh = Number(cand.freshness || 0);
+            const fbScore = bayesian * 1.2 + fresh * 0.55 + ((cand.actions || []).length ? 0.2 : 0) + (Number(social.match_pct || 70) / 100) * 0.25 - negCos;
+            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.45;
+            const row = {{ cand: cand, score: Math.max(0.25, fbScore), dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: fbScore }};
+            const hasNegMood = (cand.moods || []).some((m) => Number((prof.negMoodW || {{}})[m] || 0) >= 0.8);
+            if (negCos < 0.35 && !hasNegMood) cleanFallback.push(row);
+            anyFallback.push(row);
+          }});
+          const chosen = cleanFallback.length >= (13 - rows.length) ? cleanFallback : cleanFallback.concat(anyFallback.filter((r) => !cleanFallback.includes(r)));
+          chosen.sort((a, b) => b.score - a.score || b.dailyBoost - a.dailyBoost);
+          chosen.slice(0, Math.max(24, 13 - rows.length)).forEach((r) => {{
+            seenRowIds.add(Number(r.cand.id));
+            rows.push(r);
+          }});
+        }}
         if (!rows.length) return [];
         const topRawScore = Math.max.apply(null, rows.map((row) => row.score));
+        const minRawScore = Math.min.apply(null, rows.map((row) => row.score));
+        const relSpan = Math.max(0.001, topRawScore - minRawScore);
         const bandWidth = 0.20;
         rows.forEach((row) => {{
           row.band = Math.floor(Math.max(0, topRawScore - row.score) / bandWidth);
           row.rankScore = (topRawScore - row.band * bandWidth) + row.dailyBoost * 0.05;
+          row.normRel = (row.score - minRawScore) / relSpan;
         }});
         rows.sort((a, b) => a.band - b.band
           || b.dailyBoost - a.dailyBoost
           || b.score - a.score
           || Number((((b.cand.social || {{}}).match_pct) || 0)) - Number((((a.cand.social || {{}}).match_pct) || 0)));
+        // Band-constrained MMR diversity re-ranking: never lets a lower relevance
+        // band leapfrog a stronger match, while maximizing director, franchise,
+        // genre, and mood diversity inside each band.
         const picked = [];
         const backup = [];
         const seenLead = new Set();
+        const dirCounts = {{}};
         const runMoods = [];
-        for (let i = 0; i < rows.length; i += 1) {{
-          const row = rows[i];
-          const leadWord = String(row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
-          if (leadWord && seenLead.has(leadWord)) {{ backup.push(row); continue; }}
-          const moodKey = (row.cand.moods && row.cand.moods[0]) || ((row.cand.genres && row.cand.genres[0]) || "x");
-          const repeats = runMoods.length >= 2
-            && runMoods[runMoods.length - 1] === moodKey
-            && runMoods[runMoods.length - 2] === moodKey;
-          if (repeats) {{ backup.push(row); continue; }}
-          if (leadWord) seenLead.add(leadWord);
-          runMoods.push(moodKey);
-          picked.push(row);
+        const byBand = new Map();
+        rows.forEach((row) => {{
+          if (!byBand.has(row.band)) byBand.set(row.band, []);
+          byBand.get(row.band).push(row);
+        }});
+        const bandKeys = Array.from(byBand.keys()).sort((a, b) => a - b);
+        for (const bk of bandKeys) {{
           if (picked.length >= 13) break;
+          const bPool = byBand.get(bk);
+          const bUsed = new Set();
+          while (picked.length < 13 && bUsed.size < bPool.length) {{
+            let bestIdx = -1;
+            let bestMmr = -1e9;
+            for (let i = 0; i < bPool.length; i += 1) {{
+              if (bUsed.has(i)) continue;
+              const row = bPool[i];
+              const leadWord = String(row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
+              if (leadWord && seenLead.has(leadWord)) {{ backup.push(row); bUsed.add(i); continue; }}
+              const dir = String(row.cand.director || "").trim().toLowerCase();
+              const moodKey = (row.cand.moods && row.cand.moods[0]) || ((row.cand.genres && row.cand.genres[0]) || "x");
+              let maxSim = 0;
+              for (let j = 0; j < picked.length; j += 1) {{
+                const s = tastePairSimilarity(row.cand, picked[j].cand);
+                if (s > maxSim) maxSim = s;
+              }}
+              const dirPen = (dir && dirCounts[dir]) ? Math.min(0.28, dirCounts[dir] * 0.14) : 0;
+              const runPen = (runMoods.length >= 2 && runMoods[runMoods.length - 1] === moodKey && runMoods[runMoods.length - 2] === moodKey) ? 0.22 : 0;
+              const mmr = row.dailyBoost * 0.5 + row.normRel * 0.45 - maxSim * 0.22 - dirPen - runPen;
+              if (mmr > bestMmr) {{ bestMmr = mmr; bestIdx = i; }}
+            }}
+            if (bestIdx < 0) break;
+            bUsed.add(bestIdx);
+            const chosenRow = bPool[bestIdx];
+            picked.push(chosenRow);
+            const cLead = String(chosenRow.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
+            if (cLead) seenLead.add(cLead);
+            const cDir = String(chosenRow.cand.director || "").trim().toLowerCase();
+            if (cDir) dirCounts[cDir] = (dirCounts[cDir] || 0) + 1;
+            runMoods.push((chosenRow.cand.moods && chosenRow.cand.moods[0]) || ((chosenRow.cand.genres && chosenRow.cand.genres[0]) || "x"));
+          }}
         }}
         if (picked.length < 13) {{
+          backup.sort((a, b) => a.band - b.band || b.score - a.score);
           for (let i = 0; i < backup.length && picked.length < 13; i += 1) picked.push(backup[i]);
         }}
         if (!picked.length) return [];
@@ -10046,9 +11230,12 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const sec = document.getElementById("section-taste-home");
         const sub = document.getElementById("ht-taste-home-sub");
         const dna = document.getElementById("ht-taste-home-dna");
+        const bodyEl = sec ? sec.querySelector(".ht-taste-home-body") : null;
         const spot = document.getElementById("ht-taste-home-spotlight");
         const rail = document.getElementById("rail-taste_home");
         const count = document.getElementById("ht-taste-home-count");
+        const paddlesEl = document.getElementById("ht-taste-home-paddles");
+        const emptyEl = document.getElementById("ht-taste-home-empty");
         if (!sec || !spot || !rail) return;
         const liked = getLikes();
         const ratings = getRatings();
@@ -10057,12 +11244,40 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const watchedIds = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
         const totalSignals = watchedIds.length + likedIds.length + ratedIds.length;
         const onHome = activeMood === "ALL" && activeGenre === "ALL";
+        const progress = getInProgress();
+        const ignoredList = Array.from(getIgnored());
+        const lastSig = getLastSignal();
+        const ratedSig = Object.keys(ratings).sort().map((k) => k + ":" + ratings[k]).join(",");
+        const tsMapNow = getRatingTimestamps();
+        const tsSig = Object.keys(tsMapNow).sort().map((k) => k + ":" + Math.floor(Number(tsMapNow[k] || 0) / 86400000)).join(",");
+        const progSig = progress.map((p) => p.id + ":" + (p.platform || "")).join(",");
+        const tasteSig = [
+          tasteDailyKey(),
+          activeMood,
+          activeGenre,
+          activeMovieLang,
+          activePlatform,
+          activeProfile,
+          watchedIds.join(","),
+          likedIds.join(","),
+          ratedSig,
+          tsSig,
+          ignoredList.sort().join(","),
+          progSig,
+          lastSig ? (lastSig.type + ":" + lastSig.id + ":" + lastSig.value) : ""
+        ].join("|");
+        if (tasteSig === lastTasteHomeSig) return;
+        lastTasteHomeSig = tasteSig;
         const hideSection = () => {{
           sec.hidden = true;
+          if (bodyEl) bodyEl.hidden = false;
+          if (emptyEl) emptyEl.hidden = true;
           spot.textContent = "";
+          spot.hidden = false;
           spot.removeAttribute("data-movie-id");
           rail.textContent = "";
           rail.hidden = true;
+          if (paddlesEl) paddlesEl.hidden = true;
           if (dna) {{ dna.textContent = ""; dna.hidden = true; }}
           if (sub) sub.textContent = "";
           if (count) count.textContent = "";
@@ -10070,15 +11285,35 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }};
         if (!totalSignals || !onHome) {{ hideSection(); return; }}
 
-        const progress = getInProgress();
-        const model = buildTasteModel(watchedIds, likedIds, ratings, progress);
+        const model = buildTasteModel(
+          watchedIds, likedIds, ratings, progress, tsMapNow, ignoredList
+        );
         const skip = allHidden();
         likedIds.forEach((id) => skip.add(Number(id)));
         ratedIds.forEach((id) => skip.add(Number(id)));
         progress.forEach((rec) => skip.add(Number(rec.id)));
         const picked = pickTasteHome(model, skip);
-        if (!picked.length) {{ hideSection(); return; }}
+        if (!picked.length) {{
+          sec.hidden = false;
+          sec.removeAttribute("data-taste-daily");
+          if (sub) sub.textContent = tasteHomeSummary(model);
+          if (dna) renderTasteHomeDna(dna, model);
+          if (bodyEl) bodyEl.hidden = true;
+          spot.textContent = "";
+          spot.hidden = true;
+          spot.removeAttribute("data-movie-id");
+          rail.textContent = "";
+          rail.hidden = true;
+          if (paddlesEl) paddlesEl.hidden = true;
+          if (count) count.textContent = "";
+          if (emptyEl) emptyEl.hidden = false;
+          invalidateTvNavCache();
+          return;
+        }}
 
+        if (bodyEl) bodyEl.hidden = false;
+        if (emptyEl) emptyEl.hidden = true;
+        spot.hidden = false;
         sec.hidden = false;
         tasteDailyRenderedKey = picked[0].dailyKey || tasteDailyKey();
         sec.setAttribute("data-taste-daily", tasteDailyRenderedKey);
@@ -10091,12 +11326,15 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           rail.appendChild(cardFromCatalog(item.cand, "taste_home", item.reason, {{ matchPct: item.matchPct }}));
         }});
         rail.hidden = rest.length === 0;
+        if (paddlesEl) paddlesEl.hidden = rest.length === 0;
         if (count) {{
           const dailyPrefix = "Daily edit · " + tasteDailyLabel(tasteDailyRenderedKey) + " · ";
           count.textContent = rest.length
             ? dailyPrefix + picked.length + " picks · ranked from your ratings"
             : dailyPrefix + "Top pick only · rate more titles for more matches";
         }}
+        syncRailPaddles(rail);
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => syncRailPaddles(rail));
         invalidateTvNavCache();
       }}
 
@@ -10226,7 +11464,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         invalidateTvNavCache();
       }}
 
-      function renderLibrary() {{
+      function renderLibrary(opts) {{
+        opts = opts || {{}};
         const libRail = document.getElementById("rail-my_library");
         const youRail = document.getElementById("rail-for_you");
         const foryouHead = document.getElementById("ht-foryou-head");
@@ -10282,16 +11521,18 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         }}
         youRail.textContent = "";
         invalidateTvNavCache();
-        renderTasteHome();
         if (!totalSignals) {{
-          orderRailsForTaste(null, false);
+          if (!opts.deferRailReorder) orderRailsForTaste(null, false);
+          renderTasteHome();
           return;
         }}
 
         const watchedForTaste = langWatched.length ? langWatched : allWatched;
-        const prof = tasteProfile(watchedForTaste, likedIds, ratings);
-        orderRailsForTaste(prof, true);
-        const tasteSignals = tasteSignalList(watchedForTaste, likedIds, ratings);
+        const tsMap = getRatingTimestamps();
+        const ignoredIds = Array.from(getIgnored());
+        const prof = tasteProfile(watchedForTaste, likedIds, ratings, tsMap, ignoredIds);
+        if (!opts.deferRailReorder) orderRailsForTaste(prof, true);
+        const tasteSignals = tasteSignalList(watchedForTaste, likedIds, ratings, tsMap);
         const topPlatform = topLaunchPlatform();
         const rows = [];
         CATALOG_LIST.forEach((cand) => {{
@@ -10300,28 +11541,43 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           if (score > 0) rows.push({{ score: score, cand: cand }});
         }});
         rows.sort((a, b) => b.score - a.score);
-        // Two-pass picker: respect a 2-in-a-row mood cap, then backfill so the
-        // rail never looks empty on a small catalog.
+        // MMR-style diversity picker: balances relevance against genre/mood/director/franchise overlap.
+        const pool = rows.slice(0, Math.min(rows.length, 64));
+        const maxScore = pool.length ? pool[0].score : 1;
+        const minScore = pool.length ? pool[pool.length - 1].score : 0;
+        const span = Math.max(0.001, maxScore - minScore);
+        const used = new Set();
         const seenLead = new Set();
+        const dirCounts = {{}};
         const picked = [];
-        const skipped = [];
-        const runKeys = [];
-        for (const row of rows) {{
-          const leadWord = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
-          if (seenLead.has(leadWord)) continue;
-          seenLead.add(leadWord);
-          const key = (row.cand.moods && row.cand.moods[0]) || ((row.cand.genres && row.cand.genres[0]) || "x");
-          const repeats = runKeys.length >= 2 && runKeys[runKeys.length - 1] === key && runKeys[runKeys.length - 2] === key;
-          if (repeats) {{ skipped.push(row); continue; }}
-          runKeys.push(key);
-          picked.push(row.cand);
-          if (picked.length >= 14) break;
-        }}
-        if (picked.length < 8) {{
-          for (const row of skipped) {{
-            picked.push(row.cand);
-            if (picked.length >= 14) break;
+        while (picked.length < 14 && used.size < pool.length) {{
+          let bestIdx = -1;
+          let bestMmr = -1e9;
+          for (let i = 0; i < pool.length; i += 1) {{
+            if (used.has(i)) continue;
+            const row = pool[i];
+            const normRel = (row.score - minScore) / span;
+            let maxSim = 0;
+            for (let j = 0; j < picked.length; j += 1) {{
+              const s = tastePairSimilarity(row.cand, picked[j]);
+              if (s > maxSim) maxSim = s;
+            }}
+            const leadWord = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
+            const leadPen = (leadWord && seenLead.has(leadWord)) ? 0.55 : 0;
+            const dir = String(row.cand.director || "").trim().toLowerCase();
+            const dc = (dir && dirCounts[dir]) ? dirCounts[dir] : 0;
+            const dirPen = dc >= 2 ? Math.min(0.32, dc * 0.14) : (dc === 1 ? 0.05 : 0);
+            const mmr = normRel * 0.80 - maxSim * 0.20 - leadPen - dirPen;
+            if (mmr > bestMmr) {{ bestMmr = mmr; bestIdx = i; }}
           }}
+          if (bestIdx < 0) break;
+          used.add(bestIdx);
+          const chosen = pool[bestIdx].cand;
+          picked.push(chosen);
+          const lw = (chosen.title || "").toLowerCase().split(/[\\s:]+/)[0];
+          if (lw) seenLead.add(lw);
+          const d = String(chosen.director || "").trim().toLowerCase();
+          if (d) dirCounts[d] = (dirCounts[d] || 0) + 1;
         }}
         picked.forEach((cand, idx) => {{
           const sigPrefix = sigCand && sig.value >= 4
@@ -10348,20 +11604,52 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       const likesList = document.getElementById("ht-likes-list");
       const likesCount = document.getElementById("ht-likes-count");
       let likeSelection = new Set();
+      let likesOnboardingMode = false;
+      let likesReturnFocus = null;
 
       function likesCandidates() {{
         const current = Array.from(likeSelection)
           .map((id) => CATALOG[String(id)])
           .filter(Boolean);
         const skip = allHidden();
-        const pool = CATALOG_LIST
+        const eligible = CATALOG_LIST
           .filter((cand) => !likeSelection.has(Number(cand.id))
             && CATALOG_LANGS.has(String(cand.lang_code || "te").toLowerCase())
             && matchesActiveFilters(cand, skip, false))
           .sort((a, b) => (Number(b.is_new || 0) - Number(a.is_new || 0))
             || (Number(b.freshness || 0) - Number(a.freshness || 0))
-            || (Number((b.social || {{}}).match_pct || 0) - Number((a.social || {{}}).match_pct || 0)))
-          .slice(0, 30);
+            || (Number((b.social || {{}}).match_pct || 0) - Number((a.social || {{}}).match_pct || 0)));
+        if (likeSelection.size > 0 && !likesOnboardingMode) {{
+          return [...current, ...eligible.slice(0, 30)];
+        }}
+        const primaryMoods = ["comedy", "thriller", "family", "romance", "adventure", "horror", "classics_2000s"];
+        const buckets = {{}};
+        primaryMoods.forEach((m) => {{ buckets[m] = []; }});
+        const leftover = [];
+        eligible.forEach((cand) => {{
+          const moods = cand.moods || [];
+          const primary = primaryMoods.find((m) => moods[0] === m)
+            || primaryMoods.find((m) => moods.indexOf(m) !== -1);
+          if (primary) buckets[primary].push(cand);
+          else leftover.push(cand);
+        }});
+        const pool = [];
+        let cursor = 0;
+        while (pool.length < 30) {{
+          let addedAny = false;
+          for (let i = 0; i < primaryMoods.length && pool.length < 30; i += 1) {{
+            const b = buckets[primaryMoods[i]];
+            if (cursor < b.length) {{
+              pool.push(b[cursor]);
+              addedAny = true;
+            }}
+          }}
+          if (!addedAny) break;
+          cursor += 1;
+        }}
+        for (let i = 0; i < leftover.length && pool.length < 30; i += 1) {{
+          pool.push(leftover[i]);
+        }}
         return [...current, ...pool];
       }}
 
@@ -10404,6 +11692,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         const likesTitle = document.getElementById("ht-likes-title");
         const likesSub = document.getElementById("ht-likes-sub");
         const onboarding = mode === "onboarding";
+        likesOnboardingMode = onboarding;
+        likesReturnFocus = document.activeElement;
         if (likesTitle) likesTitle.textContent = onboarding ? "Pick 3 you like" : "Pick a few you like";
         if (likesSub) {{
           likesSub.textContent = onboarding
@@ -10413,12 +11703,28 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         likeSelection = getLikes();
         renderLikesList();
         likesOverlay.hidden = false;
-        const first = likesList.querySelector(".ht-like-row");
+        invalidateTvNavCache();
+        const first = likesList.querySelector(".ht-like-row") || document.getElementById("ht-likes-close");
         if (first) first.focus({{ preventScroll: true }});
       }}
 
       function closeLikesPicker() {{
+        if (!likesOverlay || likesOverlay.hidden) return;
         likesOverlay.hidden = true;
+        likesOnboardingMode = false;
+        invalidateTvNavCache();
+        const prev = likesReturnFocus;
+        likesReturnFocus = null;
+        if (prev && prev.isConnected && prev.offsetParent !== null && typeof prev.focus === "function") {{
+          prev.focus({{ preventScroll: true }});
+          if (document.documentElement.classList.contains("ht-tv") && prev.classList) {{
+            if (currentTvFocusedEl && currentTvFocusedEl !== prev) currentTvFocusedEl.classList.remove("is-tv-focused");
+            prev.classList.add("is-tv-focused");
+            currentTvFocusedEl = prev;
+          }}
+        }} else {{
+          recoverFocus();
+        }}
       }}
 
       function saveLikesPicker() {{
@@ -10427,6 +11733,61 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         renderLibrary();
         applyFilters();
         showToast("Likes saved for this " + DEVICE_CLASS + " device");
+      }}
+
+      function resetOttAndLangFilters(includeAllDiscovery) {{
+        activePlatform = "ALL";
+        document.querySelectorAll("[data-filter-plat]").forEach((b) => {{
+          b.classList.toggle("is-active", b.getAttribute("data-filter-plat") === "ALL");
+        }});
+        if (includeAllDiscovery) {{
+          activeProfile = "all_telugu";
+          document.querySelectorAll("[data-profile-mode]").forEach((b) => {{
+            b.classList.toggle("is-active", b.getAttribute("data-profile-mode") === "all_telugu");
+          }});
+          activeGenre = "ALL";
+          activeMood = "ALL";
+          document.querySelectorAll("[data-mood-filter]").forEach((b) => {{
+            const isAll = b.getAttribute("data-mood-filter") === "ALL";
+            b.classList.toggle("is-active", isAll);
+            b.setAttribute("aria-selected", isAll ? "true" : "false");
+          }});
+        }}
+        const skip = allHidden();
+        let useTe = false;
+        activeMovieLang = "te";
+        if (includeAllDiscovery) {{
+          useTe = CATALOG_LIST.some((c) => matchesActiveFilters(c, skip, false));
+        }} else {{
+          const liked = getLikes();
+          const ratings = getRatings();
+          const likedIds = Array.from(liked).filter((id) => CATALOG[String(id)]);
+          const ratedIds = Array.from(new Set(Object.keys(ratings).map(Number))).filter((id) => CATALOG[String(id)]);
+          const watchedIds = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
+          const progress = getInProgress();
+          const teSkip = new Set(skip);
+          likedIds.forEach((id) => teSkip.add(Number(id)));
+          ratedIds.forEach((id) => teSkip.add(Number(id)));
+          progress.forEach((rec) => teSkip.add(Number(rec.id)));
+          const model = buildTasteModel(
+            watchedIds, likedIds, ratings, progress, getRatingTimestamps(), Array.from(getIgnored())
+          );
+          useTe = pickTasteHome(model, teSkip).length > 0;
+        }}
+        activeMovieLang = useTe ? "te" : "ALL";
+        const langSel = document.getElementById("ht-movie-lang");
+        if (langSel) langSel.value = activeMovieLang;
+        try {{ localStorage.setItem("ht_movie_lang", activeMovieLang); }} catch (_) {{}}
+        applyFilters();
+        showToast("Filters reset");
+      }}
+      const tasteHomeResetBtn = document.getElementById("ht-taste-home-reset-filters");
+      if (tasteHomeResetBtn) {{
+        tasteHomeResetBtn.addEventListener("click", () => resetOttAndLangFilters(false));
+      }}
+      const globalResetBtn = document.getElementById("ht-global-reset-filters");
+      if (globalResetBtn) {{
+        globalResetBtn.addEventListener("click", () => resetOttAndLangFilters(true));
       }}
 
       const pickLikesBtn = document.getElementById("ht-pick-likes");
@@ -10447,8 +11808,14 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       if (likesCancelBtn) likesCancelBtn.addEventListener("click", closeLikesPicker);
       const likesSaveBtn = document.getElementById("ht-likes-save");
       if (likesSaveBtn) likesSaveBtn.addEventListener("click", saveLikesPicker);
+      if (likesOverlay) {{
+        likesOverlay.addEventListener("click", (event) => {{
+          if (event.target === likesOverlay) closeLikesPicker();
+        }});
+      }}
       document.addEventListener("keydown", (event) => {{
-        if (event.key === "Escape" && !likesOverlay.hidden) {{
+        const key = normalizeRemoteKey(event);
+        if ((key === "Escape" || key === "Backspace" || key === "GoBack") && likesOverlay && !likesOverlay.hidden) {{
           event.preventDefault();
           event.stopPropagation();
           closeLikesPicker();
@@ -10477,7 +11844,9 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           star.className = "ht-rate-star";
           star.setAttribute("data-value", String(value));
           star.innerHTML = RATE_STAR_SVG;
-          star.addEventListener("click", () => {{
+          star.addEventListener("click", (event) => {{
+            event.preventDefault();
+            event.stopPropagation();
             setRating(value);
             if (rateControl) rateControl.focus({{ preventScroll: true }});
           }});
@@ -10522,10 +11891,20 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         if (next > 0) tsMap[currentRatingId] = Date.now();
         else delete tsMap[currentRatingId];
         saveRatingTimestamps(tsMap);
+        const modalEl = document.getElementById("ht-modal");
+        const prevModalScroll = modalEl ? modalEl.scrollTop : 0;
+        const modalIsOpen = Boolean(backdrop && !backdrop.hidden);
         saveLastSignal({{ type: "rated", id: currentRatingId, value: next }});
         paintRating(currentRatingId, true);
-        renderLibrary();
-        applyFilters();
+        // Defer disruptive rail reordering while the modal is open so the user's
+        // browsing rail, card focus, and window.scrollY stay anchored on close.
+        if (modalIsOpen) {{
+          pendingTasteHomeSync = true;
+          renderLibrary({{ deferRailReorder: true }});
+        }} else {{
+          renderLibrary({{ deferRailReorder: false }});
+          applyFilters({{ deferRailReorder: false }});
+        }}
         if (next >= 4) {{
           const data = CATALOG[String(currentRatingId)];
           const shown = renderModalAlike(
@@ -10535,11 +11914,19 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
             ? "Saved — more like " + (data.title || "this") + " below"
             : "Saved " + next + "/5");
         }} else if (next >= 1) {{
-          const title = (CATALOG[String(currentRatingId)] || {{}}).title || "this";
+          const data = CATALOG[String(currentRatingId)];
+          const title = (data && data.title) || "this";
+          if (data && modalIsOpen) {{
+            renderModalAlike(
+              document.getElementById("ht-modal-actions"), data,
+              "More like this · classifier match", 6);
+          }}
           showToast(next <= 2 ? "Noted — fewer like " + title : "Saved " + next + "/5");
         }} else {{
           showToast("Rating cleared");
         }}
+        if (modalEl && modalIsOpen) modalEl.scrollTop = prevModalScroll;
+        if (rateControl && modalIsOpen) rateControl.focus({{ preventScroll: true }});
       }}
 
       if (rateControl) {{
@@ -10562,14 +11949,34 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
        * --------------------------------------------------------------- */
       function rollForTonight() {{
         const skip = allHidden();
-        getLikes().forEach((id) => skip.add(id));
-        Object.keys(getRatings()).forEach((id) => skip.add(Number(id)));
-        const pool = CATALOG_LIST
-          .filter((cand) => matchesActiveFilters(cand, skip, false))
-          .sort((a, b) => (Number(b.is_new || 0) - Number(a.is_new || 0))
-            || (Number(b.freshness || 0) - Number(a.freshness || 0))
-            || (Number((b.social || {{}}).match_pct || 0) - Number((a.social || {{}}).match_pct || 0)))
-          .slice(0, 30);
+        const likedSet = getLikes();
+        const ratingsMap = getRatings();
+        likedSet.forEach((id) => skip.add(id));
+        Object.keys(ratingsMap).forEach((id) => skip.add(Number(id)));
+        const watchedIds = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
+        const likedIds = Array.from(likedSet).filter((id) => CATALOG[String(id)]);
+        const ratedIds = Object.keys(ratingsMap).map(Number).filter((id) => CATALOG[String(id)]);
+        const ignoredIds = Array.from(getIgnored());
+        const hasSignals = (watchedIds.length + likedIds.length + ratedIds.length + ignoredIds.length) > 0;
+        const candidates = CATALOG_LIST.filter((cand) => matchesActiveFilters(cand, skip, false));
+        let pool;
+        if (hasSignals) {{
+          const model = buildTasteModel(
+            watchedIds, likedIds, ratingsMap, getInProgress(), getRatingTimestamps(), ignoredIds
+          );
+          pool = candidates
+            .map((cand) => ({{ cand: cand, score: tasteHomeScore(cand, model) }}))
+            .sort((a, b) => (b.score - a.score)
+              || (Number(b.cand.freshness || 0) - Number(a.cand.freshness || 0)))
+            .slice(0, 12)
+            .map((r) => r.cand);
+        }} else {{
+          pool = candidates
+            .sort((a, b) => (Number(b.is_new || 0) - Number(a.is_new || 0))
+              || (Number(b.freshness || 0) - Number(a.freshness || 0))
+              || (Number((b.social || {{}}).match_pct || 0) - Number((a.social || {{}}).match_pct || 0)))
+            .slice(0, 30);
+        }}
         if (!pool.length) {{
           showToast("Nothing left to roll — restore watched titles first");
           return;
@@ -11062,7 +12469,6 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       const pairClientId = "tv-" + Math.random().toString(36).slice(2, 10);
       const HT_PAIR_REMOTE_URL = (VOICE_CFG && VOICE_CFG.remoteUrl) ||
         (location.origin + location.pathname.replace(/[^/]*$/, "") + "remote.html");
-      let pairOverlayOpen = false;
       let pairCode = "";
       let pairClient = null;
       let pairChannel = null;
@@ -11152,9 +12558,11 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
         if (!VOICE_CFG) return;
         const overlay = document.getElementById("ht-pair-overlay");
         if (!overlay) return;
+        pairReturnFocus = document.activeElement;
         pairOverlayOpen = true;
         overlay.hidden = false;
         overlay.classList.remove("is-closing");
+        invalidateTvNavCache();
         if (!pairCode) {{
           pairCode = newPairCode();
           pairRender();
@@ -11169,6 +12577,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       function closePairOverlayUi() {{
         const overlay = document.getElementById("ht-pair-overlay");
         if (!overlay || overlay.hidden) return;
+        pairOverlayOpen = false;
+        invalidateTvNavCache();
         let finished = false;
         const finish = function () {{
           if (finished) return;
@@ -11176,12 +12586,21 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           overlay.hidden = true;
           overlay.classList.remove("is-closing");
           // Keep the channel subscribed so later phone messages still land;
-          // only the overlay hides. Focus returns to the Phone button.
-          const btn = document.getElementById("ht-phone-btn");
+          // only the overlay hides. Focus returns to the opener or Phone button.
+          const btn = (pairReturnFocus && pairReturnFocus.isConnected && pairReturnFocus.offsetParent !== null)
+            ? pairReturnFocus
+            : document.getElementById("ht-phone-btn");
+          pairReturnFocus = null;
           if (btn && !btn.hidden) btn.focus({{ preventScroll: true }});
         }};
         overlay.classList.add("is-closing");
         setTimeout(finish, 300);
+      }}
+      const pairOverlayEl = document.getElementById("ht-pair-overlay");
+      if (pairOverlayEl) {{
+        pairOverlayEl.addEventListener("click", function (e) {{
+          if (e.target === pairOverlayEl) closePairOverlayUi();
+        }});
       }}
       document.querySelectorAll(".ht-phone-btn").forEach(function (btn) {{
         if (VOICE_CFG) btn.hidden = false;
@@ -11303,6 +12722,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
           label = (data ? data.title + " — " : "") + (plat ? "Open & Play on " + plat : "View details");
         }}
         else if (target.id === "ht-scroll-top") {{ okKey = "OK"; label = "Jump back to the top"; }}
+        else if (target.id === "ht-rate-control") {{ okKey = "◀ ▶"; label = "Left / Right to rate 1–5 stars"; }}
         else if (target.classList && target.classList.contains("ht-mood-pill")) {{
           label = "Show " + (target.textContent || "").replace(/\\s+/g, " ").trim() + " rail";
         }}
@@ -11337,6 +12757,81 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(refreshOverflow);
       else refreshOverflow();
 
+      // Responsive nav drawer (tablet icon rail + mobile bottom sheet) & bottom tab bar
+      (function initResponsiveShell() {{
+        const navToggle = document.getElementById("ht-nav-toggle");
+        const navClose = document.getElementById("ht-nav-close");
+        const navBackdrop = document.getElementById("ht-nav-backdrop");
+        const navDrawer = document.getElementById("ht-nav-drawer");
+        function setDrawer(open, focusTargetEl) {{
+          document.documentElement.classList.toggle("ht-nav-open", open);
+          if (navToggle) navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+          if (navBackdrop) navBackdrop.hidden = !open;
+          if (open && focusTargetEl) {{
+            setTimeout(() => {{
+              try {{ focusTargetEl.scrollIntoView({{ block: "start", behavior: "auto" }}); }} catch (_) {{}}
+            }}, 40);
+          }}
+        }}
+        window.htCloseNavDrawer = () => setDrawer(false);
+        if (navToggle) navToggle.addEventListener("click", () => setDrawer(!document.documentElement.classList.contains("ht-nav-open")));
+        if (navClose) navClose.addEventListener("click", () => setDrawer(false));
+        if (navBackdrop) navBackdrop.addEventListener("click", () => setDrawer(false));
+        document.addEventListener("keydown", (e) => {{
+          if (e.key === "Escape" && document.documentElement.classList.contains("ht-nav-open")) {{
+            e.preventDefault();
+            setDrawer(false);
+            if (navToggle) navToggle.focus({{ preventScroll: true }});
+          }}
+        }});
+        if (navDrawer) {{
+          navDrawer.addEventListener("click", (e) => {{
+            const hit = e.target.closest && e.target.closest(".ht-mood-pill, .ht-profile-btn, #ht-search-trigger, #ht-pick-likes, #ht-phone-btn, #ht-dice-btn");
+            if (hit && window.innerWidth <= 1024 && !IS_LOW_RAM_TV) setDrawer(false);
+          }});
+        }}
+        // Mobile bottom tabs
+        const tabs = document.querySelectorAll(".ht-bottom-tab");
+        function markTab(id) {{
+          tabs.forEach((t) => t.classList.toggle("is-active", t.id === id));
+        }}
+        const tHome = document.getElementById("ht-tab-home");
+        const tMoods = document.getElementById("ht-tab-moods");
+        const tFilters = document.getElementById("ht-tab-filters");
+        const tLib = document.getElementById("ht-tab-library");
+        const tRemote = document.getElementById("ht-tab-remote");
+        if (tHome) tHome.addEventListener("click", () => {{ setDrawer(false); markTab("ht-tab-home"); glideScroll(window, "y", 0); }});
+        if (tMoods) tMoods.addEventListener("click", () => {{ markTab("ht-tab-moods"); setDrawer(true, document.getElementById("ht-mood-bar")); }});
+        if (tFilters) tFilters.addEventListener("click", () => {{ markTab("ht-tab-filters"); setDrawer(true, document.querySelector(".ht-filter-bar")); }});
+        if (tLib) tLib.addEventListener("click", () => {{
+          setDrawer(false);
+          markTab("ht-tab-library");
+          const lib = document.getElementById("section-my_library");
+          if (lib) {{
+            lib.hidden = false;
+            lib.scrollIntoView({{ behavior: "smooth", block: "start" }});
+          }}
+        }});
+        if (tRemote) tRemote.addEventListener("click", () => {{
+          setDrawer(false);
+          const phoneBtn = document.getElementById("ht-phone-btn");
+          if (phoneBtn && !phoneBtn.hidden) phoneBtn.click();
+          else location.href = "remote.html";
+        }});
+        // Device-aware labels (touch vs remote vs desktop)
+        const rateHint = document.getElementById("ht-rate-hint");
+        const onboardSub = document.getElementById("ht-taste-onboard-sub");
+        const isTouchPrimary = !IS_LOW_RAM_TV && window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+        if (rateHint) {{
+          if (IS_LOW_RAM_TV) rateHint.textContent = "Left / Right to rate";
+          else if (isTouchPrimary) rateHint.textContent = "Tap a star to rate";
+          else rateHint.textContent = "Click or use Left / Right to rate";
+        }}
+        if (onboardSub && IS_LOW_RAM_TV) {{
+          onboardSub.textContent = "Pick three you love and this TV tunes its rails to your taste. Stored on this device only.";
+        }}
+      }})();
+
       applyFilters();
       renderLibrary();
 
@@ -11366,6 +12861,16 @@ def main() -> None:
     render_only = os.getenv("HT_RENDER_ONLY", "").strip() != "" and cache_path.exists()
     if render_only:
         catalog = json.loads(cache_path.read_text(encoding="utf-8"))
+        # Global year >= 2000 hygiene when loading .catalog_cache.json
+        for _bk in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "genre_expansion", "nov_spotlight"):
+            if isinstance(catalog.get(_bk), list):
+                catalog[_bk] = filter_modern_releases(catalog[_bk], min_year=MIN_RELEASE_YEAR)
+        for _mk, _mv in list((catalog.get("mood_rails") or {}).items()):
+            if isinstance(_mv, list):
+                catalog["mood_rails"][_mk] = filter_modern_releases(_mv, min_year=MIN_RELEASE_YEAR)
+        for _mk, _mv in list((catalog.get("monthly") or {}).items()):
+            if isinstance(_mv, list):
+                catalog["monthly"][_mk] = filter_modern_releases(_mv, min_year=MIN_RELEASE_YEAR)
         # Re-use the NLI teacher scores already stored on each cached movie so the
         # rails can be re-ranked (spotlight ordering, edge ranking) without a
         # second multi-minute model pass.

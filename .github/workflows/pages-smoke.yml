@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: pages-smoke-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   PAGES_URL: https://anjanikumarkarlapati.github.io/home-theatre-ai/
@@ -29,10 +29,16 @@ jobs:
         run: |
           event="${{ github.event_name }}"
           code="000"
+          remote_code="000"
+          voice_code="000"
           fresh="false"
           for i in $(seq 1 30); do
             code=$(curl -sS -o /tmp/live.html -w '%{http_code}' "$PAGES_URL" || true)
+            remote_code=$(curl -sS -o /dev/null -w '%{http_code}' "${PAGES_URL}remote.html" || true)
+            voice_code=$(curl -sS -o /dev/null -w '%{http_code}' "${PAGES_URL}voice-config.js" || true)
             if [ "$code" = "200" ] \
+              && [ "$remote_code" = "200" ] \
+              && [ "$voice_code" = "200" ] \
               && grep -q 'ht-rate-control' /tmp/live.html \
               && grep -q 'ht-likes-overlay' /tmp/live.html \
               && grep -q 'section-new_arrivals' /tmp/live.html \
@@ -72,8 +78,10 @@ jobs:
             sleep 10
           done
 
-          echo "status=$code fresh=$fresh"
+          echo "status=$code remote_status=$remote_code voice_status=$voice_code fresh=$fresh"
           test "$code" = "200"
+          test "$remote_code" = "200"
+          test "$voice_code" = "200"
           grep -q 'ht-rate-control' /tmp/live.html
           grep -q 'ht-likes-overlay' /tmp/live.html
           grep -q 'section-new_arrivals' /tmp/live.html
@@ -98,16 +106,107 @@ jobs:
           grep -q 'Daily 00:00 IST' /tmp/live.html
           test "$fresh" = "true"
 
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Set up Python for runtime daily-edit check
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ui.txt
+
+      - name: Cache Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-ui.txt') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Year-floor gate (live catalog, all languages >= 2000)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, re, sys
+
+          MIN_YEAR = 2000
+
+          def parse_year(movie):
+              for key in ("year", "release_date"):
+                  raw = str(movie.get(key) or "").strip()
+                  if len(raw) >= 4 and raw[:4].isdigit():
+                      return int(raw[:4])
+              return None
+
+          def iter_cache_movies(obj):
+              skip = {
+                  "classifier_model",
+                  "classifier_stats",
+                  "genre_expansion_report",
+                  "genre_counts",
+                  "outlier_report",
+                  "nov_stats",
+              }
+              if isinstance(obj, dict):
+                  if "title" in obj and ("id" in obj or "release_date" in obj or "year" in obj):
+                      yield obj
+                  else:
+                      for k, v in obj.items():
+                          if k in skip:
+                              continue
+                          yield from iter_cache_movies(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      yield from iter_cache_movies(item)
+
+          def check_movies(label, movies):
+              bad = []
+              for m in movies:
+                  yr = parse_year(m)
+                  if yr is None or yr < MIN_YEAR:
+                      lang = m.get("original_language") or m.get("lang_code") or m.get("lang") or "unknown"
+                      bad.append((m.get("title"), lang, m.get("year"), m.get("release_date")))
+              if bad:
+                  print(f"FAIL [{label}]: {len(bad)} movie(s) below year {MIN_YEAR} or missing valid year (all languages checked)")
+                  for row in bad[:15]:
+                      print("  -", row)
+                  return False
+              print(f"OK [{label}]: {len(movies)} movies, 0 pre-{MIN_YEAR} titles across all languages")
+              return True
+
+          ok = True
+          html = open("/tmp/live.html", encoding="utf-8").read()
+          match = re.search(r'<script[^>]*id="ht-catalog-data"[^>]*>(.*?)</script>', html, re.S)
+          if not match:
+              print("FAIL [/tmp/live.html]: missing #ht-catalog-data embedded JSON")
+              ok = False
+          else:
+              catalog = json.loads(match.group(1) or "{}")
+              items = list(catalog.values()) if isinstance(catalog, dict) else list(catalog)
+              ok = check_movies("live.html", items) and ok
+
+          if os.path.exists(".catalog_cache.json"):
+              cache = json.load(open(".catalog_cache.json", encoding="utf-8"))
+              seen = {}
+              for idx, m in enumerate(iter_cache_movies(cache)):
+                  seen[m.get("id") or f"title:{m.get('title')}:{idx}"] = m
+              ok = check_movies(".catalog_cache.json", list(seen.values())) and ok
+
+          if not ok:
+              sys.exit(1)
+          PY
 
       - name: Verify runtime daily-edit taste shelf (Playwright)
         shell: bash
         run: |
-          python -m pip install --quiet playwright
-          playwright install chromium
+          python -m pip install --quiet -r requirements-ui.txt
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
           python - <<'PY'
           import re
           from playwright.sync_api import sync_playwright
@@ -133,5 +232,20 @@ jobs:
               assert re.match(r"^\d{4}-\d{2}-\d{2}$", daily_key), f"bad data-taste-daily: {daily_key!r}"
               assert count_text.startswith("Daily edit · "), f"bad daily count label: {count_text!r}"
               print(f"Runtime daily-edit OK: {daily_key} | {count_text}")
+
+              assert page.locator("#ht-taste-home-empty").count() >= 1, "missing #ht-taste-home-empty in DOM"
+              assert page.locator("#ht-global-empty").count() >= 1, "missing #ht-global-empty in DOM"
+
+              mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
+              mobile_page.goto("file:///tmp/live.html", wait_until="domcontentloaded")
+              mobile_page.wait_for_function("() => document.documentElement.classList.contains('has-js')")
+              mobile_page.wait_for_timeout(300)
+              overflow = mobile_page.evaluate(
+                  "() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })"
+              )
+              assert overflow["sw"] <= overflow["iw"] + 1, (
+                  f"mobile horizontal overflow at 390x844: scrollWidth={overflow['sw']} innerWidth={overflow['iw']}"
+              )
+              print(f"Mobile 390x844 OK: scrollWidth={overflow['sw']} innerWidth={overflow['iw']}")
               browser.close()
           PY

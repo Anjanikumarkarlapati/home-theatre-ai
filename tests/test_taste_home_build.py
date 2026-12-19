@@ -130,3 +130,140 @@ def test_built_index_english_catalog_is_2000_plus_and_has_feel_good_romance() ->
     titles = {v.get("title") for v in en_movies}
     assert "Definitely, Maybe" in titles
     assert "The Girl Next Door" in titles
+
+
+def test_finalize_catalog_soft_penalizes_new_arrivals_and_dedupes_openers(monkeypatch) -> None:
+    from datetime import date
+    from generate_feed import finalize_catalog  # noqa: E402
+
+    monkeypatch.setenv("HT_NLI_MAX", "0")
+
+    def _m(mid: int, title: str, rdate: str, genres: list[int], mood: str, pop: float = 20.0, vote: float = 8.0) -> dict:
+        return {
+            "id": mid,
+            "title": title,
+            "original_language": "te",
+            "lang_code": "te",
+            "release_date": rdate,
+            "vote_average": vote,
+            "vote_count": 300,
+            "popularity": pop,
+            "genre_ids": genres,
+            "overview": f"{title} {mood} story.",
+            "platforms": ["Netflix"],
+            "moods": [mood],
+            "social": {"bayesian": vote, "social_score": 82.0, "match_pct": 90, "badge": "Trending"},
+        }
+
+    # First 6 are brand-new (within 21 days of 2026-12-10) so they land in new_arrivals[:6].
+    new_ones = [
+        _m(101 + i, f"Fresh {i}", f"2026-12-0{9 - i}", [53], "thriller", pop=35.0 - i, vote=8.6)
+        for i in range(6)
+    ]
+    # Older streaming items + sequel pair should surface first on fresh_ott / social_trending / mood_rails.
+    older_seq1 = _m(201, "Pushpa: The Rise", "2026-10-15", [28, 53], "thriller", pop=32.0, vote=8.4)
+    older_seq2 = _m(202, "Pushpa 2: The Rule", "2026-10-10", [28, 53], "thriller", pop=31.0, vote=8.3)
+    older_alt = _m(203, "Kshanam", "2026-10-01", [53, 9648], "thriller", pop=30.0, vote=8.2)
+    comedy_alt = _m(204, "Jathi Ratnalu", "2026-09-12", [35], "comedy", pop=29.0, vote=8.1)
+    family_alt = _m(205, "Hi Nanna", "2026-09-01", [18, 10751], "family", pop=28.0, vote=8.1)
+
+    all_items = [*new_ones, older_seq1, older_seq2, older_alt, comedy_alt, family_alt]
+    catalog = {
+        "year": 2026,
+        "current_month": 12,
+        "hero": new_ones[0],
+        "fresh_ott": [dict(m) for m in all_items],
+        "social_trending": [dict(m) for m in all_items],
+        "classics_2000s": [],
+        "mood_rails": {
+            "comedy": [dict(new_ones[0]), dict(comedy_alt), dict(older_seq1)],
+            "thriller": [dict(new_ones[0]), dict(older_seq1), dict(older_seq2), dict(older_alt)],
+            "family": [dict(new_ones[1]), dict(family_alt)],
+        },
+        "monthly": {"12": [dict(m) for m in new_ones] + [dict(older_alt)]},
+    }
+
+    finalize_catalog(catalog, today=date(2026, 12, 10))
+    assert catalog["new_arrivals_day"] == "2026-12-10"
+    new_top6 = {int(m["id"]) for m in catalog["new_arrivals"][:6]}
+    assert int(catalog["fresh_ott"][0]["id"]) not in new_top6
+    assert int(catalog["social_trending"][0]["id"]) not in new_top6
+    assert int(catalog["nov_spotlight"][0]["id"]) not in new_top6
+
+    thriller_titles = [m["title"] for m in catalog["mood_rails"]["thriller"]]
+    # Sequel cluster Pushpa / Pushpa 2 must not occupy adjacent opening slots [0, 1].
+    assert not (
+        thriller_titles[0].startswith("Pushpa") and thriller_titles[1].startswith("Pushpa")
+    ), thriller_titles
+    for m in catalog["fresh_ott"]:
+        assert "% match" not in str(m.get("why") or "").lower(), m.get("why")
+
+
+def test_render_html_ships_css_fixes_paddles_and_empty_states() -> None:
+    out = render_html(_feeds(), updated_utc="2026-12-16 12:00 UTC")
+    assert "html:not(.is-tv) :root" not in out
+    assert ":root:not(.is-tv)" in out
+    assert "html.ht-easy.is-tv, html.ht-easy.ht-tv" in out
+    for token in (
+        'id="ht-taste-home-paddles"',
+        'data-target-rail="rail-taste_home"',
+        'id="ht-taste-home-empty"',
+        'id="ht-taste-home-reset-filters"',
+        'id="ht-global-empty"',
+        'id="ht-global-reset-filters"',
+        '<div class="ht-likes-head" data-tv-row="controls">',
+        '<div class="ht-likes-actions" data-tv-row="controls">',
+        '<div class="ht-pair-code-row" data-tv-row="controls">',
+        "#ht-rate-control",
+    ):
+        assert token in out, token
+
+
+def test_hidden_gems_uses_new_arrivals_day() -> None:
+    feeds = {
+        "year": 2025,
+        "current_month": 5,
+        "new_arrivals_day": "2025-05-15",
+        "hero": None,
+        "fresh_ott": [
+            {
+                "id": 9001 + i,
+                "title": f"Gem {i}",
+                "original_language": "te",
+                "lang_code": "te",
+                "telugu_conf": 90,
+                "release_date": "2021-04-01",
+                "vote_average": 8.3,
+                "popularity": 2.0 + i * 0.1,
+                "genre_ids": [18],
+                "platforms": ["Netflix"],
+                "moods": ["family"],
+                "social": {"bayesian": 8.1, "social_score": 80, "match_pct": 88, "badge": "Gem"},
+            }
+            for i in range(15)
+        ] + [
+            {
+                "id": 9999,
+                "title": "Brand New Gem Candidate",
+                "original_language": "te",
+                "lang_code": "te",
+                "telugu_conf": 90,
+                "release_date": "2025-05-10",
+                "vote_average": 8.6,
+                "popularity": 1.0,
+                "genre_ids": [18],
+                "platforms": ["Netflix"],
+                "moods": ["family"],
+                "social": {"bayesian": 8.5, "social_score": 85, "match_pct": 92, "badge": "New"},
+            }
+        ],
+        "social_trending": [],
+        "classics_2000s": [],
+        "mood_rails": {},
+        "monthly": {"5": []},
+    }
+    out = render_html(feeds, updated_utc="2025-05-15 12:00 UTC")
+    sec_start = out.index('id="section-hidden_gems"')
+    sec_end = out.index("</section>", sec_start)
+    gem_section = out[sec_start:sec_end]
+    assert 'data-movie-id="9999"' not in gem_section

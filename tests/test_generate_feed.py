@@ -979,7 +979,7 @@ def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
     assert "invalidateTvNavCache" in html_out
 
     # 5. View All & secondary surface scrolling fixes
-    assert 'el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel")' in html_out
+    assert 'el.closest(".ht-viewall-panel, .ht-search-panel, .ht-pair-panel, .ht-likes-panel")' in html_out
     assert "scroll-padding-top: 72px;" in html_out
     assert "viewAllRenderToken" in html_out
     assert "const INITIAL_BATCH = 36;" in html_out
@@ -998,7 +998,8 @@ def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
     assert "const baseLeft = getGlideTarget(rail, \"x\");" in html_out
     assert "Math.pow(1 - t, 3)" in html_out
     assert "transition: background-image" not in html_out
-    assert "animation: htScaleIn var(--duration-medium) var(--ease-entrance) forwards;" in html_out
+    assert "animation: htScaleIn var(--duration-medium) var(--ease-entrance) forwards;" not in html_out
+    assert ".ht-rail .ht-card { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }" in html_out
 
     # 7. Zoom-safe vertical framing in overlay & window scrollers
     assert "sRect.height / scroller.clientHeight" in html_out

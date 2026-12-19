@@ -7,6 +7,10 @@ on:
     paths:
       - "*.py"
       - "tests/**"
+      - "tools/**"
+      - "supabase/**"
+      - "remote.html"
+      - "voice-config.js"
       - "requirements.txt"
       - "requirements-ui.txt"
       - ".github/workflows/ci.yml"

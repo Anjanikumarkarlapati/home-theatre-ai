@@ -85,3 +85,23 @@
   - home-theatre-ai/tests/test_recommender.py, test_taste_home_build.py, test_taste_home.py
   - home-theatre-ai/.github/workflows/_python-tests.yml, ui-tests.yml, weekly-update.yml
   Verification: recommender+classifier+genre_expansion -> 46 passed; taste_home+build -> 14 passed (TV/tablet/laptop/mobile); workflow YAMLs OK
+
+
+[2026-12-19T11:48:00+05:30] Swarm run: Agent Reach research (§8 + architecture plan + PRD), global year >= 2000 enforcement across all languages (63 pre-2000 + 11 outliers purged, +83 curated 2000+/2024-2026 TMDB titles -> 1,324 unique, (500) Days of Summer fixed to 2009), recommender.py Bayesian/TF-IDF/MMR/evaluate_catalog_model upgrades, client Movies for You MMR + recency + hard-negative suppression, Mobbin-style cross-device UI/UX polish (TV/Phone/Tablet/Laptop), Bug 1 (back/jump after rating) & Bug 2 (failing home animations) fixes, fan_consensus propagation, dynamic OTT pill hiding, CI/CD workflow hardening, and Playwright cross-device test suite.
+  Files changed:
+  - docs/RECOMMENDATION_RESEARCH.md, docs/plans/2026-12-19-recsys-architecture-and-ui-redesign.md, PRD.md, progress.txt
+  - recommender.py, genre_expansion.py, agent_reach_sources.py, telugu_classifier.py
+  - generate_feed.py, index.html, remote.html, .catalog_cache.json (ignored)
+  - .github/workflows/_python-tests.yml, build-apk.yml, ci.yml, pages-smoke.yml, ui-tests.yml, weekly-update.yml
+  - tests/test_recommender.py, tests/test_genre_expansion.py, tests/test_agent_reach_sources.py, tests/test_generate_feed.py, tests/test_rating_alike.py, tests/test_taste_home.py, tests/test_taste_home_build.py, tests/test_voice_pairing.py, tests/test_tv_nav_and_mobile_polish.py, tests/test_ui_rating_and_animations.py
+  Verification (fresh, read-only verifier):
+  - Global year >= 2000 audit: cache_total=1324 pre2000_cache=0 missing_year_cache=0 html_total=1324 pre2000_html=0 missing_year_html=0 genre_expansion_missing_fc=0
+  - recommender.evaluate_catalog_model (index.html): passed=true, ndcg_at_10=0.5726, mmr_ndcg_at_10=0.5373, genre_coverage=0.8421, diversity_score=0.9611 (+0.0471 MMR lift), pre_2000_count=0, outlier_count=0, modern_ratio=1.0
+  - Pytest targeted (post-rebuild): tests/test_generate_feed.py tests/test_genre_expansion.py tests/test_ott_redirects.py tests/test_ui_rating_and_animations.py -> 40 passed, 7 warnings in 144.74s
+  - Pytest recsys unit: tests/test_recommender.py tests/test_genre_expansion.py tests/test_agent_reach_sources.py tests/test_telugu_classifier.py -> 66 passed in 2.62s
+  - Pytest rating alike: tests/test_rating_alike.py -> 8 passed in 60.42s
+  - Pytest prior full suite: 220 passed, 3 failed (all 3 fixed & re-verified passing in the 40-test run above)
+  - Workflow YAML validation: YAML OK (all 6 workflows)
+  - Sloplint (editorial): 1 FAIL (pre-existing waived real TMDB title "LGBT - A Legal Battle"), 0 new FAILs
+  - Security & hygiene: 0 added secrets/unsafe DOM/exec; minimal workflow permissions; .env/.catalog_cache.json ignored
+  Note: mobbin_mobbin MCP tools were unavailable in this session; design-system-token polish applied directly. Remaining 183 tests from the 223-test suite were not re-run a second time after the final targeted index.html rebuild.

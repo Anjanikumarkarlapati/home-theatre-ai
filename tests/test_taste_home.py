@@ -576,3 +576,198 @@ def test_taste_home_tablet_and_english_feel_good_romance(browser: Any) -> None:
         assert "Director:" in cred_txt and "Cast:" in cred_txt, cred_txt
     finally:
         ctx.close()
+
+
+def test_three_star_excluded_from_anchors_and_same_director_cast_reason(browser: Any) -> None:
+    """3★ ratings must never appear as Like/More like anchors; shared director/cast surfaces in reasons."""
+    ctx, page = _open(browser, 1280, 800)
+    try:
+        ids = _movie_ids(page)
+        # Seed ONLY a 3-star ("Okay") rating: shelf opens, but 3★ must not be cited as a positive anchor.
+        _seed(
+            page,
+            "desktop",
+            ratings={ids["athadu"]: 3},
+            last={"type": "rated", "id": int(ids["athadu"]), "value": 3},
+        )
+        _reload(page)
+        assert page.locator("#section-taste-home").is_visible()
+        spot = _spot_state(page)
+        assert spot["sub"] == "Tailored from your 1 rating. Updates the moment you rate."
+        all_reasons = [spot["reason"]] + [c["why"] for c in spot["cards"]]
+        assert all("Athadu" not in r for r in all_reasons), f"3★ rating leaked into anchor reason: {all_reasons}"
+
+        # Seed a 5-star title that shares a director with another catalog title (plus a second 5-star
+        # title as last signal so card picks cite the shared-director anchor via bestTasteAnchor).
+        pair = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                const list = Object.values(cat).filter((m) => (m.lang_code || 'te') === 'te' && !m.is_dub);
+                const byDir = new Map();
+                list.forEach((m) => {
+                    const d = String(m.director || '').split(',')[0].trim().toLowerCase();
+                    if (!d) return;
+                    if (!byDir.has(d)) byDir.set(d, []);
+                    byDir.get(d).push(m);
+                });
+                for (const [, group] of byDir) {
+                    if (group.length >= 2) {
+                        const other = list.find((m) => !group.some((g) => g.id === m.id) && (m.moods || [])[0] !== (group[0].moods || [])[0]);
+                        if (other) return { seedId: String(group[0].id), seedTitle: group[0].title, otherId: String(other.id) };
+                    }
+                }
+                return null;
+            }"""
+        )
+        assert pair is not None, "expected a Telugu director pair in catalog"
+        _seed(
+            page,
+            "desktop",
+            ratings={pair["seedId"]: 5, pair["otherId"]: 5},
+            last={"type": "rated", "id": int(pair["otherId"]), "value": 5},
+        )
+        _reload(page)
+        dir_spot = _spot_state(page)
+        card_reasons = [c["why"] for c in dir_spot["cards"]]
+        assert any(
+            ("same director" in r or "same cast" in r) and r.startswith(("Like ", "More like "))
+            for r in card_reasons
+        ), card_reasons
+    finally:
+        ctx.close()
+
+
+def test_ignored_steers_picks_without_inflating_summary_counts(browser: Any) -> None:
+    """Not-for-me titles steer away from their mood without changing rating/like/watched counts."""
+    ctx, page = _open(browser, 1280, 800)
+    try:
+        ids = _movie_ids(page)
+        horror_ids = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                return Object.values(cat)
+                    .filter((m) => (m.lang_code || 'te') === 'te' && (m.moods || [])[0] === 'horror')
+                    .slice(0, 3)
+                    .map((m) => Number(m.id));
+            }"""
+        )
+        assert horror_ids
+        _seed(
+            page,
+            "desktop",
+            ratings={ids["athadu"]: 5},
+            last={"type": "rated", "id": int(ids["athadu"]), "value": 5},
+        )
+        page.evaluate(
+            "(ignored) => localStorage.setItem('ht_ai_ignored_v1', JSON.stringify(ignored))",
+            horror_ids,
+        )
+        _reload(page)
+        spot = _spot_state(page)
+        assert spot["sub"] == "Tailored from your 1 rating. Updates the moment you rate."
+        assert any("Less of" in cell and "Horror" in cell for cell in spot["dna"]), spot["dna"]
+        ignored_strs = {str(i) for i in horror_ids}
+        assert spot["id"] not in ignored_strs
+        assert all(c["id"] not in ignored_strs for c in spot["cards"])
+    finally:
+        ctx.close()
+
+
+def test_pure_negative_profile_fallback_and_taste_aware_roll(browser: Any) -> None:
+    """Pure 1-star negative profile keeps the taste shelf alive and steers Roll for tonight."""
+    ctx, page = _open(browser, 1280, 800)
+    try:
+        neg_ids = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                return Object.values(cat)
+                    .filter((m) => (m.lang_code || 'te') === 'te' && (m.moods || []).includes('horror'))
+                    .slice(0, 3)
+                    .map((m) => String(m.id));
+            }"""
+        )
+        assert len(neg_ids) >= 2
+        _seed(
+            page,
+            "desktop",
+            ratings={neg_ids[0]: 1, neg_ids[1]: 1},
+            last={"type": "rated", "id": int(neg_ids[1]), "value": 1},
+        )
+        _reload(page)
+        assert page.locator("#section-taste-home").is_visible()
+        spot = _spot_state(page)
+        assert spot["id"] and len(spot["cards"]) >= 4
+        assert all("horror" not in c["moods"].split(",") for c in spot["cards"]), spot["cards"][:4]
+
+        # Roll for tonight must use the taste model and avoid the 1-star disliked mood.
+        page.locator("#ht-dice-btn").click()
+        page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+        rolled_title = page.locator("#ht-modal-title").inner_text().strip()
+        rolled_moods = page.evaluate(
+            """(title) => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                const hit = Object.values(cat).find((m) => m.title === title);
+                return hit ? (hit.moods || []) : [];
+            }""",
+            rolled_title,
+        )
+        assert "horror" not in rolled_moods, (rolled_title, rolled_moods)
+    finally:
+        ctx.close()
+
+
+def test_likes_picker_cold_start_samples_across_moods(browser: Any) -> None:
+    ctx, page = _open(browser, 1280, 800)
+    try:
+        page.locator("#ht-pick-likes").click()
+        page.wait_for_function("() => !document.getElementById('ht-likes-overlay').hidden")
+        first_moods = page.evaluate(
+            """() => {
+                const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent);
+                return Array.from(document.querySelectorAll('#ht-likes-list .ht-like-row'))
+                    .slice(0, 7)
+                    .map((row) => {
+                        const m = cat[row.getAttribute('data-like-id') || ''];
+                        return m && m.moods && m.moods[0] ? m.moods[0] : '';
+                    });
+            }"""
+        )
+        assert len(set(m for m in first_moods if m)) >= 4, first_moods
+    finally:
+        ctx.close()
+
+
+def test_multi_signal_per_movie_cap_prevents_drowning_out_other_ratings(browser: Any) -> None:
+    """One liked+watched+5★ title (capped <= 2.2) must not beat two distinct 5★ titles."""
+    ctx, page = _open(browser, 1280, 800)
+    try:
+        picks = page.evaluate(
+            """() => {
+                const cat = Object.values(JSON.parse(document.getElementById('ht-catalog-data').textContent))
+                    .filter((m) => (m.lang_code || 'te') === 'te' && !m.is_dub);
+                const pure = (mood, disallow) => cat.filter((m) => {
+                    const ms = m.moods || [];
+                    return ms[0] === mood && !disallow.some((d) => ms.includes(d));
+                });
+                const horrors = pure('horror', ['comedy', 'romance', 'family']);
+                const comedies = pure('comedy', ['horror']);
+                if (horrors.length >= 1 && comedies.length >= 2) {
+                    return { heavyId: String(horrors[0].id), pairIds: [String(comedies[0].id), String(comedies[1].id)] };
+                }
+                return null;
+            }"""
+        )
+        assert picks is not None
+        _seed(
+            page,
+            "desktop",
+            ratings={picks["heavyId"]: 5, picks["pairIds"][0]: 5, picks["pairIds"][1]: 5},
+            likes=[picks["heavyId"]],
+            watched=[picks["heavyId"]],
+            last={"type": "rated", "id": int(picks["pairIds"][1]), "value": 5},
+        )
+        _reload(page)
+        spot = _spot_state(page)
+        assert spot["dna"] and "Comedy" in spot["dna"][0], spot["dna"]
+    finally:
+        ctx.close()

@@ -1,7 +1,37 @@
-# Home Theatre AI — English Upgrade, ML Hygiene, Cross-Device UX & CI/CD PRD
+# Home Theatre AI — 2026-12-19 RecSys, Global 2000+ Hygiene, Mobbin UI/UX & CI/CD PRD
 
-Design thesis: `docs/plans/2026-12-16-english-ux-design-thesis.md`
+Architecture plan: `docs/plans/2026-12-19-recsys-architecture-and-ui-redesign.md`
+Research log: `docs/RECOMMENDATION_RESEARCH.md` (§8)
 
+## Phase 1: Research & Data Collection
+- [x] Task 1: Run `agent-reach` (`web`, `github`, `site:reddit.com` + `search_web` fallback) covering hybrid recsys/MMR, implicit+explicit feedback fusion, cross-device streaming UI/UX, and missing 2024-2026/2000+ Telugu/Hindi/English titles; append §8 to `docs/RECOMMENDATION_RESEARCH.md` and write `docs/plans/2026-12-19-recsys-architecture-and-ui-redesign.md` -> verify: `python -c "from pathlib import Path; assert '2026-12-19 Agent Reach Architecture & Recsys Research' in Path('docs/RECOMMENDATION_RESEARCH.md').read_text(encoding='utf-8'); assert Path('docs/plans/2026-12-19-recsys-architecture-and-ui-redesign.md').exists()"`
+
+## Phase 2: Global `year >= 2000` Removal & Data Hygiene
+- [x] Task 2: Enforce `MIN_RELEASE_YEAR = 2000`, `is_modern_release(movie, min_year=2000)`, and `filter_modern_releases(movies, min_year=2000)` across ALL languages (`te`, `hi`, `en`, `ta`) in `recommender.py`, `genre_expansion.py`, `agent_reach_sources.py`, `telugu_classifier.py`, and `generate_feed.py`, removing the 63 pre-2000 cached movies (`hi`: 47, `te`: 16) and any pre-2000 seed entries -> verify: `python -m pytest tests/test_recommender.py tests/test_genre_expansion.py tests/test_agent_reach_sources.py tests/test_telugu_classifier.py -q`
+
+## Phase 3: Model, Diversity & Prediction Upgrade
+- [x] Task 3: Upgrade `recommender.py` with calibrated Bayesian quality, freshness decay, TF-IDF cosine similarity, `mmr_rerank(candidates, lambda_param=0.72, limit=...)`, and `evaluate_catalog_model(movies)` offline evaluation (`ndcg_at_10`, `genre_coverage`, `language_balance`, `diversity_score`, `pre_2000_count == 0`, `outlier_count`), keeping backward-compatible exports -> verify: `python -m pytest tests/test_recommender.py -q`
+- [x] Task 4: Upgrade client-side **Movies for You** engine in `generate_feed.py` / `index.html` with slow/fast recency half-life (`~180d` explicit vs `~14d` implicit), hard negative suppression for 1-2 star / "Not for me", cold-start metadata fallback, and concise anchor explanations -> verify: `python -m pytest tests/test_taste_home.py tests/test_rating_alike.py -q`
+
+## Phase 4: New Movie Updates (Strictly `year >= 2000`)
+- [x] Task 5: Add missing acclaimed 2024-2026 and 2000+ Telugu, Hindi, and English titles from `docs/RECOMMENDATION_RESEARCH.md` §8.4 into `genre_expansion.py` / `agent_reach_sources.py` (fixing mis-tagged years such as `(500) Days of Summer` if present), refresh `.catalog_cache.json` and rebuild `index.html` -> verify: `python -m pytest tests/test_genre_expansion.py tests/test_agent_reach_sources.py -q`
+
+## Phase 5: Mobbin UI/UX Redesign & Bug Fixes
+- [x] Task 6: Apply Mobbin-grounded cross-device modal/shelf redesign (TV `1280x720` 10-foot safe zone & focus ring, desktop `1280x800+` dialog, tablet `768x1024` split layout, mobile `390x844` bottom sheet & >=44px touch targets) in `generate_feed.py` / `index.html` -> verify: `python -m pytest tests/test_tv_nav_and_mobile_polish.py -q`
+- [x] Task 7: Fix going-back-after-rating bug (preserve caller card focus and rail/page scroll offset when rating inside modal and dismissing/pressing Back) and stabilize home animations (GPU `transform`/`opacity` only, no replay flicker on re-render, `prefers-reduced-motion` support) -> verify: `python -m pytest tests/test_ui_rating_and_animations.py -q`
+
+## Phase 6: Playwright Cross-Device Verification
+- [x] Task 8: Run Playwright suites across TV (`1280x720`), desktop (`1280x800+`), tablet (`768x1024`), and mobile (`390x844`) covering rating + back-navigation focus/scroll restoration, home animation stability, zero pre-2000 titles across all languages, and zero horizontal overflow -> verify: `python -m pytest tests/test_ui_rating_and_animations.py tests/test_taste_home.py tests/test_rating_alike.py tests/test_tv_nav_and_mobile_polish.py -q`
+
+## Phase 7: CI/CD Improvements
+- [x] Task 9: Update `.github/workflows/*.yml` with concurrency groups, pip + Playwright caching, all-language `year >= 2000` gate, `recommender.evaluate_catalog_model` quality gate, explicit Playwright test list with `if: failure()` artifact upload, and minimal `contents: read` permissions -> verify: `python -c "import glob, yaml; [yaml.safe_load(open(f, encoding='utf-8')) for f in glob.glob('.github/workflows/*.yml')]; print('YAML OK')"`
+
+## Phase 8: Final Verification & Git Push
+- [x] Task 10: Run full test suite, verify zero pre-2000 movies across `index.html` and `.catalog_cache.json`, confirm clean git status (no `working.md` or secrets staged), commit, and push to `origin/main` -> verify: `python -m pytest tests -q`
+
+---
+
+## Completed Baseline (2026-12-16)
 - [x] Task 1: Document 2026-12-16 Reddit/blog/cross-device research in `docs/RECOMMENDATION_RESEARCH.md` and verify `docs/plans/2026-12-16-english-ux-design-thesis.md` -> verify: `python -c "from pathlib import Path; assert Path('docs/plans/2026-12-16-english-ux-design-thesis.md').exists()"`
 - [x] Task 2: Remove pre-2000 English (`lang_code == 'en'`) movies from English catalog/expansion/rails and seed *Definitely, Maybe* (2008), *The Girl Next Door* (2004), and Reddit-backed 2000s+ feel-good romance & hidden-gem English titles in `generate_feed.py` / `genre_expansion.py` -> verify: `python -m pytest tests/test_genre_expansion.py tests/test_generate_feed.py -q`
 - [x] Task 3: Add outlier detection, strict English/Telugu data segregation, and category/hidden-gem model validation across `recommender.py`, `genre_expansion.py`, and `telugu_classifier.py` with unit tests -> verify: `python -m pytest tests/test_recommender.py tests/test_telugu_classifier.py tests/test_genre_expansion.py -q`

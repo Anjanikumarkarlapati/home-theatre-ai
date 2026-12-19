@@ -237,3 +237,88 @@ Method: `agent-reach` (`web` channel) + web search across Netflix Tech Blog, Jio
 Anchor vibe: *Definitely, Maybe* (2008) & *The Girl Next Door* (2004) — warm, nostalgic, energetic 2000s+ rom-coms and hidden gems:
 - *Definitely, Maybe* (2008), *The Girl Next Door* (2004), *A Lot Like Love* (2005), *Just Like Heaven* (2005), *Music and Lyrics* (2007), *Chasing Liberty* (2004), *First Daughter* (2004), *Win a Date with Tad Hamilton!* (2004), *It's a Boy Girl Thing* (2006), *Nick and Norah's Infinite Playlist* (2008), *She's Out of My League* (2010), *Take Me Home Tonight* (2011).
 - All English recommendations and category pools must enforce `release_year >= 2000` (pre-2000 English outliers excluded).
+
+---
+
+## 2026-12-19 Agent Reach Architecture & Recsys Research
+
+Using the agent-reach skill (channel `web` / Exa backend + channel `github` / `gh` backend; channel `reddit` hung on OpenCLI browser fallback and was substituted with `agent-reach web search` `site:reddit.com` queries and `search_web`).
+
+### 8.1 Hybrid Movie Recommendation Pipelines (Candidate Generation -> Feature Scoring -> MMR -> Calibrated Explanations)
+
+| Source | Concrete Takeaway | Action for Home Theatre AI |
+|---|---|---|
+| [`aryanchougule/youtube_video_recommender_system` — `rerank.py`](https://github.com/aryanchougule/youtube_video_recommender_system/blob/main/src/recsys/policy/rerank.py) | Pointwise rankers score items independently and stack near-duplicates. Stage 3 policy reranking applies a bounded multiplicative freshness lift (`1 + w * 0.5^(age/halflife)`, e.g. `w=0.08`, breaking ties without overriding relevance), then greedy MMR (`lambda=0.72`) where redundancy blends text cosine with a coarse category indicator (`sim = (1 - w) * cos + w * 1[cat_a == cat_b]`, `w=0.25`) plus a hard per-source cap (relaxing only if all remaining items are capped) and reserved exploration slots. | Adopt `mmr_rerank(candidates, lambda_param=0.72, limit=...)` with genre/franchise redundancy penalty and hard run caps so rails avoid clustering sequels or identical genres. |
+| [`sonicx161/aiomanager` — `recommendation-engine.ts`](https://github.com/sonicx161/aiomanager/blob/main/src/lib/recommendation-engine.ts) | Production JS engine uses `RECENCY_HALF_LIFE_DAYS = 180`, `TRUST_THRESHOLD_M = 500` (Bayesian shrinkage), `DEFAULT_MAX_SEEDS = 15`, `DEFAULT_RAIL_SIZE = 20`, and `MMR_LAMBDA = 0.7` with genre-Jaccard penalty in `mmrRerank`. Seed weight is `engagement * exp(-daysSince / RECENCY_HALF_LIFE_DAYS)`. | Mirror this compact, dependency-free MMR + recency-decay formula in the client-side **Movies for You** engine. |
+| [`meet7364/movie-rec-system`](https://github.com/meet7364/movie-rec-system) | Normalizes heterogeneous candidate scores (CF/popularity vs content cosine) to `[0, 1]` before linear blending, tracks `S_recent` (`recently_shown`) in the MMR penalty to stop cross-session repetition, and evaluates offline with per-user chronological 80/20 split (`r >= 4.0` relevant) on Precision@10, Recall@10, NDCG@10, and Catalog Coverage. | Add min-max / rank normalization before blending Bayesian quality, freshness, and content similarity; include `evaluate_catalog_model(movies)` offline harness measuring `ndcg_at_10`, `genre_coverage`, `language_balance`, `diversity_score`, `pre_2000_count`, and `outlier_count`. |
+| [`mohammmad-ishaq-rizvi/CineMatch-Hybrid-Movie-Recommendation-System`](https://github.com/mohammmad-ishaq-rizvi/CineMatch-Hybrid-Movie-Recommendation-System), [`Khoa15032004/CineMatch-Movie-Recommendation-System`](https://github.com/Khoa15032004/CineMatch-Movie-Recommendation-System), [`kaushiks2026/Hybrid-Recommendation-Engine`](https://github.com/kaushiks2026/Hybrid-Recommendation-Engine), [`Suyogkamath01/smartrec-ai`](https://github.com/Suyogkamath01/smartrec-ai), [`nelyviradiya1234/smartrec-movie-recommender`](https://github.com/nelyviradiya1234/smartrec-movie-recommender) | Convergent 2026 open-source architecture: TF-IDF / embedding content similarity + Bayesian rating prior + adaptive cold-start weighting + MMR reranking + calibrated human-readable explanations. | Standardize on this exact 4-stage pipeline in `recommender.py` with backward-compatible exports and honest anchor-based explanations ("Like X, same mood"). |
+
+### 8.2 Implicit + Explicit Feedback Fusion (Recency Half-Life, Negative Suppression, Cold Start)
+
+| Source | Concrete Takeaway | Action for Home Theatre AI |
+|---|---|---|
+| [`dolesh123/Cinematch-AI`](https://github.com/dolesh123/Cinematch-AI) | Exponential interaction decay `W_i(t) = W_base * exp(-lambda * delta_t)` with `lambda = 0.05` (`t_1/2 ~ 14 days`) for short-term mood shifts (contrast with 180-day profile decay for long-term taste). | Separate fast-decay session intent (~14-day half-life on recent OTT launches/clicks) from slow-decay explicit ratings (~180-day half-life on 1-5 star ratings and likes). |
+| [Recency augmented hybrid collaborative movie recommendation system (`doi:10.1007/s41870-021-00769-w`)](https://doi.org/10.1007/s41870-021-00769-w) | Weighting historical ratings by recency improves top-N relevance over static rating averages when user taste drifts over time. | Timestamp local ratings/likes/launches so newer explicit ratings dominate anchor selection. |
+| [Negative Feedback for Music Personalization (`arXiv:2406.04488`, Jun 2024)](https://arxiv.org/html/2406.04488) | Ablation on Spotify/Pandora datasets: adding real negative feedback raised test accuracy by ~6%; removing hard negatives dropped accuracy by **-5.4% (Spotify) and -6.3% (Pandora)**, far larger than positive-input tweaks (-0.5% to -0.6%). Too many random negatives degrade accuracy via false negatives; explicit negatives outperform random sampling. | Treat 1-2 star ratings and "Not for me" dismissals as **hard negative anchors** that subtract similarity from matching genres/directors/themes and suppress near-duplicates without hiding unrelated films. |
+| [Explicit Feedbacks Meet with Implicit Feedbacks (`arXiv:1810.12770`)](https://arxiv.org/html/1810.12770v1) | Combining explicit ratings (reliability/preference signal) with implicit views (broad coverage) substantially reduces cold-start MSE on Movies and TV (1.177 vs 1.533 ItemCF for cold-start items; 1.113 vs 1.567 ItemCF for cold-start users, <4 ratings threshold). | Keep Pick-3 onboarding + metadata cold-start scoring active whenever `<4` explicit ratings exist; fuse implicit OTT launches and modal views with lower weight than explicit 1-5 star ratings. |
+| [Springer JAIHC (2023) `s12652-023-04714-6`](https://link.springer.com/article/10.1007/s12652-023-04714-6) & [ESWA (2023) `120855`](https://dlnext.acm.org/doi/10.1016/j.eswa.2023.120855) | Refining noisy implicit feedback against explicit ratings prevents accidental clicks or abandoned plays from dominating the taste vector. | Cap implicit-signal contribution so explicit low ratings override OTT launch signals immediately. |
+
+### 8.3 Cross-Device Streaming UI/UX, Mobbin Patterns & Animation Stability
+
+| Source | Concrete Takeaway | Action for Home Theatre AI |
+|---|---|---|
+| [Smashing Magazine: Designing For TV (Part 2, Sep 2025)](https://www.smashingmagazine.com/2025/09/designing-tv-principles-patterns-practical-guidance/) | Horizontal content shelves remain the TV standard; deep navigation increases keypress distance back to the top/side menu (Back shortcut must jump straight back). Typing "hey there" takes ~9 taps on mobile vs ~38 D-pad presses on TV, making voice / phone-remote entry essential. | Keep Back-button shortcut behavior deterministic so returning from a modal or rating action restores exact rail/card focus and scroll offset instead of jumping to top or trapping focus. |
+| [LukeW: Multi-Device Design at Netflix](https://www.lukew.com/ff/1339/web-app-masters-multi-device-design-at-netflix) & [Netflix WebKit TV UI Slides](https://www.slideshare.net/slideshow/netflix-webkitbased-ui-for-tv-devices-9168822/9168822) | Adapt layout/interaction to posture and input (lean-back LRUD vs lean-forward mouse vs one-thumb touch); minimum **44px** targets on mobile/tablet/TV; "user settles" debounce (**200-300ms**) before triggering heavy backdrop/metadata updates; avoid running animations concurrently with key input to prevent dropped frames; preserve continuity across overlays to avoid change blindness. | Debounce hero/preview updates on rapid D-pad movement; replace layout-thrashing animations on home rails with GPU-composited `transform`/`opacity` only, guard against animation replay on re-render, and respect `prefers-reduced-motion`. |
+| [Mobbin: Netflix Web Show Detail Flow](https://mobbin.com/explore/flows/41d7c0ed-71de-4f39-a88a-bcc64ea4dad0), [Web TV Show & Movie Detail](https://mobbin.com/explore/web/screens/tv-show-movie-detail), [Netflix iOS Flow](https://mobbin.com/explore/flows/04a034f6-1404-45f2-a05f-0b911473f427), [Apple TV iOS Flow](https://mobbin.com/explore/flows/3d9ba6b2-394a-4c0f-b97d-2bc111b1ecb1), [Mobile Movie Detail](https://mobbin.com/explore/mobile/screens/tv-show-movie-detail) | Shared streaming modal anatomy: clear hero/backdrop header, primary Watch/Stream CTA, compact inline rating + watchlist controls, metadata strip (year/genre/director/cast), "More Like This" tab/grid, and predictable dismiss returning to the exact scrolled shelf. Mobile uses bottom sheets / stacked full-width CTAs; tablet uses split/two-pane hero + metadata; desktop uses centered dialog modal. | Align modal layout per breakpoint (TV `1280x720`, desktop `1280x800+`, tablet `768x1024`, mobile `390x844`) and decouple rating state updates from modal teardown/scroll position so closing a modal after rating returns cleanly to the caller card with inline feedback. |
+| [`ThreeTPOTDev/TVStore`](https://github.com/ThreeTPOTDev/TVStore) | Open-source Android TV 10-foot UI pattern: high-contrast focus states, simple grid hierarchy, zero hover-dependent controls. | Maintain single visible focus ring and 5% overscan safe margins on TV. |
+
+### 8.4 Catalog Audit & Missing Acclaimed 2000+ Movies (Telugu, Hindi, English)
+
+Audit of `C:\Users\anjan\Desktop\TV\home-theatre-ai\.catalog_cache.json` on 2026-12-19:
+- **Total unique cached movies**: `1,315` (`te`: 441, `hi`: 440, `en`: 349, `ta`: 85)
+- **Pre-2000 movies still present in cache**: **63** (`hi`: 47, `te`: 16, `en`: 0, `ta`: 0). Examples include `A Throw of Dice` (1929), `Mahal` (1949), `Sholay` (1975), `Don` (1978), `Teesri Manzil` (1966), `Woh Kaun Thi` (1964). A global `MIN_RELEASE_YEAR = 2000` filter across ALL languages is required in Python, client JS, and CI gates.
+
+Verified **missing** acclaimed 2000+ candidates (exact-normalized title check against `.catalog_cache.json`; strictly `year >= 2000`):
+
+- **Telugu (`te`, 15 missing)**:
+  - 2024-2025: *Guntur Kaaram* (2024), *Tillu Square* (2024), *Aay* (2024), *Committee Kurrollu* (2024), *They Call Him OG* (2025), *Kingdom* (2025), *Single* (2025)
+  - 2000-2022 acclaimed: *Bommarillu* (2006), *Vedam* (2010), *Leader* (2010), *Colour Photo* (2020), *Middle Class Melodies* (2020), *Shyam Singha Roy* (2021), *Republic* (2021), *Major* (2022)
+  - *(Already present in cache: Kalki 2898-AD, Pushpa 2 - The Rule, Lucky Baskhar, Devara: Part 1, Hanu-Man, Saripodhaa Sanivaaram, 35 - Chinna Katha Kaadu, Mathu Vadalara 2, KA, Gaami, Sankranthiki Vasthunam, Daaku Maharaaj, Court: State vs. A Nobody, HIT: The Third Case, Kuberaa, Thandel, Mirai, Little Hearts, Subham, Ante... Sundaraniki!)*
+- **Hindi (`hi`, 27 missing)**:
+  - 2024-2026: *Laapataa Ladies* (2024), *Maidaan* (2024), *All We Imagine as Light* (2024), *Article 370* (2024), *Chandu Champion* (2024), *I Want to Talk* (2024), *Jigra* (2024), *Maharaj* (2024), *Raid 2* (2025), *Sitaare Zameen Par* (2025), *Superboys of Malegaon* (2025), *Homebound* (2025), *Sky Force* (2025), *The Diplomat* (2025), *Kennedy* (2026)
+  - 2000-2023 acclaimed: *Taare Zameen Par* (2007), *3 Idiots* (2009), *Udaan* (2010), *Gangs of Wasseypur* (2012), *Masaan* (2015), *Pink* (2016), *Article 15* (2019), *Super 30* (2019), *Sardar Udham* (2021), *Three of Us* (2023), *Kathal* (2023), *Sirf Ek Bandaa Kaafi Hai* (2023)
+  - *(Already present in cache: Amar Singh Chamkila, Stree 2, Kill, Munjya, Bhool Bhulaiyaa 3, Sector 36, Shaitaan, Madgaon Express, Chhaava, Kesari Chapter 2, Saiyaara, Ikkis, Border 2)*
+- **English (`en`, 40 missing)**:
+  - 2024-2025 awards & critics picks: *The Brutalist* (2024), *The Substance* (2024), *Challengers* (2024), *Civil War* (2024), *A Real Pain* (2024), *Nickel Boys* (2024), *I Saw the TV Glow* (2024), *Didi* (2024), *Sing Sing* (2024), *We Live in Time* (2024), *My Old Ass* (2024), *Twisters* (2024), *One Battle After Another* (2025), *Marty Supreme* (2025), *Hamnet* (2025), *Train Dreams* (2025), *F1* (2025), *Mickey 17* (2025), *Materialists* (2025), *The Phoenician Scheme* (2025), *Black Bag* (2025), *Sentimental Value* (2025), *Frankenstein* (2025), *Bugonia* (2025), *The Secret Agent* (2025), *Sorry, Baby* (2025)
+  - 2000-2023 acclaimed: *Almost Famous* (2000), *Eternal Sunshine of the Spotless Mind* (2004), *Children of Men* (2006), *The Social Network* (2010), *The Secret Life of Walter Mitty* (2013), *Whiplash* (2014), *Arrival* (2016), *Ford v Ferrari* (2019), *Everything Everywhere All at Once* (2022), *Aftersun* (2022), *The Holdovers* (2023), *Poor Things* (2023), *American Fiction* (2023), *Anatomy of a Fall* (2023)
+  - *(Note: `(500) Days of Summer` exists in cache but tagged with year `2025` instead of `2009`; verify release metadata during refresh.)*
+
+### 8.5 Sources (2026-12-19 pass)
+- `aryanchougule/youtube_video_recommender_system` (`rerank.py`): https://github.com/aryanchougule/youtube_video_recommender_system/blob/main/src/recsys/policy/rerank.py
+- `sonicx161/aiomanager` (`recommendation-engine.ts`): https://github.com/sonicx161/aiomanager/blob/main/src/lib/recommendation-engine.ts
+- `meet7364/movie-rec-system`: https://github.com/meet7364/movie-rec-system
+- `dolesh123/Cinematch-AI`: https://github.com/dolesh123/Cinematch-AI
+- `Khoa15032004/CineMatch-Movie-Recommendation-System`: https://github.com/Khoa15032004/CineMatch-Movie-Recommendation-System
+- `kaushiks2026/Hybrid-Recommendation-Engine`: https://github.com/kaushiks2026/Hybrid-Recommendation-Engine
+- `mohammmad-ishaq-rizvi/CineMatch-Hybrid-Movie-Recommendation-System`: https://github.com/mohammmad-ishaq-rizvi/CineMatch-Hybrid-Movie-Recommendation-System
+- `Suyogkamath01/smartrec-ai`: https://github.com/Suyogkamath01/smartrec-ai
+- `nelyviradiya1234/smartrec-movie-recommender`: https://github.com/nelyviradiya1234/smartrec-movie-recommender
+- Sujithra, *Recency augmented hybrid collaborative movie recommendation system* (2021): https://doi.org/10.1007/s41870-021-00769-w
+- *Explicit Feedbacks Meet with Implicit Feedbacks* (`arXiv:1810.12770`): https://arxiv.org/html/1810.12770v1
+- *Negative Feedback for Music Personalization* (`arXiv:2406.04488`, 2024): https://arxiv.org/html/2406.04488
+- Springer JAIHC (2023), *An integration method for optimizing explicit and implicit feedback*: https://link.springer.com/article/10.1007/s12652-023-04714-6
+- Expert Systems with Applications (2023), *Personalized recommendation with hybrid feedback*: https://dlnext.acm.org/doi/10.1016/j.eswa.2023.120855
+- Smashing Magazine, *Designing For TV: Principles, Patterns And Practical Guidance (Part 2)* (2025): https://www.smashingmagazine.com/2025/09/designing-tv-principles-patterns-practical-guidance/
+- LukeW, *Multi-Device Design at Netflix*: https://www.lukew.com/ff/1339/web-app-masters-multi-device-design-at-netflix
+- Netflix WebKit-Based UI for TV Devices: https://www.slideshare.net/slideshow/netflix-webkitbased-ui-for-tv-devices-9168822/9168822
+- Mobbin streaming detail flows: https://mobbin.com/explore/flows/41d7c0ed-71de-4f39-a88a-bcc64ea4dad0 , https://mobbin.com/explore/web/screens/tv-show-movie-detail , https://mobbin.com/explore/flows/04a034f6-1404-45f2-a05f-0b911473f427 , https://mobbin.com/explore/flows/3d9ba6b2-394a-4c0f-b97d-2bc111b1ecb1 , https://mobbin.com/explore/mobile/screens/tv-show-movie-detail
+- `ThreeTPOTDev/TVStore`: https://github.com/ThreeTPOTDev/TVStore
+- OTTplay, *Top 10 best Telugu films of 2025*: https://www.ottplay.com/news/from-sankranthiki-vasthunnam-to-og-and-mirai-top-10-best-telugu-films-of-2025/7bf699d9ea699
+- Movieshala, *Best Telugu Films 2025*: https://movieshala.com/10-best-telugu-films-of-2025-so-far/
+- Filmy Focus, *Best Movies Of 2025 Telugu*: https://filmyfocus.com/best-movies-of-2025-telugu
+- Sakshi, *Best Telugu Movies of 2025*: https://www.sakshi.com/telugu-news/movies/best-telugu-movies-2025-tollywood-2665510
+- Rediff, *10 Best Hindi Films Of 2026*: https://www.rediff.com/movies/special/ikkis-to-satluj-my-10-best-hindi-films-of-2026/20261216.htm
+- Rotten Tomatoes, *Awards Leaderboard: Best Movies of 2025*: https://editorial.rottentomatoes.com/article/awards-leaderboard-best-movies-of-2025/
+- Rotten Tomatoes, *Oscars 2026 Best Picture Nominees*: https://editorial.rottentomatoes.com/guide/oscars-2026-best-picture-nominees/
+- Rotten Tomatoes, *2026 Academy Awards Winners*: https://editorial.rottentomatoes.com/article/oscars-2026-full-list-of-nominees-winners/
+- Rotten Tomatoes, *Golden Tomato Awards 2025*: https://editorial.rottentomatoes.com/article/rotten-tomatoes-awards-2025-golden-tomato-awards-winners/

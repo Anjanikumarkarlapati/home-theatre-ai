@@ -204,7 +204,7 @@ def test_director_affinity_and_aversion_shift_for_you_and_taste_home(browser: An
             """() => Array.from(document.querySelectorAll('#rail-for_you .ht-card')).map((c) => c.getAttribute('data-movie-id'))"""
         )
         pos_home = page.evaluate(
-            """() => Array.from(document.querySelectorAll('#ht-taste-home [data-movie-id]')).map((c) => c.getAttribute('data-movie-id'))"""
+            """() => Array.from(document.querySelectorAll('#section-taste-home [data-movie-id]')).map((c) => c.getAttribute('data-movie-id'))"""
         )
         assert len(pos_for_you) > 0
         pos_rank = min(
@@ -220,7 +220,7 @@ def test_director_affinity_and_aversion_shift_for_you_and_taste_home(browser: An
             """() => Array.from(document.querySelectorAll('#rail-for_you .ht-card')).map((c) => c.getAttribute('data-movie-id'))"""
         )
         neg_home = page.evaluate(
-            """() => Array.from(document.querySelectorAll('#ht-taste-home [data-movie-id]')).map((c) => c.getAttribute('data-movie-id'))"""
+            """() => Array.from(document.querySelectorAll('#section-taste-home [data-movie-id]')).map((c) => c.getAttribute('data-movie-id'))"""
         )
         neg_rank = min(
             neg_for_you.index(peer_id) if peer_id in neg_for_you else 999,
@@ -262,7 +262,8 @@ def test_find_similar_skips_rated_and_penalizes_negative_ratings(browser: Any) -
         trio = page.evaluate(
             """() => {
                 const cat = JSON.parse(document.getElementById('ht-catalog-data').textContent || '{}');
-                const cards = Array.from(document.querySelectorAll('.ht-card:not([hidden])'));
+                const cards = Array.from(document.querySelectorAll('.ht-card:not([hidden])'))
+                    .filter((c) => c.offsetParent !== null);
                 const visibleSet = new Set(cards.map((c) => c.getAttribute('data-movie-id')));
                 const byDir = {};
                 Object.values(cat).forEach((m) => {
@@ -283,7 +284,7 @@ def test_find_similar_skips_rated_and_penalizes_negative_ratings(browser: Any) -
             seed, peer, neg = trio
             page.keyboard.press("Escape")
             page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
-            card = page.locator(f'.ht-card:not([hidden])[data-movie-id="{seed}"]').first
+            card = page.locator(f'.ht-card[data-movie-id="{seed}"]:visible').first
             card.scroll_into_view_if_needed()
             card.click()
             page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
@@ -295,7 +296,7 @@ def test_find_similar_skips_rated_and_penalizes_negative_ratings(browser: Any) -
 
             page.keyboard.press("Escape")
             page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
-            neg_card = page.locator(f'.ht-card:not([hidden])[data-movie-id="{neg}"]').first
+            neg_card = page.locator(f'.ht-card[data-movie-id="{neg}"]:visible').first
             neg_card.scroll_into_view_if_needed()
             neg_card.click()
             page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")

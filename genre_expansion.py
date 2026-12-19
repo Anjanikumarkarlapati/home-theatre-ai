@@ -50,16 +50,19 @@ import re
 from typing import Any, Callable, Iterable
 
 from agent_reach_sources import extract_mentions, run_channel
-from recommender import is_valid_english_year
+from recommender import MIN_RELEASE_YEAR, is_modern_release
 
 __all__ = [
+    "MIN_RELEASE_YEAR",
     "SELECTABLE_GENRES",
     "GENRE_ID_BY_NAME",
     "LANG_LABELS",
     "SUBREDDITS",
     "TARGET_PER_GENRE",
+    "CURATED_MODERN_SEEDS",
     "QUERY_TEMPLATES",
     "build_queries",
+    "curated_seed_titles",
     "render_prompt",
     "extract_imdb_ratings",
     "extract_ranked_titles",
@@ -119,6 +122,135 @@ SUBREDDITS: dict[str, tuple[str, ...]] = {
 CATALOG_LANGS: tuple[str, ...] = ("te", "hi", "en")
 
 TARGET_PER_GENRE = 55  # >50 with buffer; override with HT_GENRE_TARGET
+
+# Curated 2024-2026 & acclaimed 2000+ seed titles across Telugu, Hindi, and English.
+# Every entry strictly obeys release year >= 2000 (MIN_RELEASE_YEAR).
+CURATED_MODERN_SEEDS: tuple[dict[str, Any], ...] = (
+    # Telugu (te)
+    {"title": "Pushpa 2: The Rule", "year": 2024, "lang": "te", "genres": ("Action", "Crime", "Thriller")},
+    {"title": "Kalki 2898-AD", "year": 2024, "lang": "te", "genres": ("Sci-Fi", "Action", "Adventure")},
+    {"title": "Lucky Baskhar", "year": 2024, "lang": "te", "genres": ("Crime", "Drama", "Thriller")},
+    {"title": "Hanu-Man", "year": 2024, "lang": "te", "genres": ("Action", "Adventure", "Sci-Fi")},
+    {"title": "Devara: Part 1", "year": 2024, "lang": "te", "genres": ("Action", "Drama", "Thriller")},
+    {"title": "Saripodhaa Sanivaaram", "year": 2024, "lang": "te", "genres": ("Action", "Crime", "Thriller")},
+    {"title": "Mathu Vadalara 2", "year": 2024, "lang": "te", "genres": ("Comedy", "Crime", "Thriller")},
+    {"title": "Committee Kurrollu", "year": 2024, "lang": "te", "genres": ("Comedy", "Drama", "Family")},
+    {"title": "35 Chinna Katha Kaadu", "year": 2024, "lang": "te", "genres": ("Drama", "Family")},
+    {"title": "KA", "year": 2024, "lang": "te", "genres": ("Mystery", "Thriller")},
+    {"title": "Sankranthiki Vasthunam", "year": 2025, "lang": "te", "genres": ("Action", "Comedy", "Family")},
+    {"title": "Daaku Maharaaj", "year": 2025, "lang": "te", "genres": ("Action", "Drama")},
+    {"title": "Thandel", "year": 2025, "lang": "te", "genres": ("Action", "Romance", "Drama")},
+    {"title": "Court: State vs a Nobody", "year": 2025, "lang": "te", "genres": ("Crime", "Drama", "Thriller")},
+    {"title": "HIT: The Third Case", "year": 2025, "lang": "te", "genres": ("Action", "Crime", "Thriller")},
+    {"title": "Kuberaa", "year": 2025, "lang": "te", "genres": ("Crime", "Drama", "Thriller")},
+    {"title": "Kingdom", "year": 2025, "lang": "te", "genres": ("Action", "Thriller")},
+    {"title": "They Call Him OG", "year": 2025, "lang": "te", "genres": ("Action", "Crime", "Thriller")},
+    {"title": "Hi Nanna", "year": 2023, "lang": "te", "genres": ("Drama", "Family", "Romance")},
+    {"title": "Balagam", "year": 2023, "lang": "te", "genres": ("Comedy", "Drama", "Family")},
+    {"title": "Virupaksha", "year": 2023, "lang": "te", "genres": ("Horror", "Mystery", "Thriller")},
+    {"title": "RRR", "year": 2022, "lang": "te", "genres": ("Action", "Adventure", "Drama")},
+    {"title": "Sita Ramam", "year": 2022, "lang": "te", "genres": ("Drama", "Romance")},
+    {"title": "Masooda", "year": 2022, "lang": "te", "genres": ("Horror", "Thriller")},
+    {"title": "Jathi Ratnalu", "year": 2021, "lang": "te", "genres": ("Comedy",)},
+    {"title": "Jersey", "year": 2019, "lang": "te", "genres": ("Drama", "Family")},
+    {"title": "Evaru", "year": 2019, "lang": "te", "genres": ("Crime", "Mystery", "Thriller")},
+    {"title": "Agent Sai Srinivasa Athreya", "year": 2019, "lang": "te", "genres": ("Comedy", "Crime", "Mystery")},
+    {"title": "Goodachari", "year": 2018, "lang": "te", "genres": ("Action", "Thriller")},
+    {"title": "Rangasthalam", "year": 2018, "lang": "te", "genres": ("Action", "Drama")},
+    {"title": "C/o Kancharapalem", "year": 2018, "lang": "te", "genres": ("Drama", "Romance")},
+    {"title": "Kshanam", "year": 2016, "lang": "te", "genres": ("Mystery", "Thriller")},
+    {"title": "Pelli Choopulu", "year": 2016, "lang": "te", "genres": ("Comedy", "Romance")},
+    {"title": "Eega", "year": 2012, "lang": "te", "genres": ("Action", "Adventure", "Comedy")},
+    {"title": "Magadheera", "year": 2009, "lang": "te", "genres": ("Action", "Adventure", "Romance")},
+    {"title": "Bommarillu", "year": 2006, "lang": "te", "genres": ("Comedy", "Family", "Romance")},
+    {"title": "Athadu", "year": 2005, "lang": "te", "genres": ("Action", "Thriller")},
+    # Hindi (hi)
+    {"title": "Laapataa Ladies", "year": 2024, "lang": "hi", "genres": ("Comedy", "Drama", "Family")},
+    {"title": "Stree 2", "year": 2024, "lang": "hi", "genres": ("Comedy", "Horror")},
+    {"title": "Kill", "year": 2024, "lang": "hi", "genres": ("Action", "Crime", "Thriller")},
+    {"title": "Munjya", "year": 2024, "lang": "hi", "genres": ("Comedy", "Horror")},
+    {"title": "Sector 36", "year": 2024, "lang": "hi", "genres": ("Crime", "Drama", "Thriller")},
+    {"title": "Jigra", "year": 2024, "lang": "hi", "genres": ("Action", "Drama", "Thriller")},
+    {"title": "Bhool Bhulaiyaa 3", "year": 2024, "lang": "hi", "genres": ("Comedy", "Horror")},
+    {"title": "Singham Again", "year": 2024, "lang": "hi", "genres": ("Action", "Adventure")},
+    {"title": "Chhaava", "year": 2025, "lang": "hi", "genres": ("Action", "Adventure", "Drama")},
+    {"title": "Sky Force", "year": 2025, "lang": "hi", "genres": ("Action", "Drama", "Thriller")},
+    {"title": "Raid 2", "year": 2025, "lang": "hi", "genres": ("Crime", "Drama", "Thriller")},
+    {"title": "Kesari Chapter 2", "year": 2025, "lang": "hi", "genres": ("Drama", "Thriller")},
+    {"title": "Sitaare Zameen Par", "year": 2025, "lang": "hi", "genres": ("Comedy", "Drama", "Family")},
+    {"title": "12th Fail", "year": 2023, "lang": "hi", "genres": ("Drama", "Family")},
+    {"title": "Andhadhun", "year": 2018, "lang": "hi", "genres": ("Crime", "Mystery", "Thriller")},
+    {"title": "Tumbbad", "year": 2018, "lang": "hi", "genres": ("Horror", "Mystery", "Thriller")},
+    {"title": "Dangal", "year": 2016, "lang": "hi", "genres": ("Drama", "Family")},
+    {"title": "Drishyam", "year": 2015, "lang": "hi", "genres": ("Crime", "Mystery", "Thriller")},
+    {"title": "Queen", "year": 2013, "lang": "hi", "genres": ("Comedy", "Drama")},
+    {"title": "Kahaani", "year": 2012, "lang": "hi", "genres": ("Mystery", "Thriller")},
+    {"title": "Gangs of Wasseypur", "year": 2012, "lang": "hi", "genres": ("Action", "Crime", "Drama")},
+    {"title": "Zindagi Na Milegi Dobara", "year": 2011, "lang": "hi", "genres": ("Adventure", "Comedy", "Drama")},
+    {"title": "3 Idiots", "year": 2009, "lang": "hi", "genres": ("Comedy", "Drama", "Family")},
+    {"title": "Jab We Met", "year": 2007, "lang": "hi", "genres": ("Comedy", "Romance")},
+    {"title": "Chak De! India", "year": 2007, "lang": "hi", "genres": ("Drama", "Family")},
+    {"title": "Swades", "year": 2004, "lang": "hi", "genres": ("Drama", "Family")},
+    {"title": "Hera Pheri", "year": 2000, "lang": "hi", "genres": ("Comedy", "Family")},
+    # English (en)
+    {"title": "Dune: Part Two", "year": 2024, "lang": "en", "genres": ("Action", "Adventure", "Sci-Fi")},
+    {"title": "Anora", "year": 2024, "lang": "en", "genres": ("Comedy", "Drama", "Romance")},
+    {"title": "The Wild Robot", "year": 2024, "lang": "en", "genres": ("Adventure", "Family", "Sci-Fi")},
+    {"title": "Conclave", "year": 2024, "lang": "en", "genres": ("Drama", "Mystery", "Thriller")},
+    {"title": "The Brutalist", "year": 2024, "lang": "en", "genres": ("Drama",)},
+    {"title": "A Complete Unknown", "year": 2024, "lang": "en", "genres": ("Drama",)},
+    {"title": "Civil War", "year": 2024, "lang": "en", "genres": ("Action", "Drama", "Thriller")},
+    {"title": "Challengers", "year": 2024, "lang": "en", "genres": ("Drama", "Romance")},
+    {"title": "The Substance", "year": 2024, "lang": "en", "genres": ("Horror", "Sci-Fi", "Thriller")},
+    {"title": "Furiosa: A Mad Max Saga", "year": 2024, "lang": "en", "genres": ("Action", "Adventure", "Sci-Fi")},
+    {"title": "Inside Out 2", "year": 2024, "lang": "en", "genres": ("Adventure", "Comedy", "Family")},
+    {"title": "Sinners", "year": 2025, "lang": "en", "genres": ("Horror", "Thriller")},
+    {"title": "Mickey 17", "year": 2025, "lang": "en", "genres": ("Adventure", "Comedy", "Sci-Fi")},
+    {"title": "Mission: Impossible - The Final Reckoning", "year": 2025, "lang": "en", "genres": ("Action", "Adventure", "Thriller")},
+    {"title": "Superman", "year": 2025, "lang": "en", "genres": ("Action", "Adventure", "Sci-Fi")},
+    {"title": "F1", "year": 2025, "lang": "en", "genres": ("Action", "Drama")},
+    {"title": "Materialists", "year": 2025, "lang": "en", "genres": ("Comedy", "Romance")},
+    {"title": "28 Years Later", "year": 2025, "lang": "en", "genres": ("Horror", "Thriller")},
+    {"title": "One Battle After Another", "year": 2025, "lang": "en", "genres": ("Action", "Crime", "Drama")},
+    {"title": "Weapons", "year": 2025, "lang": "en", "genres": ("Horror", "Mystery", "Thriller")},
+    {"title": "Marty Supreme", "year": 2025, "lang": "en", "genres": ("Comedy", "Drama")},
+    {"title": "Oppenheimer", "year": 2023, "lang": "en", "genres": ("Drama", "Thriller")},
+    {"title": "Everything Everywhere All at Once", "year": 2022, "lang": "en", "genres": ("Action", "Adventure", "Sci-Fi")},
+    {"title": "Dune", "year": 2021, "lang": "en", "genres": ("Adventure", "Sci-Fi")},
+    {"title": "Knives Out", "year": 2019, "lang": "en", "genres": ("Comedy", "Crime", "Mystery")},
+    {"title": "Get Out", "year": 2017, "lang": "en", "genres": ("Horror", "Mystery", "Thriller")},
+    {"title": "Coco", "year": 2017, "lang": "en", "genres": ("Adventure", "Comedy", "Family")},
+    {"title": "Arrival", "year": 2016, "lang": "en", "genres": ("Drama", "Mystery", "Sci-Fi")},
+    {"title": "Mad Max: Fury Road", "year": 2015, "lang": "en", "genres": ("Action", "Adventure", "Sci-Fi")},
+    {"title": "Interstellar", "year": 2014, "lang": "en", "genres": ("Adventure", "Drama", "Sci-Fi")},
+    {"title": "Paddington", "year": 2014, "lang": "en", "genres": ("Adventure", "Comedy", "Family")},
+    {"title": "Prisoners", "year": 2013, "lang": "en", "genres": ("Crime", "Drama", "Thriller")},
+    {"title": "The Conjuring", "year": 2013, "lang": "en", "genres": ("Horror", "Mystery", "Thriller")},
+    {"title": "Inception", "year": 2010, "lang": "en", "genres": ("Action", "Sci-Fi", "Thriller")},
+    {"title": "The Dark Knight", "year": 2008, "lang": "en", "genres": ("Action", "Crime", "Thriller")},
+    {"title": "Superbad", "year": 2007, "lang": "en", "genres": ("Comedy",)},
+    {"title": "The Hangover", "year": 2009, "lang": "en", "genres": ("Comedy",)},
+)
+
+
+def curated_seed_titles(
+    lang: str | None = None,
+    genre: str | None = None,
+    min_year: int = MIN_RELEASE_YEAR,
+) -> list[dict[str, Any]]:
+    """Return curated modern seed dicts matching optional ``lang``, ``genre``, and ``min_year``."""
+    lang_key = str(lang).lower().strip() if lang else None
+    genre_key = str(genre).strip().lower() if genre else None
+    out: list[dict[str, Any]] = []
+    for entry in CURATED_MODERN_SEEDS:
+        if int(entry["year"]) < int(min_year):
+            continue
+        if lang_key is not None and entry["lang"] != lang_key:
+            continue
+        if genre_key is not None and genre_key not in {g.lower() for g in entry["genres"]}:
+            continue
+        out.append(dict(entry))
+    return out
 
 
 def _target() -> int:
@@ -270,25 +402,25 @@ def build_queries(genre: str, lang: str) -> list[dict[str, str]]:
             "channel": "web",
             "action": "search",
             "template": "web_imdb",
-            "query": f"best {adj.lower()} {genre_low} movies IMDb rating JustWatch India OTT",
+            "query": f"best {adj.lower()} {genre_low} movies 2000-2026 IMDb rating JustWatch India OTT",
         },
         {
             "channel": "reddit",
             "action": "search",
             "template": "reddit_fan",
-            "query": f"best {adj.lower()} {genre_low} movies recommendations {subs[0]}",
+            "query": f"best {adj.lower()} {genre_low} movies recommendations 2024 2025 2026 {subs[0]}",
         },
         {
             "channel": "web",
             "action": "search",
             "template": "web_fan_poll",
-            "query": f"top {adj.lower()} {genre_low} movies of all time ranked IMDb fan poll",
+            "query": f"top {adj.lower()} {genre_low} movies since 2000 ranked IMDb fan poll",
         },
         {
             "channel": "web",
             "action": "search",
             "template": "web_imdb",
-            "query": f"imdb list {adj.lower()} {genre_low} movies highest rated",
+            "query": f"imdb list {adj.lower()} {genre_low} movies 2000 onwards highest rated",
         },
     ]
 
@@ -516,8 +648,8 @@ def passes_rating_gate(
     *,
     relaxed: bool = False,
 ) -> bool:
-    """Acclaimed-by-fans gate. Relaxed still requires real audience evidence."""
-    if not is_valid_english_year(movie):
+    """Acclaimed-by-fans gate. Enforces global year >= 2000 across all languages."""
+    if not is_modern_release(movie, min_year=MIN_RELEASE_YEAR):
         return False
     va = float(movie.get("vote_average") or 0.0)
     vc = int(movie.get("vote_count") or 0)
@@ -611,6 +743,8 @@ def count_by_genre_language(movies: Iterable[dict[str, Any]]) -> dict[str, dict[
         if lang not in CATALOG_LANGS:
             continue
         if lang == "te" and movie.get("is_dub"):
+            continue
+        if not is_modern_release(movie, min_year=MIN_RELEASE_YEAR):
             continue
         gids = set()
         for raw in movie.get("genre_ids") or []:
@@ -760,9 +894,17 @@ def expand_genres(
                 return
             if raw.get("adult"):
                 return
-            if not is_valid_english_year(raw):
+            if not is_modern_release(raw, min_year=MIN_RELEASE_YEAR):
                 return
             pool[mid] = dict(raw)
+
+        # 0) Curated modern 2000+ & 2024-2026 seed titles first.
+        if search_fn is not None:
+            for seed in curated_seed_titles(lang=lang, genre=genre, min_year=MIN_RELEASE_YEAR):
+                try:
+                    consider(search_fn(str(seed["title"]), lang))
+                except Exception:
+                    continue
 
         # 1) Fan-evidence titles first (IMDb lists / Reddit polls via Agent Reach).
         if search_fn is not None and signals:
@@ -836,8 +978,10 @@ def expand_genres(
                 mid = int(item.get("id") or 0)
                 if not mid or mid in existing_ids or mid in added_ids:
                     continue
-                # Re-gate after enrichment (providers may reveal a dub only).
+                # Re-gate after enrichment (providers may reveal a dub or pre-2000 date only).
                 if lang == "te" and item.get("is_dub"):
+                    continue
+                if not is_modern_release(item, min_year=MIN_RELEASE_YEAR):
                     continue
                 sig = _signal_for(signals, item)
                 item["fan_consensus"] = fan_consensus_score(item, sig, include_watch=True)

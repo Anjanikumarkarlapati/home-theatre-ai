@@ -35,14 +35,18 @@ from pathlib import Path
 from typing import Any, Iterable
 
 __all__ = [
+    "MIN_RELEASE_YEAR",
     "CHANNELS",
     "CHANNEL_INDEX",
     "SOCIAL_CHANNELS",
+    "CURATED_MODERN_WATCHLIST",
     "ChannelSpec",
     "ChannelResult",
     "resolve_binary",
     "build_command",
     "normalize_items",
+    "filter_modern_items",
+    "watchlist_titles",
     "run_channel",
     "extract_mentions",
     "load_snapshot",
@@ -50,7 +54,83 @@ __all__ = [
     "status_report",
 ]
 
+MIN_RELEASE_YEAR = 2000
+
 _ITEM_FIELDS = ("title", "url", "author", "published_at", "text")
+
+# Curated 2024-2026 & acclaimed 2000+ watchlist titles (strictly year >= 2000 across te/hi/en)
+# used as offline-safe mention-extraction needles across Agent Reach social channels.
+CURATED_MODERN_WATCHLIST: tuple[dict[str, Any], ...] = (
+    # Telugu (te)
+    {"title": "Pushpa 2: The Rule", "year": 2024, "lang": "te"},
+    {"title": "Kalki 2898-AD", "year": 2024, "lang": "te"},
+    {"title": "Lucky Baskhar", "year": 2024, "lang": "te"},
+    {"title": "Hanu-Man", "year": 2024, "lang": "te"},
+    {"title": "Devara: Part 1", "year": 2024, "lang": "te"},
+    {"title": "Saripodhaa Sanivaaram", "year": 2024, "lang": "te"},
+    {"title": "Mathu Vadalara 2", "year": 2024, "lang": "te"},
+    {"title": "Committee Kurrollu", "year": 2024, "lang": "te"},
+    {"title": "35 Chinna Katha Kaadu", "year": 2024, "lang": "te"},
+    {"title": "Sankranthiki Vasthunam", "year": 2025, "lang": "te"},
+    {"title": "Daaku Maharaaj", "year": 2025, "lang": "te"},
+    {"title": "Thandel", "year": 2025, "lang": "te"},
+    {"title": "Court: State vs a Nobody", "year": 2025, "lang": "te"},
+    {"title": "HIT: The Third Case", "year": 2025, "lang": "te"},
+    {"title": "Kuberaa", "year": 2025, "lang": "te"},
+    {"title": "Kingdom", "year": 2025, "lang": "te"},
+    {"title": "They Call Him OG", "year": 2025, "lang": "te"},
+    {"title": "Hi Nanna", "year": 2023, "lang": "te"},
+    {"title": "Balagam", "year": 2023, "lang": "te"},
+    {"title": "Sita Ramam", "year": 2022, "lang": "te"},
+    {"title": "RRR", "year": 2022, "lang": "te"},
+    {"title": "Evaru", "year": 2019, "lang": "te"},
+    {"title": "Kshanam", "year": 2016, "lang": "te"},
+    # Hindi (hi)
+    {"title": "Laapataa Ladies", "year": 2024, "lang": "hi"},
+    {"title": "Stree 2", "year": 2024, "lang": "hi"},
+    {"title": "Kill", "year": 2024, "lang": "hi"},
+    {"title": "Munjya", "year": 2024, "lang": "hi"},
+    {"title": "Sector 36", "year": 2024, "lang": "hi"},
+    {"title": "Jigra", "year": 2024, "lang": "hi"},
+    {"title": "Singham Again", "year": 2024, "lang": "hi"},
+    {"title": "Bhool Bhulaiyaa 3", "year": 2024, "lang": "hi"},
+    {"title": "Chhaava", "year": 2025, "lang": "hi"},
+    {"title": "Sky Force", "year": 2025, "lang": "hi"},
+    {"title": "Raid 2", "year": 2025, "lang": "hi"},
+    {"title": "Kesari Chapter 2", "year": 2025, "lang": "hi"},
+    {"title": "Sitaare Zameen Par", "year": 2025, "lang": "hi"},
+    {"title": "12th Fail", "year": 2023, "lang": "hi"},
+    {"title": "Andhadhun", "year": 2018, "lang": "hi"},
+    {"title": "Tumbbad", "year": 2018, "lang": "hi"},
+    {"title": "Drishyam", "year": 2015, "lang": "hi"},
+    {"title": "3 Idiots", "year": 2009, "lang": "hi"},
+    {"title": "Hera Pheri", "year": 2000, "lang": "hi"},
+    # English (en)
+    {"title": "Dune: Part Two", "year": 2024, "lang": "en"},
+    {"title": "Anora", "year": 2024, "lang": "en"},
+    {"title": "The Wild Robot", "year": 2024, "lang": "en"},
+    {"title": "Conclave", "year": 2024, "lang": "en"},
+    {"title": "The Brutalist", "year": 2024, "lang": "en"},
+    {"title": "A Complete Unknown", "year": 2024, "lang": "en"},
+    {"title": "Civil War", "year": 2024, "lang": "en"},
+    {"title": "Challengers", "year": 2024, "lang": "en"},
+    {"title": "The Substance", "year": 2024, "lang": "en"},
+    {"title": "Inside Out 2", "year": 2024, "lang": "en"},
+    {"title": "Furiosa: A Mad Max Saga", "year": 2024, "lang": "en"},
+    {"title": "Sinners", "year": 2025, "lang": "en"},
+    {"title": "Mickey 17", "year": 2025, "lang": "en"},
+    {"title": "Mission: Impossible - The Final Reckoning", "year": 2025, "lang": "en"},
+    {"title": "Superman", "year": 2025, "lang": "en"},
+    {"title": "F1", "year": 2025, "lang": "en"},
+    {"title": "Materialists", "year": 2025, "lang": "en"},
+    {"title": "28 Years Later", "year": 2025, "lang": "en"},
+    {"title": "One Battle After Another", "year": 2025, "lang": "en"},
+    {"title": "Weapons", "year": 2025, "lang": "en"},
+    {"title": "Marty Supreme", "year": 2025, "lang": "en"},
+    {"title": "Oppenheimer", "year": 2023, "lang": "en"},
+    {"title": "Interstellar", "year": 2014, "lang": "en"},
+    {"title": "Inception", "year": 2010, "lang": "en"},
+)
 
 
 @dataclass(frozen=True)
@@ -153,6 +233,54 @@ def normalize_items(payload: Any) -> list[dict[str, Any]]:
         item["raw"] = raw.get("raw") if isinstance(raw.get("raw"), dict) else raw
         items.append(item)
     return items
+
+
+def _extract_item_year(item: dict[str, Any]) -> int | None:
+    raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+    for src in (item, raw):
+        for field in ("release_date", "release_year", "year"):
+            val = src.get(field)
+            if val is None or isinstance(val, bool):
+                continue
+            text = str(val).strip()
+            match = re.match(r"^(1[89]\d{2}|20\d{2}|2100)(?:\D|$)", text)
+            if match:
+                return int(match.group(1))
+    return None
+
+
+def filter_modern_items(
+    items: Iterable[dict[str, Any]],
+    min_year: int = MIN_RELEASE_YEAR,
+    *,
+    strict: bool = False,
+) -> list[dict[str, Any]]:
+    """Drop items explicitly tagged with a release year below ``min_year`` (all languages).
+
+    When ``strict=True``, items without any detectable release year are also dropped.
+    """
+    out: list[dict[str, Any]] = []
+    for item in items or ():
+        if not isinstance(item, dict):
+            continue
+        yr = _extract_item_year(item)
+        if yr is None:
+            if not strict:
+                out.append(item)
+            continue
+        if yr >= int(min_year):
+            out.append(item)
+    return out
+
+
+def watchlist_titles(lang: str | None = None, min_year: int = MIN_RELEASE_YEAR) -> list[str]:
+    """Return curated modern watchlist titles filtered by language and ``min_year``."""
+    target = str(lang).lower().strip() if lang else None
+    return [
+        str(entry["title"])
+        for entry in CURATED_MODERN_WATCHLIST
+        if int(entry["year"]) >= int(min_year) and (target is None or entry["lang"] == target)
+    ]
 
 
 def _parse_payload(stdout: str) -> dict[str, Any]:

@@ -35,6 +35,7 @@ def test_build_queries_order_and_channels() -> None:
     queries = ge.build_queries("Horror", "te")
     assert [q["channel"] for q in queries] == ["web", "reddit", "web", "web"]
     assert "horror" in queries[0]["query"] and "imdb" in queries[0]["query"].lower()
+    assert "2000-2026" in queries[0]["query"]
     assert "r/tollywood" in queries[1]["query"]
     assert all(q["action"] == "search" for q in queries)
 
@@ -115,16 +116,21 @@ def test_bayesian_shrinks_low_vote_outliers() -> None:
 
 
 def test_rating_gate_strict_and_relaxed() -> None:
-    strong = {"vote_average": 8.0, "vote_count": 500}
-    weak = {"vote_average": 9.0, "vote_count": 2}
+    strong = {"vote_average": 8.0, "vote_count": 500, "release_date": "2024-01-01"}
+    weak = {"vote_average": 9.0, "vote_count": 2, "release_date": "2024-01-01"}
     assert ge.passes_rating_gate(strong, None)
     assert not ge.passes_rating_gate(weak, None)
     # Fan-vouched: 2 TMDB votes alone never pass, but >=3 fan mentions with a
     # strong TMDB average do (scarce-genre long tail), as does an IMDb rating.
     assert ge.passes_rating_gate(weak, {"mentions": 5}, relaxed=True) is True
     assert ge.passes_rating_gate(weak, {"mentions": 1}, relaxed=True) is False
-    assert ge.passes_rating_gate({"vote_average": 7.0, "vote_count": 4}, {"mentions": 4}, relaxed=True)
+    assert ge.passes_rating_gate({"vote_average": 7.0, "vote_count": 4, "release_date": "2023-06-01"}, {"mentions": 4}, relaxed=True)
     assert ge.passes_rating_gate(weak, {"imdb_rating": 7.5}, relaxed=True)
+    # Global year >= 2000 enforced across ALL languages (te, hi, en) + missing year.
+    for lang in ("te", "hi", "en"):
+        old = {"vote_average": 8.8, "vote_count": 2000, "original_language": lang, "release_date": "1995-05-01"}
+        assert not ge.passes_rating_gate(old, {"imdb_rating": 9.0}, relaxed=True)
+    assert not ge.passes_rating_gate({"vote_average": 8.8, "vote_count": 2000}, None)
 
 
 def test_fan_consensus_rewardss_multi_source_acclaim() -> None:
@@ -156,16 +162,34 @@ def _movie(mid, genres, lang, *, dub=False, rating=7.5, votes=500):
     }
 
 
-def test_count_excludes_dubs_and_synthetics() -> None:
+def test_count_excludes_dubs_synthetics_and_pre_2000() -> None:
     movies = [
         _movie(1, [878], "te"),                      # Telugu Sci-Fi counts
         _movie(2, [878], "te", dub=True),            # Telugu dub must not count
         _movie(9_000_001, [878], "te"),              # synthetic placeholder
         _movie(3, [878], "en"),
+        {**_movie(4, [878], "te"), "release_date": "1991-08-18"},  # pre-2000 te excluded
+        {**_movie(5, [878], "hi"), "release_date": "1995-10-20"},  # pre-2000 hi excluded
+        {**_movie(6, [878], "en"), "release_date": "1999-03-31"},  # pre-2000 en excluded
     ]
     counts = ge.count_by_genre_language(movies)
     assert counts["Sci-Fi"]["te"] == 1
     assert counts["Sci-Fi"]["total"] == 2
+
+
+def test_curated_modern_seeds_strictly_2000_plus_and_cover_2024_2026() -> None:
+    assert ge.MIN_RELEASE_YEAR == 2000
+    assert ge.CURATED_MODERN_SEEDS
+    assert all(entry["year"] >= 2000 for entry in ge.CURATED_MODERN_SEEDS)
+    for lang in ("te", "hi", "en"):
+        recent = [e for e in ge.curated_seed_titles(lang=lang) if e["year"] >= 2024]
+        assert len(recent) >= 8, f"expected >=8 2024+ curated seeds for {lang}"
+    hi_comedy = {e["title"] for e in ge.curated_seed_titles(lang="hi", genre="Comedy")}
+    assert "Laapataa Ladies" in hi_comedy
+    te_thriller = {e["title"] for e in ge.curated_seed_titles(lang="te", genre="Thriller")}
+    assert "Lucky Baskhar" in te_thriller and "Court: State vs a Nobody" in te_thriller
+    en_scifi = {e["title"] for e in ge.curated_seed_titles(lang="en", genre="Sci-Fi")}
+    assert "Dune: Part Two" in en_scifi and "Mickey 17" in en_scifi
 
 
 def test_shortfalls_lists_per_language_then_overall() -> None:

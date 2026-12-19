@@ -29,8 +29,12 @@ def test_companion_page_contract():
         "Push-to-talk",                   # never always-listening
         "presence",                       # presence → TV status dot
         "voice-config.js",                # shared config
+        'aria-describedby="status"',       # code input linked to live status
+        'id="disconnect-btn"',            # disconnect button inside input card
+        "removeChannel",                  # disconnect tears down channel
     ]:
         assert marker in html, f"remote.html missing: {marker}"
+    assert "e.key === \" \" || e.key === \"Spacebar\" || e.key === \"Enter\"" in html
 
 
 def test_voice_config_file():

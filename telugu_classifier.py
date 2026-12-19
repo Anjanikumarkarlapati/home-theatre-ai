@@ -43,6 +43,8 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
+from recommender import MIN_RELEASE_YEAR, movie_release_year
+
 MOODS: tuple[str, ...] = (
     "comedy",
     "thriller",
@@ -170,41 +172,46 @@ KEYWORD_PRIORS: dict[str, tuple[str, ...]] = {
 }
 
 # Curated anchors across Telugu (te), Hindi (hi), and English (en) titles.
+# Strictly release year >= 2000 across all languages.
 SEED_TITLES: dict[str, tuple[str, ...]] = {
     "comedy": (
         "Jathi Ratnalu", "MAD", "Ee Nagaraniki Emaindi", "Brochevarevarura", "Venky", "Manmadhudu",
-        "Nuvvu Naaku Nachav", "Samajavaragamana",
-        "3 Idiots", "Hera Pheri", "Stree", "Superbad", "The Hangover",
+        "Nuvvu Naaku Nachav", "Samajavaragamana", "Sankranthiki Vasthunam",
+        "3 Idiots", "Hera Pheri", "Stree", "Laapataa Ladies", "Superbad", "The Hangover",
     ),
     "thriller": (
         "Kshanam", "Evaru", "Goodachari", "HIT: The First Case", "Anukokunda Oka Roju",
-        "Agent Sai Srinivasa Athreya", "Lucky Baskhar",
-        "Andhadhun", "Drishyam", "Knives Out", "Prisoners",
+        "Agent Sai Srinivasa Athreya", "Lucky Baskhar", "Court: State vs a Nobody",
+        "Andhadhun", "Drishyam", "Kill", "Sector 36", "Knives Out", "Prisoners", "Conclave",
     ),
     "edge_of_seat": (
         "Kshanam", "Evaru", "HIT: The First Case", "HIT: The Second Case", "HIT: The Third Case",
         "Goodachari", "Drushyam", "Virupaksha", "Anukokunda Oka Roju", "1: Nenokkadine",
-        "PSV Garuda Vega", "Awe!", "Mathu Vadalara 2", "Ratsasan", "418", "V", "Ekkadiki Pothavu Chinnavada",
-        "Andhadhun", "Drishyam", "Prisoners", "Get Out",
+        "PSV Garuda Vega", "Awe!", "Mathu Vadalara 2", "Saripodhaa Sanivaaram", "Ratsasan",
+        "418", "V", "Ekkadiki Pothavu Chinnavada",
+        "Andhadhun", "Drishyam", "Kill", "Prisoners", "Get Out", "Civil War", "Weapons",
     ),
     "adventure": (
         "RRR", "Kalki 2898-AD", "Baahubali: The Beginning", "Hanu-Man", "Karthikeya 2",
-        "Salaar: Part 1 - Ceasefire", "Pushpa: The Rise",
-        "Inception", "Interstellar", "Dune",
+        "Salaar: Part 1 - Ceasefire", "Pushpa: The Rise", "Pushpa 2: The Rule", "Devara: Part 1",
+        "Chhaava", "Inception", "Interstellar", "Dune", "Dune: Part Two", "Superman", "F1",
     ),
     "romance": (
-        "Sita Ramam", "Hi Nanna", "Ala Modalaindi", "Tholi Prema", "Bommarillu", "Geetha Govindam",
-        "Dilwale Dulhania Le Jayenge", "Yeh Jawaani Hai Deewani",
+        "Sita Ramam", "Hi Nanna", "Ala Modalaindi", "Pelli Choopulu", "Ninnu Kori",
+        "Bommarillu", "Geetha Govindam",
+        "Veer-Zaara", "Jab We Met", "Yeh Jawaani Hai Deewani",
+        "Challengers", "Materialists",
     ),
     "family": (
         "Balagam", "Attarintiki Daredi", "Ala Vaikunthapurramuloo", "Jersey", "Mahanati",
-        "Committee Kurrollu",
-        "Dangal", "Coco", "Paddington",
+        "Committee Kurrollu", "35 Chinna Katha Kaadu",
+        "Dangal", "12th Fail", "Coco", "Paddington", "The Wild Robot", "Inside Out 2",
     ),
     "horror": (
         "Virupaksha", "Arundhati", "Bhaagamathie", "Masooda", "Prema Katha Chitram",
         "Ekkadiki Pothavu Chinnavada",
-        "Stree", "Tumbbad", "The Conjuring", "Get Out",
+        "Stree", "Stree 2", "Munjya", "Tumbbad", "The Conjuring", "Get Out",
+        "The Substance", "Sinners", "28 Years Later",
     ),
 }
 
@@ -302,8 +309,17 @@ class TeluguClassifier:
 
     # ---------------------------------------------------------------- training
     def fit(self, movies: list[dict[str, Any]], *, with_holdout: bool = True) -> dict[str, Any]:
-        gold: dict[int, set[str]] = {}
+        # Enforce global year >= MIN_RELEASE_YEAR on student training corpus when year is known.
+        modern_movies: list[dict[str, Any]] = []
+        skipped_pre_2000 = 0
         for m in movies:
+            yr = movie_release_year(m)
+            if yr is not None and yr < MIN_RELEASE_YEAR:
+                skipped_pre_2000 += 1
+                continue
+            modern_movies.append(m)
+        gold: dict[int, set[str]] = {}
+        for m in modern_movies:
             mid = int(m.get("id") or 0)
             if not mid:
                 continue
@@ -312,9 +328,18 @@ class TeluguClassifier:
             if labels:
                 gold[mid] = labels
 
-        docs: dict[int, list[str]] = {mid: self._train_doc(m) for mid, m in ((int(x["id"]), x) for x in movies if x.get("id")) if mid in gold}
+        docs: dict[int, list[str]] = {
+            mid: self._train_doc(m)
+            for mid, m in ((int(x["id"]), x) for x in modern_movies if x.get("id"))
+            if mid in gold
+        }
         if len(docs) < 30:
-            self.stats.update({"trained": False, "reason": "too few documents", "docs": len(docs)})
+            self.stats.update({
+                "trained": False,
+                "reason": "too few documents",
+                "docs": len(docs),
+                "skipped_pre_2000": skipped_pre_2000,
+            })
             return self.stats
 
         df: Counter[str] = Counter()
@@ -360,10 +385,12 @@ class TeluguClassifier:
                 "docs": n_docs,
                 "vocab": len(self.vocab),
                 "positives": {m: pos[m] for m in MOODS},
+                "skipped_pre_2000": skipped_pre_2000,
+                "min_release_year": MIN_RELEASE_YEAR,
             }
         )
         if with_holdout:
-            self.stats["holdout"] = self._holdout(movies, gold)
+            self.stats["holdout"] = self._holdout(modern_movies, gold)
         return self.stats
 
     @staticmethod

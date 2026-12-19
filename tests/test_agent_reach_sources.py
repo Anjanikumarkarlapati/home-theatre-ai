@@ -115,3 +115,27 @@ def test_status_report_is_offline_and_complete() -> None:
     report = ars.status_report()
     assert "installed" in report
     assert len(report["channels"]) == len(ars.CHANNELS)
+
+
+def test_modern_watchlist_and_item_filter_enforce_2000_floor() -> None:
+    assert ars.MIN_RELEASE_YEAR == 2000
+    assert ars.CURATED_MODERN_WATCHLIST
+    assert all(entry["year"] >= 2000 for entry in ars.CURATED_MODERN_WATCHLIST)
+    for lang in ("te", "hi", "en"):
+        titles = ars.watchlist_titles(lang=lang)
+        assert len(titles) >= 15
+    assert "Laapataa Ladies" in ars.watchlist_titles(lang="hi")
+    assert "Lucky Baskhar" in ars.watchlist_titles(lang="te")
+    assert "Dune: Part Two" in ars.watchlist_titles(lang="en")
+
+    items = [
+        {"title": "Modern TE", "raw": {"release_date": "2024-10-31"}},
+        {"title": "Old TE", "raw": {"release_date": "1991-08-18"}},
+        {"title": "Old HI", "raw": {"year": 1995}},
+        {"title": "Old EN", "raw": {"release_year": "1999"}},
+        {"title": "Reddit thread without release year", "raw": {}},
+    ]
+    kept = ars.filter_modern_items(items)
+    assert [i["title"] for i in kept] == ["Modern TE", "Reddit thread without release year"]
+    strict_kept = ars.filter_modern_items(items, strict=True)
+    assert [i["title"] for i in strict_kept] == ["Modern TE"]

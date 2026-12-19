@@ -546,7 +546,10 @@ def test_taste_home_tablet_and_english_feel_good_romance(browser: Any) -> None:
             last={"type": "rated", "id": int(seed_info["id"]), "value": 5},
         )
         _reload(page)
+        page.locator("#ht-nav-toggle").click()
+        page.wait_for_function("() => document.documentElement.classList.contains('ht-nav-open')")
         page.select_option("#ht-movie-lang", "en")
+        page.locator("#ht-nav-close").click()
         page.wait_for_timeout(450)
         assert page.locator("#section-taste-home").is_visible()
         assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")

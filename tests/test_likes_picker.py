@@ -51,13 +51,46 @@ def _open(browser: Any, width: int, height: int, *, tv: bool, mobile: bool):
     return ctx, page
 
 
+def _open_mobile_filters_drawer(page: Any):
+    """Open the filters drawer on mobile viewports."""
+    is_mobile = page.evaluate("() => window.innerWidth <= 1024")
+    if is_mobile:
+        page.locator("#ht-tab-filters").click()
+        page.wait_for_function(
+            "() => document.documentElement.classList.contains('ht-nav-open')"
+        )
+        page.wait_for_timeout(200)
+
+
+def _open_mobile_mood_drawer(page: Any):
+    """Open the mood drawer on mobile viewports."""
+    is_mobile = page.evaluate("() => window.innerWidth <= 1024")
+    if is_mobile:
+        page.locator("#ht-tab-moods").click()
+        page.wait_for_function(
+            "() => document.documentElement.classList.contains('ht-nav-open')"
+        )
+        page.wait_for_timeout(200)
+
+
+def _click_mobile(page: Any, selector: str, drawer_type: str):
+    """Click a selector, opening the appropriate drawer on mobile if needed."""
+    is_mobile = page.evaluate("() => window.innerWidth <= 1024")
+    if is_mobile:
+        if drawer_type == "filters":
+            _open_mobile_filters_drawer(page)
+        elif drawer_type == "mood":
+            _open_mobile_mood_drawer(page)
+    page.locator(selector).click()
+
+
 @pytest.mark.parametrize("width,height,tv,mobile", VIEWPORTS)
 def test_likes_are_compact_and_drive_for_you(
     browser: Any, width: int, height: int, tv: bool, mobile: bool
 ) -> None:
     ctx, page = _open(browser, width, height, tv=tv, mobile=mobile)
     try:
-        page.locator("#ht-pick-likes").click()
+        _click_mobile(page, "#ht-pick-likes", "filters")
         page.wait_for_function("() => !document.getElementById('ht-likes-overlay').hidden")
 
         rows = page.locator("#ht-likes-list .ht-like-row")
@@ -86,7 +119,7 @@ def test_likes_are_compact_and_drive_for_you(
         assert re.fullmatch(r"[0-9a-z.]+", stored["value"]), stored["value"]
         assert len(stored["value"]) <= 20
 
-        page.locator('button[data-mood-filter="library"]').click()
+        _click_mobile(page, 'button[data-mood-filter="library"]', "mood")
         page.wait_for_function("() => !document.getElementById('section-my_library').hidden")
         page.wait_for_timeout(300)
         sub = page.locator("#ht-foryou-sub").inner_text()
@@ -101,7 +134,7 @@ def test_likes_are_compact_and_drive_for_you(
             )
 
         # Reopening keeps the selection.
-        page.locator("#ht-pick-likes").click()
+        _click_mobile(page, "#ht-pick-likes", "filters")
         page.wait_for_function("() => !document.getElementById('ht-likes-overlay').hidden")
         selected = page.evaluate(
             """() => document.querySelectorAll('#ht-likes-list .ht-like-row[aria-pressed="true"]').length"""

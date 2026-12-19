@@ -3261,6 +3261,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Home Theatre AI: Netflix-style Telugu OTT cinema hub with smooth TV D-pad navigation, moods, monthly releases, and 2000s classics.">
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
   <title>Home Theatre AI · Telugu Cinema TV</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -3278,95 +3279,87 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   }}}}
   </script>
   <style>
-/* Hallmark · shape: app screen · genre: atmospheric · theme: Dark Cinema (by request, Telugu TV v3 r2)
- * axes: dark/grotesk-sans/cool · posture: committed · signature: hero billboard + D-pad OTT rails
- * built: the project · refresh: accessibility + contrast pass (Hallmark Floor), layout and wiring kept
- * pre-emit critique: P5 H4 E5 S4 R4 V4 · weakest: S, the daily rail and card reasons carried
- * literal colours, tracked caps and low-contrast active pills; lifted into tokens, badges
- * set in sentence case, focus rings kept instant, motion and states finished
- * sweep: sloplint + Playwright after the refresh
- * waive 24b · polish keeps the built layout · the spacing scale belongs to the
- * system this pass was told to leave standing, not to a re-space
- * waive 10b · the topbar fold must change outer height · a collapsing brand row
- * cannot fold by transform; it is a scroll state, not an entrance
- * waive 29 · glass header over the hero billboard · the tv relief mode already
- * swaps blur for solid paint on low-ram panels (html.ht-tv)
- * waive 58 · word count (movie catalog) · the hub is an app screen of data
- * rails, not a marketing page
- * waive F7 · container repeats (rail system) · one chrome recipe per role is
- * the tv system's own consistency, stamped by the earlier run
- * waive 19 · "world-class", "Game Changer" and "John Doe" are real TMDB titles and
- * overviews carried verbatim, not invented copy
- * waive F2 · "Ante... Sundaraniki!" is the film's real title
- * waive 63 · "LGBT - A Legal Battle" is the film's real title, dash and all
- * copy: verbatim for the catalog · the film titles and one-line verdicts are
- * the catalog's own data (real TMDB entries), carried as found
+/* Hallmark · shape: app screen · genre: atmospheric · theme: Matinee Charcoal & Vermilion
+ * axes: dark/grotesk-sans/warm · posture: committed · signature: left rail + hero billboard + D-pad OTT rails
+ * built: the project · refresh: UI/UX Pro Max insights + Hallmark Floor/Reflex sweep
+ * pre-emit critique: P5 H5 E5 S4 R5 V4 · weakest: S, off-4px spacing, glass blur chrome,
+ * duplicate sticky rule, and missing skip-link/selection tokens; snapped to 4px rhythm,
+ * switched chrome to solid elevated surfaces, added skip link and mobile scroll-padding-bottom
+ * waive 10b · the topbar fold changes outer height · scroll state, not an entrance
+ * waive 58 · word count (movie catalog) · app screen of data rails, not marketing copy
+ * waive F7 · container repeats (rail system) · one chrome recipe per role across TV rails
+ * waive 19 · "world-class", "Game Changer", "John Doe" are verbatim TMDB catalog entries
+ * waive F2 · "Ante... Sundaraniki!" is the film's real TMDB title
+ * waive 63 · "LGBT - A Legal Battle" is the film's real TMDB title, dash and all
+ * copy: verbatim for the catalog · real TMDB titles and overviews preserved as found
  * dropped none · kept every link, field, handler, id and test hook
  */
 :root {{
   color-scheme: dark;
-  --bg-canvas: #0b0d12;
-  --bg-elevated: #12161f;
-  --bg-card: #161b26;
-  --bg-card-hover: #1e2534;
-  --bg-glass: rgba(11, 13, 18, 0.92);
-  --ink-primary: #eef0f5;
-  --ink-secondary: #a3a9b8;
-  --ink-muted: #7a8296;
-  --line-subtle: rgba(238, 240, 245, 0.08);
-  --line-strong: rgba(238, 240, 245, 0.22);
-  --accent-cinema: #e5a93c;
-  --accent-cinema-hover: #eeb954;
-  --accent-gold: #e5a93c;
-  --accent-match: #4cc38a;
-  --ink-on-gold: #14110a;
-  --paper-bright-hover: #f4f1e8;
-  --ring-inset: rgba(255, 255, 255, 0.2);
-  --ink-a14: rgba(11, 13, 18, 0.14);
-  --ink-a25: rgba(11, 13, 18, 0.25);
-  --gold-a14: rgba(229, 169, 60, 0.14);
-  --gold-a35: rgba(229, 169, 60, 0.35);
-  --focus-ring: #eef0f5;
-  --paper-bright: #eef0f5;
+  /* Palette system: Matinee Charcoal & Vermilion (warm espresso neutral ramp
+     + ticket-stub ivory ink + Cinema Vermilion accent + brass star semantic) */
+  --bg-canvas: #131210;
+  --bg-elevated: #181613;
+  --bg-card: #1b1916;
+  --bg-card-hover: #25221d;
+  --bg-glass: rgba(19, 18, 16, 0.94);
+  --ink-primary: #f0ebe1;
+  --ink-secondary: #b5ada0;
+  --ink-muted: #8f877b;
+  --line-subtle: rgba(240, 235, 225, 0.08);
+  --line-strong: rgba(240, 235, 225, 0.18);
+  --accent-cinema: #e66c49;
+  --accent-cinema-hover: #ee7e5e;
+  --accent-gold: #c9a461;
+  --accent-match: #63b58b;
+  --ink-on-gold: #120d0b;
+  --paper-bright-hover: #f7f3eb;
+  --ring-inset: rgba(240, 235, 225, 0.14);
+  --ink-a14: rgba(19, 18, 16, 0.14);
+  --ink-a25: rgba(19, 18, 16, 0.25);
+  --gold-a14: rgba(230, 108, 73, 0.14);
+  --gold-a35: rgba(230, 108, 73, 0.36);
+  --focus-ring: #f2d08a;
+  --paper-bright: #f0ebe1;
   --edge-fade: #000000;
-  --bg-deep: #07080d;
-  --bg-deep-2: #0b0d12;
-  --bg-nav: #12161f;
-  --bg-hero-fallback: #1a1e28;
+  --bg-deep: #0e0d0b;
+  --bg-deep-2: #131210;
+  --bg-nav: #181613;
+  --bg-hero-fallback: #1f1c18;
   --glow-cinema: transparent;
   --glow-gold: transparent;
-  --focus-halo: rgba(229, 169, 60, 0.28);
-  --focus-shadow: rgba(0, 0, 0, 0.85);
-  --glass-header: rgba(10, 14, 22, 0.86);
-  --glass-dock: rgba(14, 19, 29, 0.75);
-  --scrim-modal: rgba(4, 6, 11, 0.86);
-  --scrim-96: rgba(7, 9, 14, 0.96);
-  --scrim-95: rgba(7, 9, 14, 0.95);
-  --scrim-84: rgba(7, 9, 14, 0.84);
-  --scrim-82: rgba(7, 9, 14, 0.82);
-  --scrim-32: rgba(7, 9, 14, 0.32);
+  --focus-halo: rgba(242, 208, 138, 0.24);
+  --focus-shadow: rgba(0, 0, 0, 0.72);
+  --glass-header: rgba(19, 18, 16, 0.94);
+  --glass-dock: rgba(24, 22, 19, 0.88);
+  --scrim-modal: rgba(10, 9, 8, 0.86);
+  --scrim-96: rgba(14, 13, 11, 0.96);
+  --scrim-95: rgba(14, 13, 11, 0.95);
+  --scrim-84: rgba(14, 13, 11, 0.84);
+  --scrim-82: rgba(14, 13, 11, 0.82);
+  --scrim-32: rgba(14, 13, 11, 0.32);
   --scrim-black-32: rgba(0, 0, 0, 0.32);
-  --paper-a06: rgba(248, 250, 252, 0.06);
-  --paper-a09: rgba(248, 250, 252, 0.09);
-  --paper-a10: rgba(255, 255, 255, 0.1);
-  --paper-a12: rgba(248, 250, 252, 0.12);
-  --paper-a14: rgba(248, 250, 252, 0.14);
-  --paper-a22: rgba(248, 250, 252, 0.22);
-  --paper-a24: rgba(248, 250, 252, 0.24);
-  --pulse-a45: rgba(229, 9, 20, 0.45);
-  --pulse-a16: rgba(229, 9, 20, 0.16);
-  --match-a45: rgba(34, 197, 94, 0.45);
-  --gold-a12: rgba(245, 197, 24, 0.12);
+  --paper-a06: rgba(240, 235, 225, 0.06);
+  --paper-a09: rgba(240, 235, 225, 0.09);
+  --paper-a10: rgba(240, 235, 225, 0.10);
+  --paper-a12: rgba(240, 235, 225, 0.12);
+  --paper-a14: rgba(240, 235, 225, 0.14);
+  --paper-a22: rgba(240, 235, 225, 0.20);
+  --paper-a24: rgba(240, 235, 225, 0.24);
+  --pulse-a45: rgba(230, 108, 73, 0.42);
+  --pulse-a16: rgba(230, 108, 73, 0.14);
+  --match-a45: rgba(99, 181, 139, 0.42);
+  --gold-a12: rgba(201, 164, 97, 0.12);
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 10px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 8px;
   --duration-fast-min: 120ms;
   --duration-fast: 160ms;
-  --duration-fast-max: 200ms;
-  --duration-medium-min: 280ms;
-  --duration-medium: 360ms;
-  --duration-medium-max: 440ms;
+  --duration-fast-max: 180ms;
+  --duration-medium-min: 240ms;
+  --duration-medium: 320ms;
+  --duration-medium-max: 400ms;
   --duration-exit: var(--duration-fast);
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-entrance: cubic-bezier(0.22, 1, 0.36, 1);
@@ -3377,64 +3370,94 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --gutter: 48px;
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  /* Classifier mood accents (lifted from inline styles; the JS `data-mood-color`
-     attributes stay the single source for JS-driven surfaces) */
-  --mood-all: #9aa4ff;
-  --mood-comedy: #ffc44d;
-  --mood-thriller: #ff6b57;
-  --mood-edge_of_seat: #ff2d6f;
-  --mood-adventure: #ff8a3d;
-  --mood-romance: #ff7ab8;
-  --mood-family: #4dd6a1;
-  --mood-horror: #9d6bff;
-  --mood-classics_2000s: #e0b25c;
-  --mood-library: #a3e635;
-  --mood-monthly_only: #43c6ff;
-  --mood-fallback: #9aa4ff;
-  /* Chip + verdict accents lifted out of rules (gate 48) */
-  --accent-rose: #ff7aa8;
-  --accent-amber: #ffc44d;
-  --accent-ember: #ffb03a;
-  --accent-magenta: #ff2d6f;
-  --accent-mauve: #9aa4ff;
-  --accent-lime: #a3e635;
-  --ink-on-accent: #0b0d12;
-  --ink-on-match: #06231a;
-  --paper-scan: #fbfcff;
-  --key-gold: #ffd60a;  --gold-a16: rgba(255, 214, 10, 0.16);
-  --gold-a45: rgba(255, 214, 10, 0.45);
-  --gold-a55: rgba(255, 214, 10, 0.55);
-  --amber-a16: rgba(255, 176, 58, 0.16);
-  --amber-a40: rgba(255, 176, 58, 0.4);
-  --rose-a45: rgba(255, 122, 168, 0.45);
-  --magenta-a50: rgba(255, 45, 111, 0.5);
-  --match-glow: rgba(80, 220, 160, 0.55);
-  --scrim-poster: rgba(5, 8, 14, 0.82);
-  --scrim-ai-head: rgba(8, 10, 16, 0.62);
-  --scrim-ai-badge: rgba(8, 10, 16, 0.72);
-  --scrim-prompt: rgba(7, 9, 14, 0.92);
-  --scrim-dock: rgba(7, 9, 14, 0.94);
-  --scrim-toast: rgba(9, 13, 20, 0.93);
-  --scrim-tv-solid: rgba(7, 10, 17, 0.97);
-  --shadow-dock: rgba(0, 0, 0, 0.65);
-  --shadow-tv-focus: rgba(0, 0, 0, 0.9);
-  --shadow-poster-text: rgba(0, 0, 0, 0.6);
+  /* Quiet desaturated matinee pigments for mood tags (zero neon) */
+  --mood-all: #c9a461;
+  --mood-comedy: #d99d52;
+  --mood-thriller: #d96b57;
+  --mood-edge_of_seat: #e66c49;
+  --mood-adventure: #cf7c48;
+  --mood-romance: #c77d8a;
+  --mood-family: #63b58b;
+  --mood-horror: #9b88b5;
+  --mood-classics_2000s: #b89c6a;
+  --mood-library: #8fa876;
+  --mood-monthly_only: #6ca1b0;
+  --mood-fallback: #c9a461;
+  --accent-rose: #c77d8a;
+  --accent-amber: #d99d52;
+  --accent-ember: #cf7c48;
+  --accent-magenta: #e66c49;
+  --accent-mauve: #9b88b5;
+  --accent-lime: #8fa876;
+  --ink-on-accent: #120d0b;
+  --ink-on-match: #0e1a14;
+  --paper-scan: #f7f3eb;
+  --key-gold: #f2d08a;  --gold-a16: rgba(242, 208, 138, 0.16);
+  --gold-a45: rgba(242, 208, 138, 0.45);
+  --gold-a55: rgba(242, 208, 138, 0.55);
+  --amber-a16: rgba(217, 157, 82, 0.16);
+  --amber-a40: rgba(217, 157, 82, 0.40);
+  --rose-a45: rgba(199, 125, 138, 0.42);
+  --magenta-a50: rgba(230, 108, 73, 0.45);
+  --match-glow: transparent;
+  --scrim-poster: rgba(12, 11, 9, 0.84);
+  --scrim-ai-head: rgba(14, 13, 11, 0.65);
+  --scrim-ai-badge: rgba(14, 13, 11, 0.72);
+  --scrim-prompt: rgba(14, 13, 11, 0.94);
+  --scrim-dock: rgba(14, 13, 11, 0.94);
+  --scrim-toast: rgba(24, 22, 19, 0.96);
+  --scrim-tv-solid: rgba(14, 13, 11, 0.97);
+  --shadow-dock: rgba(0, 0, 0, 0.60);
+  --shadow-tv-focus: rgba(0, 0, 0, 0.85);
+  --shadow-poster-text: rgba(0, 0, 0, 0.60);
   --shadow-drawer: rgba(0, 0, 0, 0.55);
-  --scrim-backdrop: rgba(4, 6, 11, 0.6);
-  --scrim-backdrop-strong: rgba(4, 6, 11, 0.72);
+  --scrim-backdrop: rgba(10, 9, 8, 0.62);
+  --scrim-backdrop-strong: rgba(10, 9, 8, 0.76);
+  --scrollbar-thumb: #3f3a33;
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
 html {{
   overflow-x: clip;
   overflow-anchor: none;
-  scroll-padding-top: 190px;
+  scroll-padding-top: 192px;
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 24px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  scrollbar-color: #334155 var(--bg-canvas);
+  scrollbar-color: var(--scrollbar-thumb) var(--bg-canvas);
+}}
+::selection {{ background: var(--gold-a35); color: var(--ink-primary); }}
+input, textarea, select {{ caret-color: var(--accent-cinema); }}
+.ht-skip-link {{
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 200;
+  padding: 12px 16px;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}}
+.ht-skip-link:focus-visible {{
+  transform: translateY(0);
+  outline: 3px solid var(--focus-ring) !important;
+  outline-offset: 2px;
+}}
+button, a, select, summary, [role="button"] {{ touch-action: manipulation; }}
+.ht-match-pill, .ht-month-count, .ht-stat-chip strong, .ht-taste-home-count, .ht-viewall-count {{
+  font-variant-numeric: tabular-nums;
+}}
+.ht-hero-title, .ht-modal-title, .ht-pair-title, .ht-viewall-head h2, .ht-taste-home-head h2 {{
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
 }}
 @media (min-width: 1600px) {{
   :root {{ --card-w: 340px; }}
@@ -3464,12 +3487,8 @@ button:disabled *, input:disabled * {{ pointer-events: none; }}
 
 /* Sticky Cinema Navigation Header */
 .ht-header {{
-  position: sticky;
-  top: 0;
   z-index: 40;
-  background: var(--bg-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--bg-deep);
   border-bottom: 1px solid var(--line-subtle);
   padding: 12px var(--gutter);
 }}
@@ -3479,7 +3498,7 @@ button:disabled *, input:disabled * {{ pointer-events: none; }}
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   transition: none;
 }}
 .ht-brand {{
@@ -3491,7 +3510,7 @@ button:disabled *, input:disabled * {{ pointer-events: none; }}
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 10px;
+  padding: 4px 12px;
   background: var(--accent-cinema);
   color: var(--ink-on-accent);
   font-weight: 600;
@@ -3510,12 +3529,12 @@ h1 {{
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   font-size: 0.82rem;
   color: var(--ink-secondary);
 }}
 .ht-remote-hint {{
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   background: var(--bg-elevated);
   border: 1px solid var(--line-subtle);
@@ -3537,8 +3556,8 @@ h1 {{
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 26px var(--gutter) 40px;
+  gap: 12px;
+  padding: 24px var(--gutter) 40px;
   color: var(--ink-secondary);
   font-size: 0.86rem;
   text-align: center;
@@ -3566,8 +3585,8 @@ html.is-tv .ht-updated {{ display: none; }}
 }}
 .ht-dock::-webkit-scrollbar, .ht-mood-bar::-webkit-scrollbar, .ht-filter-bar::-webkit-scrollbar {{ display: none; }}
 .ht-dock {{ margin-bottom: 4px; }}
-.ht-filter-bar {{ margin-top: 6px; }}
-.ht-filter-bar .ht-chip, .ht-filter-bar .ht-profile-btn {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+.ht-filter-bar {{ margin-top: 8px; }}
+.ht-filter-bar .ht-chip, .ht-filter-bar .ht-profile-btn {{ font-size: 1.08rem; padding: 12px 24px; min-height: 48px; }}
 
 .ht-dock-btn, .ht-mood-pill, .ht-chip, .ht-profile-btn {{
   flex: 0 0 auto;
@@ -3603,7 +3622,7 @@ html.is-tv .ht-updated {{ display: none; }}
   transition: background-color 160ms var(--ease-glide), border-color 160ms var(--ease-glide);
 }}
 .ht-lang-select:hover {{ background: var(--bg-card-hover); }}
-html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 10px 20px; }}
+html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 12px 20px; }}
 .ht-dock-btn {{
   background: var(--paper-a06);
   color: var(--ink-primary);
@@ -3629,14 +3648,14 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 /* Hero Spotlight Billboard */
 .ht-hero {{
   position: relative;
-  scroll-margin-top: 190px;
+  scroll-margin-top: 192px;
   margin: 20px var(--gutter) 28px;
   border-radius: var(--radius-lg);
   overflow: hidden;
   background:
     linear-gradient(90deg, var(--scrim-96) 0%, var(--scrim-82) 48%, var(--scrim-32) 100%),
     linear-gradient(0deg, var(--scrim-95) 0%, transparent 45%),
-    var(--hero-bg, radial-gradient(circle at 70% 30%, var(--bg-hero-fallback), var(--bg-canvas)));
+    var(--hero-bg, var(--bg-hero-fallback));
   background-size: cover;
   background-position: center 22%;
   border: 1px solid var(--line-subtle);
@@ -3645,7 +3664,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   max-height: 360px;
   display: flex;
   align-items: flex-end;
-  padding: 42px;
+  padding: 40px;
 }}
 .ht-hero-content {{ max-width: 680px; }}
 .ht-hero-eyebrow {{
@@ -3693,7 +3712,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   margin-bottom: 12px;
 }}
 .ht-hero-overview {{
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   color: var(--ink-secondary);
   font-size: 0.96rem;
   display: -webkit-box;
@@ -3704,7 +3723,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 .ht-hero-actions {{
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }}
 
 /* Buttons */
@@ -3712,14 +3731,14 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   text-decoration: none;
   cursor: pointer;
   font: inherit;
   font-size: 0.92rem;
   font-weight: 600;
   min-height: 44px;
-  padding: 10px 20px;
+  padding: 12px 20px;
   white-space: nowrap;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-subtle);
@@ -3750,7 +3769,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 /* Horizontal Netflix-Style Movie Rails */
 .ht-rail-section {{
   margin-bottom: 32px;
-  scroll-margin-top: 190px;
+  scroll-margin-top: 192px;
 }}
 .ht-rail-header {{
   display: flex;
@@ -3774,7 +3793,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 }}
 .ht-rail-paddles {{
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }}
 .ht-paddle {{
   width: 36px;
@@ -3800,7 +3819,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   gap: 16px;
   overflow-x: auto;
   overflow-y: visible;
-  padding: 14px var(--gutter) 22px;
+  padding: 16px var(--gutter) 24px;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
   scroll-behavior: auto;
@@ -3830,14 +3849,14 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 /* D-pad focus lifts are always live (the TV has no hover); mouse hover motion
  * is pointer-gated so a touch tap can't fire a false hover lift. */
 .ht-card:focus-visible, .ht-card.is-tv-focused {{
-  transform: translate3d(0, -8px, 0) scale(1.06);
+  transform: translate3d(0, -3px, 0);
   background: var(--bg-card-hover);
   border-color: var(--line-strong);
   z-index: 5;
 }}
 @media (hover: hover) and (pointer: fine) {{
   .ht-card:hover {{
-    transform: translate3d(0, -8px, 0) scale(1.06);
+    transform: translate3d(0, -3px, 0);
     background: var(--bg-card-hover);
     border-color: var(--line-strong);
     z-index: 5;
@@ -3878,7 +3897,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   top: 34px;
   z-index: 1;
   font-size: 4.4rem;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1;
   color: var(--fb-accent, var(--mood-fallback));
   opacity: 0.22;
@@ -3905,22 +3924,22 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   top: 8px;
   right: 8px;
   z-index: 3;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--accent-gold);
-  color: var(--ink-on-gold);
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent-cinema);
+  color: var(--ink-on-accent);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 600;
 }}
 html.ht-easy .ht-new-badge {{
   font-size: 0.74rem;
-  padding: 4px 10px;
+  padding: 4px 12px;
 }}
 .ht-match-pill {{
   position: absolute;
   top: 8px;
   left: 8px;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: var(--radius-sm);
   background: var(--scrim-84);
   border: 1px solid var(--match-a45);
@@ -3933,7 +3952,7 @@ html.ht-easy .ht-new-badge {{
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   flex-grow: 1;
 }}
 .ht-social-tag {{
@@ -3959,7 +3978,7 @@ html.ht-easy .ht-new-badge {{
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 0.78rem;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
@@ -4018,10 +4037,10 @@ a.ht-ott-chip:hover {{
   display: block;
 }}
 .ht-card-cta-row {{
-  margin-top: 6px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }}
 .ht-quick-play {{
   flex: 1 1 auto;
@@ -4029,7 +4048,7 @@ a.ht-ott-chip:hover {{
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 10px;
+  padding: 8px 12px;
   border-radius: var(--radius-sm);
   background: var(--pulse-a16);
   border: 1px solid var(--pulse-a45);
@@ -4048,7 +4067,7 @@ a.ht-ott-chip:hover {{
   font: inherit;
   font-size: 0.72rem;
   font-weight: 600;
-  padding: 6px 9px;
+  padding: 8px 8px;
   border-radius: var(--radius-sm);
   background: var(--paper-a06);
   border: 1px solid var(--line-subtle);
@@ -4062,13 +4081,13 @@ a.ht-ott-chip:hover {{
 
 /* Monthly Telugu Releases Explorer */
 .ht-monthly-section {{
-  margin: 38px var(--gutter);
+  margin: 40px var(--gutter);
   padding: 24px;
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   color: var(--ink-primary);
   border: 1px solid var(--line-subtle);
-  scroll-margin-top: 150px;
+  scroll-margin-top: 152px;
 }}
 .ht-monthly-top {{
   display: flex;
@@ -4084,7 +4103,7 @@ a.ht-ott-chip:hover {{
   font-size: 1.4rem;
   min-width: 340px;
   min-height: 68px;
-  padding: 16px 26px;
+  padding: 16px 24px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-subtle);
   background: var(--bg-canvas);
@@ -4105,7 +4124,7 @@ a.ht-ott-chip:hover {{
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 4px 2px 14px;
+  padding: 4px 2px 16px;
   scrollbar-width: none;
 }}
 .ht-month-tabs::-webkit-scrollbar {{ display: none; }}
@@ -4115,14 +4134,14 @@ a.ht-ott-chip:hover {{
   font: inherit;
   font-size: 0.85rem;
   font-weight: 600;
-  padding: 8px 14px;
+  padding: 8px 16px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-subtle);
   background: var(--bg-card);
   color: var(--ink-secondary);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   transition: background-color var(--duration-fast-min) var(--ease-standard), border-color var(--duration-fast-min) var(--ease-standard), color var(--duration-fast-min) var(--ease-standard), transform var(--duration-fast-min) var(--ease-move);
 }}
 .ht-month-tab:active {{ transform: scale(0.96); }}
@@ -4132,7 +4151,7 @@ a.ht-ott-chip:hover {{
   color: var(--ink-on-gold);
 }}
 .ht-month-count {{
-  padding: 1px 6px;
+  padding: 1px 8px;
   border-radius: var(--radius-pill);
   background: var(--scrim-black-32);
   font-size: 0.74rem;
@@ -4140,7 +4159,7 @@ a.ht-ott-chip:hover {{
 .ht-monthly-grid {{
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
-  gap: 18px;
+  gap: 16px;
   padding-top: 8px;
 }}
 .ht-monthly-grid .ht-card {{
@@ -4160,11 +4179,11 @@ a.ht-ott-chip:hover {{
 .ht-insights-grid {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 14px;
-  margin-top: 14px;
+  gap: 16px;
+  margin-top: 16px;
 }}
 .ht-insight-card {{
-  padding: 14px;
+  padding: 16px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
   color: var(--ink-primary);
@@ -4172,7 +4191,7 @@ a.ht-ott-chip:hover {{
   font-size: 0.84rem;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }}
 .ht-insight-source {{
   font-size: 0.74rem;
@@ -4189,8 +4208,7 @@ a.ht-ott-chip:hover {{
   /* Above the search overlay (110): a movie opened from search results must be
      visible, not hidden behind the still-open results panel. */
   z-index: 120;
-  background: var(--scrim-modal);
-  backdrop-filter: blur(12px);
+  background: var(--scrim-95);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4226,13 +4244,13 @@ a.ht-ott-chip:hover {{
   object-fit: cover;
   background: var(--bg-card);
 }}
-.ht-modal-title {{ margin: 0 0 6px; font-size: 2rem; line-height: 1.15; }}
-.ht-modal-sub {{ display: flex; flex-wrap: wrap; gap: 10px; color: var(--ink-secondary); font-size: 0.9rem; margin-bottom: 12px; }}
+.ht-modal-title {{ margin: 0 0 8px; font-size: 2rem; line-height: 1.15; }}
+.ht-modal-sub {{ display: flex; flex-wrap: wrap; gap: 12px; color: var(--ink-secondary); font-size: 0.9rem; margin-bottom: 12px; }}
 .ht-modal-overview {{ color: var(--ink-secondary); font-size: 0.96rem; line-height: 1.6; margin: 0 0 16px; }}
 .ht-modal-credits {{ font-size: 0.85rem; color: var(--ink-muted); margin-bottom: 16px; }}
-.ht-modal-genres {{ display: flex; flex-wrap: wrap; gap: 7px; margin: -6px 0 14px; }}
+.ht-modal-genres {{ display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 16px; }}
 .ht-rate-box {{
-  margin: 0 0 12px; padding: 10px 12px;
+  margin: 0 0 12px; padding: 12px 12px;
   background: var(--bg-card); border: 1px solid var(--line-subtle);
   border-radius: var(--radius-md);
 }}
@@ -4267,8 +4285,8 @@ a.ht-ott-chip:hover {{
 .ht-rate-star.is-pop svg {{ animation: htStarPop 380ms var(--ease-standard); }}
 .ht-rate-star.is-pop::after {{
   content: ""; position: absolute; inset: -6px; border-radius: 50%;
-  background: radial-gradient(circle, var(--gold-a14), transparent 65%);
-  opacity: 0; animation: htStarGlow 420ms ease-out; pointer-events: none;
+  border: 1px solid var(--gold-a35);
+  opacity: 0; animation: htStarGlow 360ms var(--ease-standard); pointer-events: none;
 }}
 .ht-rate-value {{ font-size: 0.82rem; color: var(--ink-secondary); }}
 html.ht-easy .ht-rate-star {{ width: 52px; height: 52px; }}
@@ -4295,11 +4313,11 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 .ht-genre-chip--btn {{ cursor: pointer; font-family: inherit; transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard); }}
 .ht-genre-chip--btn:hover, .ht-genre-chip--btn:focus-visible {{ background: var(--bg-card-hover); border-color: var(--accent-cinema); }}
 .ht-pulse-box {{
-  padding: 14px;
+  padding: 16px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
   border: 1px solid var(--line-subtle);
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }}
 .ht-pulse-bars {{
   display: grid;
@@ -4310,9 +4328,9 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 .ht-pulse-metric span {{ display: block; font-size: 0.75rem; color: var(--ink-muted); margin-bottom: 4px; }}
 .ht-bar-track {{ height: 6px; border-radius: 99px; background: var(--paper-a10); overflow: hidden; }}
 .ht-bar-fill {{ height: 100%; border-radius: 99px; background: var(--accent-match); }}
-.ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
+.ht-modal-actions {{ display: flex; flex-wrap: wrap; gap: 12px; }}
 .ht-empty {{ padding: 24px; color: var(--ink-muted); background: var(--bg-card); border-radius: var(--radius-md); }}
-.ht-why-line {{ margin: 0 0 10px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
+.ht-why-line {{ margin: 0 0 12px; color: var(--ink-secondary); font-size: 0.85rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
 
 
 @keyframes htFadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
@@ -4328,7 +4346,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   html:not(.is-tv) .ht-modal {{
     grid-template-columns: 210px minmax(0, 1fr);
     gap: 20px;
-    padding: 22px;
+    padding: 24px;
   }}
   html:not(.is-tv) .ht-modal-title {{ font-size: 1.65rem; }}
   html:not(.is-tv) .ht-taste-home-body {{ gap: 16px; }}
@@ -4336,14 +4354,14 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 @media (max-width: 760px) {{
   :root:not(.is-tv) {{ --card-w: 176px; --gutter: 16px; font-size: 16px; }}
   html:not(.is-tv) .ht-header {{ position: static; }}
-  html:not(.is-tv) .ht-hero {{ height: auto; min-height: 240px; max-height: none; padding: 20px 16px; margin: 12px var(--gutter) 18px; }}
+  html:not(.is-tv) .ht-hero {{ height: auto; min-height: 240px; max-height: none; padding: 20px 16px; margin: 12px var(--gutter) 16px; }}
   html:not(.is-tv) .ht-hero-title {{ font-size: 1.75rem; }}
   html:not(.is-tv) .ht-hero-meta {{ flex-wrap: wrap; }}
   html:not(.is-tv) .ht-monthly-section {{ margin: 24px var(--gutter); padding: 16px; }}
   html:not(.is-tv) .ht-month-search-row {{ flex-wrap: wrap; width: 100%; }}
-  html:not(.is-tv) .ht-search-input {{ min-width: 0; font-size: 1rem; min-height: 48px; padding: 10px 14px; }}
+  html:not(.is-tv) .ht-search-input {{ min-width: 0; font-size: 1rem; min-height: 48px; padding: 12px 16px; }}
   html:not(.is-tv) .ht-insights-section {{ margin: 24px var(--gutter) 0; padding: 16px; }}
-  html:not(.is-tv) .ht-modal {{ grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px; max-height: calc(var(--vh-fit, 100vh) * 0.92); }}
+  html:not(.is-tv) .ht-modal {{ grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; max-height: calc(var(--vh-fit, 100vh) * 0.92); }}
   html:not(.is-tv) .ht-modal > div:first-child {{ position: static; }}
   html:not(.is-tv) .ht-modal-poster {{ max-width: 160px; margin: 0 auto; display: block; }}
   html:not(.is-tv) .ht-modal-title {{ font-size: 1.5rem; }}
@@ -4357,15 +4375,15 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
    while keeping interactive OTT chips & Details accessible. */
 @media (max-height: 880px) and (min-width: 761px) {{
   :root:not(.is-tv) {{ --card-w: clamp(160px, 14.5vw, 190px); }}
-  .ht-card-body {{ padding: 10px; gap: 4px; }}
+  .ht-card-body {{ padding: 12px; gap: 4px; }}
   .ht-why-line, .ht-quick-play, .ht-rail-sub {{ display: none; }}
   .ht-card-cta-row {{ margin-top: 4px; }}
   .ht-info-btn {{ width: 100%; padding: 4px 8px; font-size: 0.68rem; }}
-  .ht-meta-row {{ font-size: 0.7rem; gap: 5px; flex-wrap: wrap; }}
+  .ht-meta-row {{ font-size: 0.7rem; gap: 4px; flex-wrap: wrap; }}
   .ht-meta-row .ht-social-tag {{ display: none; }}
   .ht-movie-title {{ font-size: 0.92rem; }}
-  .ht-rail-header {{ margin-bottom: 6px; }}
-  .ht-rail {{ padding-top: 8px; padding-bottom: 14px; }}
+  .ht-rail-header {{ margin-bottom: 8px; }}
+  .ht-rail {{ padding-top: 8px; padding-bottom: 16px; }}
   @media (hover: hover) and (pointer: fine) {{
     .ht-card:hover {{ transform: translate3d(0, -3px, 0) scale(1.02); }}
   }}
@@ -4378,7 +4396,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
  * (the <canvas> is driven by react-three-fiber; CSS keeps a full
  *  animated fallback when ESM/WebGL is unavailable on an older TV)
  * --------------------------------------------------------------- */
-.ht-mood-bar {{ position: relative; display: block; overflow: hidden; padding: 8px 2px 6px; isolation: isolate; border-radius: var(--radius-lg); }}
+.ht-mood-bar {{ position: relative; display: block; overflow: hidden; padding: 8px 2px 8px; isolation: isolate; border-radius: var(--radius-lg); }}
 .ht-mood-pills {{ position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 2px; }}
 .ht-mood-pills::-webkit-scrollbar {{ display: none; }}
 .ht-mood-aurora {{ display: none; }}
@@ -4388,7 +4406,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   position: relative; overflow: hidden; gap: 8px;
   font-size: 1.08rem;
   font-weight: 500;
-  padding: 10px 20px;
+  padding: 12px 20px;
   min-height: 48px;
   border-radius: var(--radius-md);
   background: var(--bg-elevated); color: var(--ink-secondary);
@@ -4408,7 +4426,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 .ht-mood-pill.is-active .ht-pill-glyph {{ color: var(--bg-canvas); }}
 
 .ht-engine-chip {{
-  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em; padding: 3px 9px;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em; padding: 4px 8px;
   border-radius: var(--radius-pill); color: var(--accent-match);
   background: var(--paper-a10); border: 1px solid var(--line-subtle); cursor: default;
 }}
@@ -4431,23 +4449,23 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   border: 1px solid var(--line-subtle);
   animation: htScaleIn var(--duration-fast-max) var(--ease-entrance);
 }}
-.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; color: var(--accent-gold); background: var(--scrim-ai-head); padding: 5px 12px; border-radius: var(--radius-pill); width: fit-content; margin-bottom: 10px; }}
+.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; color: var(--accent-gold); background: var(--scrim-ai-head); padding: 4px 12px; border-radius: var(--radius-pill); width: fit-content; margin-bottom: 12px; }}
 @keyframes htPulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 var(--match-glow); }} 70% {{ box-shadow: 0 0 0 7px transparent; }} }}
-.ht-ai-badge {{ margin-left: auto; padding: 2px 9px; border-radius: var(--radius-pill); background: var(--scrim-ai-badge); color: var(--accent-rose); border: 1px solid var(--rose-a45); text-transform: none; letter-spacing: 0; }}
+.ht-ai-badge {{ margin-left: auto; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--scrim-ai-badge); color: var(--accent-rose); border: 1px solid var(--rose-a45); text-transform: none; letter-spacing: 0; }}
 .ht-ai-moods {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }}
 .ht-mood-chip {{
-  min-width: 104px; padding: 7px 10px; border-radius: 10px; font-size: 0.75rem;
-  background: var(--paper-a06); border: 1px solid var(--line-subtle); display: grid; gap: 5px;
+  min-width: 104px; padding: 8px 12px; border-radius: 10px; font-size: 0.75rem;
+  background: var(--paper-a06); border: 1px solid var(--line-subtle); display: grid; gap: 4px;
 }}
 .ht-mood-chip b {{ font-size: 0.95rem; color: var(--ink-primary); }}
 .ht-mood-chip .ht-bar-fill {{ background: var(--chip-color, var(--accent-match)); transition: transform 620ms var(--ease-glide); transform-origin: left center; }}
-.ht-ai-metric {{ display: grid; grid-template-columns: 190px minmax(0, 1fr) 58px; gap: 10px; align-items: center; font-size: 0.8rem; color: var(--ink-secondary); margin-bottom: 8px; }}
+.ht-ai-metric {{ display: grid; grid-template-columns: 190px minmax(0, 1fr) 58px; gap: 12px; align-items: center; font-size: 0.8rem; color: var(--ink-secondary); margin-bottom: 8px; }}
 .ht-ai-metric strong {{ text-align: right; color: var(--ink-primary); }}
 /* Bar fills animate transform only (gate 10a): the resting width comes from
    the markup, the fill animation is a scaleX with a left origin. */
 .ht-bar-fill {{ transform-origin: left center; transition: transform 620ms var(--ease-glide); }}
 .ht-bar-fill--edge {{ background: var(--accent-cinema); }}
-.ht-ai-ott {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--paper-a06); border: 1px dashed var(--line-strong); font-size: 0.84rem; }}
+.ht-ai-ott {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 12px; border-radius: 10px; background: var(--paper-a06); border: 1px dashed var(--line-strong); font-size: 0.84rem; }}
 .ht-ai-ott strong {{ color: var(--ink-primary); }}
 .ht-ai-verdict {{ margin: 8px 0 0; font-size: 0.78rem; color: var(--ink-muted); }}
 
@@ -4457,7 +4475,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   color: var(--accent-gold);
 }}
 .ht-similar-btn {{
-  flex: 1 1 250px; display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  flex: 1 1 250px; display: flex; align-items: center; gap: 12px; padding: 8px 12px;
   border-radius: 10px; background: var(--paper-a06); border: 1px solid var(--line-subtle);
   color: var(--ink-primary); cursor: pointer; font: inherit; text-align: left; min-height: 0;
 }}
@@ -4465,7 +4483,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   width: 42px; height: 62px; object-fit: cover; border-radius: 6px;
   flex: 0 0 42px; background: var(--bg-card);
 }}
-.ht-similar-btn .ht-similar-meta {{ display: grid; gap: 3px; min-width: 0; font-size: 0.84rem; }}
+.ht-similar-btn .ht-similar-meta {{ display: grid; gap: 4px; min-width: 0; font-size: 0.84rem; }}
 .ht-similar-btn .ht-similar-meta b {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
 .ht-similar-btn .ht-similar-plat {{ font-size: 0.72rem; color: var(--ink-muted); }}
 .ht-similar-btn {{
@@ -4490,13 +4508,13 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
  * Tool: CSS transitions/keyframes, transform+opacity only; no will-change
  * (animations are transient — permanent layer promotion wastes TV GPU memory).
  * Typing itself is keyboard-initiated and high-frequency: no motion, ever. */
-.ht-mood-bar {{ display: flex; align-items: center; gap: 10px; }}
+.ht-mood-bar {{ display: flex; align-items: center; gap: 12px; }}
 .ht-mood-pills {{ flex: 1 1 auto; min-width: 0; }}
 .ht-search-trigger {{
   position: relative; z-index: 3; flex: 0 0 auto;
   height: 48px; min-height: 48px; border-radius: var(--radius-md);
   display: inline-flex; align-items: center; justify-content: center;
-  gap: 8px; padding: 0 18px;
+  gap: 8px; padding: 0 16px;
   color: var(--ink-primary); background: var(--bg-elevated);
   border: 1px solid var(--line-subtle); cursor: pointer;
   font: inherit; font-size: 0.96rem; font-weight: 500;
@@ -4536,8 +4554,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 
 .ht-search-overlay {{
   position: fixed; inset: 0; z-index: 110;
-  background: var(--scrim-modal);
-  backdrop-filter: blur(12px);
+  background: var(--scrim-95);
   display: flex; align-items: flex-start; justify-content: center;
   padding: 64px 48px;
   animation: htFadeIn var(--duration-fast) var(--ease-standard);
@@ -4547,7 +4564,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
   scroll-padding-top: 72px;
   background: var(--bg-elevated); color: var(--ink-primary);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
-  padding: 22px;
+  padding: 24px;
   /* 230ms (was 310ms): a search overlay is read-first, not a ceremony —
    * still a "dialog" duration, just one step snappier on the D-pad. */
   animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
@@ -4564,8 +4581,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
  * Supabase Realtime broadcast channel. 10-foot safe: giant code digits. */
 .ht-pair-overlay {{
   position: fixed; inset: 0; z-index: 120;
-  background: var(--scrim-modal);
-  backdrop-filter: blur(12px);
+  background: var(--scrim-95);
   display: flex; align-items: center; justify-content: center;
   padding: 48px;
   animation: htFadeIn var(--duration-fast) var(--ease-standard);
@@ -4575,21 +4591,21 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
   width: min(720px, 100%); max-height: calc(var(--vh-fit, 100vh) * 0.9); overflow-y: auto;
   background: var(--bg-elevated); color: var(--ink-primary);
   border-radius: var(--radius-lg); box-shadow: 0 32px 64px var(--focus-shadow);
-  padding: 26px 30px; text-align: center;
+  padding: 24px 32px; text-align: center;
   animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
 }}
 .ht-pair-overlay.is-closing .ht-pair-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
-.ht-pair-title {{ margin: 0 0 6px; font-size: 2rem; }}
-.ht-pair-sub {{ margin: 0 0 14px; color: var(--ink-secondary); font-size: 1.05rem; }}
-.ht-pair-qr {{ background: var(--paper-scan); padding: 14px; border-radius: var(--radius-md); display: inline-block; min-height: 200px; min-width: 200px; }}
+.ht-pair-title {{ margin: 0 0 8px; font-size: 2rem; }}
+.ht-pair-sub {{ margin: 0 0 16px; color: var(--ink-secondary); font-size: 1.05rem; }}
+.ht-pair-qr {{ background: var(--paper-scan); padding: 16px; border-radius: var(--radius-md); display: inline-block; min-height: 200px; min-width: 200px; }}
 .ht-pair-qr canvas {{ display: block; width: 220px; height: 220px; }}
 .ht-pair-url {{ margin: 12px 0 4px; font-size: 1rem; word-break: break-all; color: var(--ink-secondary); }}
-.ht-pair-code-row {{ display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0 10px; flex-wrap: wrap; }}
-.ht-pair-code {{ font-size: 3.2rem; letter-spacing: 0.35em; font-weight: 800; color: var(--accent-match); }}
+.ht-pair-code-row {{ display: flex; align-items: center; justify-content: center; gap: 16px; margin: 8px 0 12px; flex-wrap: wrap; }}
+.ht-pair-code {{ font-size: 3.2rem; letter-spacing: 0.35em; font-weight: 600; color: var(--accent-cinema); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }}
 .ht-pair-status {{ min-height: 32px; font-size: 1.1rem; color: var(--ink-secondary); margin-bottom: 8px; }}
 .ht-pair-status.is-connected {{ color: var(--accent-match); font-weight: 700; }}
 .ht-pair-actions {{ display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }}
-.ht-pair-actions .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+.ht-pair-actions .ht-chip {{ font-size: 1.08rem; padding: 12px 24px; min-height: 48px; }}
 .ht-pair-hotline {{ margin: 4px 0 8px; font-size: 1.08rem; color: var(--ink-secondary); }}
 .ht-pair-hotline strong {{ color: var(--ink-primary); }}
 html.ht-tv .ht-pair-overlay,
@@ -4601,8 +4617,8 @@ html.ht-tv .ht-pair-panel {{
 .ht-search-top {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
 .ht-search-glyph {{ flex: 0 0 auto; color: var(--accent-match); }}
 /* 10-foot sizing: the search field is a primary TV control */
-.ht-search-top .ht-search-input {{ font-size: 1.6rem; min-width: 380px; min-height: 84px; padding: 18px 30px; }}
-.ht-search-top .ht-chip {{ font-size: 1.15rem; padding: 12px 26px; min-height: 56px; }}
+.ht-search-top .ht-search-input {{ font-size: 1.6rem; min-width: 380px; min-height: 84px; padding: 16px 32px; }}
+.ht-search-top .ht-chip {{ font-size: 1.15rem; padding: 12px 24px; min-height: 56px; }}
 .ht-search-glyph svg {{ width: 36px; height: 36px; }}
 .ht-search-trigger svg {{ width: 30px; height: 30px; }}
 .ht-search-top .ht-search-input {{
@@ -4611,17 +4627,17 @@ html.ht-tv .ht-pair-panel {{
   min-height: 84px;
   padding: 20px 32px;
 }}
-.ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 10px 22px; min-height: 48px; }}
+.ht-search-top .ht-chip {{ font-size: 1.08rem; padding: 12px 24px; min-height: 48px; }}
 .ht-search-glyph svg {{ width: 32px; height: 32px; }}
 .ht-search-results {{
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px;
 }}
 .ht-search-similar-wrap {{ margin-top: 20px; }}
-.ht-search-similar-title {{ margin: 0 0 10px; font-size: 1rem; font-weight: 600; color: var(--ink-primary); }}
+.ht-search-similar-title {{ margin: 0 0 12px; font-size: 1rem; font-weight: 600; color: var(--ink-primary); }}
 .ht-search-similar .ht-card {{ width: 100%; flex: initial; }}
 .ht-search-similar-wrap[hidden] {{ display: none; }}
 .ht-search-hit {{
-  display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
+  display: flex; align-items: center; gap: 12px; padding: 8px 12px; text-align: left;
   border-radius: 10px; background: var(--paper-a06); border: 1px solid var(--line-subtle);
   color: var(--ink-primary); cursor: pointer; font: inherit; min-height: 0;
   transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-move);
@@ -4637,7 +4653,7 @@ html.ht-tv .ht-pair-panel {{
   width: 42px; height: 62px; object-fit: cover; border-radius: 6px;
   flex: 0 0 42px; background: var(--bg-card);
 }}
-.ht-search-hit .ht-hit-meta {{ display: grid; gap: 3px; min-width: 0; font-size: 0.84rem; }}
+.ht-search-hit .ht-hit-meta {{ display: grid; gap: 4px; min-width: 0; font-size: 0.84rem; }}
 .ht-search-hit .ht-hit-meta b {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
 .ht-search-hit .ht-hit-plat {{ font-size: 0.72rem; color: var(--ink-muted); }}
 /* D-pad/keyboard focus: always give the lift (the TV has no hover). Mouse
@@ -4648,11 +4664,11 @@ html.ht-tv .ht-pair-panel {{
 @media (hover: hover) and (pointer: fine) {{
   .ht-search-hit:hover {{ border-color: var(--accent-match); background: var(--bg-card-hover); transform: translateY(-2px); }}
 }}
-.ht-search-hint {{ margin: 14px 0 0; font-size: 0.8rem; color: var(--ink-muted); }}
+.ht-search-hint {{ margin: 16px 0 0; font-size: 0.8rem; color: var(--ink-muted); }}
 
 /* My Library: watch list + classifier taste picks (client-populated) */
 .ht-library-section .ht-rail {{ min-height: 80px; }}
-.ht-library-subhead {{ margin-top: 26px; }}
+.ht-library-subhead {{ margin-top: 24px; }}
 
 .ht-search-results:empty {{ display: none; }}
 
@@ -4660,7 +4676,7 @@ html.ht-tv .ht-pair-panel {{
 .ht-toast {{
   position: fixed; left: 50%; bottom: 34px; z-index: 130;
   transform: translateX(-50%) translateY(16px);
-  padding: 12px 22px; border-radius: 999px;
+  padding: 12px 20px; border-radius: var(--radius-md);
   font-size: 0.95rem; font-weight: 600; color: var(--paper-bright);
   background: var(--scrim-toast); border: 1px solid var(--accent-match);
   opacity: 0; pointer-events: none;
@@ -4674,24 +4690,24 @@ html.ht-tv .ht-pair-panel {{
 /* Card chips: classifier verdicts straight on the poster */
 .ht-ott-chip--best {{ background: var(--accent-match); color: var(--ink-on-match); border-color: var(--accent-match); font-weight: 700; }}
 .ht-edge-chip {{
-  font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: var(--radius-pill);
+  font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: var(--radius-pill);
   background: var(--paper-a12); color: var(--ink-primary); border: 1px solid var(--line-subtle);
 }}
 .ht-edge-chip.is-hot {{ background: var(--gold-a14); color: var(--accent-cinema); border-color: var(--gold-a35); }}
-.ht-dub-chip {{ font-size: 0.7rem; font-weight: 500; padding: 2px 7px; border-radius: var(--radius-sm); background: var(--paper-a06); color: var(--ink-secondary); border: 1px solid var(--line-subtle); }}
+.ht-dub-chip {{ font-size: 0.7rem; font-weight: 500; padding: 2px 8px; border-radius: var(--radius-sm); background: var(--paper-a06); color: var(--ink-secondary); border: 1px solid var(--line-subtle); }}
 
 /* Monthly stats strip + live month tab */
-.ht-month-stats {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
-.ht-stat-chip {{ font-size: 0.76rem; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--paper-a08); border: 1px solid var(--line-subtle); color: var(--ink-secondary); }}
+.ht-month-stats {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
+.ht-stat-chip {{ font-size: 0.76rem; padding: 4px 12px; border-radius: var(--radius-pill); background: var(--paper-a08); border: 1px solid var(--line-subtle); color: var(--ink-secondary); }}
 .ht-stat-chip strong {{ color: var(--ink-primary); }}
 .ht-stat-chip.is-live {{ border-color: var(--magenta-a50); color: var(--accent-rose); }}
 .ht-stat-chip.is-live strong {{ color: var(--accent-magenta); }}
-.ht-month-tab.is-live .ht-live-dot {{ display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent-match); }}
+.ht-month-tab.is-live .ht-live-dot {{ display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--accent-match); }}
 .ht-month-tab .ht-live-dot {{ display: none; }}
 
 @media (max-width: 1350px) {{
   html:not(.is-tv) .ht-ai-metric {{ grid-template-columns: 150px minmax(0, 1fr) 52px; }}
-  html:not(.is-tv) .ht-mood-pill {{ font-size: 0.95rem; padding: 7px 15px; }}
+  html:not(.is-tv) .ht-mood-pill {{ font-size: 0.95rem; padding: 8px 16px; }}
 }}
 @media (prefers-reduced-motion: reduce) {{
   *, *::before, *::after {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }}
@@ -4704,7 +4720,7 @@ html.ht-tv .ht-pair-panel {{
 html.ht-tv {{
   --gutter: max(48px, 5vw);
   --tv-overscan-y: max(24px, 5vh);
-  scroll-padding-top: calc(190px + var(--tv-overscan-y));
+  scroll-padding-top: calc(192px + var(--tv-overscan-y));
 }}
 html.ht-tv body {{
   padding-top: 0;
@@ -4784,7 +4800,7 @@ html.ht-tv .ht-modal {{
   gap: 24px;
 }}
 html.ht-tv .ht-modal > div:last-child {{ display: flex; flex-direction: column; min-width: 0; }}
-html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 14px; }}
+html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 12px; margin: 4px 0 16px; }}
 html.ht-tv .ht-modal-actions {{ margin-top: 4px; }}
 html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
 /* --- TV smoothness: kill every continuously-composited effect, keep motion snappy --- */
@@ -4842,7 +4858,7 @@ html.ht-tv .ht-modal-primary .ht-ott-ico {{ width: 30px; height: 30px; }}
 
 /* --- Pointer/touch targets >= 44px (WCAG 2.5.8; 48px on touch devices) --- */
 .ht-quick-play, .ht-info-btn {{ min-height: 44px; padding: 8px 12px; }}
-a.ht-ott-chip {{ min-height: 44px; padding: 4px 10px; font-size: 0.78rem; }}
+a.ht-ott-chip {{ min-height: 44px; padding: 4px 12px; font-size: 0.78rem; }}
 .ht-paddle {{ width: 44px; height: 44px; }}
 @media (hover: none) and (pointer: coarse) {{
   .ht-quick-play, .ht-info-btn, a.ht-ott-chip {{ min-height: 48px; }}
@@ -4861,7 +4877,7 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
   left: 50%; bottom: 10px;
   transform: translateX(-50%);
   max-width: calc(100% - 20px);
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-pill);
   background: var(--scrim-prompt);
   border: 1px solid var(--gold-a55);
@@ -4888,7 +4904,7 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
 .ht-filter-sep {{
   flex: 0 0 2px;
   align-self: stretch;
-  margin: 4px 10px;
+  margin: 4px 12px;
   border-radius: 2px;
   background: linear-gradient(180deg, transparent, var(--line-strong), transparent);
 }}
@@ -4902,8 +4918,8 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
   z-index: 60;
   display: none;
   align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
+  gap: 12px;
+  padding: 12px 16px;
   border-radius: var(--radius-pill);
   background: var(--scrim-dock);
   border: 1px solid var(--gold-a45);
@@ -4922,11 +4938,11 @@ html.has-js .ht-helper-dock:not(.is-visible) {{ opacity: 0; transform: translate
 .ht-helper-dock.is-visible {{ display: inline-flex; opacity: 1; transform: translateX(-50%) translateY(0); }}
 .ht-helper-dock kbd {{
   font: inherit;
-  padding: 2px 9px;
+  padding: 2px 8px;
   border-radius: 5px;
   background: var(--key-gold);
   color: var(--bg-canvas);
-  font-weight: 800;
+  font-weight: 600;
   flex: 0 0 auto;
 }}
 html.ht-tv .ht-helper-dock {{ display: inline-flex; opacity: 1; transform: translateX(-50%); }}
@@ -4936,7 +4952,7 @@ html:not(.ht-tv) .ht-helper-dock {{ display: none !important; }}
 html.ht-easy {{ font-size: 23px; }}
 html.ht-easy .ht-mood-pill,
 html.ht-easy .ht-profile-btn,
-html.ht-easy .ht-chip {{ min-height: 62px; font-size: 1.18rem; padding: 10px 24px; }}
+html.ht-easy .ht-chip {{ min-height: 62px; font-size: 1.18rem; padding: 12px 24px; }}
 html.ht-easy .ht-quick-play,
 html.ht-easy .ht-info-btn {{ min-height: 56px; font-size: 1rem; }}
 html.ht-easy a.ht-ott-chip {{ min-height: 52px; font-size: 0.95rem; }}
@@ -4957,12 +4973,12 @@ html.ht-easy.is-tv, html.ht-easy.ht-tv {{ font-size: 26px; }}
 /* --- Quick-search chips row (monthly + global overlays) --- */
 .ht-quick-chips {{
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }}
 .ht-quick-chips-label {{ font-size: 0.85rem; font-weight: 700; color: var(--ink-muted); }}
 .ht-quick-search {{ font-size: 0.95rem; }}
 html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
-.ht-month-search-row {{ display: flex; align-items: center; gap: 10px; min-width: 0; }}
+.ht-month-search-row {{ display: flex; align-items: center; gap: 12px; min-width: 0; }}
 .ht-month-search-row .ht-search-input {{ flex: 1 1 auto; min-width: 0; }}
 
 /* --- Header horizontal scroll fades (spill-off cue, only when overflowing) --- */
@@ -5013,8 +5029,7 @@ html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 html.ht-easy .ht-viewall-card {{ flex: 0 0 220px; width: 220px; }}
 .ht-viewall-overlay {{
   position: fixed; inset: 0; z-index: 110;
-  background: var(--scrim-modal);
-  backdrop-filter: blur(12px);
+  background: var(--scrim-95);
   display: flex; align-items: flex-start; justify-content: center;
   padding: 48px;
   animation: htFadeIn var(--duration-fast) var(--ease-standard);
@@ -5029,7 +5044,7 @@ html.ht-easy .ht-viewall-card {{ flex: 0 0 220px; width: 220px; }}
   animation: htSearchIn var(--duration-fast-max) var(--ease-entrance);
 }}
 .ht-viewall-overlay.is-closing .ht-viewall-panel {{ animation: htSearchOut var(--duration-exit) var(--ease-exit) forwards; }}
-.ht-viewall-head {{ display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }}
+.ht-viewall-head {{ display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }}
 .ht-viewall-head h2 {{ margin: 0; font-size: 1.4rem; font-weight: 500; }}
 .ht-viewall-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }}
 .ht-viewall-grid .ht-card {{ width: 100%; flex: initial; }}
@@ -5055,8 +5070,8 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
   gap: 8px; margin: 16px 0;
 }}
 .ht-like-row {{
-  display: flex; align-items: center; gap: 10px; min-height: 48px;
-  padding: 10px 12px; text-align: left;
+  display: flex; align-items: center; gap: 12px; min-height: 48px;
+  padding: 12px 12px; text-align: left;
   background: var(--bg-card); color: var(--ink-primary);
   border: 1px solid var(--line-subtle); border-radius: var(--radius-md);
 }}
@@ -5076,7 +5091,7 @@ html.ht-tv .ht-viewall-overlay, html.ht-tv .ht-viewall-panel {{ backdrop-filter:
 }}
 .ht-like-title {{ font-size: 0.95rem; font-weight: 600; }}
 .ht-like-meta {{ margin-left: auto; font-size: 0.72rem; color: var(--ink-muted); white-space: nowrap; }}
-.ht-likes-actions {{ display: flex; align-items: center; justify-content: flex-end; gap: 10px; }}
+.ht-likes-actions {{ display: flex; align-items: center; justify-content: flex-end; gap: 12px; }}
 .ht-likes-count {{ margin-right: auto; color: var(--ink-muted); font-size: 0.85rem; }}
 html.ht-easy .ht-like-row {{ min-height: 60px; }}
 html.ht-easy .ht-like-title {{ font-size: 1.1rem; }}
@@ -5109,13 +5124,13 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 10px var(--gutter) 4px;
+  padding: 12px var(--gutter) 4px;
   min-height: 44px;
 }}
 .ht-genre-bar::-webkit-scrollbar {{ display: none; }}
 .ht-genre-pill {{
   flex: 0 0 auto;
-  gap: 6px;
+  gap: 8px;
 }}
 .ht-genre-pill .ht-pill-count {{
   font-family: var(--font-mono);
@@ -5149,10 +5164,10 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   font-size: 0.9rem;
 }}
 .ht-showcase-streaming-wrap {{
-  margin-bottom: 22px;
+  margin-bottom: 24px;
 }}
 .ht-showcase-streaming-title {{
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 1.05rem;
   font-weight: 500;
   color: var(--ink-primary);
@@ -5163,31 +5178,29 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 
 /* --- Home taste section: "Movies for your taste" (rating-driven, live) --- */
 .ht-taste-home {{
-  margin: 22px var(--gutter) 28px;
-  scroll-margin-top: 190px;
+  margin: 24px var(--gutter) 28px;
+  scroll-margin-top: 192px;
 }}
 .ht-taste-home-shell {{
-  padding: 14px 22px 10px;
+  padding: 16px 24px 12px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--line-subtle);
-  background:
-    radial-gradient(120% 150% at 100% 0%, var(--gold-a12) 0%, transparent 56%),
-    var(--bg-elevated);
+  background: var(--bg-elevated);
   overflow: hidden;
 }}
 .ht-taste-home-head {{
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
   margin-bottom: 8px;
 }}
 .ht-taste-home-copy {{ min-width: 0; }}
 .ht-taste-home-live {{
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: 8px;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-subtle);
   background: var(--paper-a06);
@@ -5210,13 +5223,13 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   text-wrap: balance;
 }}
 .ht-taste-home-sub {{
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   max-width: 64ch;
   font-size: 0.84rem;
   color: var(--ink-secondary);
 }}
 .ht-taste-home-actions {{ display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }}
-.ht-taste-tune {{ gap: 6px; }}
+.ht-taste-tune {{ gap: 8px; }}
 .ht-taste-home-dna {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -5228,7 +5241,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 }}
 .ht-taste-dna-cell {{
   min-width: 0;
-  padding: 7px 12px 9px;
+  padding: 8px 12px 8px;
   border-right: 1px solid var(--line-subtle);
   display: flex;
   flex-direction: column;
@@ -5243,7 +5256,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 .ht-taste-dna-value {{
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   font-size: 0.92rem;
   font-weight: 600;
@@ -5326,7 +5339,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   top: 12px;
   left: 12px;
   z-index: 1;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   background: var(--accent-cinema);
   color: var(--ink-on-gold);
@@ -5341,7 +5354,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   display: flex;
   align-items: baseline;
   gap: 4px;
-  padding: 5px 10px;
+  padding: 4px 12px;
   border-radius: var(--radius-md);
   background: var(--scrim-84);
   border: 1px solid var(--match-a45);
@@ -5353,15 +5366,15 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 .ht-taste-spot-body {{
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   flex: 0 0 auto;
-  padding: 12px 14px 14px;
+  padding: 12px 16px 16px;
 }}
 .ht-taste-spot-meta {{
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 9px;
+  gap: 4px 8px;
   min-height: 1.2em;
   font-size: 0.76rem;
   font-weight: 500;
@@ -5393,16 +5406,16 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   margin-top: 4px;
 }}
 .ht-taste-spot-actions .ht-btn {{
   min-height: 44px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   font-size: 0.84rem;
 }}
 .ht-taste-spot-actions .ht-taste-spot-dismiss {{
-  padding-inline: 10px;
+  padding-inline: 12px;
   background: transparent;
   border-color: transparent;
   color: var(--ink-muted);
@@ -5457,9 +5470,9 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 }}
 .ht-taste-rail {{
   --card-w: 236px;
-  gap: 14px;
-  margin: 0 -22px 0 -4px;
-  padding: 4px 22px 4px 4px;
+  gap: 16px;
+  margin: 0 -24px 0 -4px;
+  padding: 4px 24px 4px 4px;
 }}
 .ht-taste-rail .ht-card {{
   --card-w: 236px;
@@ -5470,7 +5483,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
 /* The personal reason is the point of this shelf: keep it visible even on
    short living-room viewports where the other rails drop their why-lines. */
 .ht-taste-rail .ht-why-line {{ display: -webkit-box; }}
-.ht-taste-rail .ht-card-body {{ padding: 8px 10px 9px; gap: 3px; }}
+.ht-taste-rail .ht-card-body {{ padding: 8px 12px 8px; gap: 4px; }}
 .ht-taste-rail .ht-movie-title {{ font-size: 0.94rem; }}
 .ht-taste-rail .ht-why-line {{ font-size: 0.8rem; margin-bottom: 2px; }}
 /* The whole card opens the detail modal, so the per-card CTA row is redundant
@@ -5496,16 +5509,16 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
   html:not(.is-tv) .ht-taste-dna-cell:nth-child(n + 3) {{ border-top: 1px solid var(--line-subtle); }}
 }}
 @media (max-width: 760px) {{
-  html:not(.is-tv) .ht-taste-home {{ margin: 16px 12px 22px; }}
-  html:not(.is-tv) .ht-taste-home-shell {{ padding: 16px 14px 14px; }}
-  html:not(.is-tv) .ht-taste-home-head {{ flex-direction: column; align-items: flex-start; gap: 10px; }}
+  html:not(.is-tv) .ht-taste-home {{ margin: 16px 12px 24px; }}
+  html:not(.is-tv) .ht-taste-home-shell {{ padding: 16px 16px 16px; }}
+  html:not(.is-tv) .ht-taste-home-head {{ flex-direction: column; align-items: flex-start; gap: 12px; }}
   html:not(.is-tv) .ht-taste-home-head h2 {{ font-size: 1.4rem; }}
   html:not(.is-tv) .ht-taste-home-sub {{ font-size: 0.82rem; }}
   html:not(.is-tv) .ht-taste-home-actions {{ width: 100%; }}
   html:not(.is-tv) .ht-taste-home-railhead {{ flex-wrap: wrap; }}
-  html:not(.is-tv) .ht-taste-rail {{ margin-right: -14px; padding-right: 14px; }}
+  html:not(.is-tv) .ht-taste-rail {{ margin-right: -16px; padding-right: 16px; }}
   html:not(.is-tv) .ht-taste-rail .ht-card {{ --card-w: 180px; flex-basis: 180px; width: 180px; }}
-  html:not(.is-tv) .ht-taste-spot-actions {{ gap: 6px; }}
+  html:not(.is-tv) .ht-taste-spot-actions {{ gap: 8px; }}
   html:not(.is-tv) .ht-taste-spot-actions .ht-taste-spot-dismiss {{ width: 100%; }}
   html:not(.is-tv) .ht-search-overlay,
   html:not(.is-tv) .ht-viewall-overlay,
@@ -5517,8 +5530,8 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
   html:not(.is-tv) .ht-likes-panel,
   html:not(.is-tv) .ht-pair-panel {{ padding: 16px; }}
   html:not(.is-tv) .ht-search-top {{ flex-wrap: wrap; }}
-  html:not(.is-tv) .ht-search-top .ht-search-input {{ min-width: 0; font-size: 1.1rem; min-height: 52px; padding: 10px 14px; }}
-  html:not(.is-tv) .ht-search-top .ht-chip {{ font-size: 0.95rem; padding: 8px 14px; min-height: 44px; }}
+  html:not(.is-tv) .ht-search-top .ht-search-input {{ min-width: 0; font-size: 1.1rem; min-height: 52px; padding: 12px 16px; }}
+  html:not(.is-tv) .ht-search-top .ht-chip {{ font-size: 0.95rem; padding: 8px 16px; min-height: 44px; }}
 }}
 
 /* =====================================================================
@@ -5535,7 +5548,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
   background: var(--accent-cinema);
   color: var(--ink-on-gold);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }}
 .ht-brand-text {{ min-width: 0; display: flex; flex-direction: column; gap: 1px; }}
@@ -5544,7 +5557,7 @@ html.ht-tv .ht-taste-dna-cell {{ contain: layout style; }}
 .ht-nav-backdrop,
 .ht-bottom-nav {{ display: none; }}
 .ht-header-quick {{ display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }}
-.ht-header-quick .ht-lang-select {{ min-height: 40px; padding: 6px 10px; font-size: 0.84rem; }}
+.ht-header-quick .ht-lang-select {{ min-height: 40px; padding: 8px 12px; font-size: 0.84rem; }}
 .ht-nav-drawer {{ display: contents; }}
 
 /* --- Shared vertical sidebar layout (TV 1080p logical + Laptop 1:1) --- */
@@ -5568,7 +5581,7 @@ html.ht-tv .ht-header {{
   bottom: 0;
   width: 304px;
   z-index: 45;
-  padding: 20px 14px 36px;
+  padding: 20px 16px 36px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5583,12 +5596,13 @@ html.ht-tv .ht-topbar {{
   align-items: stretch;
   gap: 4px;
   margin-bottom: 4px;
-  padding: 0 4px 10px;
+  padding: 0 4px 12px;
   border-bottom: 1px solid var(--line-subtle);
 }}
-html.ht-tv .ht-brand {{ gap: 10px; }}
+html.ht-tv .ht-brand {{ gap: 12px; min-width: 0; width: 100%; overflow: hidden; }}
+html.ht-tv .ht-brand-text {{ min-width: 0; flex: 1 1 auto; overflow: hidden; }}
 html.ht-tv .ht-brand h1 {{ font-size: 1.02rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-html.ht-tv .ht-header-tagline {{ font-size: 0.68rem; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+html.ht-tv .ht-header-tagline {{ display: block; font-size: 0.58rem; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 html.ht-tv .ht-header-meta {{ display: none; }}
 html.ht-tv .ht-header-quick {{ width: 100%; }}
 html.ht-tv .ht-header-quick .ht-lang-select {{ width: 100%; min-height: 44px; font-size: 0.85rem; }}
@@ -5599,21 +5613,21 @@ html.ht-tv .ht-filter-bar {{
   flex-direction: column;
   align-items: stretch;
   overflow: visible;
-  gap: 6px;
+  gap: 8px;
   padding: 0;
   margin: 0;
   -webkit-mask-image: none !important;
   mask-image: none !important;
 }}
 html.ht-tv .ht-filter-bar {{
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--line-subtle);
 }}
 html.ht-tv .ht-filter-sep {{
   flex: 0 0 1px;
   height: 1px;
   width: 100%;
-  margin: 6px 0;
+  margin: 8px 0;
   background: var(--line-subtle);
 }}
 html.ht-tv .ht-mood-bar .ht-chip,
@@ -5624,7 +5638,7 @@ html.ht-tv .ht-filter-bar .ht-profile-btn {{
   justify-content: flex-start;
   text-align: left;
   min-height: 44px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   font-size: 0.78rem;
   border-radius: 10px;
   white-space: nowrap;
@@ -5647,6 +5661,11 @@ html.ht-tv .ht-mood-pill.is-active {{
   border-color: var(--gold-a35);
   box-shadow: inset 3px 0 0 var(--accent-cinema);
 }}
+html.ht-tv .ht-mood-pill.is-active .ht-key-badge {{
+  background: var(--paper-a12);
+  border-color: var(--line-strong);
+  color: var(--ink-primary);
+}}
 html.ht-tv .ht-filter-bar .ht-chip .ht-ott-ico {{ width: 20px; height: 20px; }}
 html.ht-tv #ht-main,
 html.ht-tv .ht-footer {{
@@ -5654,11 +5673,11 @@ html.ht-tv .ht-footer {{
   width: calc(100% - 304px);
 }}
 html.ht-tv .ht-hero {{
-  margin: 22px var(--gutter) 12px;
+  margin: 24px var(--gutter) 12px;
   height: 360px;
   min-height: 360px;
   max-height: 360px;
-  padding: 34px 38px;
+  padding: 32px 40px;
 }}
 html.ht-tv .ht-genre-bar {{
   padding: 4px var(--gutter) 8px;
@@ -5666,23 +5685,23 @@ html.ht-tv .ht-genre-bar {{
 }}
 html.ht-tv .ht-genre-bar .ht-genre-pill {{
   min-height: 40px;
-  padding: 6px 14px;
+  padding: 8px 16px;
   font-size: 0.78rem;
 }}
 html.ht-tv .ht-taste-onboard {{
-  margin: 6px var(--gutter) 10px;
-  padding: 10px 16px;
+  margin: 8px var(--gutter) 12px;
+  padding: 12px 16px;
   gap: 12px;
 }}
 html.ht-tv .ht-taste-onboard-title {{ font-size: 0.9rem; }}
 html.ht-tv .ht-taste-onboard-sub {{ font-size: 0.74rem; }}
 html.ht-tv .ht-taste-onboard-actions .ht-btn,
-html.ht-tv .ht-taste-onboard-actions .ht-chip {{ min-height: 40px; padding: 6px 14px; font-size: 0.78rem; }}
+html.ht-tv .ht-taste-onboard-actions .ht-chip {{ min-height: 40px; padding: 8px 16px; font-size: 0.78rem; }}
 html.ht-tv .ht-rail-section {{ margin-bottom: 24px; }}
-html.ht-tv .ht-rail-header {{ margin-bottom: 6px; }}
+html.ht-tv .ht-rail-header {{ margin-bottom: 8px; }}
 html.ht-tv .ht-rail-header h2 {{ font-size: 1.2rem; }}
 html.ht-tv .ht-rail {{
-  padding: 8px var(--gutter) 18px;
+  padding: 8px var(--gutter) 16px;
   gap: 16px;
 }}
 html.ht-tv .ht-rail .ht-card {{
@@ -5690,23 +5709,23 @@ html.ht-tv .ht-rail .ht-card {{
   flex: 0 0 226px;
   width: 226px;
 }}
-html.ht-tv .ht-card-body {{ padding: 8px 10px 10px; gap: 3px; }}
+html.ht-tv .ht-card-body {{ padding: 8px 12px 12px; gap: 4px; }}
 html.ht-tv .ht-movie-title {{ font-size: 0.88rem; -webkit-line-clamp: 1; }}
 html.ht-tv .ht-meta-row {{ font-size: 0.68rem; }}
-html.ht-tv .ht-ott-chip {{ font-size: 0.68rem; padding: 2px 7px; }}
+html.ht-tv .ht-ott-chip {{ font-size: 0.68rem; padding: 2px 8px; }}
 html.ht-tv .ht-helper-dock {{
   left: auto;
   right: 32px;
   bottom: 18px;
   transform: none;
   font-size: 0.78rem;
-  padding: 7px 14px;
+  padding: 8px 16px;
   max-width: 52%;
   z-index: 80;
 }}
-html.ht-tv.ht-easy .ht-header {{ width: 310px; }}
+html.ht-tv.ht-easy .ht-header {{ width: 312px; }}
 html.ht-tv.ht-easy #ht-main,
-html.ht-tv.ht-easy .ht-footer {{ margin-left: 310px; width: calc(100% - 310px); }}
+html.ht-tv.ht-easy .ht-footer {{ margin-left: 312px; width: calc(100% - 312px); }}
 html.ht-tv.ht-easy .ht-mood-bar .ht-chip,
 html.ht-tv.ht-easy .ht-mood-pill,
 html.ht-tv.ht-easy .ht-filter-bar .ht-chip,
@@ -5725,11 +5744,11 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     left: 0;
     top: 0;
     bottom: 0;
-    width: 248px;
-    padding: 18px 12px 24px;
+    width: 272px;
+    padding: 16px 12px 24px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     overflow-y: auto;
     overflow-x: hidden;
     background: var(--bg-elevated);
@@ -5743,12 +5762,13 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     align-items: stretch;
     gap: 4px;
     margin: 0;
-    padding: 0 4px 10px;
+    padding: 0 4px 12px;
     border-bottom: 1px solid var(--line-subtle);
   }}
-  html:not(.ht-tv):not(.is-tv) .ht-brand {{ gap: 9px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand {{ gap: 8px; min-width: 0; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand-text {{ min-width: 0; flex: 1 1 auto; }}
   html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 1.02rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-  html:not(.ht-tv):not(.is-tv) .ht-header-tagline {{ font-size: 0.72rem; max-width: 100%; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-tagline {{ font-size: 0.72rem; max-width: 100%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-meta {{ display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 0.68rem; margin-top: 2px; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-quick {{ width: 100%; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select {{ width: 100%; min-height: 40px; font-size: 0.85rem; }}
@@ -5766,14 +5786,14 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     mask-image: none !important;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
-    padding-top: 10px;
+    padding-top: 12px;
     border-top: 1px solid var(--line-subtle);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-filter-sep {{
     flex: 0 0 1px;
     height: 1px;
     width: 100%;
-    margin: 6px 0;
+    margin: 8px 0;
     background: var(--line-subtle);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-bar .ht-chip,
@@ -5784,7 +5804,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     justify-content: flex-start;
     text-align: left;
     min-height: 38px;
-    padding: 6px 10px;
+    padding: 8px 12px;
     font-size: 0.82rem;
     border-radius: 9px;
     white-space: nowrap;
@@ -5807,23 +5827,28 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     border-color: var(--gold-a35);
     box-shadow: inset 3px 0 0 var(--accent-cinema);
   }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill.is-active .ht-key-badge {{
+    background: var(--paper-a12);
+    border-color: var(--line-strong);
+    color: var(--ink-primary);
+  }}
   html:not(.ht-tv):not(.is-tv) #ht-main,
   html:not(.ht-tv):not(.is-tv) .ht-footer {{
-    margin-left: 248px;
-    width: calc(100% - 248px);
+    margin-left: 272px;
+    width: calc(100% - 272px);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero {{
-    margin: 18px var(--gutter) 12px;
+    margin: 16px var(--gutter) 12px;
     height: 340px;
     min-height: 340px;
     max-height: 340px;
     padding: 32px;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 2.65rem; }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 10px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 36px; padding: 5px 12px; font-size: 0.8rem; }}
-  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 6px var(--gutter) 10px; padding: 12px 16px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 10px var(--gutter) 18px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 12px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 36px; padding: 4px 12px; font-size: 0.8rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 8px var(--gutter) 12px; padding: 12px 16px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 12px var(--gutter) 16px; }}
   html:not(.ht-tv):not(.is-tv) .ht-modal {{ width: min(920px, 100%); grid-template-columns: 240px minmax(0, 1fr); }}
 }}
 
@@ -5842,11 +5867,11 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     bottom: 0;
     width: 68px;
     z-index: 55;
-    padding: 14px 10px 20px;
+    padding: 16px 12px 20px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     overflow: hidden;
     background: var(--bg-elevated);
     backdrop-filter: none;
@@ -5877,7 +5902,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header {{
     width: 280px;
     align-items: stretch;
-    padding: 16px 14px 24px;
+    padding: 16px 16px 24px;
     overflow-y: auto;
     box-shadow: 24px 0 48px var(--shadow-drawer);
   }}
@@ -5887,8 +5912,8 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-brand h1 {{ font-size: 1rem; }}
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header-quick {{ width: 100%; }}
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header-quick .ht-lang-select {{ display: block; flex: 1; min-height: 44px; }}
-  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-nav-drawer {{ display: flex; flex-direction: column; gap: 10px; }}
-  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-drawer-head {{ display: flex; align-items: center; justify-content: space-between; font-size: 0.86rem; font-weight: 600; color: var(--ink-secondary); padding-bottom: 6px; border-bottom: 1px solid var(--line-subtle); }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-nav-drawer {{ display: flex; flex-direction: column; gap: 12px; }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-drawer-head {{ display: flex; align-items: center; justify-content: space-between; font-size: 0.86rem; font-weight: 600; color: var(--ink-secondary); padding-bottom: 8px; border-bottom: 1px solid var(--line-subtle); }}
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-mood-bar,
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-mood-pills,
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-filter-bar {{
@@ -5896,7 +5921,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     flex-direction: column;
     align-items: stretch;
     overflow: visible;
-    gap: 6px;
+    gap: 8px;
     padding: 0;
     margin: 0;
   }}
@@ -5931,11 +5956,11 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 2.15rem; }}
   html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 8px; }}
   html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 44px; font-size: 0.85rem; }}
-  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 6px var(--gutter) 10px; padding: 12px 16px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 8px var(--gutter) 12px; padding: 12px 16px; }}
   html:not(.ht-tv):not(.is-tv) .ht-modal {{
     grid-template-columns: 200px minmax(0, 1fr);
     gap: 20px;
-    padding: 22px;
+    padding: 24px;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-pulse-bars {{ grid-template-columns: minmax(0, 1fr); }}
   html:not(.ht-tv):not(.is-tv) .ht-modal-primary .ht-btn,
@@ -5948,7 +5973,8 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     font-size: 16px;
     --card-w: 162px;
     --gutter: 16px;
-    scroll-padding-top: 64px;
+    scroll-padding-top: 68px;
+    scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom));
   }}
   html:not(.ht-tv):not(.is-tv) body {{
     padding-bottom: calc(76px + env(safe-area-inset-bottom));
@@ -5957,7 +5983,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     position: sticky;
     top: 0;
     z-index: 45;
-    padding: 8px 14px;
+    padding: 8px 16px;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -5980,21 +6006,21 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   }}
   html:not(.ht-tv):not(.is-tv) .ht-brand {{ gap: 8px; min-width: 0; }}
   html:not(.ht-tv):not(.is-tv) .ht-brand-mark {{ width: 30px; height: 30px; flex-basis: 30px; font-size: 0.72rem; border-radius: 8px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 0.96rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 0.88rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-tagline,
   html:not(.ht-tv):not(.is-tv) .ht-header-meta {{ display: none; }}
-  html:not(.ht-tv):not(.is-tv) .ht-header-quick {{ gap: 6px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick {{ gap: 8px; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select {{
-    min-height: 40px;
-    max-width: 96px;
-    padding: 4px 6px;
-    font-size: 0.8rem;
+    min-height: 44px;
+    max-width: 100px;
+    padding: 4px 8px;
+    font-size: 0.82rem;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-nav-toggle {{
     display: inline-flex;
     min-width: 44px;
     min-height: 44px;
-    padding: 0 10px;
+    padding: 0 12px;
     gap: 4px;
     font-size: 0.8rem;
   }}
@@ -6011,8 +6037,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
     background: var(--bg-elevated);
     border-top: 1px solid var(--line-strong);
-    border-radius: 18px 18px 0 0;
-    box-shadow: 0 -24px 48px var(--shadow-dock);
+    border-radius: 16px 16px 0 0;
     flex-direction: column;
     gap: 12px;
   }}
@@ -6025,13 +6050,18 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     background: var(--scrim-backdrop-strong);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-drawer-head {{
+    position: sticky;
+    top: -16px;
+    z-index: 2;
+    background: var(--bg-elevated);
     display: flex;
     align-items: center;
     justify-content: space-between;
     font-size: 0.95rem;
     font-weight: 600;
     color: var(--ink-primary);
-    padding-bottom: 8px;
+    margin: -16px -16px 0;
+    padding: 16px 16px 12px;
     border-bottom: 1px solid var(--line-subtle);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-bar,
@@ -6047,7 +6077,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     mask-image: none !important;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
-    padding-top: 10px;
+    padding-top: 12px;
     border-top: 1px solid var(--line-subtle);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-filter-sep {{ display: none; }}
@@ -6060,13 +6090,13 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     font-size: 0.88rem;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero {{
-    margin: 12px var(--gutter) 10px;
+    margin: 12px var(--gutter) 12px;
     min-height: 228px;
-    padding: 18px 16px;
+    padding: 16px 16px;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 2px var(--gutter) 8px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 40px; padding: 6px 12px; font-size: 0.82rem; }}
-  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 10px; padding: 12px 14px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 44px; padding: 8px 12px; font-size: 0.82rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 12px; padding: 12px 16px; }}
   html:not(.ht-tv):not(.is-tv) .ht-modal-primary {{
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6079,7 +6109,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv) .ht-modal-primary .ht-btn {{
     width: 100%;
     min-height: 46px;
-    padding: 10px 10px;
+    padding: 12px 12px;
     font-size: 0.88rem;
     justify-content: center;
   }}
@@ -6092,10 +6122,8 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     bottom: 0;
     z-index: 60;
     min-height: calc(64px + env(safe-area-inset-bottom));
-    padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
-    background: var(--bg-glass);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg-elevated);
     border-top: 1px solid var(--line-subtle);
   }}
   .ht-bottom-tab {{
@@ -6103,7 +6131,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 4px;
     min-height: 48px;
     padding: 4px 2px;
     background: transparent;
@@ -6115,6 +6143,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     cursor: pointer;
     text-decoration: none;
   }}
+  .ht-drawer-close {{ background: transparent; border: 1px solid var(--line-strong); color: var(--ink-primary); min-height: 44px; padding: 8px 12px; }}
   .ht-bottom-tab.is-active {{ color: var(--accent-cinema); font-weight: 600; }}
   .ht-bottom-tab svg {{ width: 20px; height: 20px; }}
 }}
@@ -6122,10 +6151,11 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
   </style>
 </head>
 <body>
+  <a class="ht-skip-link" href="#ht-main">Skip to movies</a>
   <header class="ht-header" id="ht-sidebar">
     <div class="ht-topbar">
       <div class="ht-brand">
-        <span class="ht-brand-mark" aria-hidden="true">HT</span>
+        <span class="ht-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true" style="width:100%;height:100%;display:block"><rect width="32" height="32" rx="7" fill="var(--accent-cinema)"/><rect x="6.5" y="8" width="4.5" height="16" rx="1.2" fill="var(--ink-on-accent)"/><rect x="21" y="8" width="4.5" height="16" rx="1.2" fill="var(--ink-on-accent)"/><path d="M12.6 11.2L19.4 16L12.6 20.8V11.2Z" fill="var(--ink-on-accent)"/></svg></span>
         <div class="ht-brand-text">
           <h1>Home Theatre AI</h1>
           <span class="ht-header-tagline" id="ht-header-tagline">Picked for your mood · Telugu Cinema</span>
@@ -6181,7 +6211,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         {"".join(plat_buttons)}
         <button type="button" class="ht-chip" id="restore-watched" title="My Library: bring back titles you marked watched">Restore Watched</button>
         <button type="button" class="ht-chip" id="reset-ignored" title="My Library: bring back titles you hid with Not for me">Reset Hidden</button>
-        <button type="button" class="ht-chip" id="ht-dice-btn" title="Can't decide? Roll one quality pick for tonight">Roll for tonight</button>
+        <button type="button" class="ht-chip" id="ht-dice-btn" title="Pick one movie for tonight">Roll for tonight</button>
         <button type="button" class="ht-chip" id="ht-scroll-top" title="Jump back to the top of the page">Top</button>
       </div>
     </div>
@@ -6189,6 +6219,43 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
   <main id="ht-main">
     {hero_html}
+
+    <section class="ht-taste-home" id="section-taste-home" aria-labelledby="ht-taste-home-title" hidden>
+      <div class="ht-taste-home-shell">
+        <div class="ht-taste-home-head" data-tv-row="controls">
+          <div class="ht-taste-home-copy">
+            <h2 id="ht-taste-home-title">Movies for your taste</h2>
+            <p class="ht-taste-home-sub" id="ht-taste-home-sub"></p>
+          </div>
+          <div class="ht-taste-home-actions">
+            <span class="ht-taste-home-live" title="Updates as soon as you rate, like or finish a title"><span class="ht-live-dot" aria-hidden="true"></span>Live</span>
+            <button type="button" class="ht-chip ht-taste-tune" id="ht-taste-home-tune" title="Edit the titles you like to retune these picks">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="15" cy="7" r="2" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="17" r="2" stroke="currentColor" stroke-width="1.6"/></svg>
+              <span>Tune taste</span>
+            </button>
+          </div>
+        </div>
+        <div class="ht-taste-home-dna" id="ht-taste-home-dna" aria-label="Your taste profile" hidden></div>
+        <div class="ht-taste-home-body">
+          <article class="ht-taste-spotlight" id="ht-taste-home-spotlight" aria-live="polite"></article>
+          <div class="ht-taste-home-picks">
+            <div class="ht-taste-home-railhead">
+              <h3>More matches for you</h3>
+              <span class="ht-taste-home-count" id="ht-taste-home-count" role="status" aria-atomic="true"></span>
+              <div class="ht-rail-paddles" id="ht-taste-home-paddles" aria-hidden="true">
+                <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-taste_home" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-taste_home" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              </div>
+            </div>
+            <div class="ht-rail ht-taste-rail" id="rail-taste_home" data-tv-row="rail"></div>
+          </div>
+        </div>
+        <div class="ht-empty ht-taste-home-empty" id="ht-taste-home-empty" hidden data-tv-row="controls">
+          <p class="ht-empty-msg">No personalized matches for the active OTT or language filter.</p>
+          <button type="button" class="ht-chip" id="ht-taste-home-reset-filters">Reset OTT &amp; language filters</button>
+        </div>
+      </div>
+    </section>
 
     <nav class="ht-genre-bar" id="ht-genre-bar" aria-label="Classifier genre filter" data-tv-row="controls">
       <button type="button" class="ht-chip ht-genre-pill is-active" data-genre-filter="ALL" aria-pressed="true"><span class="ht-pill-label">All Genres</span><span class="ht-pill-count"></span></button>
@@ -6218,43 +6285,6 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         <div class="ht-rail" id="ht-showcase-streaming" data-tv-row="rail"></div>
       </div>
       <div class="ht-viewall-grid ht-genre-grid" id="ht-genre-grid" data-tv-row="grid"></div>
-    </section>
-
-    <section class="ht-taste-home" id="section-taste-home" aria-labelledby="ht-taste-home-title" hidden>
-      <div class="ht-taste-home-shell">
-        <div class="ht-taste-home-head" data-tv-row="controls">
-          <div class="ht-taste-home-copy">
-            <h2 id="ht-taste-home-title">Movies for your taste</h2>
-            <p class="ht-taste-home-sub" id="ht-taste-home-sub"></p>
-          </div>
-          <div class="ht-taste-home-actions">
-            <span class="ht-taste-home-live" title="Updates as soon as you rate, like or finish a title"><span class="ht-live-dot" aria-hidden="true"></span>Live</span>
-            <button type="button" class="ht-chip ht-taste-tune" id="ht-taste-home-tune" title="Edit the titles you like to retune these picks">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="15" cy="7" r="2" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="17" r="2" stroke="currentColor" stroke-width="1.6"/></svg>
-              <span>Tune taste</span>
-            </button>
-          </div>
-        </div>
-        <div class="ht-taste-home-dna" id="ht-taste-home-dna" aria-label="Your taste profile" hidden></div>
-        <div class="ht-taste-home-body">
-          <article class="ht-taste-spotlight" id="ht-taste-home-spotlight" aria-live="polite"></article>
-          <div class="ht-taste-home-picks">
-            <div class="ht-taste-home-railhead">
-              <h3>More matches for you</h3>
-              <span class="ht-taste-home-count" id="ht-taste-home-count"></span>
-              <div class="ht-rail-paddles" id="ht-taste-home-paddles" aria-hidden="true">
-                <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-taste_home" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-                <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-taste_home" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-              </div>
-            </div>
-            <div class="ht-rail ht-taste-rail" id="rail-taste_home" data-tv-row="rail"></div>
-          </div>
-        </div>
-        <div class="ht-empty ht-taste-home-empty" id="ht-taste-home-empty" hidden data-tv-row="controls">
-          <p class="ht-empty-msg">No personalized matches for the active OTT or language filter.</p>
-          <button type="button" class="ht-chip" id="ht-taste-home-reset-filters">Reset OTT &amp; language filters</button>
-        </div>
-      </div>
     </section>
 
     <div id="ht-rails-container">
@@ -6288,14 +6318,14 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       <div class="ht-monthly-top">
         <div>
           <h2>{year} Monthly Telugu Releases: Select Any Title</h2>
-          <p class="ht-rail-sub">Complete monthly Telugu cinema tracker ({html.escape(MONTH_NAMES[current_month])} {year} highlighted): select any movie to inspect OTT availability, cast &amp; social buzz</p>
+          <p class="ht-rail-sub">Monthly releases, OTT access, cast, and buzz</p>
           <div class="ht-month-stats" aria-label="{html.escape(MONTH_NAMES[current_month])} {year} release stats">
             <span class="ht-stat-chip"><strong data-stat="total">{int(nov_stats.get("total") or len(monthly_data.get(str(current_month)) or []))}</strong> {year} titles indexed</span>
             <span class="ht-stat-chip is-live"><strong data-stat="streaming">{int(nov_stats.get("streaming") or 0)}</strong> {html.escape(MONTH_NAMES[current_month])} titles streaming now</span>
             <span class="ht-stat-chip"><strong data-stat="ott">{int(nov_stats.get("ott_titles") or len([m for m in (monthly_data.get(str(current_month)) or []) if m.get("platforms")]))}</strong> with an OTT home</span>
             <span class="ht-stat-chip"><strong data-stat="lang">{int(nov_stats.get("telugu_verified") or 0)}</strong> <span data-stat-lang-label>Telugu-original verified</span></span>
           </div>
-          <span class="ht-search-count" id="ht-search-count" hidden aria-live="polite"></span>
+          <span class="ht-search-count" id="ht-search-count" hidden role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <div class="ht-month-search-row" data-tv-row="controls" aria-label="Monthly release search controls">
           <input type="search" id="ht-title-search" class="ht-search-input" placeholder="Search movies or moods" aria-label="Search movie title or mood">
@@ -6417,7 +6447,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       </div>
       <div class="ht-likes-list" id="ht-likes-list" data-tv-row="grid"></div>
       <div class="ht-likes-actions" data-tv-row="controls">
-        <span class="ht-likes-count" id="ht-likes-count" aria-live="polite"></span>
+        <span class="ht-likes-count" id="ht-likes-count" role="status" aria-live="polite" aria-atomic="true"></span>
         <button type="button" class="ht-btn ht-btn--secondary" id="ht-likes-cancel">Cancel</button>
         <button type="button" class="ht-btn ht-btn--primary" id="ht-likes-save">Save likes</button>
       </div>

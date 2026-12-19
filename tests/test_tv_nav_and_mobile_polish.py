@@ -103,7 +103,12 @@ def test_mobile_390x844_zero_overflow_and_responsive_overlays(browser: Any) -> N
         assert styles["heroTitleSize"] == "28px", styles  # 1.75rem * 16px
         assert styles["heroMetaWrap"] == "wrap", styles
 
-        # Search overlay padding & responsive input
+        # Bottom nav visible & sheet opens with zero overflow
+        assert page.locator("#ht-bottom-nav").is_visible()
+        # Search overlay padding & responsive input (opened via mobile bottom tab sheet)
+        page.locator("#ht-tab-moods").click()
+        page.wait_for_function("() => document.documentElement.classList.contains('ht-nav-open')")
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
         page.locator("#ht-search-trigger").click()
         page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
         search_metrics = page.evaluate(
@@ -123,7 +128,9 @@ def test_mobile_390x844_zero_overflow_and_responsive_overlays(browser: Any) -> N
         page.locator("#ht-search-close").click()
         page.wait_for_function("() => document.getElementById('ht-search-overlay').hidden")
 
-        # Likes overlay padding & zero overflow
+        # Likes overlay padding & zero overflow (via mobile Filters sheet)
+        page.locator("#ht-tab-filters").click()
+        page.wait_for_function("() => document.documentElement.classList.contains('ht-nav-open')")
         page.locator("#ht-pick-likes").click()
         page.wait_for_function("() => !document.getElementById('ht-likes-overlay').hidden")
         assert page.evaluate("() => getComputedStyle(document.getElementById('ht-likes-overlay')).paddingTop === '12px'")
@@ -139,7 +146,9 @@ def test_mobile_390x844_zero_overflow_and_responsive_overlays(browser: Any) -> N
         page.locator("#ht-viewall-close").click()
         page.wait_for_function("() => document.getElementById('ht-viewall-overlay').hidden")
 
-        # Pair overlay padding & zero overflow
+        # Pair overlay padding & zero overflow (via mobile Moods sheet)
+        page.locator("#ht-tab-moods").click()
+        page.wait_for_function("() => document.documentElement.classList.contains('ht-nav-open')")
         page.locator("#ht-phone-btn").click()
         page.wait_for_function("() => !document.getElementById('ht-pair-overlay').hidden")
         assert page.evaluate("() => getComputedStyle(document.getElementById('ht-pair-overlay')).paddingTop === '12px'")
@@ -302,8 +311,9 @@ def test_taste_home_paddles_and_empty_state_filter_resets(browser: Any) -> None:
             }"""
         )
         assert combo is not None, "expected a zero-match language + OTT combo in catalog"
-        page.select_option("#ht-movie-lang", combo["lang"])
+        # Select the OTT pill first while visible, then switch language so the zero-match empty states trigger.
         page.locator(f'[data-filter-plat="{combo["plat"]}"]').click()
+        page.select_option("#ht-movie-lang", combo["lang"])
         page.wait_for_timeout(300)
 
         assert page.locator("#section-taste-home").is_visible()

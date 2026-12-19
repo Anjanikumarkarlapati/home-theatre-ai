@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Home Theatre AI">
+  <rect width="32" height="32" rx="7" fill="#e66c49"/>
+  <rect x="6.5" y="8" width="4.5" height="16" rx="1.2" fill="#120d0b"/>
+  <rect x="21" y="8" width="4.5" height="16" rx="1.2" fill="#120d0b"/>
+  <path d="M12.6 11.2L19.4 16L12.6 20.8V11.2Z" fill="#120d0b"/>
+</svg>

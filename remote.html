@@ -9,108 +9,133 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0b0d12">
-<title>Home Theatre AI · Phone Remote</title>
+<meta name="theme-color" content="#131210">
+<meta name="description" content="Home Theatre AI phone remote: push-to-talk microphone and keyboard paired to your TV session.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<title>Home Theatre AI: Phone Remote</title>
 <script src="voice-config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
 <style>
+  /* Hallmark · shape: app screen · genre: atmospheric · theme: Matinee Charcoal & Vermilion
+   * axes: dark/grotesk-sans/warm · posture: committed · built: the project · v2.0.0
+   * pre-emit critique: P5 H5 E5 S4 R5 V4 · weakest: S, aligned focus ring, reduced-motion,
+   * 4px spacing, and error contrast with the main TV hub */
   :root {
     color-scheme: dark;
-    --bg-canvas: #0b0d12;
-    --bg-elevated: #12161f;
-    --bg-card: #161b26;
-    --ink-primary: #eef0f5;
-    --ink-secondary: #a3a9b8;
-    --ink-muted: #7a8296;
-    --line-subtle: rgba(238, 240, 245, 0.08);
-    --line-strong: rgba(238, 240, 245, 0.22);
-    --accent-cinema: #e5a93c;
-    --accent-cinema-hover: #eeb954;
-    --accent-match: #4cc38a;
-    --ink-on-gold: #14110a;
+    /* Matinee Charcoal & Vermilion palette system */
+    --bg-canvas: #131210;
+    --bg-elevated: #181613;
+    --bg-card: #1b1916;
+    --ink-primary: #f0ebe1;
+    --ink-secondary: #b5ada0;
+    --ink-muted: #8f877b;
+    --line-subtle: rgba(240, 235, 225, 0.08);
+    --line-strong: rgba(240, 235, 225, 0.18);
+    --accent-cinema: #e66c49;
+    --accent-cinema-hover: #ee7e5e;
+    --accent-a14: rgba(230, 108, 73, 0.14);
+    --accent-a16: rgba(230, 108, 73, 0.16);
+    --accent-a24: rgba(230, 108, 73, 0.24);
+    --accent-a42: rgba(230, 108, 73, 0.42);
+    --accent-match: #63b58b;
+    --accent-err: #eb8475;
+    --focus-ring: #f2d08a;
+    --scrollbar-thumb: #3f3a33;
+    --ink-on-accent: #120d0b;
     --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; padding: 0; }
+  html, body { margin: 0; padding: 0; overflow-x: clip; scrollbar-color: var(--scrollbar-thumb) var(--bg-canvas); }
+  ::selection { background: var(--accent-a24); color: var(--ink-primary); }
+  input, select { caret-color: var(--accent-cinema); }
   body {
-    min-height: 100vh; background: var(--bg-canvas); color: var(--ink-primary);
+    min-height: 100dvh; background: var(--bg-canvas); color: var(--ink-primary);
     font-family: var(--font-sans); -webkit-font-smoothing: antialiased;
     display: flex; flex-direction: column; align-items: center;
     padding: max(24px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
   }
   .ht-mark {
-    width: 44px; height: 44px; border-radius: 12px;
-    background: var(--accent-cinema); color: var(--ink-on-gold);
-    display: grid; place-items: center; font-weight: 800; font-size: 0.95rem;
-    letter-spacing: -0.02em; margin-bottom: 10px;
+    width: 44px; height: 44px; border-radius: 10px;
+    display: grid; place-items: center; margin-bottom: 12px;
+    overflow: hidden;
   }
-  h1 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; }
+  .ht-mark svg { width: 100%; height: 100%; display: block; }
+  h1 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
   .sub { color: var(--ink-secondary); font-size: 0.92rem; margin: 0 0 20px; text-align: center; }
   .card {
-    width: 100%; max-width: 420px; background: var(--bg-elevated);
+    width: 100%; max-width: 420px; background: var(--bg-elevated); color: var(--ink-primary);
     border: 1px solid var(--line-subtle); border-radius: 16px; padding: 20px;
-    display: flex; flex-direction: column; gap: 14px;
+    display: flex; flex-direction: column; gap: 16px;
   }
-  .row { display: flex; gap: 10px; }
+  .row { display: flex; gap: 8px; }
   input[type="text"], input[type="tel"], select {
     flex: 1 1 auto; width: 100%; min-width: 0; background: var(--bg-canvas); color: var(--ink-primary);
-    border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px;
+    border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 16px;
     font-family: inherit; font-size: 1.15rem; outline: none; min-height: 52px;
+    touch-action: manipulation;
   }
-  input:focus, select:focus { border-color: var(--accent-cinema); box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.2); }
+  input:focus-visible, select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .code-input {
     font-family: var(--font-mono); letter-spacing: 0.4em; font-size: 1.7rem;
-    text-align: center; font-weight: 700; color: var(--accent-cinema);
+    text-align: center; font-weight: 600; color: var(--accent-cinema);
+    font-variant-numeric: tabular-nums;
   }
   button {
     border: 1px solid var(--line-strong); background: var(--bg-card); color: var(--ink-primary);
     border-radius: 12px; padding: 12px 16px; font-family: inherit; font-size: 0.98rem;
     font-weight: 600; min-height: 52px; cursor: pointer; user-select: none; -webkit-user-select: none;
+    touch-action: manipulation;
     transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease;
   }
   button:hover { border-color: var(--accent-cinema); }
   button:active { transform: scale(0.98); }
-  button:focus-visible { outline: 3px solid var(--accent-cinema); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  button:disabled, input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
+  button:disabled *, input:disabled * { pointer-events: none; }
   .primary, .send {
     background: var(--accent-cinema); border-color: var(--accent-cinema);
-    color: var(--ink-on-gold); font-weight: 700;
+    color: var(--ink-on-accent); font-weight: 600;
   }
   .primary:hover, .send:hover { background: var(--accent-cinema-hover); border-color: var(--accent-cinema-hover); }
   .send { flex: 0 0 auto; }
   .mic {
-    width: 100%; min-height: 98px; font-size: 1.08rem; font-weight: 600;
-    background: var(--bg-card); border-color: rgba(229, 169, 60, 0.45);
+    width: 100%; min-height: 96px; font-size: 1.05rem; font-weight: 500;
+    background: var(--bg-card); border-color: var(--accent-a42);
     color: var(--ink-primary); touch-action: none;
-    display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   }
-  .mic svg { width: 26px; height: 26px; color: var(--accent-cinema); }
+  .mic svg { width: 24px; height: 24px; color: var(--accent-cinema); }
   .mic.is-listening {
-    background: rgba(229, 169, 60, 0.16); border-color: var(--accent-cinema);
+    background: var(--accent-a14); border-color: var(--accent-cinema);
     animation: pulse 1.2s ease-in-out infinite;
   }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(229, 169, 60, 0.18); } }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 8px var(--accent-a16); } }
   .status { font-size: 0.9rem; color: var(--ink-secondary); min-height: 1.2em; text-align: center; }
-  .status.ok { color: var(--accent-match); font-weight: 600; }
-  .status.err { color: #ff8080; }
+  .status.ok { color: var(--accent-match); font-weight: 500; }
+  .status.err { color: var(--accent-err); }
   .interim { min-height: 1.4em; color: var(--ink-secondary); font-size: 0.96rem; text-align: center; font-style: italic; }
   .hint { color: var(--ink-muted); font-size: 0.85rem; text-align: center; }
   .hidden { display: none !important; }
   .langs { display: flex; gap: 8px; }
   select { flex: 1 1 auto; }
   footer { margin-top: auto; padding-top: 20px; color: var(--ink-muted); font-size: 0.8rem; text-align: center; line-height: 1.5; }
+  @media (prefers-reduced-motion: reduce) {
+    .mic.is-listening { animation: none; }
+    button { transition: none; }
+  }
 </style>
 </head>
 <body>
-  <div class="ht-mark" aria-hidden="true">HT</div>
+  <div class="ht-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent-cinema)"/><rect x="6.5" y="8" width="4.5" height="16" rx="1.2" fill="var(--ink-on-accent)"/><rect x="21" y="8" width="4.5" height="16" rx="1.2" fill="var(--ink-on-accent)"/><path d="M12.6 11.2L19.4 16L12.6 20.8V11.2Z" fill="var(--ink-on-accent)"/></svg></div>
   <h1>Home Theatre AI</h1>
-  <p class="sub">Phone Remote · Mic &amp; Keyboard</p>
+  <p class="sub">Phone remote for voice and keyboard</p>
 
   <div class="card" id="connect-card">
     <label for="code" style="font-size:0.88rem;color:var(--ink-secondary);font-weight:500;">Pairing code (shown on the TV)</label>
     <input type="tel" id="code" class="code-input" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="····" aria-describedby="status">
     <button type="button" class="primary" id="connect-btn">Connect to TV</button>
-    <div class="status" id="status" role="status">Enter the 4-digit code on the TV screen</div>
+    <div class="status" id="status" role="status" aria-atomic="true">Enter the 4-digit code on the TV screen</div>
   </div>
 
   <div class="card hidden" id="input-card">
@@ -130,11 +155,11 @@
       <input type="text" id="text" placeholder="…or type here and Send" autocomplete="off" enterkeyhint="send" aria-label="Type to search on TV">
       <button type="button" class="send" id="send-btn">Send</button>
     </div>
-    <div class="status ok" id="connected-status">Connected to the TV</div>
+    <div class="status ok" id="connected-status" role="status" aria-atomic="true">Connected to the TV</div>
     <button type="button" id="disconnect-btn">Disconnect</button>
   </div>
 
-  <footer>Push-to-talk only · nothing is recorded or stored · channel dies with the TV session</footer>
+  <footer>Push-to-talk only. Nothing is recorded or stored; the channel closes with the TV session.</footer>
 
 <script>
 (function () {

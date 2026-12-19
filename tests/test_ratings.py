@@ -51,6 +51,17 @@ def _open(browser: Any, width: int, height: int, *, tv: bool, mobile: bool):
     return ctx, page
 
 
+def _open_mobile_mood_drawer(page: Any):
+    """Open the mood drawer on mobile viewports."""
+    is_mobile = page.evaluate("() => window.innerWidth <= 1024")
+    if is_mobile:
+        page.locator("#ht-tab-moods").click()
+        page.wait_for_function(
+            "() => document.documentElement.classList.contains('ht-nav-open')"
+        )
+        page.wait_for_timeout(200)
+
+
 def _open_first_card(page: Any) -> tuple[str, str]:
     card = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
     card.scroll_into_view_if_needed()
@@ -122,6 +133,7 @@ def test_rating_is_one_stop_bounded_and_compact(
 
         page.keyboard.press("Escape")
         page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+        _open_mobile_mood_drawer(page)
         page.locator('button[data-mood-filter="library"]').click()
         page.wait_for_function("() => !document.getElementById('section-my_library').hidden")
         page.wait_for_timeout(350)

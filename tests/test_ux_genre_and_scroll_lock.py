@@ -283,6 +283,9 @@ def test_language_switch_accuracy_and_horror_family_gate(
                 page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
 
         # Also verify Horror titles are excluded in Family (Focus) profile mode
+        if mobile:
+            page.locator("#ht-tab-filters").click()
+            page.wait_for_function("() => document.documentElement.classList.contains('ht-nav-open')")
         page.locator(".ht-profile-btn[data-profile-mode='family_telugu']").click()
         page.wait_for_timeout(150)
         for lang_code in ("te", "hi", "en", "ALL"):

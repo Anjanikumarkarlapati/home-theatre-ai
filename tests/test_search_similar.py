@@ -50,6 +50,21 @@ def _open(browser: Any, width: int, height: int, *, tv: bool, mobile: bool):
     return ctx, page
 
 
+def _open_search(page: Any):
+    """Open the search overlay. On mobile, open the nav drawer first."""
+    is_mobile = page.evaluate("() => window.innerWidth <= 1024")
+    if is_mobile:
+        # Click nav toggle to open drawer
+        page.locator("#ht-nav-toggle").click()
+        page.wait_for_function(
+            "() => document.documentElement.classList.contains('ht-nav-open')"
+        )
+        page.wait_for_timeout(200)
+    page.locator("#ht-search-trigger").click()
+    page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
+    page.wait_for_timeout(200)
+
+
 @pytest.mark.parametrize("width,height,tv,mobile", VIEWPORTS)
 def test_search_title_recommends_alike(
     browser: Any, width: int, height: int, tv: bool, mobile: bool
@@ -61,8 +76,7 @@ def test_search_title_recommends_alike(
         title = card.locator("h3").inner_text().strip()
         seed_id = card.get_attribute("data-movie-id") or ""
 
-        page.locator("#ht-search-trigger").click()
-        page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
+        _open_search(page)
         page.locator("#ht-global-search").fill(title)
         page.wait_for_function("() => !document.getElementById('ht-search-similar-wrap').hidden")
         page.wait_for_timeout(250)
@@ -100,11 +114,11 @@ def test_search_similar_stays_in_the_selected_language(browser: Any) -> None:
             page.select_option("#ht-movie-lang", lang)
             page.wait_for_timeout(300)
             card = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
+            card.scroll_into_view_if_needed()
             title = card.locator("h3").inner_text().strip()
             seed_id = card.get_attribute("data-movie-id") or ""
 
-            page.locator("#ht-search-trigger").click()
-            page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
+            _open_search(page)
             page.locator("#ht-global-search").fill(title)
             page.wait_for_function("() => !document.getElementById('ht-search-similar-wrap').hidden")
             page.wait_for_timeout(250)
@@ -134,8 +148,7 @@ def test_search_similar_all_languages_spans_te_hi_en(browser: Any) -> None:
         card = page.locator("#section-new_arrivals .ht-card:not([hidden])").first
         title = card.locator("h3").inner_text().strip()
 
-        page.locator("#ht-search-trigger").click()
-        page.wait_for_function("() => !document.getElementById('ht-search-overlay').hidden")
+        _open_search(page)
         page.locator("#ht-global-search").fill(title)
         page.wait_for_function("() => !document.getElementById('ht-search-similar-wrap').hidden")
         page.wait_for_timeout(250)

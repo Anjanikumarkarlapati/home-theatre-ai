@@ -49,12 +49,30 @@ from recommender import (
     is_hidden_gem,
     is_modern_release,
     is_new,
+    is_recommendable,
+    is_released,
     is_valid_english_year,
     parse_date,
     quality_score,
     rank_rail,
     why_text,
 )
+
+# Verified pre-2000 films that leaked into .catalog_cache.json via post-2000 TMDB
+# region="IN" re-release dates (The Shining 1980, Casablanca 1942, Notting Hill 1999).
+VERIFIED_PRE2000_RERELEASE_IDS: frozenset[int] = frozenset({289, 509, 694})
+
+
+def _is_publishable_movie(movie: Any, build_day: date) -> bool:
+    if not isinstance(movie, dict):
+        return False
+    try:
+        mid = int(movie.get("id") or 0)
+    except (TypeError, ValueError):
+        return False
+    if mid in VERIFIED_PRE2000_RERELEASE_IDS:
+        return False
+    return is_recommendable(movie, build_day, min_year=MIN_RELEASE_YEAR)
 from telugu_classifier import (
     MOODS as CLASSIFIER_MOODS,
     OTTRouter,
@@ -967,7 +985,7 @@ class CatalogEnricher:
         cache_key = f"{norm_title_key(title)}:{year or ''}:{','.join(lang_set)}"
         if cache_key in self.search_cache:
             return self.search_cache[cache_key]
-        params: dict[str, Any] = {"query": title.strip(), "region": "IN", "include_adult": "false"}
+        params: dict[str, Any] = {"query": title.strip(), "include_adult": "false"}
         if year:
             params["primary_release_year"] = year
         results = _tmdb_get(self.session, self.api_key, "/search/movie", params).get("results") or []
@@ -979,7 +997,7 @@ class CatalogEnricher:
                 self.session,
                 self.api_key,
                 "/search/movie",
-                {"query": title.strip(), "region": "IN", "include_adult": "false"},
+                {"query": title.strip(), "include_adult": "false"},
             ).get("results") or []
             for m in results2:
                 if m.get("original_language") in lang_set and m.get("id"):
@@ -1962,13 +1980,14 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
     language truth (Telugu original vs dubbed), mood labels and best-OTT pick that the
     cards show all come from one place: the free classifier ensemble.
     """
+    build_day = _resolve_build_day(catalog, today=today)
     outlier_counts: dict[str, int] = {}
     for key in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "genre_expansion", "nov_spotlight"):
         if isinstance(catalog.get(key), list):
-            modern_items = filter_modern_releases(catalog[key], min_year=MIN_RELEASE_YEAR)
+            modern_items = [m for m in catalog[key] if _is_publishable_movie(m, build_day)]
             dropped_old = len(catalog[key]) - len(modern_items)
             if dropped_old:
-                outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
+                outlier_counts["unreleased_or_pre_2000"] = outlier_counts.get("unreleased_or_pre_2000", 0) + dropped_old
             clean, rejected = detect_catalog_outliers(modern_items, min_year=MIN_RELEASE_YEAR)
             catalog[key] = clean
             for item in rejected:
@@ -1976,10 +1995,10 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
                 outlier_counts[r] = outlier_counts.get(r, 0) + 1
     for mood_key, rail_items in list((catalog.get("mood_rails") or {}).items()):
         if isinstance(rail_items, list):
-            modern_items = filter_modern_releases(rail_items, min_year=MIN_RELEASE_YEAR)
+            modern_items = [m for m in rail_items if _is_publishable_movie(m, build_day)]
             dropped_old = len(rail_items) - len(modern_items)
             if dropped_old:
-                outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
+                outlier_counts["unreleased_or_pre_2000"] = outlier_counts.get("unreleased_or_pre_2000", 0) + dropped_old
             clean, rejected = detect_catalog_outliers(modern_items, min_year=MIN_RELEASE_YEAR)
             catalog["mood_rails"][mood_key] = clean
             for item in rejected:
@@ -1987,17 +2006,17 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
                 outlier_counts[r] = outlier_counts.get(r, 0) + 1
     for month_key, month_items in list((catalog.get("monthly") or {}).items()):
         if isinstance(month_items, list):
-            modern_items = filter_modern_releases(month_items, min_year=MIN_RELEASE_YEAR)
+            modern_items = [m for m in month_items if _is_publishable_movie(m, build_day)]
             dropped_old = len(month_items) - len(modern_items)
             if dropped_old:
-                outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + dropped_old
+                outlier_counts["unreleased_or_pre_2000"] = outlier_counts.get("unreleased_or_pre_2000", 0) + dropped_old
             clean, rejected = detect_catalog_outliers(modern_items, min_year=MIN_RELEASE_YEAR)
             catalog["monthly"][month_key] = clean
             for item in rejected:
                 r = str(item.get("reason") or "outlier")
                 outlier_counts[r] = outlier_counts.get(r, 0) + 1
-    if catalog.get("hero") and not is_modern_release(catalog["hero"], min_year=MIN_RELEASE_YEAR):
-        outlier_counts["pre_2000_release"] = outlier_counts.get("pre_2000_release", 0) + 1
+    if catalog.get("hero") and not _is_publishable_movie(catalog["hero"], build_day):
+        outlier_counts["unreleased_or_pre_2000"] = outlier_counts.get("unreleased_or_pre_2000", 0) + 1
         catalog["hero"] = (catalog.get("fresh_ott") or [None])[0]
     _fc_by_id: dict[int, dict[str, Any]] = {}
     for _ge_item in catalog.get("genre_expansion") or []:
@@ -2040,7 +2059,7 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
 
     # 1. Build Just Added (daily 00:00 IST section) first so its top 6 titles can
     #    be soft-penalized in adjacent discovery rails (avoiding duplicate openers).
-    build_day = _resolve_build_day(catalog, today=today)
+    # (build_day resolved at top of finalize_catalog so release gates share one clock.)
 
     # Pick the hero billboard from fresh Telugu originals before soft-penalizing
     # new_arrivals overlaps so the featured premiere stays the newest Telugu drop.
@@ -2788,21 +2807,22 @@ def _render_rail_section(
 
 def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     catalog = _normalize_legacy_feeds(feeds)
-    # Hard global year >= 2000 hygiene before rendering any card or embedding CATALOG.
+    render_day = _resolve_build_day(catalog)
+    # Hard global released-only + year >= 2000 hygiene before rendering any card or embedding CATALOG.
     for _bk in ("new_arrivals", "fresh_ott", "nov_spotlight", "edge_of_seat", "social_trending", "classics_2000s", "genre_expansion"):
         if isinstance(catalog.get(_bk), list):
-            catalog[_bk] = filter_modern_releases(catalog[_bk], min_year=MIN_RELEASE_YEAR)
+            catalog[_bk] = [m for m in catalog[_bk] if _is_publishable_movie(m, render_day)]
     if isinstance(catalog.get("mood_rails"), dict):
         catalog["mood_rails"] = {
-            _mk: filter_modern_releases(_mv, min_year=MIN_RELEASE_YEAR) if isinstance(_mv, list) else _mv
+            _mk: [m for m in _mv if _is_publishable_movie(m, render_day)] if isinstance(_mv, list) else _mv
             for _mk, _mv in catalog["mood_rails"].items()
         }
     if isinstance(catalog.get("monthly"), dict):
         catalog["monthly"] = {
-            _mk: filter_modern_releases(_mv, min_year=MIN_RELEASE_YEAR) if isinstance(_mv, list) else _mv
+            _mk: [m for m in _mv if _is_publishable_movie(m, render_day)] if isinstance(_mv, list) else _mv
             for _mk, _mv in catalog["monthly"].items()
         }
-    if catalog.get("hero") and not is_modern_release(catalog["hero"], min_year=MIN_RELEASE_YEAR):
+    if catalog.get("hero") and not _is_publishable_movie(catalog["hero"], render_day):
         catalog["hero"] = (catalog.get("fresh_ott") or [None])[0]
     stamp_date = updated_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     year = int(catalog.get("year") or datetime.now(timezone.utc).year)
@@ -2815,7 +2835,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
 
     def _register_list(items: list[dict[str, Any]], section_key: str = "") -> None:
         for item in items:
-            if not is_modern_release(item, min_year=MIN_RELEASE_YEAR):
+            if not _is_publishable_movie(item, render_day):
                 continue
             mid = str(int(item.get("id") or 0))
             if not mid:
@@ -3157,7 +3177,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     pop_values = sorted(float(m.get("popularity") or 0.0) for m in gem_pool)
     gem_cap = pop_values[int(len(pop_values) * 0.6)] if pop_values else 0.0
     hidden_gems = interleave_rail_by_language(
-        [m for m in gem_pool if is_hidden_gem(m, gem_cap, today=catalog.get("new_arrivals_day"))],
+        [m for m in gem_pool if is_hidden_gem(m, gem_cap, today=catalog.get("new_arrivals_day") or render_day)],
         18,
         bucket_fn=_gem_lang_bucket,
         dedupe_lead_words=True,
@@ -3581,7 +3601,7 @@ h1 {{
   font-size: 0.86rem;
   text-align: center;
 }}
-.ht-footer-credit strong {{ color: var(--accent-gold); font-weight: 700; }}
+.ht-footer-credit strong {{ color: var(--accent-gold); font-weight: 600; }}
 .ht-footer-sep {{ color: var(--ink-muted); }}
 /* 720p living-room TVs: drop header chrome, the rails are the product */
 @media (max-width: 1350px) and (min-width: 761px) {{
@@ -3835,6 +3855,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
 .ht-rail {{
   position: relative;
   display: flex;
+  align-items: flex-start;
   gap: 16px;
   overflow-x: auto;
   overflow-y: visible;
@@ -3926,7 +3947,7 @@ html.ht-easy .ht-lang-select {{ min-height: 62px; font-size: 1.18rem; padding: 1
   position: relative;
   z-index: 2;
   font-size: 1.05rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.25;
   text-shadow: 0 2px 12px var(--shadow-poster-text);
 }}
@@ -3964,7 +3985,7 @@ html.ht-easy .ht-new-badge {{
   border: 1px solid var(--match-a45);
   color: var(--accent-match);
   font-size: 0.72rem;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }}
 .ht-card-body {{
@@ -4002,7 +4023,7 @@ html.ht-easy .ht-new-badge {{
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }}
-.ht-meta-score {{ color: var(--accent-gold); font-weight: 700; }}
+.ht-meta-score {{ color: var(--accent-gold); font-weight: 600; }}
 .ht-ott-row {{
   display: flex;
   flex-wrap: wrap;
@@ -4214,7 +4235,7 @@ a.ht-ott-chip:hover {{
 }}
 .ht-insight-source {{
   font-size: 0.74rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--accent-gold);
 }}
 .ht-insight-prob {{ color: var(--ink-secondary); }}
@@ -4395,7 +4416,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 @media (max-height: 880px) and (min-width: 761px) {{
   :root:not(.is-tv) {{ --card-w: clamp(160px, 14.5vw, 190px); }}
   .ht-card-body {{ padding: 12px; gap: 4px; }}
-  .ht-why-line, .ht-quick-play, .ht-rail-sub {{ display: none; }}
+  #ht-rails-container .ht-why-line, .ht-quick-play, .ht-rail-sub {{ display: none; }}
   .ht-card-cta-row {{ margin-top: 4px; }}
   .ht-info-btn {{ width: 100%; padding: 4px 8px; font-size: 0.68rem; }}
   .ht-meta-row {{ font-size: 0.7rem; gap: 4px; flex-wrap: wrap; }}
@@ -4404,10 +4425,10 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   .ht-rail-header {{ margin-bottom: 8px; }}
   .ht-rail {{ padding-top: 8px; padding-bottom: 16px; }}
   @media (hover: hover) and (pointer: fine) {{
-    .ht-card:hover {{ transform: translate3d(0, -3px, 0) scale(1.02); }}
+    .ht-card:hover {{ transform: translate3d(0, -3px, 0); }}
   }}
   .ht-card:focus-visible, .ht-card.is-tv-focused {{
-    transform: translate3d(0, -3px, 0) scale(1.02);
+    transform: translate3d(0, -3px, 0);
   }}
 }}
 /* ---------------------------------------------------------------
@@ -4445,7 +4466,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 .ht-mood-pill.is-active .ht-pill-glyph {{ color: var(--bg-canvas); }}
 
 .ht-engine-chip {{
-  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em; padding: 4px 8px;
+  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.03em; padding: 4px 8px;
   border-radius: var(--radius-pill); color: var(--accent-match);
   background: var(--paper-a10); border: 1px solid var(--line-subtle); cursor: default;
 }}
@@ -4468,7 +4489,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
   border: 1px solid var(--line-subtle);
   animation: htScaleIn var(--duration-fast-max) var(--ease-entrance);
 }}
-.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 700; color: var(--accent-gold); background: var(--scrim-ai-head); padding: 4px 12px; border-radius: var(--radius-pill); width: fit-content; margin-bottom: 12px; }}
+.ht-ai-head {{ display: flex; align-items: center; gap: 8px; font-size: 0.75rem; font-weight: 600; color: var(--accent-gold); background: var(--scrim-ai-head); padding: 4px 12px; border-radius: var(--radius-pill); width: fit-content; margin-bottom: 12px; }}
 @keyframes htPulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 var(--match-glow); }} 70% {{ box-shadow: 0 0 0 7px transparent; }} }}
 .ht-ai-badge {{ margin-left: auto; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--scrim-ai-badge); color: var(--accent-rose); border: 1px solid var(--rose-a45); text-transform: none; letter-spacing: 0; }}
 .ht-ai-moods {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }}
@@ -4490,7 +4511,7 @@ html.ht-easy .ht-rate-value {{ font-size: 0.98rem; }}
 
 /* "More like this" — classifier similarity row inside the modal */
 .ht-similar-head {{
-  flex-basis: 100%; margin-top: 8px; font-size: 0.75rem; font-weight: 700;
+  flex-basis: 100%; margin-top: 8px; font-size: 0.75rem; font-weight: 600;
   color: var(--accent-gold);
 }}
 .ht-similar-btn {{
@@ -4622,7 +4643,7 @@ html.ht-easy .ht-key-badge {{ min-width: 30px; height: 30px; font-size: 0.95rem;
 .ht-pair-code-row {{ display: flex; align-items: center; justify-content: center; gap: 16px; margin: 8px 0 12px; flex-wrap: wrap; }}
 .ht-pair-code {{ font-size: 3.2rem; letter-spacing: 0.35em; font-weight: 600; color: var(--accent-cinema); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }}
 .ht-pair-status {{ min-height: 32px; font-size: 1.1rem; color: var(--ink-secondary); margin-bottom: 8px; }}
-.ht-pair-status.is-connected {{ color: var(--accent-match); font-weight: 700; }}
+.ht-pair-status.is-connected {{ color: var(--accent-match); font-weight: 600; }}
 .ht-pair-actions {{ display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }}
 .ht-pair-actions .ht-chip {{ font-size: 1.08rem; padding: 12px 24px; min-height: 48px; }}
 .ht-pair-hotline {{ margin: 4px 0 8px; font-size: 1.08rem; color: var(--ink-secondary); }}
@@ -4707,9 +4728,9 @@ html.ht-tv .ht-pair-panel {{
 .ht-search-count {{ display: block; margin-top: 8px; font-size: 0.8rem; font-weight: 600; color: var(--accent-match); }}
 
 /* Card chips: classifier verdicts straight on the poster */
-.ht-ott-chip--best {{ background: var(--accent-match); color: var(--ink-on-match); border-color: var(--accent-match); font-weight: 700; }}
+.ht-ott-chip--best {{ background: var(--accent-match); color: var(--ink-on-match); border-color: var(--accent-match); font-weight: 600; }}
 .ht-edge-chip {{
-  font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: 0.7rem; font-weight: 600; padding: 2px 8px; border-radius: var(--radius-pill);
   background: var(--paper-a12); color: var(--ink-primary); border: 1px solid var(--line-subtle);
 }}
 .ht-edge-chip.is-hot {{ background: var(--gold-a14); color: var(--accent-cinema); border-color: var(--gold-a35); }}
@@ -4781,7 +4802,7 @@ html.ht-tv .is-tv-pressed {{
   filter: brightness(1.14);
 }}
 html.ht-tv .is-edge-bump {{
-  transform: scale(1.02) !important;
+  transform: translate3d(2px, 0, 0) !important;
 }}
 html.ht-tv .ht-card {{
   transition: transform 120ms ease-out !important;
@@ -4915,7 +4936,7 @@ html.ht-input-dpad .ht-card.is-tv-focused .ht-prompt {{ display: flex; }}
   border-radius: 5px;
   background: var(--key-gold);
   color: var(--bg-canvas);
-  font-weight: 800;
+  font-weight: 600;
 }}
 .ht-card {{ position: relative; }}
 
@@ -4994,7 +5015,7 @@ html.ht-easy.is-tv, html.ht-easy.ht-tv {{ font-size: 26px; }}
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   margin-top: 12px;
 }}
-.ht-quick-chips-label {{ font-size: 0.85rem; font-weight: 700; color: var(--ink-muted); }}
+.ht-quick-chips-label {{ font-size: 0.85rem; font-weight: 600; color: var(--ink-muted); }}
 .ht-quick-search {{ font-size: 0.95rem; }}
 html.ht-easy .ht-quick-search {{ font-size: 1.1rem; }}
 .ht-month-search-row {{ display: flex; align-items: center; gap: 12px; min-width: 0; }}
@@ -5363,7 +5384,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   background: var(--accent-cinema);
   color: var(--ink-on-gold);
   font-size: 0.7rem;
-  font-weight: 700;
+  font-weight: 600;
 }}
 .ht-taste-spot-match {{
   position: absolute;
@@ -5380,7 +5401,7 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   color: var(--accent-match);
   font-variant-numeric: tabular-nums;
 }}
-.ht-taste-spot-match strong {{ font-size: 1.12rem; font-weight: 700; line-height: 1; }}
+.ht-taste-spot-match strong {{ font-size: 1.12rem; font-weight: 600; line-height: 1; }}
 .ht-taste-spot-match span {{ font-size: 0.7rem; font-weight: 600; }}
 .ht-taste-spot-body {{
   display: flex;
@@ -5696,8 +5717,9 @@ html.ht-tv .ht-hero {{
   height: 360px;
   min-height: 360px;
   max-height: 360px;
-  padding: 32px 40px;
+  padding: 28px 40px;
 }}
+html.ht-tv .ht-hero-title {{ font-size: 2rem; line-height: 1.08; }}
 html.ht-tv .ht-genre-bar {{
   padding: 4px var(--gutter) 8px;
   min-height: 44px;
@@ -5753,21 +5775,21 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
 /* Laptop / Desktop (native 1:1 scale, zero TV zoom) */
 @media (min-width: 1025px) {{
   html:not(.ht-tv):not(.is-tv) {{
-    font-size: 16px;
-    --gutter: 28px;
-    --card-w: 196px;
-    scroll-padding-top: 24px;
+    font-size: 14.5px;
+    --gutter: 24px;
+    --card-w: 176px;
+    scroll-padding-top: 16px;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-header {{
     position: fixed;
     left: 0;
     top: 0;
     bottom: 0;
-    width: 272px;
-    padding: 16px 12px 24px;
+    width: 240px;
+    padding: 12px 12px 16px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     overflow-y: auto;
     overflow-x: hidden;
     background: var(--bg-elevated);
@@ -5781,55 +5803,89 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     align-items: stretch;
     gap: 4px;
     margin: 0;
-    padding: 0 4px 12px;
+    padding: 0 4px 8px;
     border-bottom: 1px solid var(--line-subtle);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-brand {{ gap: 8px; min-width: 0; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand-mark {{ width: 28px; height: 28px; flex-basis: 28px; border-radius: var(--radius-sm); }}
   html:not(.ht-tv):not(.is-tv) .ht-brand-text {{ min-width: 0; flex: 1 1 auto; }}
-  html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 1.02rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-  html:not(.ht-tv):not(.is-tv) .ht-header-tagline {{ font-size: 0.72rem; max-width: 100%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  html:not(.ht-tv):not(.is-tv) .ht-brand h1 {{ font-size: 0.96rem; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-tagline {{ font-size: 0.7rem; max-width: 100%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-meta {{ display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 0.68rem; margin-top: 2px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-updated {{ display: none; }}
   html:not(.ht-tv):not(.is-tv) .ht-header-quick {{ width: 100%; }}
-  html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select {{ width: 100%; min-height: 40px; font-size: 0.85rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-header-quick .ht-lang-select {{ width: 100%; min-height: 32px; padding: 4px 8px; font-size: 0.8rem; border-radius: var(--radius-md); }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-bar,
-  html:not(.ht-tv):not(.is-tv) .ht-mood-pills,
-  html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pills {{
     display: flex;
     flex-direction: column;
     align-items: stretch;
     overflow: visible;
-    gap: 4px;
+    gap: 2px;
     padding: 0;
     margin: 0;
     -webkit-mask-image: none !important;
     mask-image: none !important;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-filter-bar {{
-    padding-top: 12px;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
+    overflow: visible;
+    gap: 4px;
+    padding: 8px 0 0;
+    margin: 0;
     border-top: 1px solid var(--line-subtle);
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-filter-sep {{
-    flex: 0 0 1px;
+    flex: 0 0 100%;
     height: 1px;
     width: 100%;
-    margin: 8px 0;
+    margin: 4px 0;
     background: var(--line-subtle);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-bar .ht-chip,
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill,
-  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-chip,
   html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-profile-btn {{
     width: 100%;
     justify-content: flex-start;
     text-align: left;
-    min-height: 38px;
-    padding: 8px 12px;
-    font-size: 0.82rem;
-    border-radius: 9px;
+    min-height: 28px;
+    padding: 4px 8px;
+    gap: 8px;
+    font-size: 0.78rem;
+    border-radius: var(--radius-md);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }}
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-chip {{
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    width: auto;
+    justify-content: center;
+    text-align: center;
+    min-height: 26px;
+    padding: 4px 6px;
+    font-size: 0.72rem;
+    border-radius: var(--radius-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-filter-bar .ht-chip[data-filter-plat="Amazon Prime Video"] {{
+    flex: 1 1 100%;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-search-trigger {{
+    height: 32px;
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 0.78rem;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-search-trigger svg {{ width: 14px; height: 14px; }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill .ht-pill-label {{
     min-width: 0;
     overflow: hidden;
@@ -5838,6 +5894,11 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill .ht-mood-count,
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill kbd {{
     flex: 0 0 auto;
+    font-size: 0.68rem;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill kbd {{
+    padding: 0 4px;
+    min-width: 16px;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill .ht-mood-count {{ margin-left: auto; }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill.is-active {{
@@ -5853,22 +5914,59 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   }}
   html:not(.ht-tv):not(.is-tv) #ht-main,
   html:not(.ht-tv):not(.is-tv) .ht-footer {{
-    margin-left: 272px;
-    width: calc(100% - 272px);
+    margin-left: 240px;
+    width: calc(100% - 240px);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero {{
-    margin: 16px var(--gutter) 12px;
-    height: 340px;
-    min-height: 340px;
-    max-height: 340px;
-    padding: 32px;
+    margin: 12px var(--gutter) 8px;
+    height: 256px;
+    min-height: 256px;
+    max-height: 256px;
+    padding: 20px 24px;
   }}
-  html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 2.65rem; }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 12px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 36px; padding: 4px 12px; font-size: 0.8rem; }}
-  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 8px var(--gutter) 12px; padding: 12px 16px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 12px var(--gutter) 16px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-modal {{ width: min(920px, 100%); grid-template-columns: 240px minmax(0, 1fr); }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 2rem; margin-bottom: 4px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-meta {{ font-size: 0.84rem; margin-bottom: 8px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-overview {{ font-size: 0.88rem; line-height: 1.4; margin-bottom: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-actions .ht-btn {{ min-height: 36px; padding: 8px 16px; font-size: 0.84rem; border-radius: var(--radius-md); }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 8px; gap: 6px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 28px; padding: 4px 10px; font-size: 0.76rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 8px; padding: 8px 16px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard .ht-btn {{ min-height: 32px; padding: 4px 12px; font-size: 0.8rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail-section {{ margin-top: 8px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail-header {{ margin: 0 var(--gutter) 4px; padding: 0; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail-header h2 {{ font-size: 1.12rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-paddle {{ width: 28px; height: 28px; font-size: 1rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail {{ gap: 12px; padding: 8px var(--gutter) 16px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-card-body {{ padding: 8px 12px; gap: 4px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-movie-title {{ font-size: 0.88rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }}
+  html:not(.ht-tv):not(.is-tv) .ht-meta-row {{ font-size: 0.7rem; gap: 4px; white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }}
+  html:not(.ht-tv):not(.is-tv) .ht-meta-row .ht-social-tag {{ display: none; }}
+  html:not(.ht-tv):not(.is-tv) #ht-rails-container .ht-why-line,
+  html:not(.ht-tv):not(.is-tv) .ht-quick-play {{ display: none; }}
+  html:not(.ht-tv):not(.is-tv) .ht-ott-row {{ display: flex; flex-wrap: nowrap; overflow: hidden; gap: 4px; min-height: 22px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-ott-chip {{ padding: 2px 6px; font-size: 0.68rem; white-space: nowrap; }}
+  html:not(.ht-tv):not(.is-tv) .ht-card-cta-row {{ margin-top: 2px; gap: 4px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-info-btn {{ width: 100%; min-height: 24px; padding: 4px 8px; font-size: 0.7rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-modal {{ width: min(880px, 100%); grid-template-columns: 220px minmax(0, 1fr); }}
+}}
+@media (min-width: 1025px) and (max-height: 820px) {{
+  html:not(.ht-tv):not(.is-tv) {{
+    --card-w: 168px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero {{
+    margin: 8px var(--gutter) 4px;
+    height: 204px;
+    min-height: 204px;
+    max-height: 204px;
+    padding: 16px 24px;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 1.8rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 2px var(--gutter) 4px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 4px; padding: 6px 12px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail-section {{ margin-top: 4px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 4px var(--gutter) 12px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-rail-sub {{ display: none; }}
+  html:not(.ht-tv):not(.is-tv) .ht-card-body {{ padding: 8px; gap: 4px; }}
 }}
 
 /* Tablet (761px..1024px): crisp native scale + icon-only left rail (expands on tap) */
@@ -6172,28 +6270,32 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
     right: 20px;
     bottom: 76px;
     z-index: 950;
-    width: 52px;
-    height: 52px;
-    border-radius: 999px;
-    border: 1px solid var(--line-strong, rgba(255,255,255,0.22));
-    background: var(--accent-cinema, #e50914);
-    color: #fff;
-    font-size: 28px;
+    width: 48px;
+    height: 48px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line-strong);
+    background: var(--accent-cinema);
+    color: var(--ink-on-accent);
+    font-size: 24px;
     line-height: 1;
     font-weight: 600;
     cursor: pointer;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    box-shadow: 0 4px 12px var(--shadow-dock);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    transition: background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast-min) var(--ease-standard);
   }}
-  .ht-plus-fab:focus-visible {{ outline: 3px solid #fff; outline-offset: 2px; }}
-  @media (min-width: 769px) {{ .ht-plus-fab {{ bottom: 24px; right: 24px; }} }}
+  .ht-plus-fab:hover {{ background: var(--accent-cinema-hover); }}
+  .ht-plus-fab:active {{ transform: scale(0.97); }}
+  .ht-plus-fab:focus-visible {{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }}
+  @media (min-width: 769px) {{ .ht-plus-fab {{ width: 44px; height: 44px; bottom: 20px; right: 20px; font-size: 22px; }} }}
+  html.ht-tv .ht-plus-fab {{ width: 68px; height: 68px; right: 32px; bottom: 32px; font-size: 32px; }}
   .ht-plus-backdrop {{
     position: fixed;
     inset: 0;
     z-index: 1100;
-    background: rgba(0,0,0,0.72);
+    background: var(--scrim-modal);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -6202,25 +6304,80 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
   .ht-plus-backdrop[hidden] {{ display: none; }}
   .ht-plus-modal {{
     width: min(560px, 100%);
-    max-height: 86vh;
+    max-height: 84vh;
     overflow-y: auto;
-    background: var(--bg-elevated, #15171e);
-    color: var(--ink-primary, #f5f6fa);
-    border: 1px solid var(--line-strong, rgba(255,255,255,0.16));
-    border-radius: 16px;
-    padding: 18px;
+    background: var(--bg-elevated);
+    color: var(--ink-primary);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    padding: 16px;
   }}
   .ht-plus-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }}
-  .ht-plus-tabs {{ display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }}
-  .ht-plus-tab {{ min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line-strong, rgba(255,255,255,0.18)); background: transparent; color: inherit; cursor: pointer; font: inherit; }}
-  .ht-plus-tab.is-active {{ background: var(--accent-cinema, #e50914); border-color: transparent; color: #fff; font-weight: 600; }}
-  .ht-plus-input, .ht-plus-textarea {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong, rgba(255,255,255,0.2)); background: rgba(255,255,255,0.06); color: inherit; font: inherit; }}
-  .ht-plus-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; }}
-  .ht-plus-chip {{ min-height: 36px; min-width: 36px; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: inherit; cursor: pointer; font: inherit; font-size: 0.85rem; }}
-  .ht-plus-chip.is-on {{ background: var(--accent-cinema, #e50914); border-color: transparent; color: #fff; }}
-  .ht-plus-bar {{ height: 10px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; margin: 8px 0; }}
-  .ht-plus-bar > div {{ height: 100%; background: var(--accent-cinema, #e50914); }}
-  .ht-plus-meta {{ font-size: 0.88rem; color: var(--ink-muted, #aab1c2); }}
+  .ht-plus-title {{ margin: 0; font-size: 1.12rem; font-weight: 600; color: var(--ink-primary); }}
+  .ht-plus-tabs {{ display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }}
+  .ht-plus-tab {{
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-strong);
+    background: transparent;
+    color: var(--ink-primary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), transform var(--duration-fast-min) var(--ease-standard);
+  }}
+  .ht-plus-tab:hover {{ background: var(--bg-card-hover); }}
+  .ht-plus-tab:active {{ transform: scale(0.97); }}
+  .ht-plus-tab.is-active {{ background: var(--accent-cinema); border-color: transparent; color: var(--ink-on-accent); font-weight: 600; }}
+  .ht-plus-tab.is-active:hover {{ background: var(--accent-cinema-hover); }}
+  .ht-plus-input, .ht-plus-textarea {{
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    min-height: 44px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-strong);
+    background: var(--paper-a06);
+    color: var(--ink-primary);
+    font: inherit;
+    font-size: 0.9rem;
+  }}
+  .ht-plus-results {{ margin-top: 12px; }}
+  .ht-plus-import-copy {{ margin-top: 0; margin-bottom: 8px; }}
+  .ht-plus-select {{ margin-bottom: 8px; }}
+  .ht-plus-import-actions {{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }}
+  .ht-plus-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line-subtle); flex-wrap: wrap; }}
+  .ht-plus-row-title {{ font-weight: 600; color: var(--ink-primary); }}
+  .ht-plus-row-actions {{ display: flex; gap: 4px; flex-wrap: wrap; }}
+  .ht-plus-chip {{
+    min-height: 36px;
+    min-width: 36px;
+    padding: 4px 8px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-strong);
+    background: var(--paper-a06);
+    color: var(--ink-primary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), transform var(--duration-fast-min) var(--ease-standard);
+  }}
+  .ht-plus-chip:hover {{ background: var(--bg-card-hover); }}
+  .ht-plus-chip:active {{ transform: scale(0.97); }}
+  .ht-plus-chip.is-on {{ background: var(--accent-cinema); border-color: transparent; color: var(--ink-on-accent); font-weight: 600; }}
+  .ht-plus-profile-head {{ margin: 0 0 8px; font-weight: 600; color: var(--ink-primary); }}
+  .ht-plus-stage {{ margin: 8px 0 4px; font-size: 0.88rem; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }}
+  .ht-plus-bar {{ height: 8px; border-radius: var(--radius-sm); background: var(--paper-a12); overflow: hidden; margin: 8px 0; }}
+  .ht-plus-bar > div {{ height: 100%; background: var(--accent-cinema); }}
+  .ht-plus-meta {{ font-size: 0.85rem; color: var(--ink-muted); font-variant-numeric: tabular-nums; }}
+  @media (max-width: 760px) {{
+    .ht-plus-tabs {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }}
+    .ht-plus-tab {{ padding: 8px 4px; font-size: 0.82rem; text-align: center; white-space: nowrap; }}
+    .ht-plus-chip {{ min-height: 44px; min-width: 44px; padding: 8px 12px; }}
+  }}
   </style>
 </head>
 <body>
@@ -7608,7 +7765,6 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }},
       }};
       window.ImpressionLogger = ImpressionLogger;
-      try {{ ProfileStore.migrateLegacy(); }} catch (_) {{}}
 
       function getIgnored() {{
         try {{
@@ -7818,6 +7974,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       }}
 
       const RATING_TS_KEY = "ht_rating_ts_v1";
+      try {{ ProfileStore.migrateLegacy(); }} catch (_) {{}}
       function getRatingTimestamps() {{
         try {{
           const out = {{}};
@@ -8056,9 +8213,27 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }}
       }}
 
+      const MIN_RECOMMEND_YEAR = 2000;
+      const VERIFIED_PRE2000_IDS = new Set([289, 509, 694]);
+      function isRecommendableMovie(cand) {{
+        if (!cand) return false;
+        const id = Number(cand.id || 0);
+        if (id && VERIFIED_PRE2000_IDS.has(id)) return false;
+        const rd = String(cand.release_date || "").trim().slice(0, 10);
+        if (!/^\\d{{4}}-\\d{{2}}-\\d{{2}}$/.test(rd)) return false;
+        const dt = new Date(rd + "T00:00:00Z");
+        if (Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== rd) return false;
+        const yr = Number(rd.slice(0, 4));
+        if (!Number.isFinite(yr) || yr < MIN_RECOMMEND_YEAR) return false;
+        const todayIso = new Date().toISOString().slice(0, 10);
+        return rd <= todayIso;
+      }}
+      window.isRecommendableMovie = isRecommendableMovie;
+
       function matchesActiveFilters(cand, hiddenIds, ignoreHidden) {{
         if (!cand) return false;
         const id = Number(cand.id);
+        if (!ignoreHidden && !isRecommendableMovie(cand)) return false;
         if (!ignoreHidden && hiddenIds && hiddenIds.has(id)) return false;
         const lang = String(cand.lang_code || "te").toLowerCase();
         if (!CATALOG_LANGS.has(lang)) return false;
@@ -8106,6 +8281,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           const rows = [];
           CATALOG_LIST.forEach((cand) => {{
             if (skip.has(Number(cand.id))) return;
+            if (!isRecommendableMovie(cand)) return;
             if (!matchesActiveFilters(cand, skip, false)) return;
             const s = forYouScore(cand, prof, topPlatform);
             if (s > 0) rows.push({{ score: s, cand: cand }});
@@ -9267,7 +9443,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         document.documentElement.classList.toggle("ht-input-pointer", isPointer);
         document.documentElement.classList.toggle("ht-input-dpad", !isPointer);
       }}
-      setPointerModality(false);
+      const isDesktopPointerInit = !IS_LOW_RAM_TV
+        && window.matchMedia
+        && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+      setPointerModality(Boolean(isDesktopPointerInit));
       window.addEventListener("mousemove", () => setPointerModality(true), {{ passive: true }});
       window.addEventListener("mousedown", () => setPointerModality(true), {{ passive: true }});
 
@@ -9586,7 +9765,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
         if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(key)) return;
         // D-pad press: switch back to remote modality + audible feedback.
-        setPointerModality(false);
+        const isDesktopPointerInit = !IS_LOW_RAM_TV
+        && window.matchMedia
+        && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+      setPointerModality(Boolean(isDesktopPointerInit));
         if (!isRepeat) playRemoteSound("nav");
         sectionPinToken += 1; // D-pad movement always wins over a pending section re-pin
         if (document.activeElement && document.activeElement.tagName === "INPUT" && (key === "ArrowLeft" || key === "ArrowRight")) {{
@@ -10359,6 +10541,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         CATALOG_LIST.forEach((cand) => {{
           if (String(cand.id) === String(data.id)) return;
           if (!cand || hiddenIds.has(Number(cand.id))) return;
+          if (!isRecommendableMovie(cand)) return;
           if (Number(ratings[cand.id] || 0) > 0) return;
           const candLang = String(cand.lang_code || "te").toLowerCase();
           if (onlyLang) {{
@@ -11137,27 +11320,27 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function forYouScore(cand, prof, topPlatform) {{
         const mScores = (cand.classifier && cand.classifier.mood_scores) || {{}};
-        let score = cosine(prof.moodW, mScores) * 2.6;
-        score += cosine(prof.genreW, genresVector(cand.genres)) * 1.2;
+        let score = cosine(prof.moodW, mScores) * 3.0;
+        score += cosine(prof.genreW, genresVector(cand.genres)) * 1.6;
         score += tasteSharedSignalsScore(cand, prof, {{
-          dirPos: 1.15,
-          dirNeg: 0.9,
-          castPos: 0.55,
-          castNeg: 0.45,
-          decPos: 0.35,
+          dirPos: 1.45,
+          dirNeg: 1.0,
+          castPos: 0.80,
+          castNeg: 0.55,
+          decPos: 0.40,
           decNeg: 0.35,
-          langPos: 0.25,
+          langPos: 0.30,
           langNeg: 0.22,
-          bayesian: 0.65
+          bayesian: 0.25
         }});
         (cand.moods || []).slice(0, 2).forEach((m, i) => {{
-          if (prof.moodTotal) score += ((prof.moodW[m] || 0) / prof.moodTotal) * (0.18 - i * 0.04);
+          if (prof.moodTotal) score += ((prof.moodW[m] || 0) / prof.moodTotal) * (0.20 - i * 0.04);
         }});
-        if ((cand.actions || []).length) score += 0.45;
-        score += ((cand.social && cand.social.match_pct) || 70) / 400;
-        if (Number(cand.freshness || 0) > 0) score += Number(cand.freshness || 0) * 0.45;
-        if (cand.is_new) score += 0.2;
-        if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) score += 0.45;
+        if ((cand.actions || []).length) score += 0.14;
+        score += ((cand.social && cand.social.match_pct) || 70) / 1200;
+        if (Number(cand.freshness || 0) > 0) score += Number(cand.freshness || 0) * 0.10;
+        if (cand.is_new) score += 0.05;
+        if (topPlatform && (cand.actions || []).some((a) => a.platform === topPlatform)) score += 0.35;
         const moods = cand.moods || [];
         if (DEVICE_CLASS === "tv" && (moods.includes("family") || moods.includes("comedy"))) score += 0.25;
         if (DEVICE_CLASS === "mobile" && (moods.includes("comedy") || moods.includes("thriller"))) score += 0.2;
@@ -11356,25 +11539,26 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function tasteHomeScore(cand, model) {{
         const prof = model.prof;
+        const hasPersonalAnchors = Boolean(model.signals && model.signals.length > 0);
         const ms = tasteMoodVector(cand);
         const gv = genresVector(cand.genres);
-        let score = cosine(prof.moodW, ms) * 2.8;
-        score += cosine(prof.genreW, gv) * 1.5;
+        let score = cosine(prof.moodW, ms) * (hasPersonalAnchors ? 3.2 : 2.8);
+        score += cosine(prof.genreW, gv) * (hasPersonalAnchors ? 1.85 : 1.5);
         (cand.moods || []).slice(0, 2).forEach((m, i) => {{
           const net = Number(prof.moodW[m] || 0) - Number(prof.negMoodW[m] || 0) * 0.9;
           const share = prof.moodTotal ? net / prof.moodTotal : 0;
-          score += Math.max(-0.5, Math.min(0.8, share)) * (0.24 - i * 0.05);
+          score += Math.max(-0.5, Math.min(0.8, share)) * (0.26 - i * 0.05);
         }});
         score += tasteSharedSignalsScore(cand, prof, {{
-          dirPos: 0.85,
-          dirNeg: 0.7,
-          castPos: 0.6,
-          castNeg: 0.5,
+          dirPos: hasPersonalAnchors ? 1.25 : 0.85,
+          dirNeg: 0.8,
+          castPos: hasPersonalAnchors ? 0.85 : 0.6,
+          castNeg: 0.55,
           decPos: 0.55,
           decNeg: 0.35,
-          langPos: 0.28,
+          langPos: 0.32,
           langNeg: 0.22,
-          bayesian: 0.5
+          bayesian: hasPersonalAnchors ? 0.25 : 0.45
         }});
         const plats = cand.platforms && cand.platforms.length
           ? cand.platforms
@@ -11383,19 +11567,19 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           const share = model.platformTotal
             ? Math.max(0, model.platformW[model.topPlatform] || 0) / model.platformTotal
             : 0;
-          score += 0.16 + share * 0.5;
+          score += 0.14 + share * 0.42;
         }}
         const social = cand.social || {{}};
         const realBuzz = Number(cand.real_buzz_mentions || social.real_buzz_mentions || 0);
-        if (realBuzz > 0) score += Math.min(0.22, realBuzz * 0.04);
-        if ((cand.actions || []).length) score += 0.12;
-        score += Number(cand.freshness || 0) * 0.28;
-        if (cand.is_new) score += 0.12;
+        if (realBuzz > 0) score += Math.min(0.18, realBuzz * 0.03);
+        if ((cand.actions || []).length) score += hasPersonalAnchors ? 0.06 : 0.12;
+        score += Number(cand.freshness || 0) * (hasPersonalAnchors ? 0.10 : 0.22);
+        if (cand.is_new) score += hasPersonalAnchors ? 0.04 : 0.10;
         if (DEVICE_CLASS === "tv"
           && ((cand.moods || []).indexOf("family") !== -1 || (cand.moods || []).indexOf("comedy") !== -1)) {{
-          score += 0.08;
+          score += 0.06;
         }}
-        if (DEVICE_CLASS === "mobile") score += Number(cand.freshness || 0) * 0.06;
+        if (DEVICE_CLASS === "mobile") score += Number(cand.freshness || 0) * 0.04;
         // Mild anti-popularity penalty keeps high-pop blockbusters from dominating.
         const popVal = Math.max(0, Number(cand.popularity || 0));
         if (popVal > 0) score -= Math.min(0.18, Math.log1p(popVal) / 6 * 0.18);
@@ -11562,6 +11746,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         CATALOG_LIST.forEach((cand) => {{
           const id = Number(cand.id);
           if (!id || skip.has(id)) return;
+          if (!isRecommendableMovie(cand)) return;
           if (!matchesActiveFilters(cand, skip, false)) return;
           const score = tasteHomeScore(cand, model);
           if (score > 0.2) {{
@@ -11576,6 +11761,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           CATALOG_LIST.forEach((cand) => {{
             const id = Number(cand.id);
             if (!id || skip.has(id) || seenRowIds.has(id)) return;
+            if (!isRecommendableMovie(cand)) return;
             if (!matchesActiveFilters(cand, skip, false)) return;
             const ms = tasteMoodVector(cand);
             const gv = genresVector(cand.genres);
@@ -11681,7 +11867,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             isExplore: Boolean(row.isExplore),
             matchPct: tasteMatchPct(row.score, topScore)
           }};
-          item.reason = row.isExplore ? "Try something new" : tasteHomeReason(item, index, model);
+          item.reason = (row.isExplore && index > 0) ? "Try something new" : tasteHomeReason(item, index, model);
           return item;
         }});
       }}
@@ -12182,6 +12368,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const topPlatform = topLaunchPlatform();
         const rows = [];
         CATALOG_LIST.forEach((cand) => {{
+          if (!isRecommendableMovie(cand)) return;
           if (!matchesActiveFilters(cand, skip, false)) return;
           const score = forYouScore(cand, prof, topPlatform);
           if (score > 0) rows.push({{ score: score, cand: cand }});
@@ -12613,7 +12800,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const ratedIds = Object.keys(ratingsMap).map(Number).filter((id) => CATALOG[String(id)]);
         const ignoredIds = Array.from(getIgnored());
         const hasSignals = (watchedIds.length + likedIds.length + ratedIds.length + ignoredIds.length) > 0;
-        const candidates = CATALOG_LIST.filter((cand) => matchesActiveFilters(cand, skip, false));
+        const candidates = CATALOG_LIST.filter((cand) => isRecommendableMovie(cand) && matchesActiveFilters(cand, skip, false));
         let pool;
         if (hasSignals) {{
           const model = buildTasteModel(
@@ -13506,33 +13693,33 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       }}
     }})();
   </script>
-  <button type="button" id="ht-plus-fab" class="ht-plus-fab" aria-label="Add rating, watchlist, or import data" title="Add data to My Profile">+</button>
+  <button type="button" id="ht-plus-fab" class="ht-plus-fab" aria-label="Add rating, watchlist, or import data" title="Add or rate">+</button>
   <div id="ht-plus-backdrop" class="ht-plus-backdrop" hidden>
     <div id="ht-plus-modal" class="ht-plus-modal" role="dialog" aria-modal="true" aria-labelledby="ht-plus-title">
       <div class="ht-plus-head">
-        <h2 id="ht-plus-title" style="margin:0;font-size:1.15rem;">+ Add Data · My Profile</h2>
+        <h2 id="ht-plus-title" class="ht-plus-title">Add or rate</h2>
         <button type="button" id="ht-plus-close" class="ht-plus-chip" aria-label="Close">Close</button>
       </div>
       <div class="ht-plus-tabs" role="tablist">
         <button type="button" class="ht-plus-tab is-active" data-plus-tab="add" role="tab">Add / Rate</button>
-        <button type="button" class="ht-plus-tab" data-plus-tab="import" role="tab">Import / Export</button>
+        <button type="button" class="ht-plus-tab" data-plus-tab="import" role="tab">Import</button>
         <button type="button" class="ht-plus-tab" data-plus-tab="profile" role="tab">My Profile</button>
       </div>
       <div id="ht-plus-add-panel">
-        <input id="ht-plus-search" class="ht-plus-input" type="search" placeholder="Search Telugu, Hindi, or English movie to rate or save..." aria-label="Search movies" />
-        <div id="ht-plus-results" style="margin-top:10px;"></div>
+        <input id="ht-plus-search" class="ht-plus-input" type="search" placeholder="Search movies or directors" aria-label="Search movies" />
+        <div id="ht-plus-results" class="ht-plus-results"></div>
       </div>
       <div id="ht-plus-import-panel" hidden>
-        <p class="ht-plus-meta" style="margin-top:0;">Paste IMDb or Letterboxd CSV rows, or restore/backup JSON. Stored uncapped for My Profile.</p>
-        <select id="ht-plus-csv-source" class="ht-plus-input" aria-label="CSV format" style="margin-bottom:8px;">
+        <p class="ht-plus-meta ht-plus-import-copy">Paste IMDb or Letterboxd CSV rows, or back up and restore JSON for My Profile</p>
+        <select id="ht-plus-csv-source" class="ht-plus-input ht-plus-select" aria-label="CSV format">
           <option value="imdb">IMDb CSV (Title, Year, Your Rating)</option>
           <option value="letterboxd">Letterboxd CSV (Name, Year, Rating)</option>
         </select>
         <textarea id="ht-plus-csv" class="ht-plus-textarea" rows="5" placeholder="Const,Your Rating,Date Rated,Title,Year"></textarea>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        <div class="ht-plus-import-actions">
           <button type="button" id="ht-plus-import-csv-btn" class="ht-plus-tab is-active">Import CSV</button>
           <button type="button" id="ht-plus-export-btn" class="ht-plus-tab">Export JSON</button>
-          <button type="button" id="ht-plus-migrate-btn" class="ht-plus-tab">Sync Legacy Data</button>
+          <button type="button" id="ht-plus-migrate-btn" class="ht-plus-tab">Sync legacy</button>
         </div>
         <p id="ht-plus-import-status" class="ht-plus-meta" aria-live="polite"></p>
       </div>
@@ -13577,7 +13764,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         if (!list.length) {{
           const empty = document.createElement("p");
           empty.className = "ht-plus-meta";
-          empty.textContent = "No matching movie in catalog.";
+          empty.textContent = "No matching title in catalog";
           resultsEl.appendChild(empty);
           return;
         }}
@@ -13587,7 +13774,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           row.className = "ht-plus-row";
           const left = document.createElement("div");
           const title = document.createElement("div");
-          title.style.fontWeight = "600";
+          title.className = "ht-plus-row-title";
           title.textContent = String(m.title || "Untitled");
           const meta = document.createElement("div");
           meta.className = "ht-plus-meta";
@@ -13595,9 +13782,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           left.appendChild(title);
           left.appendChild(meta);
           const actions = document.createElement("div");
-          actions.style.display = "flex";
-          actions.style.gap = "4px";
-          actions.style.flexWrap = "wrap";
+          actions.className = "ht-plus-row-actions";
           const curStars = st.ratings.get(id) ? st.ratings.get(id).stars : 0;
           [1, 2, 3, 4, 5].forEach((star) => {{
             const b = document.createElement("button");
@@ -13616,7 +13801,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           const wlBtn = document.createElement("button");
           wlBtn.type = "button";
           wlBtn.className = "ht-plus-chip" + (wlOn ? " is-on" : "");
-          wlBtn.textContent = wlOn ? "Saved" : "+ List";
+          wlBtn.textContent = wlOn ? "Saved" : "Save";
           wlBtn.addEventListener("click", () => {{
             window.ProfileStore.recordEvent(wlOn ? "watchlist_remove" : "watchlist_add", id, 1, {{ source: "plus_modal" }});
             renderResults();
@@ -13636,18 +13821,17 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const negCount = st.ignored.size + Array.from(st.ratings.values()).filter((r) => r.stars <= 2).length;
         const impTotal = imps.length;
         const pct = Math.min(100, Math.round((impTotal / 500) * 100));
-        const syncMode = (window.SyncAdapter && window.SyncAdapter.isConfigured()) ? "Supabase configured" : "Local uncapped only";
+        const syncMode = (window.SyncAdapter && window.SyncAdapter.isConfigured()) ? "Supabase connected" : "Local storage";
         profEl.textContent = "";
         const h = document.createElement("p");
-        h.style.marginTop = "0";
-        h.style.fontWeight = "600";
-        h.textContent = "My Profile (Single Profile · " + syncMode + ")";
+        h.className = "ht-plus-profile-head";
+        h.textContent = "My Profile · " + syncMode;
         const stats = document.createElement("p");
         stats.className = "ht-plus-meta";
-        stats.textContent = st.ratings.size + " ratings · " + st.likes.size + " likes · " + st.watchlist.size + " watchlist · " + st.watched.size + " watched · " + st.ignored.size + " hidden · " + impTotal + " impressions";
+        stats.textContent = st.ratings.size + " ratings · " + st.likes.size + " likes · " + st.watchlist.size + " watchlist · " + st.watched.size + " watched · " + st.ignored.size + " hidden · " + impTotal + " views";
         const stageLabel = document.createElement("p");
-        stageLabel.style.marginBottom = "4px";
-        stageLabel.textContent = "Stage 0: Few-Shot Hybrid -> Stage 1 GBDT Gate: " + impTotal + " / 500 impressions (" + labeled + " labeled, " + negCount + " / 50 negatives)";
+        stageLabel.className = "ht-plus-stage";
+        stageLabel.textContent = "Personalization progress: " + impTotal + " / 500 views logged (" + labeled + " rated or saved, " + negCount + " / 50 skipped or low-rated)";
         const bar = document.createElement("div");
         bar.className = "ht-plus-bar";
         const fill = document.createElement("div");
@@ -13684,7 +13868,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const src = document.getElementById("ht-plus-csv-source").value;
         const txt = document.getElementById("ht-plus-csv").value;
         const res = window.ProfileStore.importCsv(txt, src);
-        statusEl.textContent = "Imported " + res.matched + " ratings (" + res.unmatched + " unmatched).";
+        statusEl.textContent = "Imported " + res.matched + " ratings (" + res.unmatched + " unmatched)";
       }});
       const expBtn = document.getElementById("ht-plus-export-btn");
       if (expBtn) expBtn.addEventListener("click", () => {{
@@ -13693,12 +13877,12 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         a.href = URL.createObjectURL(blob);
         a.download = "home-theatre-ai-primary-profile.json";
         a.click();
-        statusEl.textContent = "Backup JSON downloaded.";
+        statusEl.textContent = "Backup JSON downloaded";
       }});
       const migBtn = document.getElementById("ht-plus-migrate-btn");
       if (migBtn) migBtn.addEventListener("click", () => {{
         const st = window.ProfileStore.migrateLegacy();
-        statusEl.textContent = "Synced legacy data: " + st.ratings.size + " ratings, " + st.likes.size + " likes.";
+        statusEl.textContent = "Synced legacy data: " + st.ratings.size + " ratings, " + st.likes.size + " likes";
       }});
     }})();
   </script>

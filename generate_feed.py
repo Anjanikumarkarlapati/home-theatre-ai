@@ -6167,6 +6167,60 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   .ht-bottom-tab svg {{ width: 20px; height: 20px; }}
 }}
 html.ht-tv .ht-bottom-nav {{ display: none !important; }}
+  .ht-plus-fab {{
+    position: fixed;
+    right: 20px;
+    bottom: 76px;
+    z-index: 950;
+    width: 52px;
+    height: 52px;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong, rgba(255,255,255,0.22));
+    background: var(--accent-cinema, #e50914);
+    color: #fff;
+    font-size: 28px;
+    line-height: 1;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }}
+  .ht-plus-fab:focus-visible {{ outline: 3px solid #fff; outline-offset: 2px; }}
+  @media (min-width: 769px) {{ .ht-plus-fab {{ bottom: 24px; right: 24px; }} }}
+  .ht-plus-backdrop {{
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    background: rgba(0,0,0,0.72);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }}
+  .ht-plus-backdrop[hidden] {{ display: none; }}
+  .ht-plus-modal {{
+    width: min(560px, 100%);
+    max-height: 86vh;
+    overflow-y: auto;
+    background: var(--bg-elevated, #15171e);
+    color: var(--ink-primary, #f5f6fa);
+    border: 1px solid var(--line-strong, rgba(255,255,255,0.16));
+    border-radius: 16px;
+    padding: 18px;
+  }}
+  .ht-plus-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }}
+  .ht-plus-tabs {{ display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }}
+  .ht-plus-tab {{ min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line-strong, rgba(255,255,255,0.18)); background: transparent; color: inherit; cursor: pointer; font: inherit; }}
+  .ht-plus-tab.is-active {{ background: var(--accent-cinema, #e50914); border-color: transparent; color: #fff; font-weight: 600; }}
+  .ht-plus-input, .ht-plus-textarea {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong, rgba(255,255,255,0.2)); background: rgba(255,255,255,0.06); color: inherit; font: inherit; }}
+  .ht-plus-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; }}
+  .ht-plus-chip {{ min-height: 36px; min-width: 36px; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: inherit; cursor: pointer; font: inherit; font-size: 0.85rem; }}
+  .ht-plus-chip.is-on {{ background: var(--accent-cinema, #e50914); border-color: transparent; color: #fff; }}
+  .ht-plus-bar {{ height: 10px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; margin: 8px 0; }}
+  .ht-plus-bar > div {{ height: 100%; background: var(--accent-cinema, #e50914); }}
+  .ht-plus-meta {{ font-size: 0.88rem; color: var(--ink-muted, #aab1c2); }}
   </style>
 </head>
 <body>
@@ -13450,6 +13504,202 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           window.scrollTo(0, 0);
         }}
       }}
+    }})();
+  </script>
+  <button type="button" id="ht-plus-fab" class="ht-plus-fab" aria-label="Add rating, watchlist, or import data" title="Add data to My Profile">+</button>
+  <div id="ht-plus-backdrop" class="ht-plus-backdrop" hidden>
+    <div id="ht-plus-modal" class="ht-plus-modal" role="dialog" aria-modal="true" aria-labelledby="ht-plus-title">
+      <div class="ht-plus-head">
+        <h2 id="ht-plus-title" style="margin:0;font-size:1.15rem;">+ Add Data · My Profile</h2>
+        <button type="button" id="ht-plus-close" class="ht-plus-chip" aria-label="Close">Close</button>
+      </div>
+      <div class="ht-plus-tabs" role="tablist">
+        <button type="button" class="ht-plus-tab is-active" data-plus-tab="add" role="tab">Add / Rate</button>
+        <button type="button" class="ht-plus-tab" data-plus-tab="import" role="tab">Import / Export</button>
+        <button type="button" class="ht-plus-tab" data-plus-tab="profile" role="tab">My Profile</button>
+      </div>
+      <div id="ht-plus-add-panel">
+        <input id="ht-plus-search" class="ht-plus-input" type="search" placeholder="Search Telugu, Hindi, or English movie to rate or save..." aria-label="Search movies" />
+        <div id="ht-plus-results" style="margin-top:10px;"></div>
+      </div>
+      <div id="ht-plus-import-panel" hidden>
+        <p class="ht-plus-meta" style="margin-top:0;">Paste IMDb or Letterboxd CSV rows, or restore/backup JSON. Stored uncapped for My Profile.</p>
+        <select id="ht-plus-csv-source" class="ht-plus-input" aria-label="CSV format" style="margin-bottom:8px;">
+          <option value="imdb">IMDb CSV (Title, Year, Your Rating)</option>
+          <option value="letterboxd">Letterboxd CSV (Name, Year, Rating)</option>
+        </select>
+        <textarea id="ht-plus-csv" class="ht-plus-textarea" rows="5" placeholder="Const,Your Rating,Date Rated,Title,Year"></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button type="button" id="ht-plus-import-csv-btn" class="ht-plus-tab is-active">Import CSV</button>
+          <button type="button" id="ht-plus-export-btn" class="ht-plus-tab">Export JSON</button>
+          <button type="button" id="ht-plus-migrate-btn" class="ht-plus-tab">Sync Legacy Data</button>
+        </div>
+        <p id="ht-plus-import-status" class="ht-plus-meta" aria-live="polite"></p>
+      </div>
+      <div id="ht-plus-profile-panel" hidden></div>
+    </div>
+  </div>
+  <script>
+    (function () {{
+      const fab = document.getElementById("ht-plus-fab");
+      const backdrop = document.getElementById("ht-plus-backdrop");
+      const closeBtn = document.getElementById("ht-plus-close");
+      const searchEl = document.getElementById("ht-plus-search");
+      const resultsEl = document.getElementById("ht-plus-results");
+      const statusEl = document.getElementById("ht-plus-import-status");
+      const profEl = document.getElementById("ht-plus-profile-panel");
+      if (!fab || !backdrop) return;
+
+      let catalogRows = [];
+      try {{
+        const raw = JSON.parse(document.getElementById("ht-catalog-data").textContent || "{{}}");
+        catalogRows = Object.values(raw || {{}});
+      }} catch (_) {{ catalogRows = []; }}
+
+      function switchTab(name) {{
+        document.querySelectorAll("[data-plus-tab]").forEach((btn) => {{
+          btn.classList.toggle("is-active", btn.getAttribute("data-plus-tab") === name);
+        }});
+        document.getElementById("ht-plus-add-panel").hidden = name !== "add";
+        document.getElementById("ht-plus-import-panel").hidden = name !== "import";
+        document.getElementById("ht-plus-profile-panel").hidden = name !== "profile";
+        if (name === "profile") renderProfile();
+      }}
+
+      function renderResults() {{
+        if (!resultsEl || !window.ProfileStore) return;
+        const q = String((searchEl && searchEl.value) || "").trim().toLowerCase();
+        const st = window.ProfileStore.getState();
+        const list = catalogRows
+          .filter((m) => !q || String(m.title || "").toLowerCase().includes(q) || String(m.director || "").toLowerCase().includes(q))
+          .slice(0, 12);
+        resultsEl.textContent = "";
+        if (!list.length) {{
+          const empty = document.createElement("p");
+          empty.className = "ht-plus-meta";
+          empty.textContent = "No matching movie in catalog.";
+          resultsEl.appendChild(empty);
+          return;
+        }}
+        list.forEach((m) => {{
+          const id = Number(m.id) || 0;
+          const row = document.createElement("div");
+          row.className = "ht-plus-row";
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.style.fontWeight = "600";
+          title.textContent = String(m.title || "Untitled");
+          const meta = document.createElement("div");
+          meta.className = "ht-plus-meta";
+          meta.textContent = String(m.year || "") + " · " + String(m.language || "") + " · " + (m.genres || []).slice(0, 2).join(", ");
+          left.appendChild(title);
+          left.appendChild(meta);
+          const actions = document.createElement("div");
+          actions.style.display = "flex";
+          actions.style.gap = "4px";
+          actions.style.flexWrap = "wrap";
+          const curStars = st.ratings.get(id) ? st.ratings.get(id).stars : 0;
+          [1, 2, 3, 4, 5].forEach((star) => {{
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "ht-plus-chip" + (curStars === star ? " is-on" : "");
+            b.setAttribute("data-plus-rate", id + "-" + star);
+            b.setAttribute("aria-label", "Rate " + m.title + " " + star + " stars");
+            b.textContent = star + "★";
+            b.addEventListener("click", () => {{
+              window.ProfileStore.recordEvent("rate", id, star, {{ source: "plus_modal" }});
+              renderResults();
+            }});
+            actions.appendChild(b);
+          }});
+          const wlOn = st.watchlist.has(id);
+          const wlBtn = document.createElement("button");
+          wlBtn.type = "button";
+          wlBtn.className = "ht-plus-chip" + (wlOn ? " is-on" : "");
+          wlBtn.textContent = wlOn ? "Saved" : "+ List";
+          wlBtn.addEventListener("click", () => {{
+            window.ProfileStore.recordEvent(wlOn ? "watchlist_remove" : "watchlist_add", id, 1, {{ source: "plus_modal" }});
+            renderResults();
+          }});
+          actions.appendChild(wlBtn);
+          row.appendChild(left);
+          row.appendChild(actions);
+          resultsEl.appendChild(row);
+        }});
+      }}
+
+      function renderProfile() {{
+        if (!profEl || !window.ProfileStore) return;
+        const st = window.ProfileStore.getState();
+        const imps = window.ImpressionLogger ? window.ImpressionLogger.getAll() : [];
+        const labeled = st.ratings.size + st.likes.size + st.ignored.size;
+        const negCount = st.ignored.size + Array.from(st.ratings.values()).filter((r) => r.stars <= 2).length;
+        const impTotal = imps.length;
+        const pct = Math.min(100, Math.round((impTotal / 500) * 100));
+        const syncMode = (window.SyncAdapter && window.SyncAdapter.isConfigured()) ? "Supabase configured" : "Local uncapped only";
+        profEl.textContent = "";
+        const h = document.createElement("p");
+        h.style.marginTop = "0";
+        h.style.fontWeight = "600";
+        h.textContent = "My Profile (Single Profile · " + syncMode + ")";
+        const stats = document.createElement("p");
+        stats.className = "ht-plus-meta";
+        stats.textContent = st.ratings.size + " ratings · " + st.likes.size + " likes · " + st.watchlist.size + " watchlist · " + st.watched.size + " watched · " + st.ignored.size + " hidden · " + impTotal + " impressions";
+        const stageLabel = document.createElement("p");
+        stageLabel.style.marginBottom = "4px";
+        stageLabel.textContent = "Stage 0: Few-Shot Hybrid -> Stage 1 GBDT Gate: " + impTotal + " / 500 impressions (" + labeled + " labeled, " + negCount + " / 50 negatives)";
+        const bar = document.createElement("div");
+        bar.className = "ht-plus-bar";
+        const fill = document.createElement("div");
+        fill.style.width = pct + "%";
+        bar.appendChild(fill);
+        profEl.appendChild(h);
+        profEl.appendChild(stats);
+        profEl.appendChild(stageLabel);
+        profEl.appendChild(bar);
+      }}
+
+      function openModal() {{
+        backdrop.hidden = false;
+        switchTab("add");
+        renderResults();
+        if (searchEl) searchEl.focus({{ preventScroll: true }});
+      }}
+      function closeModal() {{
+        backdrop.hidden = true;
+        fab.focus({{ preventScroll: true }});
+      }}
+
+      fab.addEventListener("click", openModal);
+      closeBtn.addEventListener("click", closeModal);
+      backdrop.addEventListener("click", (e) => {{ if (e.target === backdrop) closeModal(); }});
+      document.addEventListener("keydown", (e) => {{ if (e.key === "Escape" && !backdrop.hidden) closeModal(); }});
+      document.querySelectorAll("[data-plus-tab]").forEach((btn) => {{
+        btn.addEventListener("click", () => switchTab(btn.getAttribute("data-plus-tab")));
+      }});
+      if (searchEl) searchEl.addEventListener("input", renderResults);
+
+      const csvBtn = document.getElementById("ht-plus-import-csv-btn");
+      if (csvBtn) csvBtn.addEventListener("click", () => {{
+        const src = document.getElementById("ht-plus-csv-source").value;
+        const txt = document.getElementById("ht-plus-csv").value;
+        const res = window.ProfileStore.importCsv(txt, src);
+        statusEl.textContent = "Imported " + res.matched + " ratings (" + res.unmatched + " unmatched).";
+      }});
+      const expBtn = document.getElementById("ht-plus-export-btn");
+      if (expBtn) expBtn.addEventListener("click", () => {{
+        const blob = new Blob([window.ProfileStore.exportJson()], {{ type: "application/json" }});
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "home-theatre-ai-primary-profile.json";
+        a.click();
+        statusEl.textContent = "Backup JSON downloaded.";
+      }});
+      const migBtn = document.getElementById("ht-plus-migrate-btn");
+      if (migBtn) migBtn.addEventListener("click", () => {{
+        const st = window.ProfileStore.migrateLegacy();
+        statusEl.textContent = "Synced legacy data: " + st.ratings.size + " ratings, " + st.likes.size + " likes.";
+      }});
     }})();
   </script>
 </body>

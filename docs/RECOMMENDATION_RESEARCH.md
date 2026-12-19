@@ -322,3 +322,10 @@ Verified **missing** acclaimed 2000+ candidates (exact-normalized title check ag
 - Rotten Tomatoes, *Oscars 2026 Best Picture Nominees*: https://editorial.rottentomatoes.com/guide/oscars-2026-best-picture-nominees/
 - Rotten Tomatoes, *2026 Academy Awards Winners*: https://editorial.rottentomatoes.com/article/oscars-2026-full-list-of-nominees-winners/
 - Rotten Tomatoes, *Golden Tomato Awards 2025*: https://editorial.rottentomatoes.com/article/rotten-tomatoes-awards-2025-golden-tomato-awards-winners/
+
+## 9. Embedding Benchmark Status (2026-12-19)
+
+- Golden retrieval fixture created at `data/golden_retrieval_te_hi_en.json` (30 curated `te`/`hi`/`en` queries, 34 real TMDB IDs including low-vote cold regional titles `418`, `Garividi Lakshmi`, `Hanuman Ansh`, `Dilwali Diwali`, `The Gallerist`).
+- Unit tests (`tests/test_embeddings.py`) verified: missing-field text builder, content-hash cache hit skip, `int8` round-trip max cosine error `< 0.01`, `1,324 × 768` quantized slice `<= 1.2 MB`, and per-language `Recall@5`/`Recall@10`/`MRR`.
+- **Live benchmark result (honest block):** `gemini-embedding-001` (MRL 768 via `x-goog-api-key` header) returned `HTTP 429 Too Many Requests` at `batch_size=64` with the current local Gemini key; `BAAI/bge-m3` is not cached locally (~2.3 GB download deferred). Run `embeddings.compute_embeddings` + `embeddings.benchmark_retrieval` against both providers once quota/CI runner allows before locking the default production slice.
+- Default client behavior stays safe: missing/offline `embeddings.q8.bin` degrades gracefully to structured metadata + multi-modal anchor matching in Stage 0.

@@ -7441,6 +7441,119 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }},
       }};
       window.ProfileStore = ProfileStore;
+
+      // Offline-first SyncAdapter + ImpressionLogger (single profile: "primary").
+      const SYNC_QUEUE_KEY = "ht_sync_queue_v1";
+      const IMPRESSIONS_KEY = "ht_impressions_v1";
+      const _seenImpressions = new Set();
+
+      const SyncAdapter = {{
+        getQueue: function () {{
+          try {{
+            const raw = JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "[]");
+            return Array.isArray(raw) ? raw : [];
+          }} catch (_) {{ return []; }}
+        }},
+        enqueue: function (ev) {{
+          if (!ev || !ev.client_event_id) return false;
+          const q = this.getQueue();
+          if (q.some((x) => x && x.client_event_id === ev.client_event_id)) return false;
+          q.push(Object.assign({{ profile_id: PROFILE_ID }}, ev));
+          try {{ localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q)); }} catch (_) {{}}
+          return true;
+        }},
+        isConfigured: function () {{
+          const cfg = window.HT_RECSYS_CONFIG || {{}};
+          return Boolean(cfg.supabaseUrl && cfg.anonKey);
+        }},
+        flush: async function (accessToken) {{
+          const cfg = window.HT_RECSYS_CONFIG || {{}};
+          if (!cfg.supabaseUrl || !cfg.anonKey) return {{ status: "offline_unconfigured", sent: 0 }};
+          if (!accessToken) return {{ status: "auth_required", sent: 0 }};
+          const q = this.getQueue();
+          if (!q.length) return {{ status: "empty", sent: 0 }};
+          try {{
+            const base = String(cfg.supabaseUrl).replace(/\\/+$/, "");
+            const rows = q.map((ev) => ({{
+              profile_id: PROFILE_ID,
+              event_type: ev.type,
+              tmdb_id: Number(ev.itemId) || 0,
+              media_type: "movie",
+              value: ev.value == null ? null : Number(ev.value),
+              meta: ev.meta || {{}},
+              device_class: DEVICE_CLASS,
+              client_event_id: ev.client_event_id,
+              created_at: new Date(Number(ev.ts || Date.now())).toISOString(),
+            }}));
+            const res = await fetch(base + "/rest/v1/user_events?on_conflict=client_event_id", {{
+              method: "POST",
+              headers: {{
+                "Content-Type": "application/json",
+                "apikey": cfg.anonKey,
+                "Authorization": "Bearer " + accessToken,
+                "Prefer": "resolution=ignore-duplicates,return=minimal",
+              }},
+              body: JSON.stringify(rows),
+            }});
+            if (!res.ok) return {{ status: "http_error", code: res.status, sent: 0 }};
+            localStorage.setItem(SYNC_QUEUE_KEY, "[]");
+            return {{ status: "synced", sent: rows.length }};
+          }} catch (_) {{
+            return {{ status: "network_error", sent: 0 }};
+          }}
+        }},
+      }};
+      window.SyncAdapter = SyncAdapter;
+
+      const ImpressionLogger = {{
+        getAll: function () {{
+          try {{
+            const raw = JSON.parse(localStorage.getItem(IMPRESSIONS_KEY) || "[]");
+            return Array.isArray(raw) ? raw : [];
+          }} catch (_) {{ return []; }}
+        }},
+        log: function (surface, position, tmdbId, score, modelVersion, isExplore) {{
+          const id = Number(tmdbId) || 0;
+          const surf = String(surface || "unknown");
+          if (!id) return false;
+          const dedupeKey = surf + ":" + id;
+          if (_seenImpressions.has(dedupeKey)) return false;
+          _seenImpressions.add(dedupeKey);
+          const all = this.getAll();
+          all.push({{
+            profile_id: PROFILE_ID,
+            surface: surf,
+            position: Number(position) || 0,
+            tmdb_id: id,
+            score: Number(score) || 0,
+            model_version: String(modelVersion || "stage0-v1"),
+            is_explore: Boolean(isExplore),
+            clicked: false,
+            shown_at: new Date().toISOString(),
+          }});
+          try {{ localStorage.setItem(IMPRESSIONS_KEY, JSON.stringify(all)); }} catch (_) {{}}
+          return true;
+        }},
+        markClicked: function (surface, tmdbId) {{
+          const id = Number(tmdbId) || 0;
+          const surf = String(surface || "");
+          if (!id) return false;
+          const all = this.getAll();
+          let updated = false;
+          for (let i = all.length - 1; i >= 0; i--) {{
+            if (Number(all[i].tmdb_id) === id && (!surf || all[i].surface === surf)) {{
+              all[i].clicked = true;
+              updated = true;
+              break;
+            }}
+          }}
+          if (updated) {{
+            try {{ localStorage.setItem(IMPRESSIONS_KEY, JSON.stringify(all)); }} catch (_) {{}}
+          }}
+          return updated;
+        }},
+      }};
+      window.ImpressionLogger = ImpressionLogger;
       try {{ ProfileStore.migrateLegacy(); }} catch (_) {{}}
 
       function getIgnored() {{

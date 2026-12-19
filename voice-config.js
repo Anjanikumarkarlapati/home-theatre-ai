@@ -34,3 +34,10 @@ window.HT_VOICE_CONFIG = {
   hotlineNumber: "",
   fixedCode: ""
 };
+
+// Optional single-profile Supabase RecSys sync (leave blank for 100% offline/local mode).
+// NEVER put a service_role key here — only the public anon key + user magic-link sign-in.
+window.HT_RECSYS_CONFIG = {
+  supabaseUrl: "",
+  anonKey: ""
+};

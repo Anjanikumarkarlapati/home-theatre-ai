@@ -3419,6 +3419,9 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --shadow-dock: rgba(0, 0, 0, 0.65);
   --shadow-tv-focus: rgba(0, 0, 0, 0.9);
   --shadow-poster-text: rgba(0, 0, 0, 0.6);
+  --shadow-drawer: rgba(0, 0, 0, 0.55);
+  --scrim-backdrop: rgba(4, 6, 11, 0.6);
+  --scrim-backdrop-strong: rgba(4, 6, 11, 0.72);
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
 html {{
@@ -5563,12 +5566,12 @@ html.ht-tv .ht-header {{
   left: 0;
   top: 0;
   bottom: 0;
-  width: 268px;
+  width: 304px;
   z-index: 45;
-  padding: 24px 14px 36px;
+  padding: 20px 14px 36px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   overflow-y: auto;
   overflow-x: hidden;
   border-right: 1px solid var(--line-subtle);
@@ -5620,14 +5623,24 @@ html.ht-tv .ht-filter-bar .ht-profile-btn {{
   width: 100%;
   justify-content: flex-start;
   text-align: left;
-  min-height: 46px;
-  padding: 8px 12px;
-  font-size: 0.82rem;
+  min-height: 44px;
+  padding: 7px 10px;
+  font-size: 0.78rem;
   border-radius: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }}
+html.ht-tv .ht-mood-pill .ht-pill-label {{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+html.ht-tv .ht-mood-pill .ht-mood-count,
+html.ht-tv .ht-mood-pill kbd {{
+  flex: 0 0 auto;
+}}
+html.ht-tv .ht-mood-pill .ht-mood-count {{ margin-left: auto; }}
 html.ht-tv .ht-mood-pill.is-active {{
   background: var(--gold-a14);
   color: var(--ink-primary);
@@ -5637,8 +5650,8 @@ html.ht-tv .ht-mood-pill.is-active {{
 html.ht-tv .ht-filter-bar .ht-chip .ht-ott-ico {{ width: 20px; height: 20px; }}
 html.ht-tv #ht-main,
 html.ht-tv .ht-footer {{
-  margin-left: 268px;
-  width: calc(100% - 268px);
+  margin-left: 304px;
+  width: calc(100% - 304px);
 }}
 html.ht-tv .ht-hero {{
   margin: 22px var(--gutter) 12px;
@@ -5683,12 +5696,13 @@ html.ht-tv .ht-meta-row {{ font-size: 0.68rem; }}
 html.ht-tv .ht-ott-chip {{ font-size: 0.68rem; padding: 2px 7px; }}
 html.ht-tv .ht-helper-dock {{
   left: auto;
-  right: var(--gutter);
-  bottom: 16px;
+  right: 32px;
+  bottom: 18px;
   transform: none;
   font-size: 0.78rem;
-  padding: 8px 14px;
+  padding: 7px 14px;
   max-width: 52%;
+  z-index: 80;
 }}
 html.ht-tv.ht-easy .ht-header {{ width: 310px; }}
 html.ht-tv.ht-easy #ht-main,
@@ -5711,7 +5725,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     left: 0;
     top: 0;
     bottom: 0;
-    width: 220px;
+    width: 248px;
     padding: 18px 12px 24px;
     display: flex;
     flex-direction: column;
@@ -5771,12 +5785,22 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     text-align: left;
     min-height: 38px;
     padding: 6px 10px;
-    font-size: 0.84rem;
+    font-size: 0.82rem;
     border-radius: 9px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill .ht-pill-label {{
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill .ht-mood-count,
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill kbd {{
+    flex: 0 0 auto;
+  }}
+  html:not(.ht-tv):not(.is-tv) .ht-mood-pill .ht-mood-count {{ margin-left: auto; }}
   html:not(.ht-tv):not(.is-tv) .ht-mood-pill.is-active {{
     background: var(--gold-a14);
     color: var(--ink-primary);
@@ -5785,8 +5809,8 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   }}
   html:not(.ht-tv):not(.is-tv) #ht-main,
   html:not(.ht-tv):not(.is-tv) .ht-footer {{
-    margin-left: 220px;
-    width: calc(100% - 220px);
+    margin-left: 248px;
+    width: calc(100% - 248px);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero {{
     margin: 18px var(--gutter) 12px;
@@ -5849,12 +5873,13 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     min-height: 44px;
     justify-content: center;
   }}
+  html:not(.ht-tv):not(.is-tv) .ht-nav-toggle-label {{ display: none; }}
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header {{
     width: 280px;
     align-items: stretch;
     padding: 16px 14px 24px;
     overflow-y: auto;
-    box-shadow: 24px 0 48px rgba(0, 0, 0, 0.55);
+    box-shadow: 24px 0 48px var(--shadow-drawer);
   }}
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-topbar {{ flex-direction: row; justify-content: space-between; }}
   html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-brand-text,
@@ -5889,7 +5914,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     position: fixed;
     inset: 0;
     z-index: 50;
-    background: rgba(4, 6, 11, 0.6);
+    background: var(--scrim-backdrop);
   }}
   html:not(.ht-tv):not(.is-tv) #ht-main,
   html:not(.ht-tv):not(.is-tv) .ht-footer {{
@@ -5939,8 +5964,13 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     justify-content: space-between;
     gap: 8px;
     min-height: 56px;
-    background: var(--bg-glass);
+    background: var(--bg-canvas);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border-bottom: 1px solid var(--line-subtle);
+  }}
+  html:not(.ht-tv):not(.is-tv).ht-nav-open .ht-header {{
+    z-index: 96;
   }}
   html:not(.ht-tv):not(.is-tv) .ht-topbar {{
     margin: 0;
@@ -5974,14 +6004,15 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 95;
+    top: auto;
+    z-index: 98;
     max-height: 82vh;
     overflow-y: auto;
     padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
     background: var(--bg-elevated);
     border-top: 1px solid var(--line-strong);
     border-radius: 18px 18px 0 0;
-    box-shadow: 0 -24px 48px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 -24px 48px var(--shadow-dock);
     flex-direction: column;
     gap: 12px;
   }}
@@ -5991,7 +6022,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     position: fixed;
     inset: 0;
     z-index: 90;
-    background: rgba(4, 6, 11, 0.72);
+    background: var(--scrim-backdrop-strong);
   }}
   html:not(.ht-tv):not(.is-tv) .ht-drawer-head {{
     display: flex;

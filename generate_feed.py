@@ -7091,15 +7091,361 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
        * --------------------------------------------------------------- */
       function getHidden() {{
         try {{
-          return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"));
+          return ProfileStore.getState().watched;
         }} catch (_) {{
           return new Set();
         }}
       }}
 
+      // Single-profile uncapped event store (profile_id = "primary").
+      // Eliminates the legacy 60-item likes/ratings truncation and 20-item progress cap.
+      const PROFILE_ID = "primary";
+      const PROFILE_V3_KEY = "ht_profile_events_v3";
+
+      function _emptyRawProfile() {{
+        return {{
+          profileId: PROFILE_ID,
+          version: 3,
+          ratings: {{}},
+          likes: [],
+          watched: [],
+          ignored: [],
+          watchlist: [],
+          progress: [],
+          launchCounts: {{}},
+          events: [],
+        }};
+      }}
+
+      function _loadRawProfile() {{
+        try {{
+          const raw = JSON.parse(localStorage.getItem(PROFILE_V3_KEY) || "null");
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return _emptyRawProfile();
+          return {{
+            profileId: PROFILE_ID,
+            version: 3,
+            ratings: (raw.ratings && typeof raw.ratings === "object" && !Array.isArray(raw.ratings)) ? raw.ratings : {{}},
+            likes: Array.isArray(raw.likes) ? raw.likes.map(Number).filter(Boolean) : [],
+            watched: Array.isArray(raw.watched) ? raw.watched.map(Number).filter(Boolean) : [],
+            ignored: Array.isArray(raw.ignored) ? raw.ignored.map(Number).filter(Boolean) : [],
+            watchlist: Array.isArray(raw.watchlist) ? raw.watchlist.map(Number).filter(Boolean) : [],
+            progress: Array.isArray(raw.progress) ? raw.progress.filter((r) => r && Number(r.id)) : [],
+            launchCounts: (raw.launchCounts && typeof raw.launchCounts === "object" && !Array.isArray(raw.launchCounts)) ? raw.launchCounts : {{}},
+            events: Array.isArray(raw.events) ? raw.events : [],
+          }};
+        }} catch (_) {{
+          return _emptyRawProfile();
+        }}
+      }}
+
+      function _saveRawProfile(raw) {{
+        try {{
+          localStorage.setItem(PROFILE_V3_KEY, JSON.stringify(raw));
+          return true;
+        }} catch (err) {{
+          try {{ console.warn("ProfileStore save failed", err); }} catch (_) {{}}
+          if (typeof window.__onProfileQuotaExceeded === "function") window.__onProfileQuotaExceeded(err);
+          return false;
+        }}
+      }}
+
+      function _normCsvTitle(text) {{
+        return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      }}
+
+      function _parseCsvLine(line) {{
+        const cells = [];
+        let cur = "";
+        let inQ = false;
+        for (let i = 0; i < line.length; i++) {{
+          const ch = line[i];
+          if (ch === '"') {{
+            if (inQ && line[i + 1] === '"') {{ cur += '"'; i++; }}
+            else {{ inQ = !inQ; }}
+          }} else if (ch === "," && !inQ) {{
+            cells.push(cur);
+            cur = "";
+          }} else {{
+            cur += ch;
+          }}
+        }}
+        cells.push(cur);
+        return cells;
+      }}
+
+      function _uniquePush(arr, id) {{
+        const num = Number(id) || 0;
+        if (num && arr.indexOf(num) === -1) arr.push(num);
+      }}
+
+      function _removeId(arr, id) {{
+        const num = Number(id) || 0;
+        return arr.filter((x) => Number(x) !== num);
+      }}
+
+      function _mirrorLegacyFromRaw(raw) {{
+        try {{
+          const ratingMap = {{}};
+          const tsMap = {{}};
+          Object.keys(raw.ratings || {{}}).forEach((k) => {{
+            const id = Number(k);
+            const rec = raw.ratings[k];
+            const stars = (rec && typeof rec === "object") ? Number(rec.stars) : Number(rec);
+            if (id && stars >= 1 && stars <= 5) {{
+              ratingMap[id] = stars;
+              if (rec && rec.ts > 0) tsMap[id] = Number(rec.ts);
+            }}
+          }});
+          localStorage.setItem(likesKey(), encodeIds(new Set(raw.likes || [])));
+          localStorage.setItem(ratingsKey(), encodeRatings(ratingMap));
+          localStorage.setItem(RATING_TS_KEY, JSON.stringify(tsMap));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(raw.watched || []));
+          localStorage.setItem(IGNORE_KEY, JSON.stringify(raw.ignored || []));
+          localStorage.setItem(PROGRESS_KEY, JSON.stringify(raw.progress || []));
+          localStorage.setItem(LAUNCH_KEY, JSON.stringify(raw.launchCounts || {{}}));
+        }} catch (_) {{}}
+      }}
+
+      const ProfileStore = {{
+        PROFILE_ID: PROFILE_ID,
+        _parseSafeJson: function (text, fallback) {{
+          try {{ return JSON.parse(text || ""); }} catch (_) {{ return fallback; }}
+        }},
+        migrateLegacy: function () {{
+          const raw = _loadRawProfile();
+          const seenEv = new Set((raw.events || []).map((e) => e && e.client_event_id).filter(Boolean));
+          let changed = false;
+          const legacyTs = this._parseSafeJson(localStorage.getItem(RATING_TS_KEY), {{}}) || {{}};
+          const safeTs = (id) => {{
+            const v = legacyTs && typeof legacyTs === "object" ? Number(legacyTs[id] || 0) : 0;
+            return (Number.isFinite(v) && v > 0) ? v : 0;
+          }};
+          const pushEv = (evId, type, itemId, value, ts) => {{
+            if (seenEv.has(evId)) return;
+            seenEv.add(evId);
+            raw.events.push({{ client_event_id: evId, type: type, itemId: Number(itemId) || 0, value: value, meta: {{ source: "legacy_migration" }}, ts: ts || 0 }});
+            changed = true;
+          }};
+          for (let i = 0; i < localStorage.length; i++) {{
+            const key = localStorage.key(i) || "";
+            if (key.indexOf("ht_likes_v2_") === 0) {{
+              decodeIds(localStorage.getItem(key)).forEach((id) => {{
+                if (raw.likes.indexOf(id) === -1) {{ raw.likes.push(id); changed = true; }}
+                pushEv("mig:like:" + id, "like", id, 1, 0);
+              }});
+            }} else if (key.indexOf("ht_ratings_v2_") === 0) {{
+              const decoded = decodeRatings(localStorage.getItem(key));
+              Object.keys(decoded).forEach((k) => {{
+                const id = Number(k);
+                const stars = Number(decoded[k]);
+                if (!id || stars < 1 || stars > 5) return;
+                const ts = safeTs(id);
+                const prev = raw.ratings[String(id)];
+                if (!prev || ts > Number(prev.ts || 0) || (ts === Number(prev.ts || 0) && stars !== Number(prev.stars))) {{
+                  raw.ratings[String(id)] = {{ stars: stars, ts: ts }};
+                  changed = true;
+                }}
+                pushEv("mig:rate:" + id + ":" + stars, "rate", id, stars, ts);
+              }});
+            }}
+          }}
+          const watchedArr = this._parseSafeJson(localStorage.getItem(STORAGE_KEY), []);
+          if (Array.isArray(watchedArr)) watchedArr.forEach((id) => {{
+            const num = Number(id) || 0;
+            if (num && raw.watched.indexOf(num) === -1) {{ raw.watched.push(num); changed = true; }}
+          }});
+          const ignoredArr = this._parseSafeJson(localStorage.getItem(IGNORE_KEY), []);
+          if (Array.isArray(ignoredArr)) ignoredArr.forEach((id) => {{
+            const num = Number(id) || 0;
+            if (num && raw.ignored.indexOf(num) === -1) {{ raw.ignored.push(num); changed = true; }}
+          }});
+          const progArr = this._parseSafeJson(localStorage.getItem(PROGRESS_KEY), []);
+          if (Array.isArray(progArr)) {{
+            const byId = {{}};
+            (raw.progress || []).forEach((r) => {{ if (r && Number(r.id)) byId[Number(r.id)] = r; }});
+            progArr.forEach((r) => {{
+              if (!r || !Number(r.id)) return;
+              const id = Number(r.id);
+              const ts = Number(r.ts || 0);
+              if (!byId[id] || ts > Number(byId[id].ts || 0)) {{
+                byId[id] = {{ id: id, ts: ts, platform: String(r.platform || "") }};
+                changed = true;
+              }}
+            }});
+            raw.progress = Object.values(byId).sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
+          }}
+          const launches = this._parseSafeJson(localStorage.getItem(LAUNCH_KEY), {{}});
+          if (launches && typeof launches === "object" && !Array.isArray(launches)) {{
+            Object.keys(launches).forEach((p) => {{
+              const n = Number(launches[p] || 0);
+              if (n > Number(raw.launchCounts[p] || 0)) {{ raw.launchCounts[p] = n; changed = true; }}
+            }});
+          }}
+          if (changed || !localStorage.getItem(PROFILE_V3_KEY)) {{
+            _saveRawProfile(raw);
+          }}
+          return this.getState();
+        }},
+        getState: function () {{
+          const raw = _loadRawProfile();
+          const ratings = new Map();
+          Object.keys(raw.ratings || {{}}).forEach((k) => {{
+            const id = Number(k);
+            const rec = raw.ratings[k];
+            const stars = (rec && typeof rec === "object") ? Number(rec.stars) : Number(rec);
+            const ts = (rec && typeof rec === "object") ? Number(rec.ts || 0) : 0;
+            if (id && stars >= 1 && stars <= 5) ratings.set(id, {{ stars: stars, ts: ts }});
+          }});
+          return {{
+            profileId: PROFILE_ID,
+            ratings: ratings,
+            likes: new Set((raw.likes || []).map(Number).filter(Boolean)),
+            watched: new Set((raw.watched || []).map(Number).filter(Boolean)),
+            ignored: new Set((raw.ignored || []).map(Number).filter(Boolean)),
+            watchlist: new Set((raw.watchlist || []).map(Number).filter(Boolean)),
+            progress: (raw.progress || []).slice(),
+            launchCounts: Object.assign({{}}, raw.launchCounts || {{}}),
+            events: (raw.events || []).slice(),
+          }};
+        }},
+        recordEvent: function (type, itemId, value, meta) {{
+          const raw = _loadRawProfile();
+          const id = Number(itemId) || 0;
+          const m = (meta && typeof meta === "object") ? meta : {{}};
+          const ts = Number(m.ts || Date.now());
+          const ev = {{
+            client_event_id: m.client_event_id || ("ev:" + ts.toString(36) + ":" + Math.random().toString(36).slice(2, 8)),
+            type: String(type || ""),
+            itemId: id,
+            value: value,
+            meta: m,
+            ts: ts,
+          }};
+          if (ev.type === "rate") {{
+            const stars = Math.max(1, Math.min(5, Math.round(Number(value) || 0)));
+            if (id && stars >= 1 && stars <= 5) raw.ratings[String(id)] = {{ stars: stars, ts: ts }};
+          }} else if (ev.type === "like") {{ _uniquePush(raw.likes, id); }}
+          else if (ev.type === "unlike") {{ raw.likes = _removeId(raw.likes, id); }}
+          else if (ev.type === "watch") {{ _uniquePush(raw.watched, id); }}
+          else if (ev.type === "unwatch") {{ raw.watched = _removeId(raw.watched, id); }}
+          else if (ev.type === "ignore") {{ _uniquePush(raw.ignored, id); }}
+          else if (ev.type === "unignore") {{ raw.ignored = _removeId(raw.ignored, id); }}
+          else if (ev.type === "watchlist_add") {{ _uniquePush(raw.watchlist, id); }}
+          else if (ev.type === "watchlist_remove") {{ raw.watchlist = _removeId(raw.watchlist, id); }}
+          else if (ev.type === "ott_launch") {{
+            const plat = String(m.platform || value || "");
+            if (plat) raw.launchCounts[plat] = Number(raw.launchCounts[plat] || 0) + 1;
+            if (id) {{
+              raw.progress = [{{ id: id, ts: ts, platform: plat }}].concat((raw.progress || []).filter((r) => Number(r.id) !== id));
+            }}
+          }}
+          raw.events.push(ev);
+          _saveRawProfile(raw);
+          _mirrorLegacyFromRaw(raw);
+          if (window.SyncAdapter && typeof window.SyncAdapter.enqueue === "function") {{
+            try {{ window.SyncAdapter.enqueue(ev); }} catch (_) {{}}
+          }}
+          return ev;
+        }},
+        exportJson: function () {{
+          return JSON.stringify(_loadRawProfile(), null, 2);
+        }},
+        importJson: function (jsonText) {{
+          let incoming;
+          try {{ incoming = JSON.parse(String(jsonText || "")); }} catch (_) {{ return {{ added: 0, skipped: 0, errors: 1 }}; }}
+          if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return {{ added: 0, skipped: 0, errors: 1 }};
+          const raw = _loadRawProfile();
+          const seenEv = new Set((raw.events || []).map((e) => e && e.client_event_id).filter(Boolean));
+          let added = 0;
+          let skipped = 0;
+          Object.keys(incoming.ratings || {{}}).forEach((k) => {{
+            const id = Number(k);
+            const rec = incoming.ratings[k];
+            const stars = (rec && typeof rec === "object") ? Number(rec.stars) : Number(rec);
+            const ts = (rec && typeof rec === "object") ? Number(rec.ts || 0) : 0;
+            if (!id || stars < 1 || stars > 5) return;
+            const prev = raw.ratings[String(id)];
+            if (!prev || ts >= Number(prev.ts || 0)) {{ raw.ratings[String(id)] = {{ stars: stars, ts: ts }}; added++; }} else {{ skipped++; }}
+          }});
+          ["likes", "watched", "ignored", "watchlist"].forEach((field) => {{
+            if (!Array.isArray(incoming[field])) return;
+            incoming[field].forEach((id) => {{
+              const num = Number(id) || 0;
+              if (!num) return;
+              if (raw[field].indexOf(num) === -1) {{ raw[field].push(num); added++; }} else {{ skipped++; }}
+            }});
+          }});
+          if (Array.isArray(incoming.events)) {{
+            incoming.events.forEach((ev) => {{
+              if (!ev || !ev.client_event_id || seenEv.has(ev.client_event_id)) {{ skipped++; return; }}
+              seenEv.add(ev.client_event_id);
+              raw.events.push(ev);
+              added++;
+            }});
+          }}
+          _saveRawProfile(raw);
+          _mirrorLegacyFromRaw(raw);
+          return {{ added: added, skipped: skipped, errors: 0 }};
+        }},
+        importCsv: function (csvText, source) {{
+          const lines = String(csvText || "").split(/\\r?\\n/).filter((l) => l.trim());
+          if (lines.length < 2) return {{ matched: 0, unmatched: 0 }};
+          const headers = _parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+          const idx = (names) => {{
+            for (let i = 0; i < names.length; i++) {{
+              const pos = headers.indexOf(names[i]);
+              if (pos !== -1) return pos;
+            }}
+            return -1;
+          }};
+          const iTitle = idx(["title", "name"]);
+          const iYear = idx(["year"]);
+          const iRating = idx(["your rating", "rating"]);
+          const iDate = idx(["date rated", "date"]);
+          if (iTitle === -1 || iRating === -1) return {{ matched: 0, unmatched: lines.length - 1 }};
+          const isImdb = String(source || "").toLowerCase() === "imdb";
+          const byTitleYear = new Map();
+          const byTitleOnly = new Map();
+          CATALOG_LIST.forEach((m) => {{
+            const nt = _normCsvTitle(m.title);
+            const yr = String(m.year || (m.release_date || "").slice(0, 4));
+            if (nt) {{
+              if (yr) byTitleYear.set(nt + "|" + yr, m.id);
+              if (!byTitleOnly.has(nt)) byTitleOnly.set(nt, [m.id]);
+              else byTitleOnly.get(nt).push(m.id);
+            }}
+          }});
+          let matched = 0;
+          let unmatched = 0;
+          for (let r = 1; r < lines.length; r++) {{
+            const cols = _parseCsvLine(lines[r]);
+            const nt = _normCsvTitle(cols[iTitle]);
+            const yr = iYear !== -1 ? String(cols[iYear] || "").trim().slice(0, 4) : "";
+            const rawRating = parseFloat(cols[iRating]);
+            if (!nt || !Number.isFinite(rawRating)) {{ unmatched++; continue; }}
+            let mid = (yr && byTitleYear.get(nt + "|" + yr)) || 0;
+            if (!mid) {{
+              const cands = byTitleOnly.get(nt) || [];
+              if (cands.length === 1) mid = cands[0];
+            }}
+            if (!mid) {{ unmatched++; continue; }}
+            const stars = isImdb
+              ? Math.max(1, Math.min(5, Math.round(rawRating / 2)))
+              : Math.max(1, Math.min(5, Math.round(rawRating)));
+            const dateStr = iDate !== -1 ? String(cols[iDate] || "").trim() : "";
+            const parsedTs = dateStr ? Date.parse(dateStr) : NaN;
+            this.recordEvent("rate", mid, stars, {{ source: isImdb ? "imdb_csv" : "letterboxd_csv", ts: Number.isFinite(parsedTs) ? parsedTs : Date.now() }});
+            matched++;
+          }}
+          return {{ matched: matched, unmatched: unmatched }};
+        }},
+      }};
+      window.ProfileStore = ProfileStore;
+      try {{ ProfileStore.migrateLegacy(); }} catch (_) {{}}
+
       function getIgnored() {{
         try {{
-          return new Set(JSON.parse(localStorage.getItem(IGNORE_KEY) || "[]"));
+          return ProfileStore.getState().ignored;
         }} catch (_) {{
           return new Set();
         }}
@@ -7107,7 +7453,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function saveIgnored(set) {{
         try {{
-          localStorage.setItem(IGNORE_KEY, JSON.stringify(Array.from(set)));
+          const raw = _loadRawProfile();
+          raw.ignored = Array.from(set || []).map(Number).filter(Boolean);
+          _saveRawProfile(raw);
+          localStorage.setItem(IGNORE_KEY, JSON.stringify(raw.ignored));
         }} catch (_) {{}}
       }}
 
@@ -7130,16 +7479,12 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         try {{ return JSON.parse(localStorage.getItem(SIGNAL_KEY) || "null"); }} catch (_) {{ return null; }}
       }}
 
-      // Continue Watching shelf (launch-based, honest): the hub hands playback
-      // to external OTT apps, so it cannot know seek position. It records which
-      // titles were launched on this TV and keeps them until marked watched or
-      // dismissed with Not for me. Newest first, capped at 20 records.
+      // Continue Watching shelf (launch-based, honest): uncapped in ProfileStore v3.
       const PROGRESS_KEY = "ht_in_progress_v1";
       function getInProgress() {{
         try {{
-          const raw = JSON.parse(localStorage.getItem(PROGRESS_KEY) || "[]");
-          if (!Array.isArray(raw)) return [];
-          return raw
+          const list = ProfileStore.getState().progress;
+          return list
             .filter((rec) => rec && Number(rec.id))
             .map((rec) => ({{
               id: Number(rec.id),
@@ -7153,7 +7498,11 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       }}
       function saveInProgress(list) {{
         try {{
-          localStorage.setItem(PROGRESS_KEY, JSON.stringify((list || []).slice(0, 20)));
+          const clean = (list || []).filter((rec) => rec && Number(rec.id));
+          const raw = _loadRawProfile();
+          raw.progress = clean;
+          _saveRawProfile(raw);
+          localStorage.setItem(PROGRESS_KEY, JSON.stringify(clean));
         }} catch (_) {{}}
       }}
       function recordInProgress(movieId, platform) {{
@@ -7181,7 +7530,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function getLaunches() {{
         try {{
-          return JSON.parse(localStorage.getItem(LAUNCH_KEY) || "{{}}") || {{}};
+          return ProfileStore.getState().launchCounts || {{}};
         }} catch (_) {{
           return {{}};
         }}
@@ -7189,10 +7538,11 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function recordLaunch(platform) {{
         if (!platform) return;
-        const counts = getLaunches();
-        counts[platform] = (counts[platform] || 0) + 1;
+        const raw = _loadRawProfile();
+        raw.launchCounts[platform] = (raw.launchCounts[platform] || 0) + 1;
+        _saveRawProfile(raw);
         try {{
-          localStorage.setItem(LAUNCH_KEY, JSON.stringify(counts));
+          localStorage.setItem(LAUNCH_KEY, JSON.stringify(raw.launchCounts));
         }} catch (_) {{}}
       }}
 
@@ -7201,8 +7551,8 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || "";
       }}
 
-      // Likes are explicit, so they are stored as compact base-36 IDs, scoped to
-      // this device (class + a random local tag). No title objects, no JSON keys.
+      // Likes & ratings are now uncapped in ProfileStore v3 and mirrored compactly
+      // to legacy keys (no slice(0, 60) truncation!).
       function getDeviceId() {{
         try {{
           let id = localStorage.getItem(DEVICE_KEY);
@@ -7221,7 +7571,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       }}
 
       function encodeIds(set) {{
-        return Array.from(set).slice(0, 60).map((id) => Number(id).toString(36)).join(".");
+        return Array.from(set).map((id) => Number(id).toString(36)).join(".");
       }}
 
       function decodeIds(text) {{
@@ -7235,7 +7585,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function getLikes() {{
         try {{
-          return decodeIds(localStorage.getItem(likesKey()));
+          return ProfileStore.getState().likes;
         }} catch (_) {{
           return new Set();
         }}
@@ -7243,18 +7593,19 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function saveLikes(set) {{
         try {{
-          localStorage.setItem(likesKey(), encodeIds(set));
+          const raw = _loadRawProfile();
+          raw.likes = Array.from(set || []).map(Number).filter(Boolean);
+          _saveRawProfile(raw);
+          localStorage.setItem(likesKey(), encodeIds(new Set(raw.likes)));
         }} catch (_) {{}}
       }}
 
-      // Ratings are compact "id36:value" pairs; five stars is the strongest
-      // positive signal, one or two builds a negative profile for demotion.
       function ratingsKey() {{
         return "ht_ratings_v2_" + DEVICE_CLASS + "_" + getDeviceId();
       }}
 
       function encodeRatings(map) {{
-        return Object.keys(map).slice(0, 60)
+        return Object.keys(map)
           .map((id) => Number(id).toString(36) + ":" + Number(map[id]))
           .join(".");
       }}
@@ -7272,7 +7623,9 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function getRatings() {{
         try {{
-          return decodeRatings(localStorage.getItem(ratingsKey()));
+          const out = {{}};
+          ProfileStore.getState().ratings.forEach((rec, id) => {{ out[id] = rec.stars; }});
+          return out;
         }} catch (_) {{
           return {{}};
         }}
@@ -7280,22 +7633,29 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function saveRatings(map) {{
         try {{
+          const raw = _loadRawProfile();
+          const now = Date.now();
+          const next = {{}};
+          Object.keys(map || {{}}).forEach((k) => {{
+            const id = Number(k);
+            const stars = Number(map[k]);
+            if (id && stars >= 1 && stars <= 5) {{
+              const prev = raw.ratings[String(id)];
+              next[String(id)] = {{ stars: stars, ts: (prev && prev.ts > 0) ? prev.ts : now }};
+            }}
+          }});
+          raw.ratings = next;
+          _saveRawProfile(raw);
           localStorage.setItem(ratingsKey(), encodeRatings(map));
         }} catch (_) {{}}
       }}
 
-      // Optional per-movie rating timestamps for recency weighting; kept separate
-      // from ht_ratings_v2_* so the compact numeric ratings map stays untouched.
       const RATING_TS_KEY = "ht_rating_ts_v1";
       function getRatingTimestamps() {{
         try {{
-          const raw = JSON.parse(localStorage.getItem(RATING_TS_KEY) || "{{}}");
-          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {{}};
           const out = {{}};
-          Object.keys(raw).forEach((k) => {{
-            const id = Number(k);
-            const ts = Number(raw[k] || 0);
-            if (id && ts > 0) out[id] = ts;
+          ProfileStore.getState().ratings.forEach((rec, id) => {{
+            if (rec.ts > 0) out[id] = rec.ts;
           }});
           return out;
         }} catch (_) {{
@@ -7305,6 +7665,13 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function saveRatingTimestamps(map) {{
         try {{
+          const raw = _loadRawProfile();
+          Object.keys(map || {{}}).forEach((k) => {{
+            const id = Number(k);
+            const ts = Number(map[k] || 0);
+            if (id && ts > 0 && raw.ratings[String(id)]) raw.ratings[String(id)].ts = ts;
+          }});
+          _saveRawProfile(raw);
           localStorage.setItem(RATING_TS_KEY, JSON.stringify(map || {{}}));
         }} catch (_) {{}}
       }}
@@ -7314,7 +7681,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         if (!stamp || stamp <= 0) return 1.0;
         const now = Number(nowMs || Date.now());
         const ageDays = Math.max(0, (now - stamp) / 86400000);
-        return 0.75 + 0.5 * Math.exp(-ageDays / 45);
+        return Math.max(0.55, Math.pow(0.5, ageDays / 180));
       }}
 
       function splitNormalizedNames(raw, limit) {{
@@ -7332,7 +7699,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function saveHidden(set) {{
         try {{
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
+          const raw = _loadRawProfile();
+          raw.watched = Array.from(set || []).map(Number).filter(Boolean);
+          _saveRawProfile(raw);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(raw.watched));
         }} catch (_) {{}}
       }}
 

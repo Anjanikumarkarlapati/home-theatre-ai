@@ -984,3 +984,426 @@ def evaluate_catalog_model(
         "modern_ratio": modern_ratio,
         "passed": passed,
     }
+
+
+# ---------------------------------------------------------------------------
+# Stage 0 Few-Shot Hybrid Engine (RRF + Max-Sim + Cholesky-LinUCB + Cal. MMR)
+# ---------------------------------------------------------------------------
+
+FEATURE_DIM = 36
+_GENRE_SLOTS: tuple[frozenset[str], ...] = (
+    frozenset({"action", "adventure"}),
+    frozenset({"thriller", "crime", "mystery"}),
+    frozenset({"comedy", "family", "romance"}),
+    frozenset({"sci-fi", "fantasy"}),
+    frozenset({"horror"}),
+)
+_MOOD_SLOTS: tuple[str, ...] = ("thriller", "comedy", "family", "romance", "horror")
+
+
+def compute_decay_weight(age_days: float, kind: str = "explicit") -> float:
+    """Dual-timescale exponential recency decay (180d explicit / 21d implicit)."""
+    age = max(0.0, float(age_days or 0.0))
+    if kind == "implicit":
+        return float(max(0.35, 0.5 ** (age / 21.0)))
+    return float(max(0.55, 0.5 ** (age / 180.0)))
+
+
+def rrf_fuse(rankings: list[list[int]], k: int = 60, top_n: int = 120) -> list[int]:
+    """Reciprocal Rank Fusion across heterogeneous retrieval arms."""
+    scores: dict[int, float] = {}
+    for arm in rankings:
+        seen_in_arm: set[int] = set()
+        for rank, mid in enumerate(arm, start=1):
+            m = int(mid)
+            if not m or m in seen_in_arm:
+                continue
+            seen_in_arm.add(m)
+            scores[m] = scores.get(m, 0.0) + 1.0 / (k + rank)
+    ordered = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [mid for mid, _ in ordered[:top_n]]
+
+
+def _item_genre_set(item: dict[str, Any]) -> set[str]:
+    return {str(g).strip().lower() for g in (item.get("genres") or []) if str(g).strip()}
+
+
+def _item_mood_set(item: dict[str, Any]) -> set[str]:
+    return {str(m).strip().lower() for m in (item.get("moods") or []) if str(m).strip()}
+
+
+def _item_year(item: dict[str, Any]) -> int:
+    yr = str(item.get("year") or item.get("release_date") or "")[:4]
+    return int(yr) if yr.isdigit() else 0
+
+
+def _metadata_similarity(a: dict[str, Any], b: dict[str, Any], emb_map: dict[int, Any] | None = None) -> float:
+    """Bounded 0..1 similarity fusing frozen embeddings (when available) with structured metadata."""
+    g_a, g_b = _item_genre_set(a), _item_genre_set(b)
+    g_jacc = len(g_a & g_b) / len(g_a | g_b) if (g_a and g_b) else 0.0
+    m_a, m_b = _item_mood_set(a), _item_mood_set(b)
+    m_jacc = len(m_a & m_b) / len(m_a | m_b) if (m_a and m_b) else 0.0
+    d_a = set(_split_people(a.get("director"), 2))
+    d_b = set(_split_people(b.get("director"), 2))
+    d_hit = 1.0 if (d_a and d_b and (d_a & d_b)) else 0.0
+    c_a = set(_split_people(a.get("cast"), 4))
+    c_b = set(_split_people(b.get("cast"), 4))
+    c_hit = min(1.0, len(c_a & c_b) / 2.0) if (c_a and c_b) else 0.0
+    lang_hit = 1.0 if str(a.get("lang_code") or a.get("original_language") or "").lower() == str(b.get("lang_code") or b.get("original_language") or "").lower() else 0.0
+    meta_sim = 0.36 * g_jacc + 0.30 * m_jacc + 0.14 * d_hit + 0.10 * c_hit + 0.10 * lang_hit
+    if emb_map:
+        va = emb_map.get(int(a.get("id") or 0))
+        vb = emb_map.get(int(b.get("id") or 0))
+        if va is not None and vb is not None:
+            import numpy as np
+
+            cos = float(np.dot(va, vb))
+            return float(max(0.0, min(1.0, 0.55 * ((cos + 1.0) * 0.5) + 0.45 * meta_sim)))
+    return float(max(0.0, min(1.0, meta_sim)))
+
+
+def build_profile_context(
+    *,
+    ratings: dict[int, tuple[int, float]],
+    likes: set[int],
+    watched: set[int],
+    ignored: set[int],
+    item_by_id: dict[int, dict[str, Any]],
+    launches: dict[str, int] | None = None,
+    emb_map: dict[int, Any] | None = None,
+) -> dict[str, Any]:
+    """Build multi-modal single-profile taste context preserving eclectic positive & hard negative anchors."""
+    pos_anchors: list[tuple[dict[str, Any], float]] = []
+    neg_anchors: list[tuple[dict[str, Any], float]] = []
+    genre_w: dict[str, float] = {}
+    mood_w: dict[str, float] = {}
+    lang_w: dict[str, float] = {}
+    dir_w: dict[str, float] = {}
+    cast_w: dict[str, float] = {}
+    kw_w: dict[str, float] = {}
+    dec_w: dict[int, float] = {}
+    rt_samples: list[float] = []
+
+    def _accum(item: dict[str, Any], signed_w: float) -> None:
+        for g in _item_genre_set(item):
+            genre_w[g] = genre_w.get(g, 0.0) + signed_w
+        for m in _item_mood_set(item):
+            mood_w[m] = mood_w.get(m, 0.0) + signed_w
+        lc = str(item.get("lang_code") or item.get("original_language") or "").lower()
+        if lc:
+            lang_w[lc] = lang_w.get(lc, 0.0) + signed_w
+        for d in _split_people(item.get("director"), 2):
+            dir_w[d] = dir_w.get(d, 0.0) + signed_w
+        for c in _split_people(item.get("cast"), 4):
+            cast_w[c] = cast_w.get(c, 0.0) + signed_w
+        for kw in (item.get("keywords") or []):
+            k = str(kw).strip().lower()
+            if k:
+                kw_w[k] = kw_w.get(k, 0.0) + signed_w
+        yr = _item_year(item)
+        if yr >= 2000:
+            dec = (yr // 10) * 10
+            dec_w[dec] = dec_w.get(dec, 0.0) + signed_w
+        if signed_w > 0 and isinstance(item.get("runtime"), (int, float)) and item["runtime"] > 0:
+            rt_samples.append(float(item["runtime"]))
+
+    rated_ids = set(ratings.keys())
+    for mid, (stars, age_days) in ratings.items():
+        item = item_by_id.get(int(mid))
+        if not item:
+            continue
+        dw = compute_decay_weight(age_days, "explicit")
+        if stars >= 4:
+            sw = (1.5 if stars == 5 else 1.1) * dw
+            pos_anchors.append((item, sw))
+            _accum(item, sw)
+        elif stars == 3:
+            _accum(item, 0.25 * dw)
+        elif stars <= 2:
+            sw = (-1.4 if stars == 1 else -1.0) * dw
+            neg_anchors.append((item, abs(sw)))
+            _accum(item, sw)
+
+    for mid in likes:
+        if mid in rated_ids and ratings[mid][0] <= 2:
+            continue
+        item = item_by_id.get(int(mid))
+        if not item:
+            continue
+        sw = 1.2 * compute_decay_weight(0.0, "implicit")
+        pos_anchors.append((item, sw))
+        _accum(item, sw)
+
+    for mid in watched:
+        if mid in rated_ids and ratings[mid][0] <= 2:
+            continue
+        if mid in likes:
+            continue
+        item = item_by_id.get(int(mid))
+        if not item:
+            continue
+        sw = 0.75 * compute_decay_weight(0.0, "implicit")
+        pos_anchors.append((item, sw))
+        _accum(item, sw)
+
+    for mid in ignored:
+        if mid in rated_ids and ratings[mid][0] >= 3:
+            continue
+        item = item_by_id.get(int(mid))
+        if not item:
+            continue
+        neg_anchors.append((item, 0.85))
+        _accum(item, -0.85)
+
+    top_plat = ""
+    if launches:
+        top_plat = max(launches.items(), key=lambda kv: kv[1])[0]
+
+    return {
+        "pos_anchors": pos_anchors,
+        "neg_anchors": neg_anchors,
+        "genre_w": genre_w,
+        "mood_w": mood_w,
+        "lang_w": lang_w,
+        "dir_w": dir_w,
+        "cast_w": cast_w,
+        "kw_w": kw_w,
+        "dec_w": dec_w,
+        "runtime_pref": (sum(rt_samples) / len(rt_samples)) if rt_samples else 0.0,
+        "top_platform": top_plat,
+        "emb_map": emb_map,
+    }
+
+
+def build_feature_vector(
+    item: dict[str, Any],
+    profile_ctx: dict[str, Any],
+    emb_map: dict[int, Any] | None = None,
+    idf_stats: dict[str, float] | None = None,
+):
+    """Build compact finite d=36 feature vector shared across Stage 0 scorer and LinUCB."""
+    import numpy as np
+
+    _ = idf_stats
+    em = emb_map if emb_map is not None else profile_ctx.get("emb_map")
+    pos_sims = sorted(
+        [_metadata_similarity(item, anc, em) * min(1.2, w) for anc, w in profile_ctx.get("pos_anchors", [])],
+        reverse=True,
+    )
+    neg_sims = [
+        _metadata_similarity(item, anc, em) * min(1.2, w) for anc, w in profile_ctx.get("neg_anchors", [])
+    ]
+    sim_pos_max = pos_sims[0] if pos_sims else 0.0
+    sim_pos_top3 = (sum(pos_sims[:3]) / len(pos_sims[:3])) if pos_sims else 0.0
+    sim_neg_max = max(neg_sims) if neg_sims else 0.0
+
+    fv = np.zeros(FEATURE_DIM, dtype=np.float32)
+    fv[0] = min(1.2, sim_pos_max)
+    fv[1] = min(1.2, sim_pos_top3)
+    fv[2] = min(1.2, sim_neg_max)
+
+    g_set = _item_genre_set(item)
+    g_w = profile_ctx.get("genre_w") or {}
+    for idx, slot in enumerate(_GENRE_SLOTS):
+        if g_set & slot:
+            val = sum(g_w.get(g, 0.0) for g in (g_set & slot))
+            fv[3 + idx] = max(-1.5, min(1.5, val / 2.5))
+
+    m_set = _item_mood_set(item)
+    m_w = profile_ctx.get("mood_w") or {}
+    for idx, mk in enumerate(_MOOD_SLOTS):
+        if mk in m_set:
+            fv[8 + idx] = max(-1.5, min(1.5, m_w.get(mk, 0.0) / 2.5))
+
+    lc = str(item.get("lang_code") or item.get("original_language") or "").lower()
+    fv[13] = max(-1.0, min(1.0, (profile_ctx.get("lang_w") or {}).get(lc, 0.0) / 3.0))
+
+    d_sum = sum((profile_ctx.get("dir_w") or {}).get(d, 0.0) for d in _split_people(item.get("director"), 2))
+    fv[14] = max(-1.0, min(1.0, d_sum / 2.0))
+    c_sum = sum((profile_ctx.get("cast_w") or {}).get(c, 0.0) for c in _split_people(item.get("cast"), 4))
+    fv[15] = max(-1.0, min(1.0, c_sum / 2.5))
+    kw_sum = sum((profile_ctx.get("kw_w") or {}).get(str(k).strip().lower(), 0.0) for k in (item.get("keywords") or []))
+    fv[16] = max(-1.0, min(1.0, kw_sum / 2.0))
+
+    yr = _item_year(item)
+    if yr >= 2000:
+        fv[17] = max(-1.0, min(1.0, (profile_ctx.get("dec_w") or {}).get((yr // 10) * 10, 0.0) / 3.0))
+    rt_pref = float(profile_ctx.get("runtime_pref") or 0.0)
+    rt = item.get("runtime")
+    if rt_pref > 0 and isinstance(rt, (int, float)) and rt > 0:
+        fv[18] = max(0.0, 1.0 - abs(float(rt) - rt_pref) / 90.0)
+
+    social = item.get("social") or {}
+    bayes = float(social.get("bayesian") or bayesian_quality(item.get("vote_average"), item.get("vote_count")))
+    fv[19] = max(0.0, min(1.0, (bayes - 5.0) / 4.0))
+    fc_score = float((item.get("fan_consensus") or {}).get("score") or 0.0)
+    fv[20] = max(0.0, min(1.0, fc_score / 100.0))
+    pop = max(0.0, float(item.get("popularity") or 0.0))
+    fv[21] = min(1.0, math.log1p(pop) / 6.0)
+    fv[22] = max(0.0, min(1.0, float(item.get("freshness") or 0.0)))
+    top_p = str(profile_ctx.get("top_platform") or "")
+    plats = list(item.get("platforms") or [])
+    fv[23] = 1.0 if (top_p and top_p in plats) else 0.0
+    vc = int(item.get("vote_count") or 0)
+    fv[24] = 1.0 if (lc in ("te", "hi", "ta", "ml") and vc < 10) else 0.0
+
+    fv[25] = 1.0 if lc == "te" else 0.0
+    fv[26] = 1.0 if lc == "hi" else 0.0
+    fv[27] = 1.0 if lc == "en" else 0.0
+    for idx, mk in enumerate(("comedy", "thriller", "adventure", "romance", "family", "horror", "edge_of_seat")):
+        fv[28 + idx] = 1.0 if mk in m_set else 0.0
+    fv[35] = 1.0 if plats else 0.0
+    return np.nan_to_num(fv, nan=0.0, posinf=1.0, neginf=-1.0)
+
+
+class FewShotLinearBandit:
+    """Cholesky-LinUCB contextual bandit over compact d<=36 feature space."""
+
+    def __init__(self, d: int = FEATURE_DIM, lam: float = 10.0, alpha: float = 0.35) -> None:
+        import numpy as np
+
+        self.d = int(d)
+        self.lam = float(lam)
+        self.alpha = float(alpha)
+        self.A = np.eye(self.d, dtype=np.float64) * self.lam
+        self.b = np.zeros(self.d, dtype=np.float64)
+        self.n_updates = 0
+
+    def update(self, x: Any, reward: float) -> None:
+        import numpy as np
+
+        xv = np.asarray(x, dtype=np.float64).reshape(self.d)
+        self.A += np.outer(xv, xv)
+        self.b += float(reward) * xv
+        self.n_updates += 1
+
+    def predict(self, x: Any) -> tuple[float, float]:
+        import numpy as np
+
+        xv = np.asarray(x, dtype=np.float64).reshape(self.d)
+        L = np.linalg.cholesky(self.A)
+        y = np.linalg.solve(L, self.b)
+        theta = np.linalg.solve(L.T, y)
+        mean = float(np.dot(theta, xv))
+        v = np.linalg.solve(L, xv)
+        var = float(max(0.0, np.dot(v, v)))
+        ucb = mean + self.alpha * math.sqrt(var)
+        return mean, ucb
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "d": self.d,
+            "lam": self.lam,
+            "alpha": self.alpha,
+            "n_updates": self.n_updates,
+            "A": self.A.tolist(),
+            "b": self.b.tolist(),
+        }
+
+    @classmethod
+    def from_json(cls, payload: dict[str, Any]) -> "FewShotLinearBandit":
+        import numpy as np
+
+        obj = cls(d=int(payload["d"]), lam=float(payload["lam"]), alpha=float(payload["alpha"]))
+        obj.A = np.asarray(payload["A"], dtype=np.float64)
+        obj.b = np.asarray(payload["b"], dtype=np.float64)
+        obj.n_updates = int(payload.get("n_updates") or 0)
+        return obj
+
+
+_STAGE0_PRIOR_W = (
+    2.40, 1.35, -2.50,          # sim_pos_max, sim_pos_top3, sim_neg_max
+    0.45, 0.45, 0.45, 0.50, 0.45,  # genres
+    0.50, 0.50, 0.45, 0.40, 0.65,  # moods
+    0.35, 0.70, 0.45, 0.35, 0.25, 0.15,  # lang, dir, cast, kw, dec, runtime
+    0.85, 0.25, -0.18, 0.30, 0.22, 0.10, # bayes, fan_consensus, pop_pen, fresh, ott, cold
+)
+
+
+def score_stage0_features(fv: Any, bandit: FewShotLinearBandit | None = None) -> float:
+    """Combine interpretable few-shot anchor prior with learned LinUCB delta once updated."""
+    base = sum(float(fv[i]) * _STAGE0_PRIOR_W[i] for i in range(len(_STAGE0_PRIOR_W)))
+    if bandit is not None and bandit.n_updates > 0:
+        mean, ucb = bandit.predict(fv)
+        base += 0.5 * mean + 0.2 * (ucb - mean)
+    return float(base)
+
+
+def calibrated_mmr_select(
+    candidates: list[dict[str, Any]],
+    scores: dict[int, float],
+    target_mix: dict[str, float] | None = None,
+    *,
+    k: int = 13,
+    lambda_rel: float = 0.68,
+    cal_weight: float = 0.18,
+    pop_penalty: float = 0.06,
+    explore_slots: int = 2,
+) -> list[int]:
+    """Select diverse, genre-calibrated, anti-popularity top-k IDs with reserved exploration slots."""
+    if not candidates or k <= 0:
+        return []
+    exploit_k = max(1, k - max(0, explore_slots))
+    picked: list[int] = []
+    picked_items: list[dict[str, Any]] = []
+    remaining = list(candidates)
+    genre_counts: dict[str, int] = {}
+    lead_counts: dict[str, int] = {}
+    dir_counts: dict[str, int] = {}
+
+    vals = [float(scores.get(int(m["id"]), 0.0)) for m in remaining]
+    lo, hi = min(vals), max(vals)
+    span = max(1e-6, hi - lo)
+
+    while remaining and len(picked) < exploit_k:
+        best_idx = 0
+        best_obj = -1e9
+        for i, m in enumerate(remaining):
+            mid = int(m["id"])
+            rel = (float(scores.get(mid, 0.0)) - lo) / span
+            lw = lead_word(m)
+            lead_pen = 0.45 if (lw and lead_counts.get(lw, 0) >= 1) else 0.0
+            dirs = _split_people(m.get("director"), 2)
+            dir_pen = 0.22 if any(dir_counts.get(d, 0) >= 2 for d in dirs) else 0.0
+            max_sim = max((_metadata_similarity(m, p) for p in picked_items), default=0.0)
+            cal_bonus = 0.0
+            if target_mix:
+                total_p = max(1, len(picked_items))
+                for g in _item_genre_set(m):
+                    g_key = next((tk for tk in target_mix if tk.lower() == g), None)
+                    if g_key:
+                        deficit = target_mix[g_key] - (genre_counts.get(g_key, 0) / total_p)
+                        cal_bonus += max(-0.3, min(0.6, deficit))
+            pop_pen = pop_penalty * min(1.0, math.log1p(max(0.0, float(m.get("popularity") or 0.0))) / 6.0)
+            obj = lambda_rel * rel - (1.0 - lambda_rel) * max_sim + cal_weight * cal_bonus - pop_pen - lead_pen - dir_pen
+            if obj > best_obj:
+                best_obj = obj
+                best_idx = i
+        chosen = remaining.pop(best_idx)
+        picked.append(int(chosen["id"]))
+        picked_items.append(chosen)
+        lw = lead_word(chosen)
+        if lw:
+            lead_counts[lw] = lead_counts.get(lw, 0) + 1
+        for d in _split_people(chosen.get("director"), 2):
+            dir_counts[d] = dir_counts.get(d, 0) + 1
+        if target_mix:
+            for g in _item_genre_set(chosen):
+                g_key = next((tk for tk in target_mix if tk.lower() == g), None)
+                if g_key:
+                    genre_counts[g_key] = genre_counts.get(g_key, 0) + 1
+
+    # Reserve exploration slots for lower-popularity / cold regional / underrepresented items
+    if remaining and len(picked) < k:
+        remaining.sort(
+            key=lambda m: (
+                -math.log1p(max(0.0, float(m.get("popularity") or 0.0))),
+                float(scores.get(int(m["id"]), 0.0)),
+            ),
+            reverse=True,
+        )
+        for m in remaining:
+            if len(picked) >= k:
+                break
+            picked.append(int(m["id"]))
+    return picked

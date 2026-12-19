@@ -7904,9 +7904,21 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         return true;
       }}
 
+      const STAGE0_EXPLORE_SLOTS = 2;
+      const _LEAD_ARTICLES = new Set(["the", "a", "an"]);
+      function leadWord(title) {{
+        const parts = String(title || "").trim().toLowerCase().split(/[\\s:\\-–—]+/)
+          .map((t) => t.replace(/[^a-z0-9]+/g, "")).filter(Boolean);
+        if (!parts.length) return "";
+        if (_LEAD_ARTICLES.has(parts[0]) && parts.length > 1) return parts[1];
+        return parts[0];
+      }}
+      window.leadWord = leadWord;
+      window.STAGE0_EXPLORE_SLOTS = STAGE0_EXPLORE_SLOTS;
+
       function getViewAllMovies(railId, hiddenIds) {{
         const key = String(railId || "");
-        const hid = hiddenIds || allHidden();
+        const hid = new Set(hiddenIds || allHidden());
         if (key === "my_library") {{
           return Array.from(getHidden())
             .map((id) => CATALOG[String(id)])
@@ -7918,9 +7930,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           const ratings = getRatings();
           const rated = Object.keys(ratings).map(Number).filter((id) => CATALOG[String(id)]);
           if (!watched.length && !liked.length && !rated.length) return [];
-          const skip = hiddenIds || allHidden();
+          const skip = new Set(hiddenIds || allHidden());
           liked.forEach((id) => skip.add(id));
           rated.forEach((id) => skip.add(id));
+          getInProgress().forEach((r) => skip.add(Number(r.id)));
           const prof = tasteProfile(watched, liked, ratings, getRatingTimestamps(), Array.from(getIgnored()));
           const topPlatform = topLaunchPlatform();
           const rows = [];
@@ -10185,7 +10198,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             if (candLang !== onlyLang) return;
           }} else if (candLang !== seedLang && !crossLanguage) return;
           if (!CATALOG_LANGS.has(candLang)) return;
-          if (seedLang === "te" && cand.is_dub && !seedIsDub) return;
+          if (cand.is_dub && !seedIsDub) return;
 
           let score = candLang === seedLang ? 0.9 : 0.2;
           const candGenres = (cand.genre_ids && cand.genre_ids.length ? cand.genre_ids : (cand.genres || []));
@@ -10197,8 +10210,9 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             score += (genreOverlap * 1.6) / Math.sqrt(Math.max(1, seedGenres.size));
           }}
 
-          const candDirector = String(cand.director || "").trim().toLowerCase();
-          if (seedDirector && candDirector && candDirector === seedDirector) score += 2.0;
+          const seedDirs = splitNormalizedNames(seedDirector, 2);
+          const candDirs = splitNormalizedNames(cand.director, 2);
+          if (seedDirs.length && candDirs.some((d) => seedDirs.indexOf(d) !== -1)) score += 2.0;
 
           if (seedCast.size && cand.cast) {{
             let castHits = 0;
@@ -10257,13 +10271,13 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }});
         rows.sort((a, b) => b.score - a.score);
 
-        // One entry per franchise lead-word so HIT 1/2/3 do not crowd the row
+        // One entry per article-stripped franchise lead-word so HIT 1/2/3 do not crowd the row
         const picked = [];
         const seenLead = new Set();
         for (const row of rows) {{
-          const lead = (row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
-          if (seenLead.has(lead)) continue;
-          seenLead.add(lead);
+          const lead = leadWord(row.cand.title);
+          if (lead && seenLead.has(lead)) continue;
+          if (lead) seenLead.add(lead);
           picked.push(row.cand);
           if (picked.length >= max) break;
         }}
@@ -11205,7 +11219,8 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           score += 0.16 + share * 0.5;
         }}
         const social = cand.social || {{}};
-        score += (Number(social.match_pct) || 70) / 100 * 0.18;
+        const realBuzz = Number(cand.real_buzz_mentions || social.real_buzz_mentions || 0);
+        if (realBuzz > 0) score += Math.min(0.22, realBuzz * 0.04);
         if ((cand.actions || []).length) score += 0.12;
         score += Number(cand.freshness || 0) * 0.28;
         if (cand.is_new) score += 0.12;
@@ -11214,15 +11229,20 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           score += 0.08;
         }}
         if (DEVICE_CLASS === "mobile") score += Number(cand.freshness || 0) * 0.06;
+        // Mild anti-popularity penalty keeps high-pop blockbusters from dominating.
+        const popVal = Math.max(0, Number(cand.popularity || 0));
+        if (popVal > 0) score -= Math.min(0.18, Math.log1p(popVal) / 6 * 0.18);
         score -= cosine(prof.negMoodW || {{}}, ms) * 2.35;
         score -= cosine(prof.negGenreW || {{}}, gv) * 1.05;
         return score;
       }}
 
       function tasteMatchPct(score, topScore) {{
-        const abs = Math.max(0, Math.min(1, Number(score) / 5.2));
-        const rel = topScore > 0 ? Math.max(0, Math.min(1, Number(score) / topScore)) : abs;
-        return Math.max(58, Math.min(99, Math.round(66 + abs * 22 + rel * 11)));
+        const s = Number(score);
+        if (!Number.isFinite(s) || s <= 0) return Math.max(0, Math.min(45, Math.round(35 + s * 10)));
+        const abs = Math.max(0, Math.min(1, s / 4.8));
+        const rel = topScore > 0 ? Math.max(0, Math.min(1, s / topScore)) : abs;
+        return Math.max(46, Math.min(99, Math.round(48 + abs * 31 + rel * 20)));
       }}
 
       function tasteLeadSignal(model) {{
@@ -11359,11 +11379,11 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           sim += (shared / union) * 0.45;
         }}
         sim += cosine(tasteMoodVector(a), tasteMoodVector(b)) * 0.35;
-        const dA = String(a.director || "").trim().toLowerCase();
-        const dB = String(b.director || "").trim().toLowerCase();
-        if (dA && dB && dA === dB) sim += 0.25;
-        const leadA = String(a.title || "").toLowerCase().split(/[\\s:]+/)[0];
-        const leadB = String(b.title || "").toLowerCase().split(/[\\s:]+/)[0];
+        const dirsA = splitNormalizedNames(a.director, 2);
+        const dirsB = splitNormalizedNames(b.director, 2);
+        if (dirsA.length && dirsB.some((d) => dirsA.indexOf(d) !== -1)) sim += 0.25;
+        const leadA = leadWord(a.title);
+        const leadB = leadWord(b.title);
         if (leadA && leadB && leadA.length >= 2 && leadA === leadB) sim += 0.35;
         return Math.min(1, sim);
       }}
@@ -11371,21 +11391,21 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       function pickTasteHome(model, skip) {{
         const dailyKey = tasteDailyKey();
         const rows = [];
+        const prof = (model && model.prof) || {{}};
         CATALOG_LIST.forEach((cand) => {{
           const id = Number(cand.id);
           if (!id || skip.has(id)) return;
           if (!matchesActiveFilters(cand, skip, false)) return;
           const score = tasteHomeScore(cand, model);
           if (score > 0.2) {{
-            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.45;
-            rows.push({{ cand: cand, score: score, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: score }});
+            // Small jitter (+-0.03) breaks ties daily without overriding clearly stronger matches.
+            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.06;
+            rows.push({{ cand: cand, score: score, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: score, isExplore: false }});
           }}
         }});
         const seenRowIds = new Set(rows.map((r) => Number(r.cand.id)));
         if (rows.length < 13) {{
-          const prof = (model && model.prof) || {{}};
           const cleanFallback = [];
-          const anyFallback = [];
           CATALOG_LIST.forEach((cand) => {{
             const id = Number(cand.id);
             if (!id || skip.has(id) || seenRowIds.has(id)) return;
@@ -11393,19 +11413,18 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             const ms = tasteMoodVector(cand);
             const gv = genresVector(cand.genres);
             const negCos = cosine(prof.negMoodW || {{}}, ms) * 2.35 + cosine(prof.negGenreW || {{}}, gv) * 1.05;
-            const social = cand.social || {{}};
-            const bayesian = Math.max(0, Math.min(1, ((Number(social.bayesian) || Number(cand.vote_average) || 6.5) - 5.5) / 3.5));
-            const fresh = Number(cand.freshness || 0);
-            const fbScore = bayesian * 1.2 + fresh * 0.55 + ((cand.actions || []).length ? 0.2 : 0) + (Number(social.match_pct || 70) / 100) * 0.25 - negCos;
-            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.45;
-            const row = {{ cand: cand, score: Math.max(0.25, fbScore), dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: fbScore }};
             const hasNegMood = (cand.moods || []).some((m) => Number((prof.negMoodW || {{}})[m] || 0) >= 0.8);
-            if (negCos < 0.35 && !hasNegMood) cleanFallback.push(row);
-            anyFallback.push(row);
+            if (negCos >= 0.35 || hasNegMood) return;
+            const social = cand.social || {{}};
+            const bayesian = Math.max(0, Math.min(1, ((Number(social.bayesian) || Number(cand.vote_average) || 6.6) - 5.5) / 3.5));
+            const fresh = Number(cand.freshness || 0);
+            const fbScore = bayesian * 1.2 + fresh * 0.55 + ((cand.actions || []).length ? 0.2 : 0) - negCos;
+            if (fbScore <= 0.2) return;
+            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.06;
+            cleanFallback.push({{ cand: cand, score: fbScore, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: fbScore, isExplore: true }});
           }});
-          const chosen = cleanFallback.length >= (13 - rows.length) ? cleanFallback : cleanFallback.concat(anyFallback.filter((r) => !cleanFallback.includes(r)));
-          chosen.sort((a, b) => b.score - a.score || b.dailyBoost - a.dailyBoost);
-          chosen.slice(0, Math.max(24, 13 - rows.length)).forEach((r) => {{
+          cleanFallback.sort((a, b) => b.score - a.score || b.dailyBoost - a.dailyBoost);
+          cleanFallback.slice(0, Math.max(24, 13 - rows.length)).forEach((r) => {{
             seenRowIds.add(Number(r.cand.id));
             rows.push(r);
           }});
@@ -11414,19 +11433,16 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const topRawScore = Math.max.apply(null, rows.map((row) => row.score));
         const minRawScore = Math.min.apply(null, rows.map((row) => row.score));
         const relSpan = Math.max(0.001, topRawScore - minRawScore);
-        const bandWidth = 0.20;
+        const bandWidth = 0.10;
         rows.forEach((row) => {{
           row.band = Math.floor(Math.max(0, topRawScore - row.score) / bandWidth);
-          row.rankScore = (topRawScore - row.band * bandWidth) + row.dailyBoost * 0.05;
+          row.rankScore = (topRawScore - row.band * bandWidth) + row.dailyBoost;
           row.normRel = (row.score - minRawScore) / relSpan;
         }});
         rows.sort((a, b) => a.band - b.band
-          || b.dailyBoost - a.dailyBoost
           || b.score - a.score
-          || Number((((b.cand.social || {{}}).match_pct) || 0)) - Number((((a.cand.social || {{}}).match_pct) || 0)));
-        // Band-constrained MMR diversity re-ranking: never lets a lower relevance
-        // band leapfrog a stronger match, while maximizing director, franchise,
-        // genre, and mood diversity inside each band.
+          || b.dailyBoost - a.dailyBoost);
+        const exploitCap = Math.max(1, 13 - STAGE0_EXPLORE_SLOTS);
         const picked = [];
         const backup = [];
         const seenLead = new Set();
@@ -11439,17 +11455,17 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }});
         const bandKeys = Array.from(byBand.keys()).sort((a, b) => a - b);
         for (const bk of bandKeys) {{
-          if (picked.length >= 13) break;
+          if (picked.length >= exploitCap) break;
           const bPool = byBand.get(bk);
           const bUsed = new Set();
-          while (picked.length < 13 && bUsed.size < bPool.length) {{
+          while (picked.length < exploitCap && bUsed.size < bPool.length) {{
             let bestIdx = -1;
             let bestMmr = -1e9;
             for (let i = 0; i < bPool.length; i += 1) {{
               if (bUsed.has(i)) continue;
               const row = bPool[i];
-              const leadWord = String(row.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
-              if (leadWord && seenLead.has(leadWord)) {{ backup.push(row); bUsed.add(i); continue; }}
+              const lw = leadWord(row.cand.title);
+              if (lw && seenLead.has(lw)) {{ backup.push(row); bUsed.add(i); continue; }}
               const dir = String(row.cand.director || "").trim().toLowerCase();
               const moodKey = (row.cand.moods && row.cand.moods[0]) || ((row.cand.genres && row.cand.genres[0]) || "x");
               let maxSim = 0;
@@ -11459,23 +11475,35 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
               }}
               const dirPen = (dir && dirCounts[dir]) ? Math.min(0.28, dirCounts[dir] * 0.14) : 0;
               const runPen = (runMoods.length >= 2 && runMoods[runMoods.length - 1] === moodKey && runMoods[runMoods.length - 2] === moodKey) ? 0.22 : 0;
-              const mmr = row.dailyBoost * 0.5 + row.normRel * 0.45 - maxSim * 0.22 - dirPen - runPen;
+              const mmr = row.dailyBoost + row.normRel * 0.65 - maxSim * 0.25 - dirPen - runPen;
               if (mmr > bestMmr) {{ bestMmr = mmr; bestIdx = i; }}
             }}
             if (bestIdx < 0) break;
             bUsed.add(bestIdx);
             const chosenRow = bPool[bestIdx];
             picked.push(chosenRow);
-            const cLead = String(chosenRow.cand.title || "").toLowerCase().split(/[\\s:]+/)[0];
+            const cLead = leadWord(chosenRow.cand.title);
             if (cLead) seenLead.add(cLead);
             const cDir = String(chosenRow.cand.director || "").trim().toLowerCase();
             if (cDir) dirCounts[cDir] = (dirCounts[cDir] || 0) + 1;
             runMoods.push((chosenRow.cand.moods && chosenRow.cand.moods[0]) || ((chosenRow.cand.genres && chosenRow.cand.genres[0]) || "x"));
           }}
         }}
+        // Reserve STAGE0_EXPLORE_SLOTS for cold/under-exposed non-disliked candidates.
+        const pickedIds = new Set(picked.map((r) => Number(r.cand.id)));
+        const explorePool = rows
+          .filter((r) => !pickedIds.has(Number(r.cand.id)))
+          .sort((a, b) => Number(a.cand.vote_count || 0) - Number(b.cand.vote_count || 0) || b.score - a.score);
+        for (let i = 0; i < explorePool.length && picked.length < 13; i += 1) {{
+          explorePool[i].isExplore = true;
+          picked.push(explorePool[i]);
+          pickedIds.add(Number(explorePool[i].cand.id));
+        }}
         if (picked.length < 13) {{
           backup.sort((a, b) => a.band - b.band || b.score - a.score);
-          for (let i = 0; i < backup.length && picked.length < 13; i += 1) picked.push(backup[i]);
+          for (let i = 0; i < backup.length && picked.length < 13; i += 1) {{
+            if (!pickedIds.has(Number(backup[i].cand.id))) picked.push(backup[i]);
+          }}
         }}
         if (!picked.length) return [];
         const topScore = Math.max.apply(null, picked.map((row) => row.score));
@@ -11483,9 +11511,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           const item = {{
             cand: row.cand, score: row.score, rankScore: row.rankScore,
             dailyKey: row.dailyKey, dailyBoost: row.dailyBoost,
+            isExplore: Boolean(row.isExplore),
             matchPct: tasteMatchPct(row.score, topScore)
           }};
-          item.reason = tasteHomeReason(item, index, model);
+          item.reason = row.isExplore ? "Try something new" : tasteHomeReason(item, index, model);
           return item;
         }});
       }}
@@ -12366,7 +12395,12 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }} else if (next >= 1) {{
           const data = CATALOG[String(currentRatingId)];
           const title = (data && data.title) || "this";
-          if (data && modalIsOpen) {{
+          if (next <= 2 && modalIsOpen) {{
+            // Never suggest "More like this" for a movie the user just disliked.
+            const host = document.getElementById("ht-modal-actions");
+            const oldStrip = host && host.querySelector(".ht-alike");
+            if (oldStrip) oldStrip.remove();
+          }} else if (data && modalIsOpen) {{
             renderModalAlike(
               document.getElementById("ht-modal-actions"), data,
               "More like this · classifier match", 6);
@@ -12397,12 +12431,16 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       /* ---------------------------------------------------------------
        * 7d. Roll for tonight: one quality unseen pick, no decision spiral
        * --------------------------------------------------------------- */
+      window.getViewAllMovies = getViewAllMovies;
+      window.ratingRecencyWeight = ratingRecencyWeight;
+      window.tasteMatchPct = tasteMatchPct;
       function rollForTonight() {{
         const skip = allHidden();
         const likedSet = getLikes();
         const ratingsMap = getRatings();
         likedSet.forEach((id) => skip.add(id));
         Object.keys(ratingsMap).forEach((id) => skip.add(Number(id)));
+        getInProgress().forEach((r) => skip.add(Number(r.id)));
         const watchedIds = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
         const likedIds = Array.from(likedSet).filter((id) => CATALOG[String(id)]);
         const ratedIds = Object.keys(ratingsMap).map(Number).filter((id) => CATALOG[String(id)]);

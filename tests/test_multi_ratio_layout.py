@@ -222,3 +222,36 @@ def test_tv_overscan_safe_zone_focus_clearance(width: int, height: int):
         finally:
             ctx.close()
             browser.close()
+
+
+def test_viewall_count_nonzero_and_mobile_fab_hidden_in_drawer():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            ctx, page, errors = _load_page(browser, 1440, 900)
+            assert not errors, f"desktop pageerror: {errors}"
+            va_text = page.locator("#section-new_arrivals .ht-viewall-count").inner_text().strip()
+            vis_cards = page.locator("#section-new_arrivals .ht-card:not([hidden])").count()
+            assert vis_cards > 0
+            assert va_text != "0 titles", f"new_arrivals View All showed '{va_text}' with {vis_cards} visible cards"
+            ctx.close()
+
+            mctx, mpage, merrors = _load_page(browser, 390, 844)
+            assert not merrors, f"mobile pageerror: {merrors}"
+            mpage.locator("#ht-nav-toggle").click()
+            mpage.wait_for_timeout(200)
+            fab_state = mpage.evaluate(
+                """() => {
+                    const el = document.getElementById('ht-plus-fab');
+                    if (!el) return null;
+                    const cs = getComputedStyle(el);
+                    return { opacity: cs.opacity, pe: cs.pointerEvents };
+                }"""
+            )
+            assert fab_state is not None
+            assert fab_state["opacity"] == "0" and fab_state["pe"] == "none", (
+                f"#ht-plus-fab remained clickable over open mobile drawer: {fab_state}"
+            )
+            mctx.close()
+        finally:
+            browser.close()

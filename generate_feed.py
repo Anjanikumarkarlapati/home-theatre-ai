@@ -5729,6 +5729,8 @@ html.ht-tv .ht-hero-title {{ font-size: 2rem; line-height: 1.08; }}
 html.ht-tv .ht-genre-bar {{
   padding: 4px var(--gutter) 8px;
   min-height: 44px;
+  mask-image: linear-gradient(90deg, #000 0, #000 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 94%, transparent 100%);
 }}
 html.ht-tv .ht-genre-bar .ht-genre-pill {{
   min-height: 40px;
@@ -6314,6 +6316,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
   .ht-plus-fab:focus-visible {{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }}
   @media (min-width: 769px) {{ .ht-plus-fab {{ width: 44px; height: 44px; bottom: 20px; right: 20px; font-size: 22px; }} }}
   html.ht-tv .ht-plus-fab {{ width: 68px; height: 68px; right: 32px; bottom: 32px; font-size: 32px; }}
+  html.ht-nav-open .ht-plus-fab {{ opacity: 0; pointer-events: none; }}
   .ht-plus-backdrop {{
     position: fixed;
     inset: 0;
@@ -7027,7 +7030,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
        * modal buttons) shows the platform's own brand icon before its label. */
       const OTT_ICONS = {{
         "Netflix": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#141414"/><path fill="#E50914" d="M6.5 4h3v16h-3zM14.5 4h3v16h-3zM9.5 4h3l2 16h-3z"/></svg>',
-        "Amazon Prime Video": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#0F171E"/><path d="M4.9 12.6q7.1 5.2 14.2 0" fill="none" stroke="#00A8E1" stroke-width="2.4" stroke-linecap="round"/><path d="M17 11.2l4.3-1.7-1.1 4.4z" fill="#00A8E1"/></svg>',
+        "Amazon Prime Video": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#13344D"/><path d="M4.9 12.6q7.1 5.2 14.2 0" fill="none" stroke="#00A8E1" stroke-width="2.4" stroke-linecap="round"/><path d="M17 11.2l4.3-1.7-1.1 4.4z" fill="#00A8E1"/></svg>',
         "JioHotstar": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#0D1B4B"/><path fill="#1F80E0" d="M12 4.8l2 4 4.4.6-3.2 3.1.75 4.4L12 14.9l-3.95 2 .75-4.4-3.2-3.1 4.4-.6z"/><path fill="#FFB400" d="M12 9.4l.85 1.7 1.9.3-1.35 1.3.3 1.9-1.7-.9-1.7.9.3-1.9-1.35-1.3 1.9-.3z"/></svg>',
         "aha": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#E11D48"/><text x="12" y="16.6" font-family="Arial,Helvetica,sans-serif" font-size="9.2" font-weight="800" letter-spacing="-0.4" fill="#fff" text-anchor="middle">aha</text></svg>',
         "SonyLIV": '<svg viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#1A237E"/><text x="12" y="16.1" font-family="Arial,Helvetica,sans-serif" font-size="9" font-weight="800" letter-spacing="-0.3" fill="#fff" text-anchor="middle">LIV</text></svg>',
@@ -8777,6 +8780,8 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
               hit = cats.indexOf("nov_spotlight") !== -1 || cats.indexOf(activeMonthKey) !== -1 || rMonth === mPadActive;
             }} else if (key === "social_trending") {{
               hit = cats.indexOf("social_trending") !== -1 || ss >= 75;
+            }} else if (cats.indexOf(key) !== -1) {{
+              hit = true;
             }}
             if (hit) counts[key] += 1;
           }}

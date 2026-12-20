@@ -4846,7 +4846,7 @@ html.ht-tv .ht-modal {{
   gap: 24px;
 }}
 html.ht-tv .ht-modal > div:last-child {{ display: flex; flex-direction: column; min-width: 0; }}
-html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 12px; margin: 4px 0 16px; }}
+html.ht-tv .ht-modal-primary {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }}
 html.ht-tv .ht-modal-actions {{ margin-top: 4px; }}
 html.ht-tv .ht-quick-play, html.ht-tv .ht-info-btn {{ white-space: nowrap; }}
 /* --- TV smoothness: kill every continuously-composited effect, keep motion snappy --- */
@@ -5172,6 +5172,8 @@ html.ht-easy .ht-taste-onboard-sub {{ font-size: 1rem; }}
   scrollbar-width: none;
   padding: 12px var(--gutter) 4px;
   min-height: 44px;
+  mask-image: linear-gradient(90deg, #000 0, #000 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 94%, transparent 100%);
 }}
 .ht-genre-bar::-webkit-scrollbar {{ display: none; }}
 .ht-genre-pill {{
@@ -5729,8 +5731,6 @@ html.ht-tv .ht-hero-title {{ font-size: 2rem; line-height: 1.08; }}
 html.ht-tv .ht-genre-bar {{
   padding: 4px var(--gutter) 8px;
   min-height: 44px;
-  mask-image: linear-gradient(90deg, #000 0, #000 94%, transparent 100%);
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 94%, transparent 100%);
 }}
 html.ht-tv .ht-genre-bar .ht-genre-pill {{
   min-height: 40px;
@@ -6773,7 +6773,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <span>Phone</span>
         </button>
-        <button type="button" class="ht-chip" id="ht-search-close">✕ Close</button>
+        <button type="button" class="ht-chip" id="ht-search-close">Close</button>
       </div>
       <div class="ht-quick-chips" data-tv-row="controls" aria-label="One-tap quick search chips">
         <span class="ht-quick-chips-label" aria-hidden="true">Try:</span>
@@ -6845,7 +6845,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       <div class="ht-pair-status" id="ht-pair-status" role="status">Waiting for a phone…</div>
       <p class="ht-pair-hotline" id="ht-pair-hotline" hidden>Or call <strong id="ht-pair-hotline-number"></strong> and just speak your search</p>
       <div class="ht-pair-actions" data-tv-row="controls">
-        <button type="button" class="ht-chip" id="ht-pair-close">✕ Close</button>
+        <button type="button" class="ht-chip" id="ht-pair-close">Close</button>
       </div>
     </div>
   </div>
@@ -9468,7 +9468,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         trailerLink.className = (data.actions && data.actions.length) ? "ht-btn ht-btn--secondary" : "ht-btn ht-btn--primary";
         trailerLink.href = data.trailer_url;
         trailerLink.rel = "noopener";
-        trailerLink.textContent = (data.actions && data.actions.length) ? "▶ Watch Trailer" : "🔍 Watch Trailer / Check OTT";
+        trailerLink.textContent = (data.actions && data.actions.length) ? "Watch Trailer" : "Watch Trailer / Check OTT";
         primaryActions.appendChild(trailerLink);
 
         const hideBtn = document.createElement("button");
@@ -9506,7 +9506,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
         closeBtn.className = "ht-btn ht-btn--ghost";
-        closeBtn.textContent = "✕ Close";
+        closeBtn.textContent = "Close";
         closeBtn.addEventListener("click", () => closeMovieModal());
         primaryActions.appendChild(closeBtn);
 
@@ -14545,7 +14545,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         boards.className = "ht-prof-boards";
         boards.appendChild(_buildMovieSection("Movies Liked", likedItems, "No liked movies yet. Tap Like on any title.", "is-match"));
         boards.appendChild(_buildMovieSection("All Ratings", ratingItems, "No ratings yet. Use Add / Rate to score movies.", "is-rating"));
-        boards.appendChild(_buildMovieSection("Recommendations", recItems, "Rate or like a few movies to unlock tailored picks.", "is-match", "ht-prof-section-wide"));
+        boards.appendChild(_buildMovieSection("Recommendations", recItems, "Rate or like a few movies to see personal picks", "is-match", "ht-prof-section-wide"));
         boards.appendChild(_buildMovieSection("Movies Disliked", dislikeItems, "No disliked or low-rated movies.", "is-dislike"));
         boards.appendChild(_buildMovieSection("Watchlist", watchlistItems, "Nothing saved to watchlist yet.", ""));
         profEl.appendChild(boards);

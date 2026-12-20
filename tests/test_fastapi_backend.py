@@ -1,0 +1,210 @@
+"""End-to-end tests for the Home Theatre AI FastAPI backend against live Neon Postgres."""
+
+from __future__ import annotations
+
+import os
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.main import create_app
+
+
+@pytest.fixture(scope="module")
+def client() -> TestClient:
+    os.environ.pop("HT_API_TOKEN", None)
+    return TestClient(create_app())
+
+
+def test_health_and_primary_anjani(client: TestClient) -> None:
+    res = client.get("/health")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["status"] == "ok"
+    assert body["database"] == "neon"
+    assert body["primary_profile"] == "Anjani"
+    assert body["table_count"] >= 11
+
+    profs = client.get("/api/v1/profiles")
+    assert profs.status_code == 200
+    items = profs.json()
+    assert len(items) >= 1
+    assert items[0]["id"] == "primary"
+    assert items[0]["display_name"] == "Anjani"
+    assert items[0]["is_primary"] is True
+
+
+def test_primary_profile_cannot_be_deleted(client: TestClient) -> None:
+    res = client.delete("/api/v1/profiles/primary")
+    assert res.status_code == 409
+
+
+def test_full_profile_crud_events_overview_and_cleanup(client: TestClient) -> None:
+    tag = uuid.uuid4().hex[:6]
+    test_id = f"prof_test_{tag}"
+    ev_id = f"test:ev:{tag}"
+    created = client.post(
+        "/api/v1/profiles",
+        json={
+            "id": test_id,
+            "displayName": "Ravi Test",
+            "bio": "Sci-fi and action",
+            "favoriteGenres": ["Action", "Sci-Fi"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    try:
+        # Ordering invariant: Anjani stays first
+        names = [p["display_name"] for p in client.get("/api/v1/profiles").json()]
+        assert names[0] == "Anjani"
+        assert "Ravi Test" in names
+
+        # Update info
+        upd = client.patch(
+            f"/api/v1/profiles/{test_id}",
+            json={"bio": "Updated bio", "notes": "Prefers Telugu thrillers"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["bio"] == "Updated bio"
+
+        # Add-on custom info
+        addon = client.post(
+            f"/api/v1/profiles/{test_id}/addons",
+            json={"addonLabel": "Fav Director", "addonValue": "S. S. Rajamouli"},
+        )
+        assert addon.status_code == 201
+        assert addon.json()["addon_key"] == "fav_director"
+
+        # Ratings (5 star + 1 star low rating)
+        r5 = client.put(
+            f"/api/v1/profiles/{test_id}/ratings/579974",
+            json={"stars": 5, "title": "RRR", "review": "Masterpiece"},
+        )
+        r1 = client.put(
+            f"/api/v1/profiles/{test_id}/ratings/999111",
+            json={"stars": 1, "title": "Low Rated Test", "review": "Skipped halfway"},
+        )
+        assert r5.status_code == 200 and r1.status_code == 200
+
+        # Likes, explicit dislike, watchlist
+        assert client.put(f"/api/v1/profiles/{test_id}/lists/like/579974", json={"title": "RRR"}).status_code == 200
+        assert client.put(f"/api/v1/profiles/{test_id}/lists/dislike/999222", json={"title": "Not For Me", "reason": "Boring"}).status_code == 200
+        assert client.put(f"/api/v1/profiles/{test_id}/lists/watchlist/157336", json={"title": "Interstellar"}).status_code == 200
+
+        # Recommendations
+        recs = client.put(
+            f"/api/v1/profiles/{test_id}/recommendations",
+            json={
+                "items": [
+                    {
+                        "tmdbId": 157336,
+                        "title": "Interstellar",
+                        "score": 0.93,
+                        "matchPct": 93,
+                        "reason": "Because you rated RRR 5★",
+                        "anchorTmdbId": 579974,
+                    }
+                ]
+            },
+        )
+        assert recs.status_code == 200 and len(recs.json()) == 1
+
+        # Custom item
+        ci = client.put(
+            f"/api/v1/profiles/{test_id}/custom-items/888001",
+            json={"payload": {"title": "Home Video", "year": 2026}},
+        )
+        assert ci.status_code == 200
+
+        # Idempotent events batch sync (1 unique + 1 duplicate)
+        batch = client.post(
+            "/api/v1/events/batch",
+            json={
+                "events": [
+                    {
+                        "profileId": test_id,
+                        "eventType": "like",
+                        "tmdbId": 157336,
+                        "meta": {"title": "Interstellar"},
+                        "clientEventId": ev_id,
+                    },
+                    {
+                        "profileId": test_id,
+                        "eventType": "like",
+                        "tmdbId": 157336,
+                        "meta": {"title": "Interstellar"},
+                        "clientEventId": ev_id,
+                    },
+                ]
+            },
+        )
+        assert batch.status_code == 200
+        b = batch.json()
+        assert b["received"] == 2 and b["inserted"] == 1 and b["duplicates"] == 1
+
+        # Impressions batch
+        imp = client.post(
+            "/api/v1/impressions/batch",
+            json={
+                "impressions": [
+                    {
+                        "profileId": test_id,
+                        "surface": "taste_home",
+                        "position": 0,
+                        "tmdbId": 157336,
+                        "score": 0.93,
+                        "isExplore": False,
+                        "clicked": True,
+                    }
+                ]
+            },
+        )
+        assert imp.status_code == 200 and imp.json()["inserted"] == 1
+
+        # Full overview verification
+        ov = client.get(f"/api/v1/profiles/{test_id}/overview")
+        assert ov.status_code == 200
+        data = ov.json()
+        assert data["profile"]["display_name"] == "Ravi Test"
+        assert [r["stars"] for r in data["ratings"]] == [5, 1]
+        assert {x["tmdb_id"] for x in data["likes"]} == {579974, 157336}
+        assert {x["tmdb_id"] for x in data["dislikes"]} == {999222, 999111}
+        assert data["recommendations"][0]["match_pct"] == 93
+        assert data["watchlist"][0]["tmdb_id"] == 157336
+        assert data["addons"][0]["addon_value"] == "S. S. Rajamouli"
+        assert data["custom_items"][0]["tmdb_id"] == 888001
+
+        # Catalog search responds cleanly
+        assert client.get("/api/v1/catalog/search?q=RRR").status_code == 200
+        assert client.get(f"/api/v1/events?profile_id={test_id}&limit=10").status_code == 200
+
+        # Export backup matches overview
+        assert client.get(f"/api/v1/profiles/{test_id}/export").status_code == 200
+    finally:
+        # Clean up test profile (cascades ratings, lists, recs, addons, custom_items, events, impressions)
+        del_res = client.delete(f"/api/v1/profiles/{test_id}")
+        assert del_res.status_code == 204
+
+
+def test_optional_bearer_auth_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HT_API_TOKEN", "unit-test-secret-token")
+    auth_client = TestClient(create_app())
+    assert auth_client.get("/health").status_code == 200
+    assert auth_client.get("/api/v1/profiles").status_code == 401
+    assert (
+        auth_client.get("/api/v1/profiles", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    )
+    assert (
+        auth_client.get(
+            "/api/v1/profiles",
+            headers={"Authorization": "Bearer unit-test-secret-token"},
+        ).status_code
+        == 200
+    )

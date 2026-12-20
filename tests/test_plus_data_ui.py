@@ -85,8 +85,7 @@ def test_plus_fab_modal_rating_import_and_no_switcher(plus_page: Path, viewport:
         modal = page.locator("#ht-plus-modal")
         assert modal.is_visible()
         modal_text = modal.inner_text().lower()
-        assert "add profile" not in modal_text
-        assert "switch profile" not in modal_text
+        assert "profiles" in modal_text
 
         page.fill("#ht-plus-search", "RRR")
         page.locator("[data-plus-rate='579974-5']").first.click()
@@ -100,9 +99,35 @@ def test_plus_fab_modal_rating_import_and_no_switcher(plus_page: Path, viewport:
 
         page.locator("[data-plus-tab='profile']").click()
         prof_text = page.locator("#ht-plus-profile-panel").inner_text()
-        assert "My Profile" in prof_text
+        assert "Anjani" in prof_text
+        assert "Movies Liked" in prof_text
+        assert "All Ratings" in prof_text
+        assert "Recommendations" in prof_text
+        assert "Movies Disliked" in prof_text
+        assert "Add-on: Store Your Information" in prof_text
         assert "2" in prof_text  # 2 ratings saved
         assert "500" in prof_text  # Stage 1 GBDT gate progress denominator
+
+        # Test Add-on info save for Anjani
+        page.fill("#ht-profile-bio-input", "Loves Telugu epics and sci-fi")
+        page.locator("#ht-profile-save-info-btn").click()
+        page.fill("#ht-addon-label-input", "Fav Director")
+        page.fill("#ht-addon-value-input", "Rajamouli")
+        page.locator("#ht-addon-save-btn").click()
+        assert "Fav Director: Rajamouli" in page.locator("#ht-plus-profile-panel").inner_text()
+
+        # Test "+" Add Profile flow (creates Ravi while keeping Anjani first)
+        page.locator("#ht-modal-add-profile-btn").click()
+        page.fill("#ht-new-profile-name", "Ravi")
+        page.locator("#ht-save-new-profile-btn").click()
+        profiles_order = page.evaluate("() => ProfileStore.listProfiles().map(p => p.name)")
+        assert profiles_order[0] == "Anjani"
+        assert "Ravi" in profiles_order
+        assert page.evaluate("() => ProfileStore.getState().ratings.size") == 0
+
+        # Switch back to Anjani and verify her 2 ratings + add-on persist
+        page.locator("[data-modal-switch-profile='primary']").click()
+        assert page.evaluate("() => ProfileStore.getState().ratings.size") == 2
 
         overflow = page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
         assert overflow is False
@@ -113,5 +138,6 @@ def test_plus_fab_modal_rating_import_and_no_switcher(plus_page: Path, viewport:
         page.reload(wait_until="domcontentloaded")
         persisted = page.evaluate("() => ProfileStore.getState().ratings.size")
         assert persisted == 2
+        assert page.evaluate("() => ProfileStore.listProfiles()[0].name") == "Anjani"
         browser.close()
     assert errors == []

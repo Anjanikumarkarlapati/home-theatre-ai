@@ -3393,6 +3393,12 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-pill: 8px;
+  /* Cross-device multi-ratio safe-area & target-size tokens (v3.0 manual) */
+  --tv-safe-x: clamp(48px, 4.2vw, 80px);
+  --tv-safe-y: clamp(28px, 4.2vh, 60px);
+  --stage-max-width: 1960px;
+  --touch-min-target: 44px;
+  --pointer-min-target: 24px;
   --duration-fast-min: 120ms;
   --duration-fast: 160ms;
   --duration-fast-max: 180ms;
@@ -5756,13 +5762,16 @@ html.ht-tv .ht-meta-row {{ font-size: 0.68rem; }}
 html.ht-tv .ht-ott-chip {{ font-size: 0.68rem; padding: 2px 8px; }}
 html.ht-tv .ht-helper-dock {{
   left: auto;
-  right: 32px;
-  bottom: 18px;
+  right: max(32px, var(--tv-safe-x));
+  bottom: max(18px, var(--tv-safe-y));
   transform: none;
   font-size: 0.78rem;
   padding: 8px 16px;
   max-width: 52%;
   z-index: 80;
+}}
+html.ht-tv .ht-rail {{
+  padding-right: max(var(--gutter), var(--tv-safe-x));
 }}
 html.ht-tv.ht-easy .ht-header {{ width: 312px; }}
 html.ht-tv.ht-easy #ht-main,
@@ -5967,6 +5976,16 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 4px var(--gutter) 12px; }}
   html:not(.ht-tv):not(.is-tv) .ht-rail-sub {{ display: none; }}
   html:not(.ht-tv):not(.is-tv) .ht-card-body {{ padding: 8px; gap: 4px; }}
+}}
+
+/* Ultrawide 21:9 / 32:9 theater stage cap (centered beside 240px rail) */
+@media (min-width: 2100px) {{
+  html:not(.ht-tv):not(.is-tv) #ht-main,
+  html:not(.ht-tv):not(.is-tv) .ht-footer {{
+    max-width: var(--stage-max-width);
+    margin-left: calc(240px + max(0px, (100% - 240px - var(--stage-max-width)) / 2));
+    margin-right: auto;
+  }}
 }}
 
 /* Tablet (761px..1024px): crisp native scale + icon-only left rail (expands on tap) */
@@ -6307,17 +6326,18 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
   }}
   .ht-plus-backdrop[hidden] {{ display: none; }}
   .ht-plus-modal {{
-    width: min(560px, 100%);
-    max-height: 84vh;
+    width: min(780px, 100%);
+    max-height: 86vh;
     overflow-y: auto;
     background: var(--bg-elevated);
     color: var(--ink-primary);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-lg);
-    padding: 16px;
+    padding: 20px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
   }}
-  .ht-plus-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }}
-  .ht-plus-title {{ margin: 0; font-size: 1.12rem; font-weight: 600; color: var(--ink-primary); }}
+  .ht-plus-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line-subtle); }}
+  .ht-plus-title {{ margin: 0; font-size: 1.2rem; font-weight: 600; letter-spacing: -0.015em; color: var(--ink-primary); }}
   .ht-plus-tabs {{ display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }}
   .ht-plus-tab {{
     min-height: 44px;
@@ -6376,6 +6396,122 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
   .ht-plus-stage {{ margin: 8px 0 4px; font-size: 0.88rem; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }}
   .ht-plus-bar {{ height: 8px; border-radius: var(--radius-sm); background: var(--paper-a12); overflow: hidden; margin: 8px 0; }}
   .ht-plus-bar > div {{ height: 100%; background: var(--accent-cinema); }}
+  /* Inspo-guided Netflix × Criterion multi-profile switcher & editorial studio */
+  .ht-account-bar {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 6px; }}
+  .ht-account-pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 6px 14px 6px 6px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-subtle);
+    background: var(--bg-card);
+    color: var(--ink-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 500;
+    transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), transform var(--duration-fast-min) var(--ease-standard);
+  }}
+  .ht-account-pill:hover {{ background: var(--bg-card-hover); color: var(--ink-primary); transform: translate3d(0, -1px, 0); }}
+  .ht-account-pill:focus-visible {{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }}
+  .ht-account-pill.is-active {{ border-color: var(--accent-cinema); background: var(--paper-a06); color: var(--ink-primary); font-weight: 600; }}
+  .ht-account-avatar {{
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    font-size: 0.86rem;
+    letter-spacing: 0.02em;
+    color: var(--ink-on-accent);
+    flex-shrink: 0;
+  }}
+  .ht-account-add {{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 6px 14px;
+    border-radius: var(--radius-md);
+    border: 1px dashed var(--line-strong);
+    background: transparent;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 600;
+    transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  }}
+  .ht-account-add:hover {{ background: var(--bg-card-hover); color: var(--ink-primary); border-style: solid; border-color: var(--accent-cinema); }}
+  .ht-account-add:focus-visible {{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }}
+  .ht-prof-hero {{
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px;
+    margin-top: 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    border: 1px solid var(--line-subtle);
+    flex-wrap: wrap;
+  }}
+  .ht-prof-hero-main {{ display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1 1 260px; }}
+  .ht-prof-hero-avatar {{
+    width: 52px;
+    height: 52px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: var(--ink-on-accent);
+    flex-shrink: 0;
+  }}
+  .ht-prof-hero-name-row {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+  .ht-prof-hero-name {{ margin: 0; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.01em; color: var(--ink-primary); }}
+  .ht-prof-badge {{
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    background: var(--paper-a06);
+    color: var(--ink-secondary);
+    border: 1px solid var(--line-subtle);
+    white-space: nowrap;
+  }}
+  .ht-prof-badge.is-primary {{ background: rgba(230, 108, 73, 0.16); color: var(--accent-cinema); border-color: rgba(230, 108, 73, 0.35); }}
+  .ht-prof-badge.is-rating {{ background: rgba(201, 164, 97, 0.16); color: var(--accent-gold); border-color: rgba(201, 164, 97, 0.35); font-variant-numeric: tabular-nums; }}
+  .ht-prof-badge.is-match {{ background: rgba(99, 181, 139, 0.16); color: var(--accent-match); border-color: rgba(99, 181, 139, 0.35); font-variant-numeric: tabular-nums; }}
+  .ht-prof-badge.is-dislike {{ background: rgba(230, 108, 73, 0.14); color: var(--ink-primary); border-color: rgba(230, 108, 73, 0.3); }}
+  .ht-prof-genres {{ display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }}
+  .ht-prof-boards {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }}
+  @media (max-width: 680px) {{ .ht-prof-boards {{ grid-template-columns: 1fr; }} }}
+  .ht-prof-section {{ padding: 14px; border-radius: var(--radius-md); background: var(--bg-card); border: 1px solid var(--line-subtle); margin-top: 12px; }}
+  .ht-prof-boards .ht-prof-section {{ margin-top: 0; }}
+  .ht-prof-section-wide {{ grid-column: 1 / -1; }}
+  .ht-prof-section-title {{ margin: 0 0 10px; font-size: 0.9rem; font-weight: 600; color: var(--ink-primary); display: flex; justify-content: space-between; align-items: center; letter-spacing: -0.005em; }}
+  .ht-prof-list {{ display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; padding-right: 2px; }}
+  .ht-prof-item {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; background: var(--paper-a06); font-size: 0.84rem; }}
+  .ht-prof-item-title {{ color: var(--ink-primary); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .ht-prof-item-meta {{ color: var(--ink-secondary); font-size: 0.76rem; flex-shrink: 0; text-align: right; max-width: 55%; }}
+  .ht-prof-grid {{ display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }}
+  @media (max-width: 680px) {{ .ht-prof-grid {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }} }}
+  .ht-prof-stat {{ padding: 10px 8px; border-radius: 6px; background: var(--bg-card); border: 1px solid var(--line-subtle); text-align: center; min-width: 0; }}
+  .ht-prof-stat-val {{ font-size: 1.12rem; font-weight: 600; color: var(--ink-primary); font-variant-numeric: tabular-nums; line-height: 1.2; }}
+  .ht-prof-stat-lbl {{ font-size: 0.72rem; color: var(--ink-muted); margin-top: 2px; letter-spacing: 0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .ht-prof-form {{ display: flex; flex-direction: column; gap: 8px; }}
+  .ht-prof-row-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }}
+  @media (max-width: 520px) {{ .ht-prof-row-2 {{ grid-template-columns: 1fr; }} }}
   .ht-plus-meta {{ font-size: 0.85rem; color: var(--ink-muted); font-variant-numeric: tabular-nums; }}
   @media (max-width: 760px) {{
     .ht-plus-tabs {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }}
@@ -6437,6 +6573,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       </div>
 
       <div class="ht-filter-bar" aria-label="Viewer profile and OTT filter" data-tv-row="controls">
+        <div id="ht-account-bar" class="ht-account-bar" aria-label="Profiles"></div>
         <button type="button" class="ht-profile-btn is-active" data-profile-mode="all_telugu">My Taste (All Telugu)</button>
         <button type="button" class="ht-profile-btn" data-profile-mode="family_telugu">Family (Telugu Focus)</button>
         <button type="button" class="ht-chip" id="ht-easy-toggle" title="A+ Easy Mode: larger buttons, simpler screens" aria-pressed="false">A+ Easy</button>
@@ -7312,14 +7449,96 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }}
       }}
 
-      // Single-profile uncapped event store (profile_id = "primary").
+      // Multi-profile uncapped event store (Netflix-style; "Anjani" is always first as "primary").
       // Eliminates the legacy 60-item likes/ratings truncation and 20-item progress cap.
       const PROFILE_ID = "primary";
       const PROFILE_V3_KEY = "ht_profile_events_v3";
+      const PROFILES_REGISTRY_KEY = "ht_profiles_registry_v1";
+      const ACTIVE_PROFILE_ID_KEY = "ht_active_profile_id_v1";
+      const PROFILE_COLORS = ["#e66c49", "#63b58b", "#c9a461", "#6c91c2", "#a57fb8", "#c26c84"];
 
-      function _emptyRawProfile() {{
+      function _initialsFor(name) {{
+        const parts = String(name || "U").trim().split(/\\s+/).filter(Boolean);
+        if (!parts.length) return "U";
+        if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+        return (parts[0].slice(0, 1) + parts[1].slice(0, 1)).toUpperCase();
+      }}
+
+      function _defaultPrimaryMeta() {{
         return {{
-          profileId: PROFILE_ID,
+          id: PROFILE_ID,
+          name: "Anjani",
+          avatarInitials: "A",
+          avatarColor: "#e66c49",
+          bio: "",
+          favoriteGenres: [],
+          preferredLanguages: ["te", "hi", "en"],
+          preferredPlatforms: [],
+          notes: "",
+          customInfo: [],
+          isPrimary: true,
+          sortOrder: 0,
+          createdAt: Date.now(),
+        }};
+      }}
+
+      function _sanitizeProfileMeta(p, idx) {{
+        const isPrim = (p && p.id === PROFILE_ID);
+        const name = String((p && p.name) || (isPrim ? "Anjani" : "Viewer")).trim().slice(0, 60) || (isPrim ? "Anjani" : "Viewer");
+        return {{
+          id: String((p && p.id) || PROFILE_ID),
+          name: name,
+          avatarInitials: _initialsFor(name),
+          avatarColor: String((p && p.avatarColor) || PROFILE_COLORS[(idx || 0) % PROFILE_COLORS.length]),
+          bio: String((p && p.bio) || "").slice(0, 400),
+          favoriteGenres: Array.isArray(p && p.favoriteGenres) ? p.favoriteGenres.map((g) => String(g).trim()).filter(Boolean).slice(0, 20) : [],
+          preferredLanguages: Array.isArray(p && p.preferredLanguages) && p.preferredLanguages.length ? p.preferredLanguages.map((l) => String(l).trim()).filter(Boolean).slice(0, 10) : ["te", "hi", "en"],
+          preferredPlatforms: Array.isArray(p && p.preferredPlatforms) ? p.preferredPlatforms.map((pl) => String(pl).trim()).filter(Boolean).slice(0, 20) : [],
+          notes: String((p && p.notes) || "").slice(0, 1000),
+          customInfo: Array.isArray(p && p.customInfo) ? p.customInfo.filter((x) => x && x.label).slice(0, 50) : [],
+          isPrimary: isPrim,
+          sortOrder: isPrim ? 0 : (Number.isFinite(Number(p && p.sortOrder)) ? Math.max(1, Number(p.sortOrder)) : (idx + 1)),
+          createdAt: Number(p && p.createdAt) || Date.now(),
+        }};
+      }}
+
+      function _loadProfilesRegistry() {{
+        try {{
+          const parsed = JSON.parse(localStorage.getItem(PROFILES_REGISTRY_KEY) || "null");
+          if (!Array.isArray(parsed) || !parsed.length) return [_defaultPrimaryMeta()];
+          const mapped = parsed.filter((p) => p && typeof p === "object" && p.id).map((p, i) => _sanitizeProfileMeta(p, i));
+          let hasPrimary = mapped.some((p) => p.id === PROFILE_ID);
+          if (!hasPrimary) mapped.unshift(_defaultPrimaryMeta());
+          mapped.sort((a, b) => (a.isPrimary ? -1 : b.isPrimary ? 1 : (a.sortOrder - b.sortOrder) || (a.createdAt - b.createdAt)));
+          return mapped;
+        }} catch (_) {{
+          return [_defaultPrimaryMeta()];
+        }}
+      }}
+
+      function _saveProfilesRegistry(list) {{
+        try {{
+          localStorage.setItem(PROFILES_REGISTRY_KEY, JSON.stringify(list));
+          return true;
+        }} catch (_) {{ return false; }}
+      }}
+
+      function _getActiveProfileId() {{
+        try {{
+          const id = String(localStorage.getItem(ACTIVE_PROFILE_ID_KEY) || "").trim();
+          if (id && _loadProfilesRegistry().some((p) => p.id === id)) return id;
+        }} catch (_) {{}}
+        return PROFILE_ID;
+      }}
+
+      function _profileStorageKey(pid) {{
+        const safe = String(pid || PROFILE_ID);
+        return safe === PROFILE_ID ? PROFILE_V3_KEY : (PROFILE_V3_KEY + "__" + safe);
+      }}
+
+      function _emptyRawProfile(pid) {{
+        return {{
+          profileId: String(pid || PROFILE_ID),
           version: 3,
           ratings: {{}},
           likes: [],
@@ -7332,12 +7551,13 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }};
       }}
 
-      function _loadRawProfile() {{
+      function _loadRawProfile(pid) {{
+        const targetId = String(pid || _getActiveProfileId());
         try {{
-          const raw = JSON.parse(localStorage.getItem(PROFILE_V3_KEY) || "null");
-          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return _emptyRawProfile();
+          const raw = JSON.parse(localStorage.getItem(_profileStorageKey(targetId)) || "null");
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return _emptyRawProfile(targetId);
           return {{
-            profileId: PROFILE_ID,
+            profileId: targetId,
             version: 3,
             ratings: (raw.ratings && typeof raw.ratings === "object" && !Array.isArray(raw.ratings)) ? raw.ratings : {{}},
             likes: Array.isArray(raw.likes) ? raw.likes.map(Number).filter(Boolean) : [],
@@ -7349,13 +7569,14 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             events: Array.isArray(raw.events) ? raw.events : [],
           }};
         }} catch (_) {{
-          return _emptyRawProfile();
+          return _emptyRawProfile(targetId);
         }}
       }}
 
-      function _saveRawProfile(raw) {{
+      function _saveRawProfile(raw, pid) {{
+        const targetId = String(pid || (raw && raw.profileId) || _getActiveProfileId());
         try {{
-          localStorage.setItem(PROFILE_V3_KEY, JSON.stringify(raw));
+          localStorage.setItem(_profileStorageKey(targetId), JSON.stringify(raw));
           return true;
         }} catch (err) {{
           try {{ console.warn("ProfileStore save failed", err); }} catch (_) {{}}
@@ -7426,8 +7647,113 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         _parseSafeJson: function (text, fallback) {{
           try {{ return JSON.parse(text || ""); }} catch (_) {{ return fallback; }}
         }},
+        listProfiles: function () {{
+          return _loadProfilesRegistry();
+        }},
+        getActiveProfileId: function () {{
+          return _getActiveProfileId();
+        }},
+        getActiveProfile: function () {{
+          const activeId = _getActiveProfileId();
+          const list = _loadProfilesRegistry();
+          return list.find((p) => p.id === activeId) || list[0];
+        }},
+        createProfile: function (input) {{
+          const data = (input && typeof input === "object") ? input : {{ name: String(input || "") }};
+          const cleanName = String(data.name || "").trim().slice(0, 60);
+          if (!cleanName) return null;
+          const list = _loadProfilesRegistry();
+          const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 20) || "user";
+          const newId = "prof_" + slug + "_" + Date.now().toString(36).slice(-4);
+          const meta = _sanitizeProfileMeta({{
+            id: newId,
+            name: cleanName,
+            avatarColor: data.avatarColor || PROFILE_COLORS[list.length % PROFILE_COLORS.length],
+            bio: data.bio || "",
+            favoriteGenres: data.favoriteGenres || [],
+            preferredLanguages: data.preferredLanguages || ["te", "hi", "en"],
+            preferredPlatforms: data.preferredPlatforms || [],
+            notes: data.notes || "",
+            customInfo: data.customInfo || [],
+            isPrimary: false,
+            sortOrder: list.length,
+            createdAt: Date.now(),
+          }}, list.length);
+          list.push(meta);
+          _saveProfilesRegistry(list);
+          _saveRawProfile(_emptyRawProfile(newId), newId);
+          return meta;
+        }},
+        updateProfileInfo: function (profileId, patch) {{
+          const targetId = String(profileId || _getActiveProfileId());
+          const list = _loadProfilesRegistry();
+          const idx = list.findIndex((p) => p.id === targetId);
+          if (idx === -1) return null;
+          const cur = list[idx];
+          const updated = _sanitizeProfileMeta(Object.assign({{}}, cur, patch || {{}}, {{ id: cur.id, isPrimary: cur.isPrimary, sortOrder: cur.sortOrder }}), idx);
+          list[idx] = updated;
+          _saveProfilesRegistry(list);
+          if (window.SyncAdapter && typeof window.SyncAdapter.enqueue === "function") {{
+            try {{
+              window.SyncAdapter.enqueue({{
+                profile_id: targetId,
+                client_event_id: "ev:prof:" + Date.now().toString(36) + ":" + Math.random().toString(36).slice(2, 6),
+                type: "profile_info_update",
+                itemId: 0,
+                value: null,
+                meta: {{ name: updated.name, bio: updated.bio, favoriteGenres: updated.favoriteGenres, preferredLanguages: updated.preferredLanguages, preferredPlatforms: updated.preferredPlatforms, notes: updated.notes, customInfo: updated.customInfo }},
+                ts: Date.now(),
+              }});
+            }} catch (_) {{}}
+          }}
+          return updated;
+        }},
+        addProfileAddon: function (profileId, label, value) {{
+          const cleanLabel = String(label || "").trim().slice(0, 64);
+          const cleanVal = String(value || "").trim().slice(0, 500);
+          if (!cleanLabel) return null;
+          const targetId = String(profileId || _getActiveProfileId());
+          const list = _loadProfilesRegistry();
+          const cur = list.find((p) => p.id === targetId);
+          if (!cur) return null;
+          const key = cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || ("info_" + Date.now().toString(36));
+          const items = (cur.customInfo || []).filter((x) => x && x.key !== key);
+          items.push({{ key: key, label: cleanLabel, value: cleanVal, updatedAt: Date.now() }});
+          return this.updateProfileInfo(targetId, {{ customInfo: items }});
+        }},
+        removeProfileAddon: function (profileId, key) {{
+          const targetId = String(profileId || _getActiveProfileId());
+          const list = _loadProfilesRegistry();
+          const cur = list.find((p) => p.id === targetId);
+          if (!cur) return null;
+          const items = (cur.customInfo || []).filter((x) => x && x.key !== key);
+          return this.updateProfileInfo(targetId, {{ customInfo: items }});
+        }},
+        switchProfile: function (profileId) {{
+          const targetId = String(profileId || PROFILE_ID);
+          const list = _loadProfilesRegistry();
+          if (!list.some((p) => p.id === targetId)) return false;
+          try {{ localStorage.setItem(ACTIVE_PROFILE_ID_KEY, targetId); }} catch (_) {{}}
+          const raw = _loadRawProfile(targetId);
+          _mirrorLegacyFromRaw(raw);
+          if (typeof window.htOnProfileSwitch === "function") {{
+            try {{ window.htOnProfileSwitch(targetId); }} catch (_) {{}}
+          }}
+          return true;
+        }},
+        deleteProfile: function (profileId) {{
+          const targetId = String(profileId || "");
+          if (!targetId || targetId === PROFILE_ID) return false;
+          const list = _loadProfilesRegistry();
+          const next = list.filter((p) => p.id !== targetId);
+          if (next.length === list.length) return false;
+          _saveProfilesRegistry(next);
+          try {{ localStorage.removeItem(_profileStorageKey(targetId)); }} catch (_) {{}}
+          if (_getActiveProfileId() === targetId) this.switchProfile(PROFILE_ID);
+          return true;
+        }},
         migrateLegacy: function () {{
-          const raw = _loadRawProfile();
+          const raw = _loadRawProfile(PROFILE_ID);
           const seenEv = new Set((raw.events || []).map((e) => e && e.client_event_id).filter(Boolean));
           let changed = false;
           const legacyTs = this._parseSafeJson(localStorage.getItem(RATING_TS_KEY), {{}}) || {{}};
@@ -7497,12 +7823,17 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             }});
           }}
           if (changed || !localStorage.getItem(PROFILE_V3_KEY)) {{
-            _saveRawProfile(raw);
+            _saveRawProfile(raw, PROFILE_ID);
           }}
-          return this.getState();
+          if (!localStorage.getItem(PROFILES_REGISTRY_KEY)) {{
+            _saveProfilesRegistry([_defaultPrimaryMeta()]);
+          }}
+          return this.getState(PROFILE_ID);
         }},
-        getState: function () {{
-          const raw = _loadRawProfile();
+        getState: function (pid) {{
+          const activeId = String(pid || _getActiveProfileId());
+          const raw = _loadRawProfile(activeId);
+          const meta = _loadProfilesRegistry().find((p) => p.id === activeId) || _defaultPrimaryMeta();
           const ratings = new Map();
           Object.keys(raw.ratings || {{}}).forEach((k) => {{
             const id = Number(k);
@@ -7512,7 +7843,9 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             if (id && stars >= 1 && stars <= 5) ratings.set(id, {{ stars: stars, ts: ts }});
           }});
           return {{
-            profileId: PROFILE_ID,
+            profileId: activeId,
+            displayName: meta.name,
+            profile: meta,
             ratings: ratings,
             likes: new Set((raw.likes || []).map(Number).filter(Boolean)),
             watched: new Set((raw.watched || []).map(Number).filter(Boolean)),
@@ -7524,7 +7857,8 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           }};
         }},
         recordEvent: function (type, itemId, value, meta) {{
-          const raw = _loadRawProfile();
+          const activeId = _getActiveProfileId();
+          const raw = _loadRawProfile(activeId);
           const id = Number(itemId) || 0;
           const m = (meta && typeof meta === "object") ? meta : {{}};
           const ts = Number(m.ts || Date.now());
@@ -7555,10 +7889,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             }}
           }}
           raw.events.push(ev);
-          _saveRawProfile(raw);
+          _saveRawProfile(raw, activeId);
           _mirrorLegacyFromRaw(raw);
           if (window.SyncAdapter && typeof window.SyncAdapter.enqueue === "function") {{
-            try {{ window.SyncAdapter.enqueue(ev); }} catch (_) {{}}
+            try {{ window.SyncAdapter.enqueue(Object.assign({{ profile_id: activeId }}, ev)); }} catch (_) {{}}
           }}
           return ev;
         }},
@@ -7673,24 +8007,26 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           if (!ev || !ev.client_event_id) return false;
           const q = this.getQueue();
           if (q.some((x) => x && x.client_event_id === ev.client_event_id)) return false;
-          q.push(Object.assign({{ profile_id: PROFILE_ID }}, ev));
+          const activePid = (window.ProfileStore && typeof window.ProfileStore.getActiveProfileId === "function")
+            ? window.ProfileStore.getActiveProfileId()
+            : PROFILE_ID;
+          q.push(Object.assign({{ profile_id: ev.profile_id || activePid }}, ev));
           try {{ localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q)); }} catch (_) {{}}
           return true;
         }},
         isConfigured: function () {{
-          const cfg = window.HT_RECSYS_CONFIG || {{}};
-          return Boolean(cfg.supabaseUrl && cfg.anonKey);
+          const cfg = window.HT_NEON_CONFIG || {{}};
+          return Boolean(cfg.apiBaseUrl);
         }},
         flush: async function (accessToken) {{
-          const cfg = window.HT_RECSYS_CONFIG || {{}};
-          if (!cfg.supabaseUrl || !cfg.anonKey) return {{ status: "offline_unconfigured", sent: 0 }};
-          if (!accessToken) return {{ status: "auth_required", sent: 0 }};
+          const cfg = window.HT_NEON_CONFIG || {{}};
+          if (!cfg.apiBaseUrl) return {{ status: "offline_unconfigured", sent: 0 }};
           const q = this.getQueue();
           if (!q.length) return {{ status: "empty", sent: 0 }};
           try {{
-            const base = String(cfg.supabaseUrl).replace(/\\/+$/, "");
-            const rows = q.map((ev) => ({{
-              profile_id: PROFILE_ID,
+            const base = String(cfg.apiBaseUrl).replace(/\\/+$/, "");
+            const events = q.map((ev) => ({{
+              profile_id: ev.profile_id || PROFILE_ID,
               event_type: ev.type,
               tmdb_id: Number(ev.itemId) || 0,
               media_type: "movie",
@@ -7700,19 +8036,17 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
               client_event_id: ev.client_event_id,
               created_at: new Date(Number(ev.ts || Date.now())).toISOString(),
             }}));
-            const res = await fetch(base + "/rest/v1/user_events?on_conflict=client_event_id", {{
+            const headers = {{ "Content-Type": "application/json" }};
+            const token = accessToken || cfg.apiToken || "";
+            if (token) headers["Authorization"] = "Bearer " + token;
+            const res = await fetch(base + "/api/v1/events/batch", {{
               method: "POST",
-              headers: {{
-                "Content-Type": "application/json",
-                "apikey": cfg.anonKey,
-                "Authorization": "Bearer " + accessToken,
-                "Prefer": "resolution=ignore-duplicates,return=minimal",
-              }},
-              body: JSON.stringify(rows),
+              headers: headers,
+              body: JSON.stringify({{ events: events }}),
             }});
             if (!res.ok) return {{ status: "http_error", code: res.status, sent: 0 }};
             localStorage.setItem(SYNC_QUEUE_KEY, "[]");
-            return {{ status: "synced", sent: rows.length }};
+            return {{ status: "synced", sent: events.length }};
           }} catch (_) {{
             return {{ status: "network_error", sent: 0 }};
           }}
@@ -12182,6 +12516,53 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         invalidateTvNavCache();
       }}
 
+      window.htGetRecommendationsForProfile = function (limit) {{
+        const maxItems = Math.max(1, Number(limit) || 10);
+        try {{
+          const liked = getLikes();
+          const ratings = getRatings();
+          const watchedIds = Array.from(getHidden()).filter((id) => CATALOG[String(id)]);
+          const likedIds = Array.from(liked).filter((id) => CATALOG[String(id)]);
+          const progress = getInProgress();
+          const ignoredSet = getIgnored();
+          const tsMapNow = getRatingTimestamps();
+          const model = buildTasteModel(watchedIds, likedIds, ratings, progress, tsMapNow, Array.from(ignoredSet));
+          const blocked = new Set([...watchedIds, ...likedIds, ...Object.keys(ratings).map(Number), ...Array.from(ignoredSet)]);
+          const scored = [];
+          CATALOG_LIST.forEach((cand) => {{
+            const cid = Number(cand.id);
+            if (!cid || blocked.has(cid)) return;
+            const res = tasteHomeScore(cand, model);
+            if (!res || !Number.isFinite(res.score)) return;
+            scored.push({{
+              id: cid,
+              title: cand.title || "Untitled",
+              year: cand.year || (cand.release_date || "").slice(0, 4),
+              score: res.score,
+              matchPct: Math.max(0, Math.min(99, Math.round(res.matchPct || 0))),
+              reason: res.reason || "Recommended for your taste",
+            }});
+          }});
+          scored.sort((a, b) => b.score - a.score);
+          return scored.slice(0, maxItems);
+        }} catch (_) {{
+          return [];
+        }}
+      }};
+
+      window.htOnProfileSwitch = function () {{
+        lastTasteHomeSig = "";
+        try {{ renderTasteHome(); }} catch (_) {{}}
+        try {{ applyFilters(); }} catch (_) {{}}
+        try {{
+          const titleEl = document.getElementById("ht-taste-home-title");
+          if (titleEl && window.ProfileStore) {{
+            const p = window.ProfileStore.getActiveProfile();
+            titleEl.textContent = p && p.name ? ("Movies for " + p.name) : "Movies for your taste";
+          }}
+        }} catch (_) {{}}
+      }};
+
       function isTasteOnboardDismissed() {{
         try {{ return localStorage.getItem(TASTE_DISMISS_KEY) === "1"; }} catch (_) {{ return false; }}
       }}
@@ -13705,24 +14086,24 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       }}
     }})();
   </script>
-  <button type="button" id="ht-plus-fab" class="ht-plus-fab" aria-label="Add rating, watchlist, or import data" title="Add or rate">+</button>
+  <button type="button" id="ht-plus-fab" class="ht-plus-fab" aria-label="Add profile, rating, watchlist, or import data" title="Profiles, Add or Rate">+</button>
   <div id="ht-plus-backdrop" class="ht-plus-backdrop" hidden>
     <div id="ht-plus-modal" class="ht-plus-modal" role="dialog" aria-modal="true" aria-labelledby="ht-plus-title">
       <div class="ht-plus-head">
-        <h2 id="ht-plus-title" class="ht-plus-title">Add or rate</h2>
+        <h2 id="ht-plus-title" class="ht-plus-title">Profiles &amp; Add / Rate</h2>
         <button type="button" id="ht-plus-close" class="ht-plus-chip" aria-label="Close">Close</button>
       </div>
       <div class="ht-plus-tabs" role="tablist">
         <button type="button" class="ht-plus-tab is-active" data-plus-tab="add" role="tab">Add / Rate</button>
         <button type="button" class="ht-plus-tab" data-plus-tab="import" role="tab">Import</button>
-        <button type="button" class="ht-plus-tab" data-plus-tab="profile" role="tab">My Profile</button>
+        <button type="button" class="ht-plus-tab" data-plus-tab="profile" role="tab">Profiles</button>
       </div>
       <div id="ht-plus-add-panel">
         <input id="ht-plus-search" class="ht-plus-input" type="search" placeholder="Search movies or directors" aria-label="Search movies" />
         <div id="ht-plus-results" class="ht-plus-results"></div>
       </div>
       <div id="ht-plus-import-panel" hidden>
-        <p class="ht-plus-meta ht-plus-import-copy">Paste IMDb or Letterboxd CSV rows, or back up and restore JSON for My Profile</p>
+        <p class="ht-plus-meta ht-plus-import-copy">Paste IMDb or Letterboxd CSV rows, or back up and restore JSON for the active profile</p>
         <select id="ht-plus-csv-source" class="ht-plus-input ht-plus-select" aria-label="CSV format">
           <option value="imdb">IMDb CSV (Title, Year, Your Rating)</option>
           <option value="letterboxd">Letterboxd CSV (Name, Year, Rating)</option>
@@ -13825,35 +14206,436 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }});
       }}
 
+      let showAddProfileForm = false;
+      let catalogById = {{}};
+      catalogRows.forEach((m) => {{ if (m && m.id) catalogById[String(m.id)] = m; }});
+
+      function movieLabel(id) {{
+        const m = catalogById[String(id)];
+        if (!m) return "Movie #" + id;
+        const yr = m.year || (m.release_date || "").slice(0, 4);
+        return String(m.title || ("Movie #" + id)) + (yr ? (" (" + yr + ")") : "");
+      }}
+
+      function renderAccountBar() {{
+        const bar = document.getElementById("ht-account-bar");
+        if (!bar || !window.ProfileStore) return;
+        const profiles = window.ProfileStore.listProfiles();
+        const activeId = window.ProfileStore.getActiveProfileId();
+        bar.textContent = "";
+        profiles.forEach((p) => {{
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ht-account-pill" + (p.id === activeId ? " is-active" : "");
+          btn.setAttribute("data-account-switch", p.id);
+          btn.setAttribute("aria-pressed", p.id === activeId ? "true" : "false");
+          const av = document.createElement("span");
+          av.className = "ht-account-avatar";
+          av.style.background = p.avatarColor || "#e66c49";
+          av.textContent = p.avatarInitials || "U";
+          const nm = document.createElement("span");
+          nm.textContent = p.name;
+          btn.appendChild(av);
+          btn.appendChild(nm);
+          btn.addEventListener("click", () => {{
+            window.ProfileStore.switchProfile(p.id);
+            renderAccountBar();
+            if (!backdrop.hidden) renderProfile();
+          }});
+          bar.appendChild(btn);
+        }});
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.id = "ht-add-account-btn";
+        addBtn.className = "ht-account-add";
+        addBtn.setAttribute("aria-label", "Add profile");
+        addBtn.title = "Add profile";
+        addBtn.textContent = "+ Add Profile";
+        addBtn.addEventListener("click", () => {{
+          showAddProfileForm = true;
+          backdrop.hidden = false;
+          switchTab("profile");
+        }});
+        bar.appendChild(addBtn);
+      }}
+
+      function _buildMovieSection(titleText, items, emptyText, badgeKind, extraClass) {{
+        const sec = document.createElement("div");
+        sec.className = "ht-prof-section" + (extraClass ? (" " + extraClass) : "");
+        const h = document.createElement("h3");
+        h.className = "ht-prof-section-title";
+        const tSpan = document.createElement("span");
+        tSpan.textContent = titleText;
+        const cSpan = document.createElement("span");
+        cSpan.className = "ht-prof-badge";
+        cSpan.textContent = String(items.length);
+        h.appendChild(tSpan);
+        h.appendChild(cSpan);
+        sec.appendChild(h);
+        if (!items.length) {{
+          const p = document.createElement("p");
+          p.className = "ht-plus-meta";
+          p.style.margin = "0";
+          p.textContent = emptyText;
+          sec.appendChild(p);
+          return sec;
+        }}
+        const list = document.createElement("div");
+        list.className = "ht-prof-list";
+        items.slice(0, 25).forEach((it) => {{
+          const row = document.createElement("div");
+          row.className = "ht-prof-item";
+          const left = document.createElement("span");
+          left.className = "ht-prof-item-title";
+          left.textContent = it.title;
+          left.title = it.title;
+          const right = document.createElement("span");
+          if (badgeKind) {{
+            right.className = "ht-prof-badge " + badgeKind;
+          }} else {{
+            right.className = "ht-prof-item-meta";
+          }}
+          right.textContent = it.meta || "";
+          row.appendChild(left);
+          row.appendChild(right);
+          list.appendChild(row);
+        }});
+        sec.appendChild(list);
+        return sec;
+      }}
+
       function renderProfile() {{
         if (!profEl || !window.ProfileStore) return;
-        const st = window.ProfileStore.getState();
+        const profiles = window.ProfileStore.listProfiles();
+        const activeId = window.ProfileStore.getActiveProfileId();
+        const st = window.ProfileStore.getState(activeId);
+        const prof = st.profile || window.ProfileStore.getActiveProfile();
         const imps = window.ImpressionLogger ? window.ImpressionLogger.getAll() : [];
         const labeled = st.ratings.size + st.likes.size + st.ignored.size;
-        const negCount = st.ignored.size + Array.from(st.ratings.values()).filter((r) => r.stars <= 2).length;
+        const lowRated = Array.from(st.ratings.entries()).filter((pair) => pair[1].stars <= 2).map((pair) => pair[0]);
+        const dislikeIds = Array.from(new Set([...Array.from(st.ignored), ...lowRated]));
+        const recs = (typeof window.htGetRecommendationsForProfile === "function") ? window.htGetRecommendationsForProfile(10) : [];
         const impTotal = imps.length;
         const pct = Math.min(100, Math.round((impTotal / 500) * 100));
-        const syncMode = (window.SyncAdapter && window.SyncAdapter.isConfigured()) ? "Supabase connected" : "Local storage";
+        const syncMode = (window.SyncAdapter && window.SyncAdapter.isConfigured()) ? "Neon API connected" : "Local storage";
         profEl.textContent = "";
-        const h = document.createElement("p");
-        h.className = "ht-plus-profile-head";
-        h.textContent = "My Profile · " + syncMode;
-        const stats = document.createElement("p");
-        stats.className = "ht-plus-meta";
-        stats.textContent = st.ratings.size + " ratings · " + st.likes.size + " likes · " + st.watchlist.size + " watchlist · " + st.watched.size + " watched · " + st.ignored.size + " hidden · " + impTotal + " views";
+
+        // 1. Netflix-style Switcher row (Anjani always first + Add Profile button)
+        const switchRow = document.createElement("div");
+        switchRow.className = "ht-account-bar";
+        profiles.forEach((p) => {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "ht-account-pill" + (p.id === activeId ? " is-active" : "");
+          b.setAttribute("data-modal-switch-profile", p.id);
+          const av = document.createElement("span");
+          av.className = "ht-account-avatar";
+          av.style.background = p.avatarColor || "#e66c49";
+          av.textContent = p.avatarInitials || "U";
+          const nm = document.createElement("span");
+          nm.textContent = p.name;
+          b.appendChild(av);
+          b.appendChild(nm);
+          b.addEventListener("click", () => {{
+            showAddProfileForm = false;
+            window.ProfileStore.switchProfile(p.id);
+            renderAccountBar();
+            renderProfile();
+          }});
+          switchRow.appendChild(b);
+        }});
+        const plusBtn = document.createElement("button");
+        plusBtn.type = "button";
+        plusBtn.id = "ht-modal-add-profile-btn";
+        plusBtn.className = "ht-account-add";
+        plusBtn.textContent = "+ Add Profile";
+        plusBtn.addEventListener("click", () => {{
+          showAddProfileForm = !showAddProfileForm;
+          renderProfile();
+        }});
+        switchRow.appendChild(plusBtn);
+        profEl.appendChild(switchRow);
+
+        // 2. Add Profile form (when "+" clicked)
+        if (showAddProfileForm) {{
+          const fWrap = document.createElement("div");
+          fWrap.className = "ht-prof-section";
+          fWrap.id = "ht-add-profile-form";
+          const ft = document.createElement("h3");
+          ft.className = "ht-prof-section-title";
+          ft.textContent = "Create New Profile";
+          const form = document.createElement("div");
+          form.className = "ht-prof-form";
+          const nameIn = document.createElement("input");
+          nameIn.id = "ht-new-profile-name";
+          nameIn.className = "ht-plus-input";
+          nameIn.placeholder = "Profile name (e.g. Ravi, Priya)";
+          const bioIn = document.createElement("input");
+          bioIn.id = "ht-new-profile-bio";
+          bioIn.className = "ht-plus-input";
+          bioIn.placeholder = "Bio or movie vibe (optional)";
+          const row2 = document.createElement("div");
+          row2.className = "ht-prof-row-2";
+          const genreIn = document.createElement("input");
+          genreIn.id = "ht-new-profile-genres";
+          genreIn.className = "ht-plus-input";
+          genreIn.placeholder = "Favorite genres (comma-separated)";
+          const langIn = document.createElement("input");
+          langIn.id = "ht-new-profile-langs";
+          langIn.className = "ht-plus-input";
+          langIn.value = "te, hi, en";
+          langIn.placeholder = "Languages (te, hi, en)";
+          row2.appendChild(genreIn);
+          row2.appendChild(langIn);
+          const saveNewBtn = document.createElement("button");
+          saveNewBtn.type = "button";
+          saveNewBtn.id = "ht-save-new-profile-btn";
+          saveNewBtn.className = "ht-plus-tab is-active";
+          saveNewBtn.textContent = "Create & Switch Profile";
+          saveNewBtn.addEventListener("click", () => {{
+            const nm = nameIn.value.trim();
+            if (!nm) return;
+            const created = window.ProfileStore.createProfile({{
+              name: nm,
+              bio: bioIn.value.trim(),
+              favoriteGenres: genreIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+              preferredLanguages: langIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+            }});
+            if (created) {{
+              showAddProfileForm = false;
+              window.ProfileStore.switchProfile(created.id);
+              renderAccountBar();
+              renderProfile();
+            }}
+          }});
+          form.appendChild(nameIn);
+          form.appendChild(bioIn);
+          form.appendChild(row2);
+          form.appendChild(saveNewBtn);
+          fWrap.appendChild(ft);
+          fWrap.appendChild(form);
+          profEl.appendChild(fWrap);
+        }}
+
+        // 3. Editorial Profile Hero Banner & 6-up KPI Strip
+        const hero = document.createElement("div");
+        hero.className = "ht-prof-hero";
+        const heroMain = document.createElement("div");
+        heroMain.className = "ht-prof-hero-main";
+        const heroAv = document.createElement("div");
+        heroAv.className = "ht-prof-hero-avatar";
+        heroAv.style.background = prof.avatarColor || "#e66c49";
+        heroAv.textContent = prof.avatarInitials || "U";
+        const heroCopy = document.createElement("div");
+        heroCopy.style.minWidth = "0";
+        const nameRow = document.createElement("div");
+        nameRow.className = "ht-prof-hero-name-row";
+        const h = document.createElement("h3");
+        h.className = "ht-prof-hero-name";
+        h.textContent = prof.name;
+        nameRow.appendChild(h);
+        if (prof.isPrimary) {{
+          const pBadge = document.createElement("span");
+          pBadge.className = "ht-prof-badge is-primary";
+          pBadge.textContent = "Primary";
+          nameRow.appendChild(pBadge);
+        }}
+        const sBadge = document.createElement("span");
+        sBadge.className = "ht-prof-badge" + ((window.SyncAdapter && window.SyncAdapter.isConfigured()) ? " is-match" : "");
+        sBadge.textContent = syncMode;
+        nameRow.appendChild(sBadge);
+        heroCopy.appendChild(nameRow);
+        if (prof.bio) {{
+          const bioP = document.createElement("p");
+          bioP.className = "ht-plus-meta";
+          bioP.style.margin = "4px 0 0";
+          bioP.textContent = prof.bio;
+          heroCopy.appendChild(bioP);
+        }}
+        if (prof.favoriteGenres && prof.favoriteGenres.length) {{
+          const gRow = document.createElement("div");
+          gRow.className = "ht-prof-genres";
+          prof.favoriteGenres.slice(0, 6).forEach((g) => {{
+            const gc = document.createElement("span");
+            gc.className = "ht-prof-badge";
+            gc.textContent = g;
+            gRow.appendChild(gc);
+          }});
+          heroCopy.appendChild(gRow);
+        }}
+        heroMain.appendChild(heroAv);
+        heroMain.appendChild(heroCopy);
+        hero.appendChild(heroMain);
+        if (!prof.isPrimary) {{
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "ht-plus-chip";
+          delBtn.textContent = "Delete profile";
+          delBtn.addEventListener("click", () => {{
+            window.ProfileStore.deleteProfile(prof.id);
+            renderAccountBar();
+            renderProfile();
+          }});
+          hero.appendChild(delBtn);
+        }}
+        profEl.appendChild(hero);
+
+        const grid = document.createElement("div");
+        grid.className = "ht-prof-grid";
+        [
+          ["Ratings", st.ratings.size],
+          ["Likes", st.likes.size],
+          ["Dislikes", dislikeIds.length],
+          ["For You", recs.length],
+          ["Watchlist", st.watchlist.size],
+          ["Watched", st.watched.size],
+        ].forEach((pair) => {{
+          const box = document.createElement("div");
+          box.className = "ht-prof-stat";
+          const v = document.createElement("div");
+          v.className = "ht-prof-stat-val";
+          v.textContent = String(pair[1]);
+          const l = document.createElement("div");
+          l.className = "ht-prof-stat-lbl";
+          l.textContent = pair[0];
+          box.appendChild(v);
+          box.appendChild(l);
+          grid.appendChild(box);
+        }});
+        profEl.appendChild(grid);
+
         const stageLabel = document.createElement("p");
         stageLabel.className = "ht-plus-stage";
-        stageLabel.textContent = "Personalization progress: " + impTotal + " / 500 views logged (" + labeled + " rated or saved, " + negCount + " / 50 skipped or low-rated)";
+        stageLabel.textContent = "Personalization progress: " + impTotal + " / 500 views logged (" + labeled + " rated or saved, " + dislikeIds.length + " / 50 disliked or low-rated)";
         const bar = document.createElement("div");
         bar.className = "ht-plus-bar";
         const fill = document.createElement("div");
         fill.style.width = pct + "%";
         bar.appendChild(fill);
-        profEl.appendChild(h);
-        profEl.appendChild(stats);
         profEl.appendChild(stageLabel);
         profEl.appendChild(bar);
+
+        // 4. Two-column Editorial Boards (Likes, Ratings, Recommendations, Dislikes, Watchlist)
+        const likedItems = Array.from(st.likes).map((id) => ({{ title: movieLabel(id), meta: "Liked" }}));
+        const ratingItems = Array.from(st.ratings.entries())
+          .sort((a, b) => b[1].stars - a[1].stars || b[1].ts - a[1].ts)
+          .map((pair) => ({{ title: movieLabel(pair[0]), meta: pair[1].stars + "★" }}));
+        const recItems = recs.map((r) => ({{ title: r.title + (r.year ? (" (" + r.year + ")") : ""), meta: r.matchPct + "% · " + r.reason }}));
+        const dislikeItems = dislikeIds.map((id) => {{
+          const r = st.ratings.get(id);
+          return {{ title: movieLabel(id), meta: r ? (r.stars + "★") : "Skipped" }};
+        }});
+        const watchlistItems = Array.from(st.watchlist).map((id) => ({{ title: movieLabel(id), meta: "Saved" }}));
+
+        const boards = document.createElement("div");
+        boards.className = "ht-prof-boards";
+        boards.appendChild(_buildMovieSection("Movies Liked", likedItems, "No liked movies yet. Tap Like on any title.", "is-match"));
+        boards.appendChild(_buildMovieSection("All Ratings", ratingItems, "No ratings yet. Use Add / Rate to score movies.", "is-rating"));
+        boards.appendChild(_buildMovieSection("Recommendations", recItems, "Rate or like a few movies to unlock tailored picks.", "is-match", "ht-prof-section-wide"));
+        boards.appendChild(_buildMovieSection("Movies Disliked", dislikeItems, "No disliked or low-rated movies.", "is-dislike"));
+        boards.appendChild(_buildMovieSection("Watchlist", watchlistItems, "Nothing saved to watchlist yet.", ""));
+        profEl.appendChild(boards);
+
+        // 5. Add-on Option: Store Custom Profile Information
+        const infoSec = document.createElement("div");
+        infoSec.className = "ht-prof-section";
+        const infoTitle = document.createElement("h3");
+        infoTitle.className = "ht-prof-section-title";
+        infoTitle.textContent = "Add-on: Store Your Information";
+        infoSec.appendChild(infoTitle);
+
+        const infoForm = document.createElement("div");
+        infoForm.className = "ht-prof-form";
+        const editBio = document.createElement("input");
+        editBio.id = "ht-profile-bio-input";
+        editBio.className = "ht-plus-input";
+        editBio.placeholder = "Bio (e.g. Loves Telugu thrillers & sci-fi)";
+        editBio.value = prof.bio || "";
+        const editGenres = document.createElement("input");
+        editGenres.id = "ht-profile-genres-input";
+        editGenres.className = "ht-plus-input";
+        editGenres.placeholder = "Favorite genres (comma-separated)";
+        editGenres.value = (prof.favoriteGenres || []).join(", ");
+        const editNotes = document.createElement("textarea");
+        editNotes.id = "ht-profile-notes-input";
+        editNotes.className = "ht-plus-textarea";
+        editNotes.rows = 2;
+        editNotes.placeholder = "Personal notes, favorite actors/directors, watch reminders...";
+        editNotes.value = prof.notes || "";
+        const saveInfoBtn = document.createElement("button");
+        saveInfoBtn.type = "button";
+        saveInfoBtn.id = "ht-profile-save-info-btn";
+        saveInfoBtn.className = "ht-plus-tab is-active";
+        saveInfoBtn.textContent = "Save Profile Info";
+        saveInfoBtn.addEventListener("click", () => {{
+          window.ProfileStore.updateProfileInfo(prof.id, {{
+            bio: editBio.value.trim(),
+            favoriteGenres: editGenres.value.split(",").map((s) => s.trim()).filter(Boolean),
+            notes: editNotes.value.trim(),
+          }});
+          renderProfile();
+        }});
+        infoForm.appendChild(editBio);
+        infoForm.appendChild(editGenres);
+        infoForm.appendChild(editNotes);
+        infoForm.appendChild(saveInfoBtn);
+        infoSec.appendChild(infoForm);
+
+        // Custom key-value add-on entries
+        const addonList = prof.customInfo || [];
+        if (addonList.length) {{
+          const al = document.createElement("div");
+          al.className = "ht-prof-list";
+          al.style.marginTop = "8px";
+          addonList.forEach((item) => {{
+            const row = document.createElement("div");
+            row.className = "ht-prof-item";
+            const txt = document.createElement("span");
+            txt.textContent = item.label + ": " + item.value;
+            const rm = document.createElement("button");
+            rm.type = "button";
+            rm.className = "ht-plus-chip";
+            rm.textContent = "Remove";
+            rm.addEventListener("click", () => {{
+              window.ProfileStore.removeProfileAddon(prof.id, item.key);
+              renderProfile();
+            }});
+            row.appendChild(txt);
+            row.appendChild(rm);
+            al.appendChild(row);
+          }});
+          infoSec.appendChild(al);
+        }}
+        const addonRow = document.createElement("div");
+        addonRow.className = "ht-prof-row-2";
+        addonRow.style.marginTop = "8px";
+        const addonKeyIn = document.createElement("input");
+        addonKeyIn.id = "ht-addon-label-input";
+        addonKeyIn.className = "ht-plus-input";
+        addonKeyIn.placeholder = "Add-on label (e.g. Fav Director)";
+        const addonValIn = document.createElement("input");
+        addonValIn.id = "ht-addon-value-input";
+        addonValIn.className = "ht-plus-input";
+        addonValIn.placeholder = "Value (e.g. Rajamouli)";
+        addonRow.appendChild(addonKeyIn);
+        addonRow.appendChild(addonValIn);
+        const addAddonBtn = document.createElement("button");
+        addAddonBtn.type = "button";
+        addAddonBtn.id = "ht-addon-save-btn";
+        addAddonBtn.className = "ht-plus-tab";
+        addAddonBtn.style.marginTop = "6px";
+        addAddonBtn.textContent = "+ Save Custom Info";
+        addAddonBtn.addEventListener("click", () => {{
+          if (!addonKeyIn.value.trim()) return;
+          window.ProfileStore.addProfileAddon(prof.id, addonKeyIn.value.trim(), addonValIn.value.trim());
+          renderProfile();
+        }});
+        infoSec.appendChild(addonRow);
+        infoSec.appendChild(addAddonBtn);
+        profEl.appendChild(infoSec);
       }}
+
+      renderAccountBar();
 
       function openModal() {{
         backdrop.hidden = false;

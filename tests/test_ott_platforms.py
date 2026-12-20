@@ -50,7 +50,7 @@ def test_platform_pill_row_is_exactly_the_catalog_carried_set() -> None:
         _feeds({"Movie A": ["ZEE5", "Netflix"], "Movie B": ["JioHotstar"]}),
         updated_utc="2026-12-13 12:00 UTC",
     )
-    assert re.findall(r'data-filter-plat="([^"]+)"', out) == ["ALL", "Netflix", "JioHotstar", "ZEE5"]
+    assert re.findall(r'<button[^>]*data-filter-plat="([^"]+)"', out) == ["ALL", "Netflix", "JioHotstar", "ZEE5"]
 
 
 def test_built_catalog_launch_urls_are_allowlisted() -> None:

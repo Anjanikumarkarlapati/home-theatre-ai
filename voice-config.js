@@ -35,9 +35,11 @@ window.HT_VOICE_CONFIG = {
   fixedCode: ""
 };
 
-// Optional single-profile Supabase RecSys sync (leave blank for 100% offline/local mode).
-// NEVER put a service_role key here — only the public anon key + user magic-link sign-in.
-window.HT_RECSYS_CONFIG = {
-  supabaseUrl: "",
-  anonKey: ""
+// Optional multi-profile Neon API sync (leave blank for 100% offline/local mode).
+// NEVER put DATABASE_URL or Postgres credentials in browser JavaScript.
+// Route requests through a server/Neon Function endpoint that connects to Lakebase Postgres.
+window.HT_NEON_CONFIG = {
+  projectId: "winter-scene-97280118",
+  apiBaseUrl: "",
+  apiToken: ""
 };

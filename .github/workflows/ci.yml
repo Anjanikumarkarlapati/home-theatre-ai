@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - "*.py"
+      - "recsys_models/**"
+      - "backend/**"
+      - "neon/**"
+      - "data/**"
       - "tests/**"
       - "tools/**"
       - "supabase/**"
@@ -13,6 +17,7 @@ on:
       - "voice-config.js"
       - "requirements.txt"
       - "requirements-ui.txt"
+      - "requirements-backend.txt"
       - ".github/workflows/ci.yml"
       - ".github/workflows/_python-tests.yml"
   pull_request:
@@ -31,3 +36,31 @@ jobs:
     with:
       suite: unit
       ref: ${{ github.sha }}
+
+  recsys-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-backend.txt
+
+      - name: Install CPU ML & backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-backend.txt pytest numpy scikit-learn
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+
+      - name: Compile recsys_models and backend
+        run: python -m py_compile recsys_models/*.py backend/*.py backend/routers/*.py
+
+      - name: Run RecSys model & API tests
+        run: pytest tests/test_recsys_models.py tests/test_recsys_api.py tests/test_fastapi_backend.py -q

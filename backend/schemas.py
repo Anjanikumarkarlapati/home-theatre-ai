@@ -1,0 +1,319 @@
+"""Pydantic v2 multi-model API contracts for Home Theatre AI (Neon backend)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+ListType = Literal["like", "dislike", "watchlist", "watched", "recommendation"]
+EventType = Literal[
+    "rate",
+    "like",
+    "unlike",
+    "dislike",
+    "undislike",
+    "watch",
+    "unwatch",
+    "ignore",
+    "unignore",
+    "watchlist_add",
+    "watchlist_remove",
+    "ott_launch",
+    "search",
+    "skip",
+    "profile_info_update",
+]
+
+PROFILE_COLORS = ("#e66c49", "#63b58b", "#c9a461", "#6c91c2", "#a57fb8", "#c26c84")
+
+
+class _ApiModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=True)
+
+
+# --- Profiles ---
+
+
+class ProfileBase(_ApiModel):
+    display_name: str = Field(..., min_length=1, max_length=60, alias="displayName")
+    avatar_color: str = Field(default="#e66c49", max_length=32, alias="avatarColor")
+    bio: str = Field(default="", max_length=400)
+    favorite_genres: list[str] = Field(default_factory=list, max_length=25, alias="favoriteGenres")
+    preferred_languages: list[str] = Field(
+        default_factory=lambda: ["te", "hi", "en"],
+        max_length=12,
+        alias="preferredLanguages",
+    )
+    preferred_platforms: list[str] = Field(default_factory=list, max_length=25, alias="preferredPlatforms")
+    notes: str = Field(default="", max_length=1000)
+    custom_data: dict[str, Any] = Field(default_factory=dict, alias="customData")
+
+
+class ProfileCreate(ProfileBase):
+    id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class ProfileUpdate(_ApiModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=60, alias="displayName")
+    avatar_color: str | None = Field(default=None, max_length=32, alias="avatarColor")
+    bio: str | None = Field(default=None, max_length=400)
+    favorite_genres: list[str] | None = Field(default=None, max_length=25, alias="favoriteGenres")
+    preferred_languages: list[str] | None = Field(default=None, max_length=12, alias="preferredLanguages")
+    preferred_platforms: list[str] | None = Field(default=None, max_length=25, alias="preferredPlatforms")
+    notes: str | None = Field(default=None, max_length=1000)
+    custom_data: dict[str, Any] | None = Field(default=None, alias="customData")
+
+
+class ProfileSummaryResponse(_ApiModel):
+    id: str
+    display_name: str
+    avatar_initials: str
+    avatar_color: str
+    bio: str
+    favorite_genres: list[str]
+    preferred_languages: list[str]
+    preferred_platforms: list[str]
+    notes: str
+    custom_data: dict[str, Any]
+    is_primary: bool
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+    ratings_count: int = 0
+    likes_count: int = 0
+    dislikes_count: int = 0
+    recommendations_count: int = 0
+    watchlist_count: int = 0
+    watched_count: int = 0
+    addons_count: int = 0
+
+
+# --- Add-on Custom User Info ---
+
+
+class AddonUpsert(_ApiModel):
+    addon_key: str | None = Field(default=None, min_length=1, max_length=64, alias="addonKey")
+    addon_label: str = Field(..., min_length=1, max_length=80, alias="addonLabel")
+    addon_value: str = Field(default="", max_length=1000, alias="addonValue")
+    addon_meta: dict[str, Any] = Field(default_factory=dict, alias="addonMeta")
+
+
+class AddonResponse(_ApiModel):
+    id: Any
+    profile_id: str
+    addon_key: str
+    addon_label: str
+    addon_value: str
+    addon_meta: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+# --- Ratings ---
+
+
+class RatingUpsert(_ApiModel):
+    stars: int = Field(..., ge=1, le=5)
+    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    title: str = Field(default="", max_length=200)
+    review: str = Field(default="", max_length=2000)
+    source: str = Field(default="app", max_length=40)
+
+
+class RatingResponse(_ApiModel):
+    profile_id: str
+    tmdb_id: int
+    media_type: str
+    title: str
+    stars: int
+    review: str
+    source: str
+    rated_at: datetime
+    updated_at: datetime
+
+
+# --- Movie Lists (likes, dislikes, watchlist, watched, recommendation) ---
+
+
+class MovieListItemUpsert(_ApiModel):
+    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    title: str = Field(default="", max_length=200)
+    rating: int | None = Field(default=None, ge=1, le=5)
+    reason: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=1000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class MovieListItemResponse(_ApiModel):
+    profile_id: str
+    tmdb_id: int
+    media_type: str
+    list_type: ListType
+    title: str
+    rating: int | None = None
+    reason: str
+    notes: str
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+# --- Recommendations ---
+
+
+class RecommendationItem(_ApiModel):
+    tmdb_id: int = Field(..., gt=0, alias="tmdbId")
+    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    title: str = Field(default="", max_length=200)
+    score: float = 0.0
+    match_pct: int | None = Field(default=None, ge=0, le=100, alias="matchPct")
+    reason: str = Field(default="", max_length=500)
+    anchor_tmdb_id: int | None = Field(default=None, gt=0, alias="anchorTmdbId")
+    model_version: str = Field(default="stage0-v1", max_length=40, alias="modelVersion")
+
+
+class RecommendationBatchUpsert(_ApiModel):
+    items: list[RecommendationItem] = Field(default_factory=list, max_length=200)
+    replace_existing: bool = Field(default=True, alias="replaceExisting")
+
+
+class RecommendationResponse(_ApiModel):
+    profile_id: str
+    tmdb_id: int
+    media_type: str
+    title: str
+    score: float
+    match_pct: int | None = None
+    reason: str
+    anchor_tmdb_id: int | None = None
+    model_version: str
+    generated_at: datetime
+
+
+# --- Custom Items ---
+
+
+class CustomItemUpsert(_ApiModel):
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class CustomItemResponse(_ApiModel):
+    tmdb_id: int
+    profile_id: str
+    payload: dict[str, Any]
+    added_at: datetime
+
+
+# --- Full Netflix-Style Profile Overview ---
+
+
+class ProfileOverviewResponse(_ApiModel):
+    profile: ProfileSummaryResponse
+    likes: list[MovieListItemResponse]
+    ratings: list[RatingResponse]
+    recommendations: list[RecommendationResponse]
+    dislikes: list[dict[str, Any]]
+    watchlist: list[MovieListItemResponse]
+    watched: list[MovieListItemResponse]
+    addons: list[AddonResponse]
+    custom_items: list[CustomItemResponse]
+
+
+# --- Events & Impressions ---
+
+
+class EventIn(_ApiModel):
+    profile_id: str = Field(default="primary", min_length=1, max_length=64, alias="profileId")
+    event_type: EventType = Field(..., alias="eventType")
+    tmdb_id: int = Field(default=0, ge=0, alias="tmdbId")
+    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    value: float | None = None
+    meta: dict[str, Any] = Field(default_factory=dict)
+    device_class: str = Field(default="web", max_length=40, alias="deviceClass")
+    client_event_id: str = Field(..., min_length=1, max_length=160, alias="clientEventId")
+    created_at: datetime | None = Field(default=None, alias="createdAt")
+
+
+class EventBatchRequest(_ApiModel):
+    events: list[EventIn] = Field(..., min_length=1, max_length=500)
+
+
+class EventBatchResponse(_ApiModel):
+    status: str = "synced"
+    received: int
+    inserted: int
+    duplicates: int
+
+
+class ImpressionIn(_ApiModel):
+    profile_id: str = Field(default="primary", min_length=1, max_length=64, alias="profileId")
+    surface: str = Field(..., min_length=1, max_length=80)
+    position: int = Field(..., ge=0, le=1000)
+    tmdb_id: int = Field(..., ge=0, alias="tmdbId")
+    score: float | None = None
+    model_version: str = Field(default="stage0-v1", max_length=40, alias="modelVersion")
+    is_explore: bool = Field(default=False, alias="isExplore")
+    clicked: bool = False
+
+
+class ImpressionBatchRequest(_ApiModel):
+    impressions: list[ImpressionIn] = Field(..., min_length=1, max_length=500)
+
+
+class ImpressionBatchResponse(_ApiModel):
+    status: str = "ok"
+    inserted: int
+
+
+# --- RecSys Generation & Agentic RAG Concierge ---
+
+
+class RecommendationGenerateRequest(_ApiModel):
+    lang: str | None = Field(default=None, max_length=12)
+    platform: str | None = Field(default=None, max_length=60)
+    max_runtime: int | None = Field(default=None, ge=1, le=600, alias="maxRuntime")
+    top_k: int = Field(default=20, ge=1, le=100, alias="topK")
+    replace_existing: bool = Field(default=True, alias="replaceExisting")
+    use_embeddings: bool = Field(default=True, alias="useEmbeddings")
+
+
+class RecommendationRankedItem(_ApiModel):
+    tmdb_id: int = Field(..., gt=0)
+    title: str = Field(default="", max_length=200)
+    score: float = 0.0
+    match_pct: int = Field(default=0, ge=0, le=100)
+    why: str = Field(default="", max_length=500)
+    anchor_tmdb_id: int | None = Field(default=None, gt=0)
+    model_scores: dict[str, float] = Field(default_factory=dict)
+
+
+class RecommendationGenerateResponse(_ApiModel):
+    profile_id: str
+    model_version: str = Field(default="recsys-v1", max_length=64)
+    cold_start_stage: str = Field(default="cold", max_length=40)
+    active_models: list[str] = Field(default_factory=list)
+    latency_ms: float = 0.0
+    persisted_count: int = 0
+    items: list[RecommendationRankedItem] = Field(default_factory=list)
+
+
+class ConciergeRequest(_ApiModel):
+    query: str = Field(..., min_length=1, max_length=400)
+    lang: str | None = Field(default=None, max_length=12)
+    platform: str | None = Field(default=None, max_length=60)
+    max_runtime: int | None = Field(default=None, ge=1, le=600, alias="maxRuntime")
+    top_k: int = Field(default=10, ge=1, le=50, alias="topK")
+    use_llm: bool = Field(default=False, alias="useLlm")
+
+
+class ConciergeResponse(_ApiModel):
+    profile_id: str
+    model_version: str = Field(default="recsys-v1", max_length=64)
+    cold_start_stage: str = Field(default="cold", max_length=40)
+    active_models: list[str] = Field(default_factory=list)
+    latency_ms: float = 0.0
+    parsed_constraints: dict[str, Any] | None = None
+    critique_trace: dict[str, Any] | None = None
+    items: list[RecommendationRankedItem] = Field(default_factory=list)

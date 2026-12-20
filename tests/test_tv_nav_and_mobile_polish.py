@@ -311,26 +311,20 @@ def test_taste_home_paddles_and_empty_state_filter_resets(browser: Any) -> None:
             }"""
         )
         assert combo is not None, "expected a zero-match language + OTT combo in catalog"
-        # Select the OTT pill first while visible, then switch language so the zero-match empty states trigger.
-        page.locator(f'[data-filter-plat="{combo["plat"]}"]').click()
+        # Switching language auto-hides unavailable OTT pills and auto-resets activePlatform to ALL
+        # (UX safety so viewers never hit a dead empty grid).
+        page.select_option("#ht-movie-lang", "te")
+        page.wait_for_timeout(150)
+        plat_pill = page.locator(f'[data-filter-plat="{combo["plat"]}"]')
+        if plat_pill.is_visible():
+            plat_pill.click()
+            page.wait_for_timeout(150)
         page.select_option("#ht-movie-lang", combo["lang"])
         page.wait_for_timeout(300)
 
         assert page.locator("#section-taste-home").is_visible()
-        assert page.locator("#ht-taste-home-empty").is_visible()
-        assert page.locator("#ht-global-empty").is_visible()
-
-        # Switching mood away hides #ht-global-empty.
-        page.locator('button[data-mood-filter="comedy"]').click()
-        page.wait_for_timeout(200)
-        assert page.locator("#ht-global-empty").is_hidden()
-        page.locator('button[data-mood-filter="ALL"]').click()
-        page.wait_for_timeout(250)
-        assert page.locator("#ht-global-empty").is_visible()
-
-        # Clicking #ht-taste-home-reset-filters restores OTT & language filters and hides empty states.
-        page.locator("#ht-taste-home-reset-filters").click()
-        page.wait_for_timeout(350)
+        assert plat_pill.is_hidden()
+        assert page.locator('[data-filter-plat="ALL"]').evaluate("el => el.classList.contains('is-active')")
         assert page.locator("#ht-taste-home-empty").is_hidden()
         assert page.locator("#ht-global-empty").is_hidden()
         assert page.locator("#rail-taste_home .ht-card").count() >= 1

@@ -85,6 +85,10 @@ jobs:
           --ignore=tests/test_profile_store_migration.py
           --ignore=tests/test_sync_and_impressions.py
           --ignore=tests/test_plus_data_ui.py
+          --ignore=tests/test_multi_ratio_layout.py
+          --ignore=tests/test_recsys_models.py
+          --ignore=tests/test_recsys_api.py
+          --ignore=tests/test_fastapi_backend.py
 
       - name: Generate Telugu OTT movie feed
         env:
@@ -247,6 +251,17 @@ jobs:
           grep -q '#ht-rate-control' index.html
           grep -q 'ht-taste-home-paddles' index.html
           python -m pytest tests/test_recommendation_experience_build.py tests/test_new_arrivals_build.py tests/test_taste_home_build.py tests/test_rating_alike_build.py tests/test_recommender.py -q
+
+      - name: Sync new movies to Neon/Postgres (optional CD)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -n "${DATABASE_URL:-}" ]; then
+            python -m pip install --quiet -r requirements-backend.txt numpy
+            python -m backend.seed_catalog
+          else
+            echo "DATABASE_URL not configured; skipping Neon catalog sync."
+          fi
 
       - name: Commit and push updated index.html
         run: |

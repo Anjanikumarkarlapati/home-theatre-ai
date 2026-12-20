@@ -231,7 +231,24 @@ jobs:
               assert page.locator("#rail-taste_home .ht-card").count() >= 5, "taste rail has too few picks"
               assert re.match(r"^\d{4}-\d{2}-\d{2}$", daily_key), f"bad data-taste-daily: {daily_key!r}"
               assert count_text.startswith("Daily edit · "), f"bad daily count label: {count_text!r}"
-              print(f"Runtime daily-edit OK: {daily_key} | {count_text}")
+              picks_before = page.locator("#rail-taste_home .ht-card").evaluate_all(
+                  "els => els.map(e => e.getAttribute('data-movie-id') || e.textContent.trim().slice(0, 40))"
+              )
+              # Re-rate the first recommended pick 1/5 and confirm recommendations adapt live.
+              rec_card = page.locator("#rail-taste_home .ht-card").first
+              rec_card.scroll_into_view_if_needed()
+              rec_card.click()
+              page.wait_for_function("() => !document.getElementById('ht-modal-backdrop').hidden")
+              page.locator("#ht-rate-stars .ht-rate-star[data-value='1']").click()
+              page.wait_for_timeout(350)
+              page.keyboard.press("Escape")
+              page.wait_for_function("() => document.getElementById('ht-modal-backdrop').hidden")
+              page.wait_for_timeout(350)
+              picks_after = page.locator("#rail-taste_home .ht-card").evaluate_all(
+                  "els => els.map(e => e.getAttribute('data-movie-id') || e.textContent.trim().slice(0, 40))"
+              )
+              assert picks_after != picks_before, "rating a movie 1/5 did not update #rail-taste_home recommendations"
+              print(f"Runtime daily-edit & live re-rank OK: {daily_key} | {count_text}")
 
               assert page.locator("#ht-taste-home-empty").count() >= 1, "missing #ht-taste-home-empty in DOM"
               assert page.locator("#ht-global-empty").count() >= 1, "missing #ht-global-empty in DOM"

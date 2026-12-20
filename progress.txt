@@ -121,3 +121,27 @@
   - sloplint.mjs: 0 REFLEX (1 pre-existing waived real TMDB title "LGBT - A Legal Battle")
   - Security diff (e89516d..5292ee1): 0 innerHTML/outerHTML/document.write/eval/secrets
   Note: Figma live canvas sync pending user Figma MCP sign-in; live Gemini embedding benchmark deferred (HTTP 429 on earlier key); working.md and graphify-out/ left uncommitted.
+
+[2026-12-21T01:00:00+05:30] Swarm + Ralph Loop: Multi-Model Personal Profile RecSys + Agent Reach + REA (Tasks 31-36)
+  Deliverables:
+  - Task 31 (researcher): Appended Section 10 to docs/RECOMMENDATION_RESEARCH.md (lines 335-463, 53 unique verified URLs; agent-reach web/github/youtube-subtitle ok, reddit public-web returned UPSTREAM_BROKEN; context7 MCP unavailable to worker, substituted with official docs; people-data MCP not connected).
+  - Task 32 (rea-analyst): Created docs/REA_APP_ANALYSIS.md (174 lines; rea-agents@7.2.0 hit Node v24.13.1 vs ^24.22.1 gate, used Python zipfile/AXML/X.509/HTML/JS fallback). Flagged tracked tv-release.keystore, 4 missing OTT packages in HomeTheatreAI_v332.apk, missing CSP/SRI, 4-digit Math.random() pair code, and index.html 3.24 MB + 3.21 MB duplicate payload.
+  - Task 33 (ml-architect): Created recsys_models/ (__init__.py, _features.py, two_tower_ncf.py, sequential_rnn.py, sasrec_transformer.py, gan_hard_negatives.py, gbdt_ranker.py, agentic_rag.py, ensemble.py) and tests/test_recsys_models.py. Fixed 3 verifier-caught defects (#12/#13): ISO-8601 parse_ts in run_ablation(), word-boundary intent regexes, and critique_trace["passed"] tautology.
+  - Task 34 (backend-data): Created backend/routers/recommendations.py (POST /api/v1/profiles/{profile_id}/recommendations/generate and /concierge), updated backend/main.py, backend/schemas.py, backend/seed_catalog.py (metadata + optional .embedding_cache.json halfvec seed), and tests/test_recsys_api.py.
+  - Task 35 (backend-data): Created docs/RECSYS_ARCHITECTURE.md (86 lines, quoted-label Mermaid flowchart TD, model table, Neon pgvector halfvec(768) exact scan flow, security boundaries, unavailable MCP notes).
+  - Task 36 (verifier): Read-only verification + local security audit (coderabbit-secure MCP unavailable). Real .catalog_cache.json (1,302 items, 25 events, CPU, HistGradientBoostingRegressor fallback): warm fit_ms=474.0, rec_ms=597.4, rag_ms=773.9, peak_mb=3.30 (cold init peak_mb=102.59); rec/rag hallucinated=0, disliked_leaked=0, year>=2000 & is_released enforced.
+  Verification:
+  - pytest tests/test_recsys_models.py -q -> 12 passed in 51.11s
+  - pytest tests/test_recsys_api.py tests/test_fastapi_backend.py -q -> 11 passed, 1 warning
+  - pytest tests -q -> 295 passed, 3 failed (pre-existing untouched UI/catalog tests: test_tv_memory_hygiene_and_dpad_ergonomics, test_platform_pill_row_is_exactly_the_catalog_carried_set, test_taste_home_paddles_and_empty_state_filter_resets), 1 warning in 776.10s
+  Note: Changes left uncommitted for user review (do not stage working.md or .env). Live Neon DB, Android TV runtime, live gemini-3.8-flash, and xgboost were not run in this environment.
+
+2026-12-21 — Cross-Device Button Placement & Multi-Ratio Manual Implementation (/goal + /ralph-loop):
+- Created docs/BUTTON_PLACEMENT_MANUAL.md (v3.0, 13.6 KB, 8-ratio viewport matrix, 1,701-button + 4-remote inventory, 4-tier hierarchy, verified platform sources).
+- Created docs/superpowers/plans/2026-12-21-cross-device-button-manual.md (4 TDD tasks).
+- Created .agents/skills/home-theatre-button-manual/SKILL.md (reusable project skill).
+- Cross-linked docs/DESIGN_THESIS.md to v3.0 manual & plan.
+- Implemented CSS tokens (--tv-safe-x, --tv-safe-y, --stage-max-width: 1960px, --touch-min-target: 44px, --pointer-min-target: 24px), TV overscan safe padding on .ht-rail / .ht-helper-dock, and @media (min-width: 2100px) centered ultrawide theater stage cap in generate_feed.py; rebuilt index.html (HT_RENDER_ONLY=1 python generate_feed.py).
+- Added tests/test_multi_ratio_layout.py (RED: 3 failed, 9 passed -> GREEN: all passed) and wired it into .github/workflows/{ui-tests.yml,_python-tests.yml,weekly-update.yml}.
+- Verified: pytest tests/test_multi_ratio_layout.py tests/test_tv_nav_and_mobile_polish.py tests/test_taste_home.py tests/test_ott_platforms.py tests/test_generate_feed.py tests/test_voice_pairing.py -q -> 59 passed, 7 warnings in 973.39s (exit 0); all 6 workflow YAMLs parsed cleanly.
+- Status: local & uncommitted for user review (never commit working.md or .env).

@@ -993,7 +993,7 @@ def test_tv_memory_hygiene_and_dpad_ergonomics() -> None:
     assert "if (onlyLang) {" in html_out
     assert "if (candLang !== seedLang && !crossLanguage) return;" in html_out
     assert "similarAcrossLanguages" in html_out
-    assert "if (seedLang === \"te\" && cand.is_dub && !seedIsDub) return;" in html_out
+    assert "if (cand.is_dub && !seedIsDub) return;" in html_out
     assert "function getGlideTarget(el, axis)" in html_out
     assert "const baseLeft = getGlideTarget(rail, \"x\");" in html_out
     assert "Math.pow(1 - t, 3)" in html_out

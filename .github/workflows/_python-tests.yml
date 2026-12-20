@@ -98,7 +98,8 @@ jobs:
               tests/test_profile_store_migration.py \
               tests/test_sync_and_impressions.py \
               tests/test_plus_data_ui.py \
-              tests/test_multi_ratio_layout.py
+              tests/test_multi_ratio_layout.py \
+              tests/test_virtual_tv_e2e.py
           else
             python -m py_compile \
               recommender.py \
@@ -128,6 +129,7 @@ jobs:
               --ignore=tests/test_sync_and_impressions.py \
               --ignore=tests/test_plus_data_ui.py \
               --ignore=tests/test_multi_ratio_layout.py \
+              --ignore=tests/test_virtual_tv_e2e.py \
               --ignore=tests/test_recsys_models.py \
               --ignore=tests/test_recsys_api.py \
               --ignore=tests/test_fastapi_backend.py

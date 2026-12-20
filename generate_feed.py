@@ -13730,6 +13730,15 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       }}
       function newPairCode() {{
         let s = "";
+        if (window.crypto && typeof window.crypto.getRandomValues === "function") {{
+          const b = new Uint8Array(1);
+          while (s.length < 4) {{
+            window.crypto.getRandomValues(b);
+            if (b[0] < 250) s += String(b[0] % 10);
+          }}
+          return s;
+        }}
+        // Fallback only for legacy TV WebViews without Web Crypto.
         for (let i = 0; i < 4; i++) s += String(Math.floor(Math.random() * 10));
         return s;
       }}

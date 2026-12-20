@@ -27,6 +27,7 @@ on:
       - "tests/test_sync_and_impressions.py"
       - "tests/test_plus_data_ui.py"
       - "tests/test_multi_ratio_layout.py"
+      - "tests/test_virtual_tv_e2e.py"
       - "remote.html"
       - "voice-config.js"
       - ".github/workflows/ui-tests.yml"

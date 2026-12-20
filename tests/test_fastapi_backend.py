@@ -208,3 +208,36 @@ def test_optional_bearer_auth_guard(monkeypatch: pytest.MonkeyPatch) -> None:
         ).status_code
         == 200
     )
+
+
+def test_cors_preflight_allowlist_and_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HT_CORS_ORIGINS", "http://localhost:8000,https://anjanikumarkarlapati.github.io")
+    from backend.config import get_settings
+
+    get_settings.cache_clear() if hasattr(get_settings, "cache_clear") else None
+    cors_client = TestClient(create_app())
+
+    allowed_origin = "https://anjanikumarkarlapati.github.io"
+    preflight_ok = cors_client.options(
+        "/api/v1/profiles/primary/recommendations/generate",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert preflight_ok.status_code == 200
+    assert preflight_ok.headers.get("access-control-allow-origin") == allowed_origin
+    assert preflight_ok.headers.get("access-control-allow-credentials") != "true"
+    assert "POST" in (preflight_ok.headers.get("access-control-allow-methods") or "")
+
+    evil_origin = "https://evil.example"
+    preflight_bad = cors_client.options(
+        "/api/v1/profiles/primary/recommendations/generate",
+        headers={
+            "Origin": evil_origin,
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert preflight_bad.headers.get("access-control-allow-origin") is None
+    assert preflight_bad.headers.get("access-control-allow-origin") != "*"

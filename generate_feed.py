@@ -5869,7 +5869,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
     justify-content: center;
     text-align: center;
     min-height: 26px;
-    padding: 4px 6px;
+    padding: 4px 8px;
     font-size: 0.72rem;
     border-radius: var(--radius-sm);
     white-space: nowrap;
@@ -5928,8 +5928,8 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv) .ht-hero-meta {{ font-size: 0.84rem; margin-bottom: 8px; }}
   html:not(.ht-tv):not(.is-tv) .ht-hero-overview {{ font-size: 0.88rem; line-height: 1.4; margin-bottom: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
   html:not(.ht-tv):not(.is-tv) .ht-hero-actions .ht-btn {{ min-height: 36px; padding: 8px 16px; font-size: 0.84rem; border-radius: var(--radius-md); }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 8px; gap: 6px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 28px; padding: 4px 10px; font-size: 0.76rem; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 4px var(--gutter) 8px; gap: 8px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 28px; padding: 4px 8px; font-size: 0.76rem; }}
   html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 8px; padding: 8px 16px; }}
   html:not(.ht-tv):not(.is-tv) .ht-taste-onboard .ht-btn {{ min-height: 32px; padding: 4px 12px; font-size: 0.8rem; }}
   html:not(.ht-tv):not(.is-tv) .ht-rail-section {{ margin-top: 8px; }}
@@ -5944,7 +5944,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   html:not(.ht-tv):not(.is-tv) #ht-rails-container .ht-why-line,
   html:not(.ht-tv):not(.is-tv) .ht-quick-play {{ display: none; }}
   html:not(.ht-tv):not(.is-tv) .ht-ott-row {{ display: flex; flex-wrap: nowrap; overflow: hidden; gap: 4px; min-height: 22px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-ott-chip {{ padding: 2px 6px; font-size: 0.68rem; white-space: nowrap; }}
+  html:not(.ht-tv):not(.is-tv) .ht-ott-chip {{ padding: 4px 8px; font-size: 0.68rem; white-space: nowrap; }}
   html:not(.ht-tv):not(.is-tv) .ht-card-cta-row {{ margin-top: 2px; gap: 4px; }}
   html:not(.ht-tv):not(.is-tv) .ht-info-btn {{ width: 100%; min-height: 24px; padding: 4px 8px; font-size: 0.7rem; }}
   html:not(.ht-tv):not(.is-tv) .ht-modal {{ width: min(880px, 100%); grid-template-columns: 220px minmax(0, 1fr); }}
@@ -5962,7 +5962,7 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ font-size: 1.8rem; }}
   html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 2px var(--gutter) 4px; }}
-  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 4px; padding: 6px 12px; }}
+  html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 4px; padding: 8px 12px; }}
   html:not(.ht-tv):not(.is-tv) .ht-rail-section {{ margin-top: 4px; }}
   html:not(.ht-tv):not(.is-tv) .ht-rail {{ padding: 4px var(--gutter) 12px; }}
   html:not(.ht-tv):not(.is-tv) .ht-rail-sub {{ display: none; }}
@@ -6208,9 +6208,13 @@ html.ht-tv.ht-easy .ht-filter-bar .ht-profile-btn {{ min-height: 58px; font-size
   }}
   html:not(.ht-tv):not(.is-tv) .ht-hero {{
     margin: 12px var(--gutter) 12px;
-    min-height: 228px;
+    height: 276px;
+    min-height: 276px;
+    max-height: 276px;
     padding: 16px 16px;
+    overflow: hidden;
   }}
+  html:not(.ht-tv):not(.is-tv) .ht-hero-title {{ display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
   html:not(.ht-tv):not(.is-tv) .ht-genre-bar {{ padding: 2px var(--gutter) 8px; }}
   html:not(.ht-tv):not(.is-tv) .ht-genre-bar .ht-genre-pill {{ min-height: 44px; padding: 8px 12px; font-size: 0.82rem; }}
   html:not(.ht-tv):not(.is-tv) .ht-taste-onboard {{ margin: 4px var(--gutter) 12px; padding: 12px 16px; }}
@@ -8978,6 +8982,11 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         if (typeof searchOpen !== "undefined" && searchOpen) return;
         if (typeof viewAllOpen !== "undefined" && viewAllOpen) return;
         const active = document.activeElement;
+        if (!document.documentElement.classList.contains("ht-tv")
+            && document.documentElement.classList.contains("ht-input-pointer")
+            && (!active || active === document.body || active === document.documentElement)) {{
+          return; // pointer desktop load: do not paint a focus ring on Search before keyboard nav
+        }}
         if (active && active !== document.body && active !== document.documentElement
             && active.offsetParent !== null) {{
           return; // focus is still on a visible element — nothing to recover
@@ -11750,8 +11759,8 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           if (!matchesActiveFilters(cand, skip, false)) return;
           const score = tasteHomeScore(cand, model);
           if (score > 0.2) {{
-            // Small jitter (+-0.03) breaks ties daily without overriding clearly stronger matches.
-            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.06;
+            // Bounded daily rotation (+-0.05) rotates near-tied picks inside the top relevance band.
+            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.10;
             rows.push({{ cand: cand, score: score, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: score, isExplore: false }});
           }}
         }});
@@ -11773,7 +11782,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             const fresh = Number(cand.freshness || 0);
             const fbScore = bayesian * 1.2 + fresh * 0.55 + ((cand.actions || []).length ? 0.2 : 0) - negCos;
             if (fbScore <= 0.2) return;
-            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.06;
+            const dailyBoost = (tasteDailyHash(dailyKey + "|" + id + "|" + (cand.title || "")) - 0.5) * 0.10;
             cleanFallback.push({{ cand: cand, score: fbScore, dailyKey: dailyKey, dailyBoost: dailyBoost, band: 0, rankScore: fbScore, isExplore: true }});
           }});
           cleanFallback.sort((a, b) => b.score - a.score || b.dailyBoost - a.dailyBoost);
@@ -11786,13 +11795,14 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const topRawScore = Math.max.apply(null, rows.map((row) => row.score));
         const minRawScore = Math.min.apply(null, rows.map((row) => row.score));
         const relSpan = Math.max(0.001, topRawScore - minRawScore);
-        const bandWidth = 0.10;
+        const bandWidth = 0.16;
         rows.forEach((row) => {{
           row.band = Math.floor(Math.max(0, topRawScore - row.score) / bandWidth);
           row.rankScore = (topRawScore - row.band * bandWidth) + row.dailyBoost;
           row.normRel = (row.score - minRawScore) / relSpan;
         }});
         rows.sort((a, b) => a.band - b.band
+          || b.rankScore - a.rankScore
           || b.score - a.score
           || b.dailyBoost - a.dailyBoost);
         const exploitCap = Math.max(1, 13 - STAGE0_EXPLORE_SLOTS);
@@ -11828,7 +11838,9 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
               }}
               const dirPen = (dir && dirCounts[dir]) ? Math.min(0.28, dirCounts[dir] * 0.14) : 0;
               const runPen = (runMoods.length >= 2 && runMoods[runMoods.length - 1] === moodKey && runMoods[runMoods.length - 2] === moodKey) ? 0.22 : 0;
-              const mmr = row.dailyBoost + row.normRel * 0.65 - maxSim * 0.25 - dirPen - runPen;
+              const mmr = picked.length === 0
+                ? row.dailyBoost
+                : (row.dailyBoost + row.normRel * 0.45 - maxSim * 0.25 - dirPen - runPen);
               if (mmr > bestMmr) {{ bestMmr = mmr; bestIdx = i; }}
             }}
             if (bestIdx < 0) break;

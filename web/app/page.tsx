@@ -970,8 +970,11 @@ export default function HomePage() {
     return (
       <ProfileGate
         profiles={profiles}
+        catalogMovies={allMovies.length > 0 ? allMovies : moviesTe}
         onUnlock={handleUnlock}
         onAddProfile={handleAddProfile}
+        onUpdateProfile={handleUpdateProfile}
+        onSelectPrimaryLang={(lang) => setActiveLang(lang)}
       />
     );
   }

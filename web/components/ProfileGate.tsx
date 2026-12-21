@@ -1,27 +1,57 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
-import { createProfile } from "@/lib/profileStore";
+import {
+  createProfile,
+  toggleProfileListId,
+  updateProfileRating,
+} from "@/lib/profileStore";
 import { withBasePath } from "@/lib/apiClient";
-import type { Profile } from "@/lib/types";
+import type { Movie, Profile } from "@/lib/types";
 
 interface ProfileGateProps {
   profiles: Profile[];
+  catalogMovies?: Movie[];
   onUnlock: (profile: Profile) => void;
   onAddProfile: (profile: Profile) => void;
+  onUpdateProfile?: (profile: Profile) => void;
+  onSelectPrimaryLang?: (lang: "all" | "te" | "hi" | "en") => void;
 }
 
-export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGateProps) {
+const ONBOARD_LANGS: Array<{ key: "te" | "hi" | "en"; label: string }> = [
+  { key: "te", label: "Telugu" },
+  { key: "hi", label: "Hindi" },
+  { key: "en", label: "English" },
+];
+
+export function ProfileGate({
+  profiles,
+  catalogMovies = [],
+  onUnlock,
+  onAddProfile,
+  onUpdateProfile,
+  onSelectPrimaryLang,
+}: ProfileGateProps) {
   const [selected, setSelected] = useState<Profile | null>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Set password for an open existing profile (e.g., Anjani)
+  const [settingPwFor, setSettingPwFor] = useState<Profile | null>(null);
+  const [existingNewPw, setExistingNewPw] = useState("");
+  const [setPwError, setSetPwError] = useState<string | null>(null);
+
+  // 2-step Add Profile + Taste Onboarding wizard
   const [showAdd, setShowAdd] = useState(false);
+  const [addStep, setAddStep] = useState<1 | 2>(1);
   const [newName, setNewName] = useState("");
   const [newPass, setNewPass] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
+  const [selectedLangs, setSelectedLangs] = useState<Array<"te" | "hi" | "en">>(["te", "hi", "en"]);
+  const [favQuery, setFavQuery] = useState("");
+  const [favMovieIds, setFavMovieIds] = useState<number[]>([]);
 
   const pwInputRef = useRef<HTMLInputElement>(null);
 
@@ -31,10 +61,43 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
     }
   }, [selected]);
 
+  const onboardCandidates = useMemo(() => {
+    const langSet = new Set(selectedLangs.length > 0 ? selectedLangs : ["te", "hi", "en"]);
+    const q = favQuery.trim().toLowerCase();
+    return catalogMovies
+      .filter((m) => {
+        if (!langSet.has(m.lang_code as "te" | "hi" | "en")) return false;
+        if (q) {
+          const hay = `${m.title} ${m.director || ""} ${m.cast || ""} ${m.genres.join(" ")}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.bayesian_quality || 0) - (a.bayesian_quality || 0))
+      .slice(0, 12);
+  }, [catalogMovies, selectedLangs, favQuery]);
+
+  const toggleLang = (lang: "te" | "hi" | "en") => {
+    setSelectedLangs((prev) =>
+      prev.includes(lang)
+        ? prev.length > 1
+          ? prev.filter((l) => l !== lang)
+          : prev
+        : [...prev, lang]
+    );
+  };
+
+  const toggleFavMovie = (movieId: number) => {
+    setFavMovieIds((prev) =>
+      prev.includes(movieId) ? prev.filter((id) => id !== movieId) : [...prev, movieId]
+    );
+  };
+
   const handleSelectProfile = (p: Profile) => {
     setError(null);
     setPassword("");
     setShowAdd(false);
+    setSettingPwFor(null);
     if (!p.passwordHash) {
       onUnlock(p);
       return;
@@ -46,7 +109,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
     e.preventDefault();
     if (!selected || !selected.passwordHash) return;
     if (!password) {
-      setError("Enter your password to unlock.");
+      setError("Enter your password to unlock");
       return;
     }
     setBusy(true);
@@ -54,7 +117,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
     try {
       const ok = await verifyPassword(password, selected.passwordHash);
       if (!ok) {
-        setError("Incorrect password. Please try again.");
+        setError("Incorrect password, try again");
         setPassword("");
         pwInputRef.current?.focus();
         return;
@@ -65,25 +128,78 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
     }
   };
 
-  const handleAddSubmit = async (e: React.FormEvent) => {
+  const handleSetExistingPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingPwFor || !onUpdateProfile) return;
+    if (!existingNewPw || existingNewPw.length > 128) {
+      setSetPwError("Enter a password between 1 and 128 characters");
+      return;
+    }
+    setBusy(true);
+    setSetPwError(null);
+    try {
+      const hash = await hashPassword(existingNewPw);
+      const updated = { ...settingPwFor, passwordHash: hash };
+      onUpdateProfile(updated);
+      setExistingNewPw("");
+      setSettingPwFor(null);
+      onUnlock(updated);
+    } catch (err) {
+      setSetPwError(err instanceof Error ? err.message : "Could not save password");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStep1Next = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newName.trim();
     if (!clean) {
-      setAddError("Profile name is required.");
+      setAddError("Profile name is required");
+      return;
+    }
+    setAddError(null);
+    if (catalogMovies.length > 0) {
+      setAddStep(2);
+    } else {
+      void finalizeNewProfile([]);
+    }
+  };
+
+  const finalizeNewProfile = async (pickedIds: number[]) => {
+    const clean = newName.trim();
+    if (!clean) {
+      setAddError("Profile name is required");
+      setAddStep(1);
       return;
     }
     setBusy(true);
     setAddError(null);
     try {
       const pwHash = newPass.length > 0 ? await hashPassword(newPass) : null;
-      const profile = createProfile(clean, pwHash);
+      let profile = createProfile(clean, pwHash);
+      const nowMs = Date.now();
+      for (const id of pickedIds) {
+        profile = updateProfileRating(profile, id, 5, nowMs);
+        if (!profile.data.likes.includes(id)) {
+          profile = toggleProfileListId(profile, "likes", id);
+        }
+      }
       onAddProfile(profile);
+      if (selectedLangs.length === 1) {
+        onSelectPrimaryLang?.(selectedLangs[0]);
+      } else if (selectedLangs.length > 1) {
+        onSelectPrimaryLang?.("all");
+      }
       setNewName("");
       setNewPass("");
+      setFavQuery("");
+      setFavMovieIds([]);
+      setAddStep(1);
       setShowAdd(false);
       onUnlock(profile);
     } catch (err) {
-      setAddError(err instanceof Error ? err.message : "Could not create profile.");
+      setAddError(err instanceof Error ? err.message : "Could not create profile");
     } finally {
       setBusy(false);
     }
@@ -95,7 +211,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
       role="dialog"
       aria-modal="true"
       aria-labelledby="ht-gate-title"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e0d0b] px-4 py-8 text-[#f0ebe1]"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto bg-[#0e0d0b] px-4 py-8 text-[#f0ebe1]"
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col items-center text-center">
         <div className="mb-6 flex items-center gap-3">
@@ -111,45 +227,65 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
 
         <h1
           id="ht-gate-title"
-          className="text-3xl font-bold tracking-tight text-[#f0ebe1] sm:text-4xl"
+          className="text-3xl font-semibold tracking-tight text-[#f0ebe1] sm:text-4xl"
         >
-          Who&apos;s watching?
+          {showAdd && addStep === 2 ? "Pick your taste" : "Who\u2019s watching?"}
         </h1>
         <p className="mt-2 max-w-md text-sm text-[#b5ada0]">
-          Household privacy gate — each profile keeps its own Taste Home, personal recommendations, and ratings.
+          {showAdd && addStep === 2
+            ? "Choose languages and favorite movies so your first recommendations are ready right away"
+            : "Each profile keeps its own Taste Home, personal recommendations, and ratings"}
         </p>
 
-        {!selected && !showAdd && (
+        {!selected && !showAdd && !settingPwFor && (
           <div className="mt-8 grid w-full grid-cols-2 gap-4 sm:flex sm:flex-wrap sm:justify-center">
             {profiles.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                data-profile-id={p.id}
-                onClick={() => handleSelectProfile(p)}
-                className="group flex min-h-[132px] min-w-[132px] flex-col items-center justify-center gap-3 rounded-2xl border border-[#f0ebe1]/12 bg-[#1b1916] px-5 py-5 transition-colors hover:border-[#e66c49] hover:bg-[#25221d]"
-              >
-                <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[#25221d] text-2xl font-bold text-[#f0ebe1] ring-2 ring-[#f0ebe1]/15 group-hover:ring-[#e66c49]">
-                  {p.name.charAt(0).toUpperCase()}
-                  {p.passwordHash && (
-                    <span
-                      title="Password locked"
-                      aria-label="Password locked"
-                      className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0e0d0b] bg-[#c9a461] text-[11px] font-bold text-[#0e0d0b]"
-                    >
-                      🔒
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-col items-center">
-                  <span className="text-base font-semibold text-[#f0ebe1]">{p.name}</span>
-                  {p.isPrimary && (
-                    <span className="text-[11px] uppercase tracking-wider text-[#c9a461]">
-                      Primary
-                    </span>
-                  )}
-                </div>
-              </button>
+              <div key={p.id} className="flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  data-profile-id={p.id}
+                  onClick={() => handleSelectProfile(p)}
+                  className="group flex min-h-[132px] min-w-[132px] flex-col items-center justify-center gap-3 rounded-2xl border border-[#f0ebe1]/12 bg-[#1b1916] px-5 py-5 transition-colors hover:border-[#e66c49] hover:bg-[#25221d]"
+                >
+                  <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[#25221d] text-2xl font-semibold text-[#f0ebe1] ring-2 ring-[#f0ebe1]/15 group-hover:ring-[#e66c49]">
+                    {p.name.charAt(0).toUpperCase()}
+                    {p.passwordHash && (
+                      <span
+                        title="Password locked"
+                        aria-label="Password locked"
+                        className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0e0d0b] bg-[#c9a461] text-[#0e0d0b]"
+                      >
+                        <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                          <rect x="4.5" y="9" width="11" height="8" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                          <path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                        </svg>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-col items-center">
+                    <span className="text-base font-semibold text-[#f0ebe1]">{p.name}</span>
+                    {p.isPrimary && (
+                      <span className="text-xs font-medium text-[#c9a461]">
+                        Primary
+                      </span>
+                    )}
+                  </div>
+                </button>
+                {!p.passwordHash && onUpdateProfile && (
+                  <button
+                    type="button"
+                    data-set-pw-profile={p.id}
+                    onClick={() => {
+                      setSettingPwFor(p);
+                      setExistingNewPw("");
+                      setSetPwError(null);
+                    }}
+                    className="min-h-[32px] rounded-lg px-2.5 text-xs font-medium text-[#8f877b] transition-colors hover:text-[#c9a461]"
+                  >
+                    Set password
+                  </button>
+                )}
+              </div>
             ))}
 
             <button
@@ -157,16 +293,72 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
               id="ht-gate-add-btn"
               onClick={() => {
                 setShowAdd(true);
+                setAddStep(1);
                 setSelected(null);
+                setSettingPwFor(null);
+                setAddError(null);
               }}
-              className="flex min-h-[132px] min-w-[132px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[#f0ebe1]/25 bg-[#141210] px-5 py-5 text-[#b5ada0] transition-colors hover:border-[#f0ebe1]/60 hover:text-[#f0ebe1]"
+              className="flex min-h-[132px] min-w-[132px] flex-col items-center justify-center gap-3 self-start rounded-2xl border border-dashed border-[#f0ebe1]/25 bg-[#141210] px-5 py-5 text-[#b5ada0] transition-colors hover:border-[#f0ebe1]/60 hover:text-[#f0ebe1]"
             >
               <span className="flex h-16 w-16 items-center justify-center rounded-full border border-[#f0ebe1]/20 text-3xl font-light">
                 +
               </span>
-              <span className="text-sm font-medium">Add Profile</span>
+              <span className="text-sm font-medium">Add profile</span>
             </button>
           </div>
+        )}
+
+        {settingPwFor && (
+          <form
+            id="ht-gate-set-pw-form"
+            onSubmit={handleSetExistingPassword}
+            className="mt-8 w-full max-w-sm rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-left"
+          >
+            <h2 className="text-lg font-semibold text-[#f0ebe1]">
+              Set password for {settingPwFor.name}
+            </h2>
+            <p className="mt-1 text-xs text-[#8f877b]">
+              Stored locally with salted PBKDF2-SHA256
+            </p>
+            <label htmlFor="ht-existing-pw-input" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+              New password
+            </label>
+            <input
+              id="ht-existing-pw-input"
+              type="password"
+              value={existingNewPw}
+              onChange={(e) => setExistingNewPw(e.target.value)}
+              placeholder="Choose a password"
+              maxLength={128}
+              autoFocus
+              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
+            />
+            {setPwError && (
+              <p role="alert" className="mt-2 text-sm font-medium text-[#f07e5d]">
+                {setPwError}
+              </p>
+            )}
+            <div className="mt-5 flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+              >
+                {busy ? "Saving" : "Save and enter"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingPwFor(null);
+                  setExistingNewPw("");
+                  setSetPwError(null);
+                }}
+                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         )}
 
         {selected && (
@@ -176,7 +368,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
             className="mt-8 w-full max-w-sm rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-left"
           >
             <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#25221d] text-lg font-bold text-[#c9a461]">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#25221d] text-lg font-semibold text-[#c9a461]">
                 {selected.name.charAt(0).toUpperCase()}
               </div>
               <div>
@@ -196,7 +388,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter password"
               autoComplete="current-password"
-              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
+              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
             />
 
             {error && (
@@ -213,9 +405,9 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
               <button
                 type="submit"
                 disabled={busy}
-                className="min-h-[48px] flex-1 rounded-xl bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
               >
-                {busy ? "Unlocking..." : "Unlock"}
+                {busy ? "Unlocking" : "Unlock"}
               </button>
               <button
                 type="button"
@@ -224,7 +416,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
                   setPassword("");
                   setError(null);
                 }}
-                className="min-h-[48px] rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] hover:border-[#f0ebe1]/45"
+                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] hover:border-[#f0ebe1]/45"
               >
                 Back
               </button>
@@ -232,13 +424,16 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
           </form>
         )}
 
-        {showAdd && (
+        {showAdd && addStep === 1 && (
           <form
             id="ht-gate-add-form"
-            onSubmit={handleAddSubmit}
+            onSubmit={handleStep1Next}
             className="mt-8 w-full max-w-sm rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-left"
           >
-            <h2 className="text-lg font-semibold text-[#f0ebe1]">Create Household Profile</h2>
+            <div className="mb-1 text-xs font-medium text-[#c9a461] tabular-nums">
+              Step 1 of 2
+            </div>
+            <h2 className="text-lg font-semibold text-[#f0ebe1]">Create profile</h2>
             <label htmlFor="ht-new-profile-name" className="mt-4 block text-xs font-medium text-[#b5ada0]">
               Profile name
             </label>
@@ -249,7 +444,8 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
               onChange={(e) => setNewName(e.target.value)}
               placeholder="e.g. Kids, Mom, Guest"
               maxLength={40}
-              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
+              autoFocus
+              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
             />
 
             <label htmlFor="ht-new-profile-pw" className="mt-4 block text-xs font-medium text-[#b5ada0]">
@@ -262,7 +458,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
               onChange={(e) => setNewPass(e.target.value)}
               placeholder="Leave blank for open profile"
               maxLength={128}
-              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
+              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
             />
 
             {addError && (
@@ -275,22 +471,145 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
               <button
                 type="submit"
                 disabled={busy}
-                className="min-h-[48px] flex-1 rounded-xl bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d] disabled:opacity-60"
+                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
               >
-                {busy ? "Creating..." : "Create & Enter"}
+                {catalogMovies.length > 0 ? "Next: Taste setup" : busy ? "Creating" : "Create and enter"}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setShowAdd(false);
+                  setAddStep(1);
                   setAddError(null);
                 }}
-                className="min-h-[48px] rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
+                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
               >
                 Cancel
               </button>
             </div>
           </form>
+        )}
+
+        {showAdd && addStep === 2 && (
+          <div
+            id="ht-gate-onboard-form"
+            className="mt-8 w-full max-w-2xl rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-5 text-left sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-[#c9a461] tabular-nums">
+                  Step 2 of 2 · {favMovieIds.length} selected
+                </div>
+                <h2 className="text-lg font-semibold text-[#f0ebe1]">
+                  Languages and favorite movies for {newName.trim()}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddStep(1)}
+                className="min-h-[36px] rounded-lg border border-[#f0ebe1]/15 bg-[#141210] px-3 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+              >
+                Back
+              </button>
+            </div>
+
+            {/* 3 Language Picker */}
+            <div className="mt-4">
+              <div className="mb-2 text-xs font-medium text-[#b5ada0]">
+                Languages you watch
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {ONBOARD_LANGS.map((lang) => {
+                  const active = selectedLangs.includes(lang.key);
+                  return (
+                    <button
+                      key={lang.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleLang(lang.key)}
+                      className={`min-h-[44px] rounded-lg border px-3 text-sm font-medium transition-colors ${
+                        active
+                          ? "border-[#e66c49] bg-[#e66c49] text-[#0e0d0b]"
+                          : "border-[#f0ebe1]/15 bg-[#141210] text-[#b5ada0] hover:text-[#f0ebe1]"
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Favorite Movie Picker */}
+            <div className="mt-5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#b5ada0]">
+                  Pick 3 or more movies you love (saves as 5-star likes)
+                </span>
+              </div>
+              <input
+                type="search"
+                value={favQuery}
+                onChange={(e) => setFavQuery(e.target.value)}
+                placeholder="Search favorite movies"
+                aria-label="Search favorite movies"
+                className="mb-3 min-h-[44px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-3 text-sm text-[#f0ebe1] placeholder:text-[#8f877b]"
+              />
+              <div className="grid max-h-[260px] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
+                {onboardCandidates.map((mv) => {
+                  const picked = favMovieIds.includes(mv.id);
+                  return (
+                    <button
+                      key={mv.id}
+                      type="button"
+                      aria-pressed={picked}
+                      onClick={() => toggleFavMovie(mv.id)}
+                      className={`flex min-h-[56px] flex-col justify-center rounded-lg border p-2.5 text-left transition-colors ${
+                        picked
+                          ? "border-[#c9a461] bg-[#c9a461]/15 text-[#f0ebe1]"
+                          : "border-[#f0ebe1]/10 bg-[#141210] text-[#f0ebe1] hover:border-[#f0ebe1]/35"
+                      }`}
+                    >
+                      <span className="line-clamp-1 text-xs font-semibold">{mv.title}</span>
+                      <span className="mt-0.5 text-[11px] tabular-nums text-[#8f877b]">
+                        {mv.year} · {mv.lang_code.toUpperCase()}
+                        {picked ? " · Selected" : ""}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {addError && (
+              <p role="alert" className="mt-3 text-sm font-medium text-[#f07e5d]">
+                {addError}
+              </p>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void finalizeNewProfile(favMovieIds)}
+                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+              >
+                {busy
+                  ? "Creating profile"
+                  : favMovieIds.length > 0
+                    ? `Save and get recommendations (${favMovieIds.length})`
+                    : "Save and enter"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void finalizeNewProfile([])}
+                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+              >
+                Skip for now
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>

@@ -1,0 +1,267 @@
+"""Export Home Theatre AI catalog into split static JSON files for Next.js (`web/public/data/`).
+
+Outputs:
+  - meta.json         (build_day, counts, menu, new_arrivals, classics_2000s, monthly, classifier_model)
+  - catalog.json      (all publishable movies across all languages)
+  - catalog-te.json   (Telugu split for fast cold-start hydration)
+  - catalog-hi.json   (Hindi split)
+  - catalog-en.json   (English split)
+
+Hard invariants:
+  - year >= 2000 across all languages
+  - is_released == True relative to build_day
+  - zero duplicate TMDB IDs
+  - deterministic JSON ordering
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from generate_feed import _is_publishable_movie, _normalize_legacy_feeds
+from recommender import MIN_RELEASE_YEAR, is_released, movie_release_year
+from recsys_models._features import extract_static_signals, flatten_catalog_cache
+
+DEFAULT_INDEX_HTML = ROOT / "index.html"
+DEFAULT_CACHE_PATH = ROOT / ".catalog_cache.json"
+DEFAULT_OUT_DIR = ROOT / "web" / "public" / "data"
+
+
+def _extract_embedded_json(html: str, script_id: str) -> Any | None:
+    pattern = rf'<script[^>]*id="{re.escape(script_id)}"[^>]*>(.*?)</script>'
+    match = re.search(pattern, html, re.S)
+    if not match:
+        return None
+    raw = (match.group(1) or "").strip()
+    if not raw:
+        return None
+    return json.loads(raw)
+
+
+def _extract_build_day(html: str) -> date:
+    stamp = re.search(r"Refreshed (\d{4}-\d{2}-\d{2})", html)
+    if stamp:
+        try:
+            return date.fromisoformat(stamp.group(1))
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc).date()
+
+
+def _parse_score_num(raw_score: Any) -> float:
+    if isinstance(raw_score, (int, float)):
+        return float(raw_score)
+    text = str(raw_score or "").strip()
+    if not text:
+        return 0.0
+    m = re.match(r"(\d+(?:\.\d+)?)", text)
+    return float(m.group(1)) if m else 0.0
+
+
+def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_day: date) -> dict[str, Any]:
+    out = dict(movie)
+    mid = int(out["id"])
+    yr = movie_release_year(out) or int(str(out.get("year") or out.get("release_date") or "0")[:4])
+    out["id"] = mid
+    out["year"] = str(yr)
+    out["is_released"] = bool(is_released(out.get("release_date"), build_day))
+    out["bayesian_quality"] = round(float(bayesian_quality), 5)
+    out["score_num"] = round(_parse_score_num(out.get("score")), 2)
+    out["lang_code"] = str(out.get("lang_code") or out.get("original_language") or "te").strip().lower()
+    out["moods"] = list(out.get("moods") or [])
+    out["genres"] = list(out.get("genres") or [])
+    out["platforms"] = list(out.get("platforms") or [])
+    out["categories"] = list(out.get("categories") or [])
+    out["actions"] = list(out.get("actions") or [])
+    out["social"] = out.get("social") if isinstance(out.get("social"), dict) else {}
+    out["classifier"] = out.get("classifier") if isinstance(out.get("classifier"), dict) else {}
+    return out
+
+
+def _load_source_catalog(
+    index_html_path: Path,
+    cache_path: Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], date]:
+    menu: list[dict[str, Any]] = []
+    classifier_model: dict[str, Any] = {}
+    build_day = datetime.now(timezone.utc).date()
+    raw_items: list[dict[str, Any]] = []
+
+    if index_html_path.exists():
+        html = index_html_path.read_text(encoding="utf-8")
+        build_day = _extract_build_day(html)
+        embedded_catalog = _extract_embedded_json(html, "ht-catalog-data")
+        embedded_menu = _extract_embedded_json(html, "ht-menu-data")
+        embedded_model = _extract_embedded_json(html, "ht-classifier-model")
+        if isinstance(embedded_catalog, dict):
+            raw_items = list(embedded_catalog.values())
+        elif isinstance(embedded_catalog, list):
+            raw_items = list(embedded_catalog)
+        if isinstance(embedded_menu, list):
+            menu = embedded_menu
+        if isinstance(embedded_model, dict):
+            classifier_model = embedded_model
+
+    if not raw_items and cache_path.exists():
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        if isinstance(cache, dict) and ("family_telugu" in cache or "my_taste" in cache) and "mood_rails" not in cache:
+            normalized = _normalize_legacy_feeds(cache)
+            raw_items = list(normalized.get("fresh_ott") or []) + list(normalized.get("social_trending") or [])
+        else:
+            raw_items = flatten_catalog_cache(cache)
+
+    return raw_items, menu, classifier_model, build_day
+
+
+def _dedupe_and_filter(raw_items: list[dict[str, Any]], build_day: date) -> list[dict[str, Any]]:
+    seen: set[int] = set()
+    kept: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        if not _is_publishable_movie(item, build_day):
+            continue
+        try:
+            mid = int(item.get("id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if mid <= 0 or mid in seen:
+            continue
+        yr = movie_release_year(item)
+        if yr is None or yr < MIN_RELEASE_YEAR:
+            continue
+        if not is_released(item.get("release_date"), build_day):
+            continue
+        seen.add(mid)
+        kept.append(item)
+    return kept
+
+
+def _write_json(path: Path, data: Any) -> int:
+    text = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    path.write_text(text, encoding="utf-8")
+    return len(text.encode("utf-8"))
+
+
+def export_web_catalog(
+    *,
+    index_html_path: Path = DEFAULT_INDEX_HTML,
+    cache_path: Path = DEFAULT_CACHE_PATH,
+    out_dir: Path = DEFAULT_OUT_DIR,
+) -> dict[str, Any]:
+    raw_items, menu, classifier_model, build_day = _load_source_catalog(index_html_path, cache_path)
+    filtered = _dedupe_and_filter(raw_items, build_day)
+
+    if not filtered:
+        raise RuntimeError("No publishable movies found to export.")
+
+    static = extract_static_signals(filtered, today=build_day)
+    qualities = static.get("bayesian_quality")
+    enriched = [
+        _ensure_movie_fields(mv, float(qualities[idx]) if qualities is not None and idx < len(qualities) else 0.5, build_day)
+        for idx, mv in enumerate(filtered)
+    ]
+
+    # Deterministic sort: newest release date first, then Bayesian quality, then ID
+    enriched.sort(
+        key=lambda m: (
+            -(int(m.get("year") or 0)),
+            -float(m.get("bayesian_quality") or 0.0),
+            int(m["id"]),
+        )
+    )
+
+    by_lang: dict[str, list[dict[str, Any]]] = {"te": [], "hi": [], "en": []}
+    counts_by_lang: Counter[str] = Counter()
+    for mv in enriched:
+        lc = mv["lang_code"]
+        counts_by_lang[lc] += 1
+        if lc in by_lang:
+            by_lang[lc].append(mv)
+
+    # Curated ID lists for fast initial rails without duplicating movie payloads
+    new_arrivals = [
+        int(m["id"])
+        for m in sorted(
+            [x for x in enriched if x.get("is_new") or "fresh_ott" in x["categories"]],
+            key=lambda x: (str(x.get("release_date") or ""), float(x.get("bayesian_quality") or 0.0)),
+            reverse=True,
+        )[:40]
+    ]
+    classics_2000s = [
+        int(m["id"])
+        for m in sorted(
+            [x for x in enriched if "classics_2000s" in x["moods"] or (2000 <= int(x["year"]) <= 2012)],
+            key=lambda x: float(x.get("bayesian_quality") or 0.0),
+            reverse=True,
+        )[:40]
+    ]
+    monthly: dict[str, list[int]] = {str(m): [] for m in range(1, 13)}
+    for mv in enriched:
+        rd = str(mv.get("release_date") or "")
+        if len(rd) >= 7 and rd[5:7].isdigit() and int(mv["year"]) == build_day.year:
+            month_num = int(rd[5:7])
+            if 1 <= month_num <= 12:
+                monthly[str(month_num)].append(int(mv["id"]))
+
+    if not menu:
+        menu = [
+            {"key": "ALL", "label": "All Telugu", "color": "#9aa4ff"},
+            {"key": "comedy", "label": "Comedy", "color": "#f6ad55"},
+            {"key": "thriller", "label": "Thriller", "color": "#e66c49"},
+            {"key": "family", "label": "Family", "color": "#63b58b"},
+            {"key": "romance", "label": "Romance", "color": "#ec4899"},
+            {"key": "drama", "label": "Drama", "color": "#c9a461"},
+            {"key": "action", "label": "Action", "color": "#ef4444"},
+        ]
+
+    meta: dict[str, Any] = {
+        "build_day": build_day.isoformat(),
+        "total_movies": len(enriched),
+        "counts_by_lang": dict(sorted(counts_by_lang.items())),
+        "menu": menu,
+        "new_arrivals": new_arrivals,
+        "classics_2000s": classics_2000s,
+        "monthly": monthly,
+        "classifier_model": classifier_model,
+    }
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sizes = {
+        "meta.json": _write_json(out_dir / "meta.json", meta),
+        "catalog.json": _write_json(out_dir / "catalog.json", enriched),
+        "catalog-te.json": _write_json(out_dir / "catalog-te.json", by_lang["te"]),
+        "catalog-hi.json": _write_json(out_dir / "catalog-hi.json", by_lang["hi"]),
+        "catalog-en.json": _write_json(out_dir / "catalog-en.json", by_lang["en"]),
+    }
+    return {"build_day": build_day.isoformat(), "total_movies": len(enriched), "counts_by_lang": dict(counts_by_lang), "sizes": sizes}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Export split static JSON catalog for Next.js.")
+    parser.add_argument("--index-html", type=Path, default=DEFAULT_INDEX_HTML)
+    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_PATH)
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    args = parser.parse_args(argv)
+    summary = export_web_catalog(
+        index_html_path=args.index_html,
+        cache_path=args.cache,
+        out_dir=args.out_dir,
+    )
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

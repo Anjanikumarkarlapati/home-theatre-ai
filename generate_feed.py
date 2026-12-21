@@ -13163,6 +13163,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         }}
         if (modalEl && modalIsOpen) modalEl.scrollTop = prevModalScroll;
         if (rateControl && modalIsOpen) rateControl.focus({{ preventScroll: true }});
+        if (window.renderMuseStrip) window.renderMuseStrip();
       }}
 
       if (rateControl) {{
@@ -13186,6 +13187,16 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       window.getViewAllMovies = getViewAllMovies;
       window.ratingRecencyWeight = ratingRecencyWeight;
       window.tasteMatchPct = tasteMatchPct;
+      window.HT_MUSE_DATA = function () {{
+        return {{
+          list: typeof CATALOG_LIST !== "undefined" ? CATALOG_LIST : [],
+          catalog: typeof CATALOG !== "undefined" ? CATALOG : {{}},
+          ratings: getRatings(),
+          likes: getLikes(),
+          hidden: allHidden(),
+          open: typeof openMovieModal === "function" ? openMovieModal : null,
+        }};
+      }};
       function rollForTonight() {{
         const skip = allHidden();
         const likedSet = getLikes();
@@ -14692,6 +14703,465 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
         const st = window.ProfileStore.migrateLegacy();
         statusEl.textContent = "Synced legacy data: " + st.ratings.size + " ratings, " + st.likes.size + " likes";
       }});
+    }})();
+  </script>
+  <style>
+  .ht-pg-backdrop {{
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: var(--bg-deep);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px max(16px, var(--tv-safe-x)) 24px;
+    overflow-y: auto;
+  }}
+  .ht-pg-backdrop[hidden] {{ display: none !important; }}
+  .ht-pg-card {{
+    width: min(640px, 100%);
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    padding: 28px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }}
+  .ht-pg-title {{ margin: 0; font-size: 1.75rem; font-weight: 600; text-align: center; letter-spacing: -0.02em; }}
+  .ht-pg-sub {{ margin: 4px 0 0; font-size: 0.9rem; color: var(--ink-secondary); text-align: center; }}
+  .ht-pg-grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    gap: 12px;
+  }}
+  .ht-pg-prof {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-height: 120px;
+    padding: 16px 12px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line-subtle);
+    background: var(--bg-card);
+    color: var(--ink-primary);
+    cursor: pointer;
+    font: inherit;
+    touch-action: manipulation;
+  }}
+  .ht-pg-prof:hover {{ background: var(--bg-card-hover); border-color: var(--line-strong); }}
+  .ht-pg-prof:focus-visible {{ outline: 3px solid var(--focus-ring); outline-offset: 2px; }}
+  .ht-pg-avatar {{
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-md);
+    display: grid;
+    place-items: center;
+    font-size: 1.35rem;
+    font-weight: 600;
+    color: var(--ink-on-accent);
+  }}
+  .ht-pg-name {{ font-size: 0.95rem; font-weight: 600; }}
+  .ht-pg-lock {{ font-size: 0.72rem; font-family: var(--font-mono); color: var(--ink-muted); }}
+  .ht-pg-add {{ border-style: dashed; color: var(--ink-secondary); }}
+  .ht-pg-form {{ display: flex; flex-direction: column; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line-subtle); }}
+  .ht-pg-input {{
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    font: inherit;
+    font-size: 0.95rem;
+  }}
+  .ht-pg-input:focus-visible {{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }}
+  .ht-pg-err {{ margin: 0; font-size: 0.85rem; color: #f08a71; }}
+  .ht-pg-actions {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+  .ht-pg-actions .ht-btn {{ min-height: 44px; flex: 1 1 120px; }}
+  .ht-muse-section {{ margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line-subtle); }}
+  .ht-muse-head {{ display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }}
+  .ht-muse-head h3 {{ margin: 0; font-size: 1rem; font-weight: 600; }}
+  .ht-muse-sub {{ margin: 0; font-size: 0.78rem; color: var(--ink-muted); }}
+  .ht-muse-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }}
+  .ht-muse-card {{
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-subtle);
+    background: var(--bg-card);
+    color: var(--ink-primary);
+    font: inherit;
+    cursor: pointer;
+    min-height: 44px;
+  }}
+  .ht-muse-card:hover {{ background: var(--bg-card-hover); border-color: var(--line-strong); }}
+  .ht-muse-card:focus-visible {{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }}
+  .ht-muse-title {{ font-size: 0.9rem; font-weight: 600; }}
+  .ht-muse-meta {{ font-size: 0.74rem; font-family: var(--font-mono); color: var(--ink-muted); }}
+  .ht-muse-why {{ font-size: 0.76rem; color: var(--accent-match); line-height: 1.35; }}
+  @media (max-width: 680px) {{
+    .ht-muse-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+  }}
+  </style>
+  <div class="ht-pg-backdrop" id="ht-profile-gate" role="dialog" aria-modal="true" aria-labelledby="ht-pg-heading" hidden>
+    <div class="ht-pg-card">
+      <div>
+        <h2 class="ht-pg-title" id="ht-pg-heading">Who's watching?</h2>
+        <p class="ht-pg-sub" id="ht-pg-sub">Select your profile to continue</p>
+      </div>
+      <div class="ht-pg-grid" id="ht-pg-grid"></div>
+      <form class="ht-pg-form" id="ht-pg-pw-form" hidden>
+        <label for="ht-pg-pw-input" id="ht-pg-pw-label">Enter password</label>
+        <input class="ht-pg-input" id="ht-pg-pw-input" type="password" autocomplete="current-password" placeholder="Password" />
+        <p class="ht-pg-err" id="ht-pg-pw-err" role="alert" hidden></p>
+        <div class="ht-pg-actions">
+          <button type="submit" class="ht-btn ht-btn--primary" id="ht-pg-pw-submit">Unlock</button>
+          <button type="button" class="ht-btn ht-btn--ghost" id="ht-pg-pw-cancel">Back</button>
+        </div>
+      </form>
+      <form class="ht-pg-form" id="ht-pg-add-form" hidden>
+        <label for="ht-pg-add-name">New profile name</label>
+        <input class="ht-pg-input" id="ht-pg-add-name" type="text" maxlength="40" placeholder="Name" required />
+        <label for="ht-pg-add-pw">Password (optional, any characters)</label>
+        <input class="ht-pg-input" id="ht-pg-add-pw" type="password" maxlength="128" autocomplete="new-password" placeholder="Leave blank for no lock" />
+        <p class="ht-pg-err" id="ht-pg-add-err" role="alert" hidden></p>
+        <div class="ht-pg-actions">
+          <button type="submit" class="ht-btn ht-btn--primary">Create profile</button>
+          <button type="button" class="ht-btn ht-btn--ghost" id="ht-pg-add-cancel">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script>
+    (function () {{
+      const UNLOCK_KEY = "ht_unlocked_profile_v1";
+      const PW_HASHES_KEY = "ht_profile_pw_hashes_v1";
+      const PRIMARY_DEFAULT_HASH = "pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$1c0cd65a52d2b5d1c50d006bcbdff6e49584d5e090cf0cdda358294f793918ec";
+
+      const gate = document.getElementById("ht-profile-gate");
+      const grid = document.getElementById("ht-pg-grid");
+      const pwForm = document.getElementById("ht-pg-pw-form");
+      const pwLabel = document.getElementById("ht-pg-pw-label");
+      const pwInput = document.getElementById("ht-pg-pw-input");
+      const pwErr = document.getElementById("ht-pg-pw-err");
+      const pwCancel = document.getElementById("ht-pg-pw-cancel");
+      const addForm = document.getElementById("ht-pg-add-form");
+      const addName = document.getElementById("ht-pg-add-name");
+      const addPw = document.getElementById("ht-pg-add-pw");
+      const addErr = document.getElementById("ht-pg-add-err");
+      const addCancel = document.getElementById("ht-pg-add-cancel");
+      let pendingProfile = null;
+
+      function readHashes() {{
+        try {{ return JSON.parse(localStorage.getItem(PW_HASHES_KEY) || "{{}}") || {{}}; }} catch (_) {{ return {{}}; }}
+      }}
+      function writeHashes(map) {{
+        try {{ localStorage.setItem(PW_HASHES_KEY, JSON.stringify(map)); }} catch (_) {{}}
+      }}
+      function getStoredHash(profileId) {{
+        const map = readHashes();
+        if (Object.prototype.hasOwnProperty.call(map, profileId)) return map[profileId];
+        return profileId === "primary" ? PRIMARY_DEFAULT_HASH : "";
+      }}
+      function bytesToHex(bytes) {{
+        return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+      }}
+      function hexToBytes(hex) {{
+        const out = new Uint8Array(hex.length / 2);
+        for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+        return out;
+      }}
+      async function hashPassword(password) {{
+        const enc = new TextEncoder();
+        const salt = new Uint8Array(16);
+        window.crypto.getRandomValues(salt);
+        const key = await window.crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+        const bits = await window.crypto.subtle.deriveBits({{ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }}, key, 256);
+        return "pbkdf2_sha256$100000$" + bytesToHex(salt) + "$" + bytesToHex(new Uint8Array(bits));
+      }}
+      async function verifyPassword(password, stored) {{
+        if (!stored || typeof stored !== "string") return true;
+        const parts = stored.split("$");
+        if (parts.length !== 4 || parts[0] !== "pbkdf2_sha256") return false;
+        const iters = parseInt(parts[1], 10);
+        const salt = hexToBytes(parts[2]);
+        const expected = hexToBytes(parts[3]);
+        if (!iters || !salt.length || !expected.length || !window.crypto || !window.crypto.subtle) return false;
+        const enc = new TextEncoder();
+        const key = await window.crypto.subtle.importKey("raw", enc.encode(String(password || "")), "PBKDF2", false, ["deriveBits"]);
+        const bits = await window.crypto.subtle.deriveBits({{ name: "PBKDF2", salt, iterations: iters, hash: "SHA-256" }}, key, expected.length * 8);
+        const actual = new Uint8Array(bits);
+        if (actual.length !== expected.length) return false;
+        let diff = 0;
+        for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ expected[i];
+        return diff === 0;
+      }}
+
+      function unlockProfile(profileId) {{
+        try {{ sessionStorage.setItem(UNLOCK_KEY, profileId); }} catch (_) {{}}
+        if (window.ProfileStore && typeof window.ProfileStore.switchProfile === "function") {{
+          window.ProfileStore.switchProfile(profileId);
+        }}
+        if (gate) gate.hidden = true;
+        if (pwForm) pwForm.hidden = true;
+        if (addForm) addForm.hidden = true;
+        renderMuseStrip();
+      }}
+
+      function renderGateProfiles() {{
+        if (!grid || !window.ProfileStore) return;
+        grid.hidden = false;
+        pwForm.hidden = true;
+        addForm.hidden = true;
+        grid.textContent = "";
+        const profiles = window.ProfileStore.listProfiles();
+        profiles.forEach((p) => {{
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ht-pg-prof";
+          btn.setAttribute("data-gate-profile", p.id);
+          const av = document.createElement("span");
+          av.className = "ht-pg-avatar";
+          av.style.background = p.avatarColor || "#e66c49";
+          av.textContent = p.avatarInitials || (p.name || "U").slice(0, 1).toUpperCase();
+          const nm = document.createElement("span");
+          nm.className = "ht-pg-name";
+          nm.textContent = p.name;
+          btn.appendChild(av);
+          btn.appendChild(nm);
+          if (getStoredHash(p.id)) {{
+            const lk = document.createElement("span");
+            lk.className = "ht-pg-lock";
+            lk.textContent = "Password protected";
+            btn.appendChild(lk);
+          }}
+          btn.addEventListener("click", () => {{
+            if (getStoredHash(p.id)) {{
+              pendingProfile = p;
+              grid.hidden = true;
+              pwForm.hidden = false;
+              pwErr.hidden = true;
+              pwInput.value = "";
+              pwLabel.textContent = "Password for " + p.name;
+              pwInput.focus();
+            }} else {{
+              unlockProfile(p.id);
+            }}
+          }});
+          grid.appendChild(btn);
+        }});
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "ht-pg-prof ht-pg-add";
+        addBtn.id = "ht-pg-add-btn";
+        addBtn.innerHTML = '<span class="ht-pg-avatar" style="background: var(--bg-elevated); color: var(--ink-primary); border: 1px dashed var(--line-strong);">+</span><span class="ht-pg-name">Add Profile</span>';
+        addBtn.addEventListener("click", () => {{
+          grid.hidden = true;
+          addForm.hidden = false;
+          addErr.hidden = true;
+          addName.value = "";
+          addPw.value = "";
+          addName.focus();
+        }});
+        grid.appendChild(addBtn);
+      }}
+
+      function openGate() {{
+        if (!gate) return;
+        gate.hidden = false;
+        renderGateProfiles();
+      }}
+
+      window.htProfileGate = {{
+        open: openGate,
+        lock: function () {{
+          try {{ sessionStorage.removeItem(UNLOCK_KEY); }} catch (_) {{}}
+          openGate();
+        }},
+        setPassword: async function (profileId, newPassword) {{
+          const map = readHashes();
+          if (!newPassword) {{
+            map[profileId] = "";
+          }} else {{
+            map[profileId] = await hashPassword(String(newPassword));
+          }}
+          writeHashes(map);
+          return true;
+        }},
+        hasPassword: function (profileId) {{
+          return Boolean(getStoredHash(profileId));
+        }},
+      }};
+
+      if (pwCancel) pwCancel.addEventListener("click", renderGateProfiles);
+      if (addCancel) addCancel.addEventListener("click", renderGateProfiles);
+
+      if (pwForm) pwForm.addEventListener("submit", async (e) => {{
+        e.preventDefault();
+        if (!pendingProfile) return;
+        const ok = await verifyPassword(pwInput.value, getStoredHash(pendingProfile.id));
+        if (!ok) {{
+          pwErr.textContent = "Wrong password";
+          pwErr.hidden = false;
+          pwInput.select();
+          return;
+        }}
+        unlockProfile(pendingProfile.id);
+      }});
+
+      if (addForm) addForm.addEventListener("submit", async (e) => {{
+        e.preventDefault();
+        const name = (addName.value || "").trim();
+        if (!name) {{
+          addErr.textContent = "Enter a profile name";
+          addErr.hidden = false;
+          return;
+        }}
+        const created = window.ProfileStore.createProfile({{ name }});
+        const rawPw = addPw.value || "";
+        if (rawPw) {{
+          const map = readHashes();
+          map[created.id] = await hashPassword(rawPw);
+          writeHashes(map);
+        }}
+        unlockProfile(created.id);
+      }});
+
+      function ensureLockButton() {{
+        const bar = document.getElementById("ht-account-bar");
+        if (!bar || document.getElementById("ht-lock-profile-btn")) return;
+        const lockBtn = document.createElement("button");
+        lockBtn.type = "button";
+        lockBtn.id = "ht-lock-profile-btn";
+        lockBtn.className = "ht-chip";
+        lockBtn.textContent = "Lock / Switch";
+        lockBtn.style.marginTop = "4px";
+        lockBtn.addEventListener("click", () => window.htProfileGate.lock());
+        bar.parentNode.insertBefore(lockBtn, bar.nextSibling);
+      }}
+
+      function renderMuseStrip() {{
+        const host = document.getElementById("section-taste-home");
+        const muse = (typeof window.HT_MUSE_DATA === "function") ? window.HT_MUSE_DATA() : null;
+        if (!host || !muse || !muse.list.length) return;
+        let strip = document.getElementById("ht-muse-discoveries");
+        if (!strip) {{
+          strip = document.createElement("div");
+          strip.id = "ht-muse-discoveries";
+          strip.className = "ht-muse-section";
+          strip.hidden = true;
+          const shell = host.querySelector(".ht-taste-home-shell") || host;
+          shell.appendChild(strip);
+        }}
+        const ratings = muse.ratings || {{}};
+        const likes = muse.likes || new Set();
+        const hidden = muse.hidden || new Set();
+        const catMap = muse.catalog || {{}};
+        const likedMovies = [];
+        const domLang = {{}};
+        const domGenre = {{}};
+        const excluded = new Set(hidden);
+        Object.keys(ratings).forEach((id) => {{
+          const nid = Number(id);
+          excluded.add(nid);
+          const v = Number(ratings[id] || 0);
+          if (v >= 4 && catMap[String(nid)]) {{
+            likedMovies.push(catMap[String(nid)]);
+          }}
+        }});
+        likes.forEach((id) => {{
+          const nid = Number(id);
+          excluded.add(nid);
+          if (catMap[String(nid)]) likedMovies.push(catMap[String(nid)]);
+        }});
+        if (!likedMovies.length) {{ strip.hidden = true; return; }}
+        likedMovies.forEach((m) => {{
+          const lc = String(m.lang_code || m.original_language || "").toLowerCase();
+          if (lc) domLang[lc] = (domLang[lc] || 0) + 1;
+          (m.genres || []).forEach((g) => {{ domGenre[g] = (domGenre[g] || 0) + 1; }});
+        }});
+        const topLang = Object.keys(domLang).sort((a, b) => domLang[b] - domLang[a])[0] || "";
+        const topGenre = Object.keys(domGenre).sort((a, b) => domGenre[b] - domGenre[a])[0] || "";
+        const anchor = likedMovies[likedMovies.length - 1];
+        const anchorMoods = new Set(anchor.moods || []);
+        const candidates = muse.list.filter((m) => !excluded.has(Number(m.id)))
+          .map((m) => {{
+            const lc = String(m.lang_code || m.original_language || "").toLowerCase();
+            const genres = m.genres || [];
+            const moods = m.moods || [];
+            const crossLang = topLang && lc && lc !== topLang ? 1 : 0;
+            const crossGenre = topGenre && genres.length && !genres.includes(topGenre) ? 1 : 0;
+            const moodBridge = moods.some((md) => anchorMoods.has(md)) ? 1 : 0;
+            const quality = Number(m.vote_average || 0) / 10;
+            const score = quality * 0.55 + crossLang * 0.35 + crossGenre * 0.35 + moodBridge * 0.45;
+            const why = crossLang
+              ? "Beyond your usual " + topLang.toUpperCase() + " picks — shares vibe with " + (anchor.title || "your favorites")
+              : crossGenre
+                ? "Outside your usual " + topGenre + " lane — matched to your taste"
+                : "Hidden gem aligned with " + (anchor.title || "your favorites");
+            return {{ m, score, why, lc }};
+          }})
+          .sort((a, b) => b.score - a.score);
+        const picks = [];
+        const seenLang = {{}};
+        for (const c of candidates) {{
+          if ((seenLang[c.lc] || 0) >= 2) continue;
+          picks.push(c);
+          seenLang[c.lc] = (seenLang[c.lc] || 0) + 1;
+          if (picks.length >= 4) break;
+        }}
+        if (!picks.length) {{ strip.hidden = true; return; }}
+        strip.hidden = false;
+        strip.textContent = "";
+        const head = document.createElement("div");
+        head.className = "ht-muse-head";
+        const h3 = document.createElement("h3");
+        h3.textContent = "Muse Discoveries";
+        const sub = document.createElement("p");
+        sub.className = "ht-muse-sub";
+        sub.textContent = "Unexpected picks beyond your usual taste";
+        head.appendChild(h3);
+        head.appendChild(sub);
+        const gridEl = document.createElement("div");
+        gridEl.className = "ht-muse-grid";
+        picks.forEach((p) => {{
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ht-muse-card";
+          const t = document.createElement("span");
+          t.className = "ht-muse-title";
+          t.textContent = p.m.title || "Untitled";
+          const meta = document.createElement("span");
+          meta.className = "ht-muse-meta";
+          meta.textContent = (p.m.year || "") + " · " + p.lc.toUpperCase() + " · " + Number(p.m.vote_average || 0).toFixed(1);
+          const why = document.createElement("span");
+          why.className = "ht-muse-why";
+          why.textContent = p.why;
+          btn.appendChild(t);
+          btn.appendChild(meta);
+          btn.appendChild(why);
+          btn.addEventListener("click", () => {{
+            if (muse.open) muse.open(p.m);
+          }});
+          gridEl.appendChild(btn);
+        }});
+        strip.appendChild(head);
+        strip.appendChild(gridEl);
+      }}
+      window.renderMuseStrip = renderMuseStrip;
+
+      // Boot gate cleanly on fresh session
+      let unlocked = "";
+      try {{ unlocked = sessionStorage.getItem(UNLOCK_KEY) || ""; }} catch (_) {{}}
+      ensureLockButton();
+      if (!unlocked) openGate();
+      setTimeout(renderMuseStrip, 450);
     }})();
   </script>
 </body>

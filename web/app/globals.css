@@ -1,0 +1,131 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-canvas: #0e0d0b;
+  --color-bg-sidebar: #141210;
+  --color-bg-card: #1b1916;
+  --color-bg-elevated: #25221d;
+  --color-border-subtle: rgba(240, 235, 225, 0.1);
+  --color-border-strong: rgba(240, 235, 225, 0.2);
+
+  --color-text-primary: #f0ebe1;
+  --color-text-secondary: #b5ada0;
+  --color-text-muted: #8f877b;
+
+  --color-accent-cinema: #e66c49;
+  --color-accent-cinema-hover: #f07e5d;
+  --color-accent-gold: #c9a461;
+  --color-accent-match: #63b58b;
+  --color-focus-ring: #f2d08a;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+:root {
+  --bg-canvas: #0e0d0b;
+  --bg-sidebar: #141210;
+  --bg-card: #1b1916;
+  --bg-elevated: #25221d;
+  --border-subtle: rgba(240, 235, 225, 0.1);
+  --border-strong: rgba(240, 235, 225, 0.2);
+  --text-primary: #f0ebe1;
+  --text-secondary: #b5ada0;
+  --text-muted: #8f877b;
+  --accent-cinema: #e66c49;
+  --accent-gold: #c9a461;
+  --accent-match: #63b58b;
+  --focus-ring: #f2d08a;
+
+  /* Multi-ratio safe-area tokens — never use padding: 5% on TV */
+  --stage-max-width: 1960px;
+  --tv-safe-x: 16px;
+  --tv-safe-y: 12px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --tv-safe-x: 24px;
+    --tv-safe-y: 16px;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  :root {
+    --tv-safe-x: max(40px, 4vw);
+    --tv-safe-y: 28px;
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --tv-safe-x: 48px;
+    --tv-safe-y: 32px;
+  }
+}
+
+@media (min-width: 1920px) {
+  :root {
+    --tv-safe-x: 80px;
+    --tv-safe-y: 60px;
+  }
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow-x: clip;
+  max-width: 100vw;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 10-foot GPU 60 fps discipline: zero backdrop-filter blur anywhere */
+*,
+*::before,
+*::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* High-contrast TV D-pad focus ring with overscan clearance */
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.ht-card-focus:focus-visible {
+  transform: translate3d(0, -3px, 0);
+  outline: 4px solid var(--focus-ring);
+  outline-offset: 3px;
+  z-index: 20;
+}
+
+/* Hide scrollbars cleanly on horizontal rails */
+.ht-rail-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ht-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Easy Mode scaling for TV seniors/accessibility */
+.easy-mode {
+  font-size: 112%;
+}
+.easy-mode button,
+.easy-mode a[role="button"] {
+  min-height: 54px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

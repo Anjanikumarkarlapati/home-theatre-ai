@@ -1,0 +1,110 @@
+"use client";
+
+import React, { useRef, useState } from "react";
+import type { Movie } from "@/lib/types";
+import { MovieCard } from "./MovieCard";
+
+interface MovieRailProps {
+  id: string;
+  railId: string;
+  title: string;
+  subtitle?: string;
+  movies: Movie[];
+  ratings: Record<string, number>;
+  onOpenMovie: (movie: Movie) => void;
+}
+
+export function MovieRail({
+  id,
+  railId,
+  title,
+  subtitle,
+  movies,
+  ratings,
+  onOpenMovie,
+}: MovieRailProps) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  if (movies.length === 0) return null;
+
+  const scrollBy = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(360, el.clientWidth * 0.78), behavior: "smooth" });
+  };
+
+  const visibleMovies = expanded ? movies : movies.slice(0, 20);
+
+  return (
+    <section id={id} className="mt-7">
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-lg font-bold tracking-tight text-[#f0ebe1] sm:text-xl">
+            {title}
+          </h2>
+          {subtitle && (
+            <p className="truncate text-xs text-[#8f877b]">{subtitle}</p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {movies.length > 20 && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="min-h-[36px] rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-3 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+            >
+              {expanded ? "Collapse" : `View All (${movies.length})`}
+            </button>
+          )}
+          <div className="hidden items-center gap-1 md:flex">
+            <button
+              type="button"
+              aria-label={`Scroll ${title} left`}
+              onClick={() => scrollBy(-1)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#f0ebe1]/15 bg-[#1b1916] text-sm text-[#f0ebe1] hover:border-[#e66c49]"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              aria-label={`Scroll ${title} right`}
+              onClick={() => scrollBy(1)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#f0ebe1]/15 bg-[#1b1916] text-sm text-[#f0ebe1] hover:border-[#e66c49]"
+            >
+              ›
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {expanded ? (
+        <div id={railId} className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {visibleMovies.map((mv) => (
+            <MovieCard
+              key={mv.id}
+              movie={mv}
+              userRating={ratings[String(mv.id)]}
+              onOpen={onOpenMovie}
+            />
+          ))}
+        </div>
+      ) : (
+        <div
+          ref={scrollerRef}
+          id={railId}
+          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2"
+        >
+          {visibleMovies.map((mv) => (
+            <MovieCard
+              key={mv.id}
+              movie={mv}
+              userRating={ratings[String(mv.id)]}
+              onOpen={onOpenMovie}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -84,6 +84,44 @@ export async function askConcierge(profileId, query, filters = {}) {
   return res.json();
 }
 
+export async function verifyProfilePassword(profileId, password) {
+  const res = await fetch(
+    `${API_BASE}/api/v1/profiles/${encodeURIComponent(profileId)}/verify-password`,
+    {
+      method: "POST",
+      mode: "cors",
+      credentials: "omit",
+      headers: buildHeaders(),
+      body: JSON.stringify({ password }),
+    }
+  );
+  if (!res.ok) {
+    const err = new Error(`Password verification failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+export async function setProfilePassword(profileId, password) {
+  const res = await fetch(
+    `${API_BASE}/api/v1/profiles/${encodeURIComponent(profileId)}/password`,
+    {
+      method: "PUT",
+      mode: "cors",
+      credentials: "omit",
+      headers: buildHeaders(),
+      body: JSON.stringify({ password }),
+    }
+  );
+  if (!res.ok) {
+    const err = new Error(`Password update failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.status === 204 ? null : res.json();
+}
+
 export async function loadLocalCatalog() {
   const res = await fetch("/catalog.json");
   if (!res.ok) throw new Error("Local catalog snapshot unavailable");

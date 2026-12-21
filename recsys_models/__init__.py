@@ -8,6 +8,7 @@ from .gan_hard_negatives import (
     HardNegativeGenerator,
 )
 from .gbdt_ranker import FEATURE_NAMES, MIN_GBDT_EVENTS, GBDTMetaRanker, LinUCBScorer
+from .muse_agent import compute_muse_discoveries
 from .sasrec_transformer import SASRecEncoder, SASRecModel
 from .sequential_rnn import LSTMSequenceEncoder, LSTMSequenceModel
 from .two_tower_ncf import ItemTower, TwoTowerNCF, TwoTowerNCFModel, UserTower
@@ -31,6 +32,7 @@ __all__ = [
     "LinUCBScorer",
     "GBDTMetaRanker",
     "AgenticRAGRecommender",
+    "compute_muse_discoveries",
     "PersonalRecSysPipeline",
     "run_ablation",
 ]

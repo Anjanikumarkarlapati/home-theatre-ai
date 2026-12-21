@@ -30,6 +30,8 @@ on:
       - "tests/test_virtual_tv_e2e.py"
       - "remote.html"
       - "voice-config.js"
+      - "web/**"
+      - "tests/test_nextjs_parity.py"
       - ".github/workflows/ui-tests.yml"
       - ".github/workflows/_python-tests.yml"
   pull_request:
@@ -58,3 +60,41 @@ jobs:
       ref: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.head_branch || 'main') || github.sha }}
       playwright: true
       timeout: 30
+
+  nextjs-parity:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.head_branch || 'main') || github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Next.js static export
+        working-directory: web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /home-theatre-ai
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up Python & Playwright
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ui.txt
+
+      - name: Install Playwright & run parity suite
+        run: |
+          python -m pip install -r requirements-ui.txt pytest
+          python -m playwright install --with-deps chromium
+          python -m pytest tests/test_nextjs_parity.py -q

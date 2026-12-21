@@ -97,6 +97,11 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python generate_feed.py
 
+      - name: Export split static JSON catalog for Next.js
+        run: |
+          python tools/export_web_catalog.py
+          python -m pytest tests/test_web_catalog_export.py -q
+
       - name: Year-floor gate (all languages >= 2000)
         run: |
           python - <<'PY'
@@ -269,9 +274,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main
-          git add index.html
+          git add index.html web/public/data/*.json
           if git diff --cached --quiet; then
-            echo "No changes to index.html"
+            echo "No changes to index.html or web/public/data/*.json"
           else
             git commit -m "chore: update Telugu OTT moods, monthly releases & social pulse"
             git push

@@ -27,11 +27,15 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   preferred_platforms TEXT[] NOT NULL DEFAULT '{}'::text[],
   notes TEXT NOT NULL DEFAULT '',
   custom_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  password_hash TEXT,
   is_primary BOOLEAN NOT NULL DEFAULT FALSE,
   sort_order INT NOT NULL DEFAULT 100,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Ensure existing databases gain password_hash without destructive changes
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
 
 -- Guardrail: enforce unique primary profile at the database level
 CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_single_primary
@@ -56,11 +60,20 @@ CREATE TRIGGER trg_profiles_prevent_primary_delete
   FOR EACH ROW EXECUTE FUNCTION public.prevent_primary_delete();
 
 -- Seed first profile: Anjani (always kept first with sort_order = 0, is_primary = true)
-INSERT INTO public.profiles (id, display_name, avatar_initials, avatar_color, is_primary, sort_order)
-VALUES ('primary', 'Anjani', 'A', '#e66c49', TRUE, 0)
+INSERT INTO public.profiles (id, display_name, avatar_initials, avatar_color, password_hash, is_primary, sort_order)
+VALUES (
+  'primary',
+  'Anjani',
+  'A',
+  '#e66c49',
+  'pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$1c0cd65a52d2b5d1c50d006bcbdff6e49584d5e090cf0cdda358294f793918ec',
+  TRUE,
+  0
+)
 ON CONFLICT (id) DO UPDATE
 SET display_name = EXCLUDED.display_name,
     avatar_initials = EXCLUDED.avatar_initials,
+    password_hash = COALESCE(public.profiles.password_hash, EXCLUDED.password_hash),
     is_primary = TRUE,
     sort_order = 0,
     updated_at = now();

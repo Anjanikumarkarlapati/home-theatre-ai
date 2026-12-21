@@ -88,6 +88,30 @@ class ProfileSummaryResponse(_ApiModel):
     watchlist_count: int = 0
     watched_count: int = 0
     addons_count: int = 0
+    has_password: bool = False
+
+
+class _PasswordModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=False)
+
+
+class PasswordSetRequest(_PasswordModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class PasswordSetResponse(_ApiModel):
+    profile_id: str
+    has_password: bool = True
+
+
+class PasswordVerifyRequest(_PasswordModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class PasswordVerifyResponse(_ApiModel):
+    profile_id: str
+    verified: bool
+    has_password: bool
 
 
 # --- Add-on Custom User Info ---

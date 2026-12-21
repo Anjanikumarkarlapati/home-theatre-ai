@@ -10,6 +10,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg.types.json import Jsonb
 
+from backend.auth_passwords import PRIMARY_DEFAULT_HASH, hash_password, verify_password
 from backend.db import get_conn
 from backend.schemas import (
     PROFILE_COLORS,
@@ -20,6 +21,10 @@ from backend.schemas import (
     ListType,
     MovieListItemResponse,
     MovieListItemUpsert,
+    PasswordSetRequest,
+    PasswordSetResponse,
+    PasswordVerifyRequest,
+    PasswordVerifyResponse,
     ProfileCreate,
     ProfileOverviewResponse,
     ProfileSummaryResponse,
@@ -608,6 +613,56 @@ def delete_custom_item(
             (profile_id, tmdb_id),
         )
         conn.commit()
+
+
+@router.put("/{profile_id}/password", response_model=PasswordSetResponse)
+def set_profile_password(
+    profile_id: str,
+    body: PasswordSetRequest,
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Set or update a profile's salted PBKDF2-SHA256 password hash."""
+    with conn.cursor() as cur:
+        _ensure_profile(cur, profile_id)
+        try:
+            hashed = hash_password(body.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        cur.execute(
+            "UPDATE public.profiles SET password_hash = %s WHERE id = %s",
+            (hashed, profile_id),
+        )
+        conn.commit()
+        return {"profile_id": profile_id, "has_password": True}
+
+
+@router.post("/{profile_id}/verify-password", response_model=PasswordVerifyResponse)
+def verify_profile_password(
+    profile_id: str,
+    body: PasswordVerifyRequest,
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Verify a password against the profile's stored hash (primary falls back to default hash)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, is_primary, password_hash FROM public.profiles WHERE id = %s",
+            (profile_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+
+        stored_hash: str | None = row.get("password_hash")
+        if not stored_hash and (row.get("is_primary") or profile_id == "primary"):
+            stored_hash = PRIMARY_DEFAULT_HASH
+
+        if not stored_hash:
+            return {"profile_id": profile_id, "verified": True, "has_password": False}
+
+        if not verify_password(body.password, stored_hash):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
+
+        return {"profile_id": profile_id, "verified": True, "has_password": True}
 
 
 @router.get("/{profile_id}/export", response_model=ProfileOverviewResponse)

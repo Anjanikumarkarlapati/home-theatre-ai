@@ -43,6 +43,7 @@ from .gbdt_ranker import (
     build_feature_matrix,
     stage0_blend,
 )
+from .muse_agent import compute_muse_discoveries
 from .sasrec_transformer import SASRecModel
 from .sequential_rnn import LSTMSequenceModel
 from .two_tower_ncf import TwoTowerNCFModel
@@ -290,6 +291,7 @@ class PersonalRecSysPipeline:
                 "parsed_constraints": None,
                 "critique_trace": None,
                 "items": [],
+                "muse_discoveries": [],
             }
 
         res = self._compute_all_signals(
@@ -420,6 +422,16 @@ class PersonalRecSysPipeline:
                 }
             )
 
+        muse_discoveries = compute_muse_discoveries(
+            safe_catalog,
+            events,
+            items_out,
+            top_k=min(6, max(1, k)),
+            user_state=state,
+            embeddings=embeddings,
+            today=today,
+        )
+
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return {
             "profile_id": str(profile_id),
@@ -430,6 +442,7 @@ class PersonalRecSysPipeline:
             "parsed_constraints": parsed_constraints,
             "critique_trace": critique_trace,
             "items": items_out,
+            "muse_discoveries": muse_discoveries,
         }
 
 

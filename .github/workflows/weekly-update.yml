@@ -51,7 +51,7 @@ jobs:
           cache-dependency-path: backend/requirements-pipeline.txt
 
       - name: Install dependencies
-        run: python -m pip install -r backend/requirements-pipeline.txt pytest numpy
+        run: python -m pip install -r backend/requirements-pipeline.txt pytest numpy scikit-learn
 
       - name: Cache Gemini and embedding artifacts
         uses: actions/cache@v4

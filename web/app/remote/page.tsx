@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { getVoiceConfig, withBasePath } from "@/lib/apiClient";
+import { exchangePairingCode } from "@/lib/authClient";
 import { buildVoiceCommandPayload } from "@/lib/voicePayload";
 
 const QUICK_CHIPS = [
@@ -31,13 +32,14 @@ export default function RemotePage() {
   const [code, setCode] = useState("");
   const [text, setText] = useState("");
   const [speechLang, setSpeechLang] = useState("en-IN");
-  const [status, setStatus] = useState("Enter the 4-digit pairing code shown on your TV.");
+  const [status, setStatus] = useState("Enter the pairing code shown on your TV.");
   const [listening, setListening] = useState(false);
   const recRef = useRef<SpeechRecInstance | null>(null);
+  const exchangedCodeRef = useRef<string>("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const qCode = (params.get("code") || "").trim().toUpperCase();
+    const qCode = (params.get("code") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
     if (/^[A-Z0-9]{4,6}$/.test(qCode)) {
       setCode(qCode);
       setStatus(`Paired with TV #${qCode}. Tap Speak or choose a quick mood.`);
@@ -51,13 +53,34 @@ export default function RemotePage() {
     };
   }, []);
 
+  useEffect(() => {
+    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+    if (!apiBase || code.length !== 6 || exchangedCodeRef.current === code) return;
+    exchangedCodeRef.current = code;
+    let cancelled = false;
+    void exchangePairingCode(code)
+      .then(() => {
+        if (!cancelled) {
+          setStatus(`Securely paired with TV #${code}. Tap Speak or choose a quick mood.`);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatus(`Paired locally with TV #${code} (backend offline or code expired).`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [code]);
+
   const voiceCfg = getVoiceConfig();
 
   const sendQuery = async (query: string) => {
     const payload = buildVoiceCommandPayload(query, "remote");
     if (!payload) return;
     if (!/^[A-Z0-9]{4,6}$/i.test(code)) {
-      setStatus("Enter a valid 4-digit TV pairing code first.");
+      setStatus("Enter a valid TV pairing code (4–6 chars) first.");
       return;
     }
 
@@ -174,12 +197,13 @@ export default function RemotePage() {
         <input
           id="remote-code"
           type="text"
-          inputMode="numeric"
-          maxLength={4}
+          inputMode="text"
+          autoCapitalize="characters"
+          maxLength={6}
           value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
-          placeholder="4-digit TV code"
-          aria-label="4-digit TV pairing code"
+          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))}
+          placeholder="TV pairing code (4–6 chars)"
+          aria-label="TV pairing code"
           className="min-h-[52px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#141210] text-center text-2xl font-bold tracking-[0.35em] text-[#c9a461] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#8f877b]"
         />
 

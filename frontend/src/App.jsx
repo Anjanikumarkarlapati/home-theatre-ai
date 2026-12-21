@@ -5,9 +5,11 @@ import {
   generateRecommendations,
   getApiBase,
   loadLocalCatalog,
+  loginProfile,
+  logoutSession,
+  openUnpasswordedSession,
   saveProfileRating,
   setProfilePassword,
-  verifyProfilePassword,
 } from "./api.js";
 import { hashPassword, verifyPassword } from "./passwordHash.js";
 
@@ -308,6 +310,7 @@ export default function App() {
   }
 
   function handleLockSwitch() {
+    void logoutSession();
     try {
       sessionStorage.removeItem(SESSION_PROFILE_KEY);
     } catch {
@@ -315,7 +318,9 @@ export default function App() {
     }
     setActiveProfileId("");
     setPwFormOpen(false);
+    setCurrentPassword("");
     setNewPassword("");
+    setConfirmPassword("");
     setPwFeedback("");
   }
 
@@ -762,6 +767,9 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
     setAdding(false);
     setAddError("");
     if (!profile.passwordHash) {
+      if (apiOnline) {
+        void openUnpasswordedSession(profile.id).catch(() => undefined);
+      }
       onUnlock(profile.id);
       return;
     }
@@ -778,8 +786,8 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
     try {
       if (apiOnline) {
         try {
-          const res = await verifyProfilePassword(selectedProfile.id, password);
-          ok = Boolean(res && (res.valid === true || res.verified === true || res.ok === true));
+          const res = await loginProfile(selectedProfile.id, password);
+          ok = Boolean(res && typeof res.access_token === "string" && res.access_token.length > 0);
         } catch (err) {
           if (err && (err.status === 401 || err.status === 403)) {
             ok = false;

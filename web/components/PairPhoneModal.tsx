@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { withBasePath } from "@/lib/apiClient";
+import { mintPairingCode } from "@/lib/authClient";
 import { trapFocusInContainer } from "@/lib/spatialNav";
 import { hasNativeVoiceSearch, newPairCode, startNativeVoiceSearch } from "@/lib/tvBridge";
 
@@ -12,7 +13,7 @@ interface PairPhoneModalProps {
 }
 
 export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalProps) {
-  const code = useMemo(() => (open ? newPairCode() : ""), [open]);
+  const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const nativeMicAvailable = open && hasNativeVoiceSearch();
@@ -20,10 +21,27 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
   useEffect(() => {
     if (!open) return;
     setCopied(false);
+    setCode(newPairCode());
+    let cancelled = false;
+    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+    if (apiBase) {
+      void mintPairingCode()
+        .then((res) => {
+          if (!cancelled && res?.code) {
+            setCode(res.code.toUpperCase());
+          }
+        })
+        .catch(() => {
+          // Offline or unauthenticated: retain Web Crypto local pairing code
+        });
+    }
     const cleanup = trapFocusInContainer(panelRef.current);
     const first = panelRef.current?.querySelector<HTMLElement>("a, button");
     first?.focus();
-    return cleanup;
+    return () => {
+      cancelled = true;
+      cleanup();
+    };
   }, [open]);
 
   if (!open) return null;

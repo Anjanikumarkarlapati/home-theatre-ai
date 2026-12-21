@@ -23,6 +23,7 @@ import {
   postImpressionsBatch,
   withBasePath,
 } from "@/lib/apiClient";
+import { logoutSession } from "@/lib/authClient";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
 import {
   detectBrowserDeviceProfile,
@@ -383,6 +384,7 @@ export default function HomePage() {
   }, [syncState.optInEnabled, activeProfile, queuedImpressions, handleUpdateProfile]);
 
   const handleLockSwitch = useCallback(() => {
+    void logoutSession();
     setUnlockedProfileId(null);
     setActiveProfileId(null);
     setSelectedMovie(null);

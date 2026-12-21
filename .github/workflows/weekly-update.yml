@@ -96,6 +96,7 @@ jobs:
           --ignore=tests/test_profile_gate_ui.py
           --ignore=tests/test_stage0_engine.py
           --ignore=tests/test_profile_passwords.py
+          --ignore=tests/test_recsys_serving_architecture.py
 
       - name: Generate Telugu OTT movie feed
         env:

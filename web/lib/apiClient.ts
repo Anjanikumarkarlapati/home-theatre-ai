@@ -92,18 +92,116 @@ export async function generateRecommendations(
 export async function askConcierge(
   profileId: string,
   query: string,
-  filters: Record<string, unknown> = {}
+  filters: Record<string, unknown> = {},
+  useLlm = true
 ): Promise<ConciergeResponse> {
   const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/concierge`,
     {
       method: "POST",
       headers: buildJsonHeaders(),
-      body: JSON.stringify({ query, filters, top_k: 8, use_llm: false }),
+      body: JSON.stringify({
+        ...filters,
+        query: query.trim().slice(0, 400),
+        top_k: 8,
+        use_llm: useLlm,
+      }),
     }
   );
   if (!res.ok) throw new ApiError(`Concierge failed (${res.status})`, res.status);
   return res.json() as Promise<ConciergeResponse>;
+}
+
+export interface SmartSearchApiItem {
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+  original_language: string;
+  lang_code: string;
+  genres: string[];
+  moods: string[];
+  platforms: string[];
+  director: string;
+  cast: string[];
+  overview: string;
+  vote_average: number;
+  vote_count: number;
+  poster_path: string;
+  source: "catalog" | "ai_catalog" | "internet";
+  match_score: number;
+  match_reason: string;
+}
+
+export interface SmartSearchApiResponse {
+  query: string;
+  normalized_query: string;
+  found: boolean;
+  source: "catalog" | "ai_catalog" | "internet" | "not_found";
+  message: string;
+  did_you_mean: string | null;
+  llm_used: boolean;
+  internet_used: boolean;
+  identified_titles: string[];
+  items: SmartSearchApiItem[];
+  external_items: SmartSearchApiItem[];
+  cache_hit: boolean;
+}
+
+export interface AssistantChatApiResponse {
+  reply: string;
+  found: boolean;
+  source: "catalog" | "ai_catalog" | "internet" | "not_found";
+  llm_used: boolean;
+  internet_used: boolean;
+  model_used: string;
+  suggested_query: string | null;
+  items: SmartSearchApiItem[];
+  external_items: SmartSearchApiItem[];
+}
+
+export async function smartSearchCatalog(
+  query: string,
+  opts: { lang?: string; limit?: number; useLlm?: boolean; useInternet?: boolean } = {}
+): Promise<SmartSearchApiResponse> {
+  const safeLimit = Math.max(1, Math.min(50, Math.round(opts.limit ?? 24)));
+  const res = await authFetch(`${getApiBase()}/api/v1/catalog/smart-search`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify({
+      query: query.trim().slice(0, 300),
+      lang: opts.lang && opts.lang !== "all" ? opts.lang : undefined,
+      limit: safeLimit,
+      use_llm: opts.useLlm ?? true,
+      use_internet: opts.useInternet ?? true,
+    }),
+  });
+  if (!res.ok) throw new ApiError(`Smart search failed (${res.status})`, res.status);
+  return res.json() as Promise<SmartSearchApiResponse>;
+}
+
+export async function askVoiceAssistant(payload: {
+  message: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
+  lang?: string;
+  platform?: string;
+}): Promise<AssistantChatApiResponse> {
+  const res = await authFetch(`${getApiBase()}/api/v1/assistant/chat`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify({
+      message: payload.message.trim().slice(0, 400),
+      history: (payload.history || []).slice(-6).map((h) => ({
+        role: h.role === "assistant" ? "assistant" : "user",
+        content: String(h.content || "").slice(0, 400),
+      })),
+      lang: payload.lang && payload.lang !== "all" ? payload.lang : undefined,
+      platform: payload.platform && payload.platform !== "ALL" ? payload.platform : undefined,
+      use_llm: true,
+      use_internet: true,
+    }),
+  });
+  if (!res.ok) throw new ApiError(`Voice assistant failed (${res.status})`, res.status);
+  return res.json() as Promise<AssistantChatApiResponse>;
 }
 
 export async function postEventsBatch(

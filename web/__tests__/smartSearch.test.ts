@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "../lib/outlierDetector";
-import { parseSearchIntent, searchMoviesWithNearby } from "../lib/smartSearch";
+import {
+  compactSearchText,
+  parseSearchIntent,
+  searchMoviesWithNearby,
+  titleAcronym,
+} from "../lib/smartSearch";
 import type { Movie } from "../lib/types";
 
 function makeMovie(overrides: Partial<Movie> & { id: number; title: string }): Movie {
@@ -166,5 +171,42 @@ describe("Smart Search & Nearby Movie Detection", () => {
 
     const res = searchMoviesWithNearby(SAMPLE_CATALOG, "prabas thriller");
     expect(res.directMatches.some((d) => d.movie.id === 3)).toBe(true);
+  });
+
+  it("matches case-insensitive compact, partial, acronym, and misspelled titles", () => {
+    const extraCatalog: Movie[] = [
+      ...SAMPLE_CATALOG,
+      makeMovie({
+        id: 101,
+        title: "Spider-Man: Across the Spider-Verse",
+        year: "2023",
+        lang_code: "en",
+      }),
+      makeMovie({
+        id: 102,
+        title: "The Dark Knight Rises",
+        year: "2012",
+        lang_code: "en",
+      }),
+      makeMovie({
+        id: 103,
+        title: "K.G.F: Chapter 2",
+        year: "2022",
+        lang_code: "te",
+      }),
+      makeMovie({
+        id: 104,
+        title: "Interstellar",
+        year: "2014",
+        lang_code: "en",
+      }),
+    ];
+
+    expect(compactSearchText("Spider-Man")).toBe("spiderman");
+    expect(titleAcronym("K.G.F: Chapter 2")).toBe("kgfc2");
+    expect(searchMoviesWithNearby(extraCatalog, "SPIDERMAN").directMatches[0]?.movie.id).toBe(101);
+    expect(searchMoviesWithNearby(extraCatalog, "knight rises").directMatches[0]?.movie.id).toBe(102);
+    expect(searchMoviesWithNearby(extraCatalog, "kgf").directMatches[0]?.movie.id).toBe(103);
+    expect(searchMoviesWithNearby(extraCatalog, "interstelar").directMatches[0]?.movie.id).toBe(104);
   });
 });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,7 @@ load_dotenv(ROOT_DIR / ".env", override=False)
 
 _LOCAL_DEV_FALLBACK_JWT_SECRET = "local-dev-only-insecure-ephemeral-secret-32b!"
 _MIN_JWT_SECRET_BYTES = 32
+_GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 
 
 def _parse_csv(raw: str) -> list[str]:
@@ -43,6 +45,9 @@ class Settings:
     refresh_token_ttl_days: int = 30
     refresh_grace_seconds: int = 5
     pairing_code_ttl_seconds: int = 300
+    redis_url: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    tmdb_api_key: str = ""
     app_title: str = "Home Theatre AI API"
     app_version: str = "2.0.0"
 
@@ -79,6 +84,8 @@ class Settings:
             if not normalized or normalized == "*" or normalized.lower() == "null":
                 continue
             origins.append(normalized)
+        raw_gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+        gemini_model = raw_gemini_model if _GEMINI_MODEL_RE.fullmatch(raw_gemini_model) else "gemini-3.8-flash"
 
         return cls(
             database_url=os.getenv("DATABASE_URL", "").strip(),
@@ -88,6 +95,9 @@ class Settings:
             cookie_secure=cookie_secure,
             jwt_issuer=os.getenv("HT_JWT_ISSUER", "home-theatre-ai").strip() or "home-theatre-ai",
             jwt_audience=os.getenv("HT_JWT_AUDIENCE", "home-theatre-ai-clients").strip() or "home-theatre-ai-clients",
+            redis_url=os.getenv("REDIS_URL", "").strip(),
+            gemini_model=gemini_model,
+            tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),
         )
 
 

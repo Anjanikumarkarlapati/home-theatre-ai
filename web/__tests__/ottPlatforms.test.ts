@@ -97,4 +97,40 @@ describe("ottPlatforms registry, alias matching, and redirection", () => {
     expect(normalizeTvKey("Unknown", 10009)).toEqual({ type: "back" });
     expect(normalizeTvKey("Unknown", 461)).toEqual({ type: "back" });
   });
+
+  it("builds streaming OTT search URLs using bare movie title without year", () => {
+    expect(buildFallbackOttUrl("Netflix", "Interstellar", "2014")).toBe(
+      "https://www.netflix.com/search?q=Interstellar"
+    );
+    expect(buildFallbackOttUrl("Prime Video", "K.G.F: Chapter 2", "2022")).toBe(
+      "https://www.primevideo.com/search/ref=atv_nb_sr?phrase=K.G.F%3A%20Chapter%202"
+    );
+    expect(buildFallbackOttUrl("JioHotstar", "Hi Nanna", "2023")).toBe(
+      "https://www.hotstar.com/in/explore?search_query=Hi%20Nanna"
+    );
+    // YouTube trailer search keeps year for accuracy
+    expect(buildFallbackOttUrl("YouTube", "Hi Nanna", "2023")).toContain("2023");
+  });
+
+  it("enforces an explicit scheme allowlist on tv_url deep links", () => {
+    expect(isSafeTvDeepLink("netflix://title/123")).toBe(true);
+    expect(isSafeTvDeepLink("https://www.netflix.com/watch/123")).toBe(true);
+    expect(isSafeTvDeepLink("javascript:alert(1)")).toBe(false);
+    expect(isSafeTvDeepLink("data:text/html,<script>alert(1)</script>")).toBe(false);
+    expect(isSafeTvDeepLink("file:///etc/passwd")).toBe(false);
+
+    const unsafeTv = sampleMovie({
+      platforms: ["Netflix"],
+      actions: [
+        {
+          platform: "Netflix",
+          launch_url: "https://www.netflix.com/title/81476453",
+          tv_url: "javascript:alert(1)",
+        },
+      ],
+    });
+    expect(resolveMovieOttActions(unsafeTv)[0]?.tv_url).toBe(
+      "https://www.netflix.com/title/81476453"
+    );
+  });
 });

@@ -25,9 +25,10 @@ def test_multi_day_snapshot_computes_rising_and_falling_velocity(tmp_path: Path)
 
 
 def test_compute_velocity_handles_zero_baseline_safely() -> None:
-    spike = compute_velocity(5, [0, 0, 0], rank_delta=1)
+    spike = compute_velocity(5, [0, 0, 0], rank_delta=2)
     assert spike["velocity_score"] == 5.0
     assert spike["badge"] == "rising"
+    assert spike["rank_delta"] == 2
 
     quiet = compute_velocity(2, [0, 0, 0], rank_delta=None)
     assert quiet["velocity_score"] == 0.0

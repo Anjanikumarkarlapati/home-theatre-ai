@@ -66,6 +66,7 @@ jobs:
             tests/test_auth_passwords.py \
             tests/test_jwt_auth_schema.py \
             tests/test_jwt_auth.py \
+            tests/test_cache_and_search.py \
             tests/test_social_pulse_provenance.py \
             tests/test_canonical_dedup.py \
             tests/test_trending_velocity.py \

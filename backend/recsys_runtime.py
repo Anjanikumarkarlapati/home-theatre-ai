@@ -27,6 +27,7 @@ from typing import Any, Callable
 import psycopg
 from psycopg.types.json import Jsonb
 
+from backend.cache import app_cache
 from backend.db import open_fresh_connection
 
 logger = logging.getLogger("home_theatre_api.recsys_runtime")
@@ -279,8 +280,9 @@ def invalidate_profile_recommendations(
     cur: psycopg.Cursor[dict[str, Any]] | None,
     profile_id: str,
 ) -> None:
-    """Immediately invalidate both in-memory and DB precomputed recs for a profile."""
+    """Immediately invalidate in-memory, Redis, and DB precomputed recs for a profile."""
     precomputed_cache.invalidate_mem(profile_id)
+    app_cache.delete_prefix(f"precomp:{profile_id}:")
     if cur is None:
         return
     try:
@@ -311,10 +313,22 @@ def load_precomputed_recommendations(
     top_k: int = 20,
     max_age_hours: int = 24,
 ) -> tuple[list[dict[str, Any]], str] | None:
-    """Fetch fresh precomputed top-K recommendations via one indexed read."""
+    """Fetch fresh precomputed top-K recommendations via memory -> Redis -> indexed DB read."""
     mem = precomputed_cache.get_mem(profile_id, surface)
     if mem is not None and len(mem.items) > 0:
         return mem.items[:top_k], mem.model_version
+
+    cache_key = f"precomp:{profile_id}:{surface}"
+    cached_payload = app_cache.get_json(cache_key)
+    if (
+        isinstance(cached_payload, dict)
+        and isinstance(cached_payload.get("items"), list)
+        and cached_payload["items"]
+    ):
+        c_items = cached_payload["items"]
+        c_ver = str(cached_payload.get("model_version") or DEFAULT_CHAMPION_VERSION)
+        precomputed_cache.put_mem(profile_id, surface, c_items, c_ver)
+        return c_items[:top_k], c_ver
 
     try:
         cur.execute("SAVEPOINT sp_load_precomputed_recs")
@@ -370,6 +384,11 @@ def load_precomputed_recommendations(
         return None
 
     precomputed_cache.put_mem(profile_id, surface, items, model_version)
+    app_cache.set_json(
+        cache_key,
+        {"items": items, "model_version": model_version},
+        ttl_seconds=120,
+    )
     return items, model_version
 
 

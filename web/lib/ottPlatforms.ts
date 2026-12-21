@@ -290,7 +290,10 @@ export function isSafeTvDeepLink(url: string | undefined | null): url is string 
 
 export function buildFallbackOttUrl(platform: string, title: string, year?: string): string {
   const meta = getOttMeta(platform);
-  const q = year ? `${title} ${year}` : title;
+  const cleanTitle = title.trim();
+  // Streaming OTT search bars perform best with the bare movie title (including year breaks matches).
+  if (meta && meta.key !== "youtube") return meta.searchUrl(cleanTitle);
+  const q = year ? `${cleanTitle} ${year}` : cleanTitle;
   if (meta) return meta.searchUrl(q);
   return `https://www.google.com/search?q=${enc(`${q} watch online ${platform}`)}`;
 }

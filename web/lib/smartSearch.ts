@@ -191,6 +191,18 @@ export function normalizeSearchText(input: string): string {
     .trim();
 }
 
+export function compactSearchText(input: string): string {
+  return normalizeSearchText(input).replace(/[\s-]+/g, "");
+}
+
+export function titleAcronym(title: string): string {
+  const words = normalizeSearchText(title)
+    .split(/[\s-]+/)
+    .filter(Boolean);
+  if (words.length < 2) return "";
+  return words.map((w) => w[0]).join("");
+}
+
 /**
  * Phonetic / Indian-transliteration skeleton to catch double letters and aspirated consonants:
  * "Baahubali" -> "bahubali", "Hi Nanna" -> "hi nana", "Prabhas" -> "prabas", "Salaar" -> "salar".
@@ -221,7 +233,7 @@ export function damerauLevenshtein(a: string, b: string): number {
   const n = b.length;
   if (m === 0) return n;
   if (n === 0) return m;
-  if (Math.abs(m - n) > 4 && Math.min(m, n) <= 6) return Math.abs(m - n);
+  if (Math.abs(m - n) > 6) return Math.abs(m - n);
 
   const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
   for (let i = 0; i <= m; i++) dp[i][0] = i;
@@ -409,9 +421,10 @@ export function searchMoviesWithNearby(
   const activeMood = opts.activeMood || "ALL";
   const stats = computeCatalogQualityStats(catalog);
 
-  const queryTokens = normalizedQuery.split(" ").filter((t) => t.length >= 2);
-  const meaningfulTokens = queryTokens.filter((t) => !STOP_WORDS.has(t));
+  const queryTokens = normalizedQuery.split(/[\s-]+/).filter((t) => t.length >= 1);
+  const meaningfulTokens = queryTokens.filter((t) => !STOP_WORDS.has(t) && (t.length >= 2 || /^\d$/.test(t)));
   const phoneticQuery = phoneticCollapse(normalizedQuery);
+  const compactQuery = compactSearchText(normalizedQuery);
 
   const eligible = catalog.filter((mv) => {
     if (excluded.has(mv.id)) return false;
@@ -432,6 +445,9 @@ export function searchMoviesWithNearby(
   for (const mv of eligible) {
     const titleNorm = normalizeSearchText(mv.title);
     const origNorm = normalizeSearchText(mv.original_title || "");
+    const titleCompact = compactSearchText(mv.title);
+    const origCompact = compactSearchText(mv.original_title || "");
+    const titleAcro = titleAcronym(mv.title);
     const titlePhonetic = phoneticCollapse(mv.title);
     const directorNorm = normalizeSearchText(mv.director || "");
     const castNames = splitCastNames(mv.cast);
@@ -446,41 +462,82 @@ export function searchMoviesWithNearby(
     let matchType: SearchMatch["matchType"] = "token";
     let matchReason = "";
 
-    // 1. Exact / prefix / substring title matching
+    // 1. Exact / compact / phonetic / acronym / prefix / substring title matching
     if (titleNorm === normalizedQuery || (origNorm && origNorm === normalizedQuery)) {
       score += 120;
+      matchType = "exact";
+      matchReason = "Exact title match";
+    } else if (
+      compactQuery.length >= 2 &&
+      (titleCompact === compactQuery || (origCompact && origCompact === compactQuery))
+    ) {
+      score += 112;
       matchType = "exact";
       matchReason = "Exact title match";
     } else if (phoneticQuery.length >= 3 && titlePhonetic === phoneticQuery) {
       score += 108;
       matchType = "fuzzy";
       matchReason = "Close spelling match";
+    } else if (compactQuery.length >= 3 && titleAcro && titleAcro === compactQuery) {
+      score += 98;
+      matchType = "token";
+      matchReason = "Acronym match";
     } else if (titleNorm.startsWith(normalizedQuery) || (origNorm && origNorm.startsWith(normalizedQuery))) {
       score += 92;
       matchType = "prefix";
       matchReason = "Title match";
-    } else if (titleNorm.includes(normalizedQuery)) {
+    } else if (
+      compactQuery.length >= 3 &&
+      (titleCompact.startsWith(compactQuery) || (origCompact && origCompact.startsWith(compactQuery)))
+    ) {
+      score += 88;
+      matchType = "prefix";
+      matchReason = "Title match";
+    } else if (titleNorm.includes(normalizedQuery) || (origNorm && origNorm.includes(normalizedQuery))) {
       score += 78;
       matchType = "token";
       matchReason = "Title match";
+    } else if (
+      compactQuery.length >= 4 &&
+      (titleCompact.includes(compactQuery) || (origCompact && origCompact.includes(compactQuery)))
+    ) {
+      score += 76;
+      matchType = "token";
+      matchReason = "Partial title match";
     } else {
-      // Fuzzy full-title or word-level typo check
-      const fullSim = fuzzyStringSimilarity(normalizedQuery, mv.title);
+      // Fuzzy full-title, base-title (before ':' / '-'), compact-title, or word-level typo check
+      const baseTitle = mv.title.split(/[:–—-]/)[0]?.trim() || "";
+      const fullSim = Math.max(
+        fuzzyStringSimilarity(normalizedQuery, mv.title),
+        baseTitle && baseTitle !== mv.title ? fuzzyStringSimilarity(normalizedQuery, baseTitle) : 0,
+        compactQuery.length >= 4 ? fuzzyStringSimilarity(compactQuery, titleCompact) : 0
+      );
       if (fullSim >= 0.72) {
         score += 55 + fullSim * 32;
         matchType = "fuzzy";
         matchReason = "Close spelling match";
       } else {
-        const titleWords = titleNorm.split(" ").filter((w) => w.length >= 3);
+        const titleWords = titleNorm.split(/[\s-]+/).filter((w) => w.length >= 1);
         let bestWordSim = 0;
+        let fuzzyWordHits = 0;
         for (const qt of meaningfulTokens) {
-          if (qt.length < 3) continue;
+          if (qt.length < 2 && !/^\d$/.test(qt)) continue;
+          let tokBest = 0;
           for (const tw of titleWords) {
-            const sim = fuzzyStringSimilarity(qt, tw);
-            if (sim > bestWordSim) bestWordSim = sim;
+            if (tw === qt || (qt.length >= 2 && tw.startsWith(qt))) {
+              tokBest = Math.max(tokBest, 0.9);
+            } else if (qt.length >= 3 && tw.length >= 3) {
+              tokBest = Math.max(tokBest, fuzzyStringSimilarity(qt, tw));
+            }
           }
+          if (tokBest > bestWordSim) bestWordSim = tokBest;
+          if (tokBest >= 0.76) fuzzyWordHits += 1;
         }
-        if (bestWordSim >= 0.78) {
+        if (fuzzyWordHits === meaningfulTokens.length && meaningfulTokens.length >= 2) {
+          score += 52 + fuzzyWordHits * 16;
+          matchType = "fuzzy";
+          matchReason = "Partial / close title match";
+        } else if (bestWordSim >= 0.76) {
           score += 36 + bestWordSim * 28;
           matchType = "fuzzy";
           matchReason = "Close title match";

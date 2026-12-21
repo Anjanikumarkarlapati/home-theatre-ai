@@ -63,7 +63,7 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
 
       - name: Compile recsys_models and backend
-        run: python -m py_compile recsys_models/*.py backend/*.py backend/routers/*.py
+        run: python -m py_compile recsys_models/*.py backend/*.py backend/routers/*.py backend/services/*.py
 
       - name: Run RecSys model & API tests
         env:
@@ -78,6 +78,7 @@ jobs:
             tests/test_fastapi_backend.py \
             tests/test_jwt_auth.py \
             tests/test_profile_passwords.py \
+            tests/test_cache_and_search.py \
             tests/test_muse_agent.py \
             tests/test_embeddings.py \
             tests/test_stage0_engine.py \

@@ -552,3 +552,75 @@ class ConciergeResponse(_ApiModel):
     critique_trace: dict[str, Any] | None = None
     items: list[RecommendationRankedItem] = Field(default_factory=list)
     muse_discoveries: list[MuseDiscoveryItem] = Field(default_factory=list)
+
+
+# --- Smart Search (Full-DB + Fuzzy + Gemini LLM + TMDB Internet) & Voice Assistant ---
+
+
+class SmartSearchItem(_ApiModel):
+    tmdb_id: int = Field(..., gt=0)
+    title: str = Field(..., max_length=240)
+    year: int | None = None
+    original_language: str = Field(default="", max_length=24)
+    lang_code: str = Field(default="", max_length=12)
+    genres: list[str] = Field(default_factory=list)
+    moods: list[str] = Field(default_factory=list)
+    platforms: list[str] = Field(default_factory=list)
+    director: str = Field(default="", max_length=200)
+    cast: list[str] = Field(default_factory=list)
+    overview: str = Field(default="", max_length=1200)
+    vote_average: float = 0.0
+    vote_count: int = 0
+    poster_path: str = Field(default="", max_length=400)
+    source: Literal["catalog", "ai_catalog", "internet"] = "catalog"
+    match_score: float = 0.0
+    match_reason: str = Field(default="", max_length=240)
+
+
+class SmartSearchRequest(_ApiModel):
+    query: str = Field(..., min_length=1, max_length=200)
+    lang: str | None = Field(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$")
+    limit: int = Field(default=24, ge=1, le=50)
+    use_llm: bool = Field(default=True, alias="useLlm")
+    use_internet: bool = Field(default=True, alias="useInternet")
+
+
+class SmartSearchResponse(_ApiModel):
+    query: str
+    normalized_query: str = ""
+    found: bool
+    source: Literal["catalog", "ai_catalog", "internet", "not_found"]
+    message: str = ""
+    did_you_mean: str | None = None
+    llm_used: bool = False
+    internet_used: bool = False
+    identified_titles: list[str] = Field(default_factory=list)
+    items: list[SmartSearchItem] = Field(default_factory=list)
+    external_items: list[SmartSearchItem] = Field(default_factory=list)
+    cache_hit: bool = False
+
+
+class AssistantMessage(_ApiModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=1200)
+
+
+class AssistantChatRequest(_ApiModel):
+    message: str = Field(..., min_length=1, max_length=500)
+    history: list[AssistantMessage] = Field(default_factory=list, max_length=10)
+    lang: str | None = Field(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$")
+    platform: str | None = Field(default=None, max_length=60)
+    use_llm: bool = Field(default=True, alias="useLlm")
+    use_internet: bool = Field(default=True, alias="useInternet")
+
+
+class AssistantChatResponse(_ApiModel):
+    reply: str
+    found: bool
+    source: Literal["catalog", "ai_catalog", "internet", "not_found"]
+    llm_used: bool = False
+    internet_used: bool = False
+    model_used: str = ""
+    suggested_query: str | None = None
+    items: list[SmartSearchItem] = Field(default_factory=list)
+    external_items: list[SmartSearchItem] = Field(default_factory=list)

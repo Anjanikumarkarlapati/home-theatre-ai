@@ -47,6 +47,8 @@ export function startNativeVoiceSearch(): boolean {
   }
 }
 
+export { isSafeTvDeepLink } from "./ottPlatforms";
+
 export function launchOttDeepLink(
   platform: string,
   pkg: string | undefined,
@@ -65,6 +67,14 @@ export function launchOttDeepLink(
       // fall through to browser navigation
     }
   }
+  if (typeof window !== "undefined" && typeof window.open === "function") {
+    try {
+      const opened = window.open(cleanedWebUrl, "_blank", "noopener,noreferrer");
+      if (opened !== null) return true;
+    } catch {
+      // fall through to anchor click fallback
+    }
+  }
   if (typeof document !== "undefined" && document.body) {
     const a = document.createElement("a");
     a.href = cleanedWebUrl;
@@ -74,10 +84,6 @@ export function launchOttDeepLink(
     document.body.appendChild(a);
     a.click();
     a.remove();
-    return true;
-  }
-  if (typeof window !== "undefined" && typeof window.open === "function") {
-    window.open(cleanedWebUrl, "_blank", "noopener,noreferrer");
     return true;
   }
   return false;

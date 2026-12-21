@@ -154,7 +154,8 @@ jobs:
               --ignore=tests/test_cache_and_search.py \
               --ignore=tests/test_muse_agent.py \
               --ignore=tests/test_embeddings.py \
-              --ignore=tests/test_stage0_engine.py
+              --ignore=tests/test_stage0_engine.py \
+              --ignore=tests/test_rec_release_and_year_gates.py
           fi
 
       - name: Year-floor gate (all languages >= 2000)

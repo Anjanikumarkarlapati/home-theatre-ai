@@ -82,6 +82,7 @@ jobs:
             tests/test_muse_agent.py \
             tests/test_embeddings.py \
             tests/test_stage0_engine.py \
+            tests/test_rec_release_and_year_gates.py \
             tests/test_web_catalog_export.py \
             -q
 

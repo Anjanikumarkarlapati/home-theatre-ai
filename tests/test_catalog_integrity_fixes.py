@@ -132,7 +132,9 @@ def test_bayesian_quality_single_source_zero_votes() -> None:
     assert ge.bayesian_rating(0, 0) == 6.6
     pulse = sp.compute_social_pulse({"title": "Unrated Film", "vote_average": 0, "vote_count": 0, "release_date": "2026-10-01"})
     assert pulse["bayesian"] == 6.6
-    assert pulse["buzz_source"] == "none"
+    assert pulse["buzz_source"] == "unavailable"
+    assert pulse["x_buzz"] is None
+    assert pulse["social_score"] is None
     assert pulse["real_buzz_mentions"] == 0
 
 
@@ -176,4 +178,4 @@ def test_required_metadata_fields_serialized() -> None:
     assert s["original_title"] == "Non-Curated Sci-Fi Test Film"
     assert s["media_type"] == "movie"
     assert s["real_buzz_mentions"] == 0
-    assert s["buzz_source"] == "none"
+    assert s["buzz_source"] == "unavailable"

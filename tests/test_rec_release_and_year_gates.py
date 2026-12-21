@@ -290,7 +290,18 @@ def test_social_pulse_does_not_boost_future_or_missing_dates_as_fresh() -> None:
         {"title": "Missing Date Film", "release_date": "", "original_language": "te", "vote_average": 0.0, "vote_count": 0, "popularity": 40.0, "genre_ids": [28]},
         today=TODAY,
     )
-    assert future_pulse["x_buzz"] < released_pulse["x_buzz"]
+    assert future_pulse["buzz_source"] == "unavailable"
+    assert future_pulse["x_buzz"] is None
+    assert future_pulse["social_score"] is None
     assert "Trending" not in future_pulse["badge"]
-    assert missing_pulse["x_buzz"] == future_pulse["x_buzz"]
+
+    assert released_pulse["buzz_source"] == "unavailable"
+    assert released_pulse["x_buzz"] is None
+    assert released_pulse["social_score"] is None
+    assert "Trending" in released_pulse["badge"]
+
+    assert missing_pulse["buzz_source"] == "unavailable"
+    assert missing_pulse["x_buzz"] is None
+    assert missing_pulse["social_score"] is None
+    assert missing_pulse["match_pct"] == future_pulse["match_pct"]
     assert "Trending" not in missing_pulse["badge"]

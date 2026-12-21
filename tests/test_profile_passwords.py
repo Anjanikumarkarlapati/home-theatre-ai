@@ -66,7 +66,7 @@ class _FakeCursor:
                 notes,
                 custom_data,
                 pw_hash,
-                _pw_check,
+                pw_updated_at,
                 sort_order,
             ) = params
             now = datetime.now(timezone.utc)
@@ -93,7 +93,7 @@ class _FakeCursor:
                 "watched_count": 0,
                 "addons_count": 0,
                 "password_hash": pw_hash,
-                "password_updated_at": now if pw_hash is not None else None,
+                "password_updated_at": pw_updated_at,
                 "token_version": 1,
             }
             self._last_row = None

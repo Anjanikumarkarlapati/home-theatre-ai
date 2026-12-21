@@ -108,7 +108,7 @@ def ingest_events_batch(
 
     with conn.cursor() as cur:
         for ev in body.events:
-            if ev.profile_id and ev.profile_id != owner_id and ev.profile_id != "primary":
+            if ev.profile_id is not None and ev.profile_id != owner_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cannot submit events for another profile.",

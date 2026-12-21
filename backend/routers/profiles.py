@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import re
 import secrets
+from datetime import datetime, timezone
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from psycopg.types.json import Jsonb
 
-from backend.auth_deps import Principal, require_principal, require_same_profile
+from backend.auth_deps import (
+    Principal,
+    extract_client_ip,
+    login_rate_limiter,
+    require_principal,
+    require_same_profile,
+)
 from backend.auth_passwords import hash_password, verify_and_upgrade_password
 from backend.db import get_conn
 from backend.recsys_runtime import invalidate_profile_recommendations, precomputed_cache
@@ -88,9 +95,11 @@ def create_profile(
         color = body.avatar_color or PROFILE_COLORS[int(meta["cnt"]) % len(PROFILE_COLORS)]
         sort_order = max(1, int(meta["max_order"]) + 1)
         pw_hash: str | None = None
+        pw_updated_at: datetime | None = None
         if body.password is not None:
             try:
                 pw_hash = hash_password(body.password)
+                pw_updated_at = datetime.now(timezone.utc)
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
         try:
@@ -101,11 +110,7 @@ def create_profile(
                   bio, favorite_genres, preferred_languages, preferred_platforms,
                   notes, custom_data, password_hash, password_updated_at, is_primary, sort_order
                 )
-                VALUES (
-                  %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                  CASE WHEN %s IS NOT NULL THEN now() ELSE NULL END,
-                  FALSE, %s
-                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, %s)
                 """,
                 (
                     profile_id,
@@ -119,7 +124,7 @@ def create_profile(
                     body.notes,
                     Jsonb(body.custom_data),
                     pw_hash,
-                    pw_hash,
+                    pw_updated_at,
                     sort_order,
                 ),
             )
@@ -709,11 +714,14 @@ def delete_custom_item(
 def set_profile_password(
     profile_id: str,
     body: PasswordSetRequest,
+    request: Request,
     principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Set or rotate password (Argon2id), bumping token_version and revoking active sessions."""
     require_same_profile(profile_id, principal)
+    ip = extract_client_ip(request)
+    login_rate_limiter.check_db(conn, ip, profile_id)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, password_hash FROM public.profiles WHERE id = %s",
@@ -732,6 +740,7 @@ def set_profile_password(
                 )
             matched, _ = verify_and_upgrade_password(body.current_password, existing_hash)
             if not matched:
+                login_rate_limiter.record_failure_db(conn, ip, profile_id)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Current password is incorrect.",
@@ -759,6 +768,7 @@ def set_profile_password(
             (profile_id,),
         )
         conn.commit()
+        login_rate_limiter.reset_db(conn, ip, profile_id)
         return {
             "profile_id": profile_id,
             "has_password": True,
@@ -770,11 +780,14 @@ def set_profile_password(
 def verify_profile_password(
     profile_id: str,
     body: PasswordVerifyRequest,
+    request: Request,
     principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Verify a password against the profile's stored hash and upgrade PBKDF2 to Argon2id."""
     require_same_profile(profile_id, principal)
+    ip = extract_client_ip(request)
+    login_rate_limiter.check_db(conn, ip, profile_id)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, password_hash FROM public.profiles WHERE id = %s",
@@ -790,6 +803,7 @@ def verify_profile_password(
 
         matched, upgraded = verify_and_upgrade_password(body.password, stored_hash)
         if not matched:
+            login_rate_limiter.record_failure_db(conn, ip, profile_id)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
 
         if upgraded:
@@ -799,6 +813,7 @@ def verify_profile_password(
             )
             conn.commit()
 
+        login_rate_limiter.reset_db(conn, ip, profile_id)
         return {"profile_id": profile_id, "verified": True, "has_password": True}
 
 

@@ -11,7 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from backend.auth_deps import (
     Principal,
+    extract_client_ip,
     login_rate_limiter,
+    open_session_rate_limiter,
+    pair_rate_limiter,
+    refresh_rate_limiter,
     require_csrf,
     require_principal,
 )
@@ -38,7 +42,15 @@ from backend.schemas import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 REFRESH_COOKIE_NAME = "ht_refresh"
-DEFAULT_SCOPES = ("profile:read", "profile:write", "events:write", "recs:read")
+DEFAULT_SCOPES = (
+    "profile:read",
+    "profile:write",
+    "events:write",
+    "recs:read",
+    "profile:security",
+    "concierge:llm",
+)
+OPEN_PROFILE_SCOPES = ("profile:read", "profile:write", "events:write", "recs:read")
 REMOTE_SCOPES = ("remote:control",)
 
 
@@ -66,7 +78,7 @@ def _clear_refresh_cookie(response: Response, cfg: Settings) -> None:
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return extract_client_ip(request)
 
 
 def _issue_session(
@@ -76,6 +88,9 @@ def _issue_session(
     token_version: int,
     device_label: str,
     cfg: Settings,
+    *,
+    scopes: tuple[str, ...] = DEFAULT_SCOPES,
+    auth_level: str = "password",
 ) -> dict[str, Any]:
     raw_refresh, refresh_hash = generate_refresh_token()
     family_id = str(uuid.uuid4())
@@ -93,8 +108,9 @@ def _issue_session(
     access_token, _ = mint_access_token(
         profile_id=profile_id,
         token_version=token_version,
-        scopes=DEFAULT_SCOPES,
+        scopes=scopes,
         token_type=ACCESS_TOKEN_TYP,
+        auth_level=auth_level,
         settings=cfg,
     )
     _set_refresh_cookie(response, raw_refresh, cfg)
@@ -103,7 +119,7 @@ def _issue_session(
         "token_type": "Bearer",
         "expires_in": cfg.access_token_ttl_seconds,
         "profile_id": profile_id,
-        "scopes": list(DEFAULT_SCOPES),
+        "scopes": list(scopes),
     }
 
 
@@ -179,11 +195,14 @@ def login_profile(
 @router.post("/open-session", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])
 def open_unpassworded_session(
     body: OpenSessionRequest,
+    request: Request,
     response: Response,
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Issue a session ONLY for household profiles without a password configured."""
+    """Issue a scoped `auth_level=open` session ONLY for profiles without a password."""
     cfg = get_settings()
+    ip = _client_ip(request)
+    open_session_rate_limiter.hit(ip, body.profile_id)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, password_hash, COALESCE(token_version, 1) AS token_version FROM public.profiles WHERE id = %s",
@@ -205,6 +224,8 @@ def open_unpassworded_session(
             int(row.get("token_version") or 1),
             body.device_label,
             cfg,
+            scopes=OPEN_PROFILE_SCOPES,
+            auth_level="open",
         )
         conn.commit()
         return payload
@@ -218,6 +239,7 @@ def refresh_session(
 ) -> dict[str, Any]:
     """Rotate HttpOnly refresh cookie with 5s grace window and family-wide replay revocation."""
     cfg = get_settings()
+    refresh_rate_limiter.hit(_client_ip(request), "refresh")
     raw_cookie = request.cookies.get(REFRESH_COOKIE_NAME)
     if not raw_cookie:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh cookie.")
@@ -230,11 +252,13 @@ def refresh_session(
             """
             SELECT s.id, s.family_id, s.profile_id, s.refresh_token_hash, s.previous_token_hash,
                    s.rotated_at, s.revoked_at, s.expires_at,
-                   COALESCE(p.token_version, 1) AS token_version
+                   COALESCE(p.token_version, 1) AS token_version,
+                   (p.password_hash IS NOT NULL AND p.password_hash <> '') AS has_password
             FROM public.profile_sessions s
             JOIN public.profiles p ON p.id = s.profile_id
             WHERE s.refresh_token_hash = %s OR s.previous_token_hash = %s
             LIMIT 1
+            FOR UPDATE OF s
             """,
             (token_hash, token_hash),
         )
@@ -246,6 +270,10 @@ def refresh_session(
         if sess.get("revoked_at") is not None or sess["expires_at"] <= now:
             _clear_refresh_cookie(response, cfg)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired or revoked.")
+
+        has_pw = bool(sess.get("has_password"))
+        scopes = DEFAULT_SCOPES if has_pw else OPEN_PROFILE_SCOPES
+        auth_level = "password" if has_pw else "open"
 
         # Replay detection vs. 5-second concurrent grace window
         if sess["refresh_token_hash"] != token_hash and sess.get("previous_token_hash") == token_hash:
@@ -270,8 +298,9 @@ def refresh_session(
             access_token, _ = mint_access_token(
                 profile_id=sess["profile_id"],
                 token_version=int(sess.get("token_version") or 1),
-                scopes=DEFAULT_SCOPES,
+                scopes=scopes,
                 token_type=ACCESS_TOKEN_TYP,
+                auth_level=auth_level,
                 settings=cfg,
             )
             return {
@@ -279,7 +308,7 @@ def refresh_session(
                 "token_type": "Bearer",
                 "expires_in": cfg.access_token_ttl_seconds,
                 "profile_id": sess["profile_id"],
-                "scopes": list(DEFAULT_SCOPES),
+                "scopes": list(scopes),
             }
 
         # Standard rotation
@@ -299,8 +328,9 @@ def refresh_session(
         access_token, _ = mint_access_token(
             profile_id=sess["profile_id"],
             token_version=int(sess.get("token_version") or 1),
-            scopes=DEFAULT_SCOPES,
+            scopes=scopes,
             token_type=ACCESS_TOKEN_TYP,
+            auth_level=auth_level,
             settings=cfg,
         )
         conn.commit()
@@ -310,7 +340,7 @@ def refresh_session(
             "token_type": "Bearer",
             "expires_in": cfg.access_token_ttl_seconds,
             "profile_id": sess["profile_id"],
-            "scopes": list(DEFAULT_SCOPES),
+            "scopes": list(scopes),
         }
 
 
@@ -368,10 +398,13 @@ def create_pairing_code(
 @router.post("/pair", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])
 def exchange_pairing_code(
     body: PairExchangeRequest,
+    request: Request,
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Atomically consume a single-use pairing code and mint a 2h `rmt+jwt` (`remote:control`)."""
     cfg = get_settings()
+    ip = _client_ip(request)
+    pair_rate_limiter.check_db(conn, ip, "pair")
     code_hash = hash_token(body.code.strip().upper())
 
     with conn.cursor() as cur:
@@ -388,6 +421,7 @@ def exchange_pairing_code(
         )
         row = cur.fetchone()
         if not row:
+            pair_rate_limiter.record_failure_db(conn, ip, "pair")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Pairing code is invalid, expired, or already used.",
@@ -402,11 +436,13 @@ def exchange_pairing_code(
         token_version = int((prof or {}).get("token_version") or 1)
         conn.commit()
 
+    pair_rate_limiter.reset_db(conn, ip, "pair")
     remote_token, _ = mint_access_token(
         profile_id=profile_id,
         token_version=token_version,
         scopes=REMOTE_SCOPES,
         token_type=REMOTE_TOKEN_TYP,
+        auth_level="remote",
         settings=cfg,
     )
     return {

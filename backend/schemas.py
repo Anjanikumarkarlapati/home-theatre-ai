@@ -353,8 +353,8 @@ class ProfileOverviewResponse(_ApiModel):
 
 
 class EventIn(_ApiModel):
-    profile_id: str = Field(
-        default="primary",
+    profile_id: str | None = Field(
+        default=None,
         min_length=1,
         max_length=64,
         pattern=PROFILE_ID_PATTERN,

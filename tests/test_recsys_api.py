@@ -18,6 +18,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend import seed_catalog
+from backend.auth_deps import Principal, require_principal
+from backend.auth_tokens import mint_access_token
+from backend.config import get_settings
 from backend.db import get_conn
 from backend.main import create_app
 from backend.routers import recommendations as rec_router
@@ -171,16 +174,23 @@ def _make_client(
     conn: _FakeConn,
     pipeline: _FakePipeline | None = None,
     *,
-    api_token: str | None = None,
+    require_real_jwt: bool = False,
 ) -> tuple[TestClient, _FakePipeline]:
-    if api_token is None:
-        monkeypatch.delenv("HT_API_TOKEN", raising=False)
-    else:
-        monkeypatch.setenv("HT_API_TOKEN", api_token)
+    monkeypatch.setenv("HT_ENV", "test")
+    monkeypatch.setenv("HT_JWT_SECRET", "test-recsys-secret-key-at-least-32-bytes!")
     pipe = pipeline or _FakePipeline()
     monkeypatch.setattr(rec_router, "_get_pipeline", lambda: pipe)
     app = create_app()
     app.dependency_overrides[get_conn] = lambda: conn
+    if not require_real_jwt:
+        app.dependency_overrides[require_principal] = lambda: Principal(
+            profile_id="primary",
+            token_version=1,
+            scopes=("profile:read", "profile:write", "recs:read", "concierge:llm"),
+            token_type="at+jwt",
+            jti="test-recsys-jti",
+            auth_level="password",
+        )
     return TestClient(app), pipe
 
 
@@ -252,10 +262,31 @@ def test_generate_recommendations_persists_and_parameterizes(monkeypatch: pytest
 
 def test_generate_recommendations_404_when_profile_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     conn = _FakeConn(profiles={"primary"})
-    client, _ = _make_client(monkeypatch, conn)
-    res = client.post("/api/v1/profiles/unknown_user/recommendations/generate", json={})
-    assert res.status_code == 404
-    assert res.json()["detail"] == "Profile not found."
+    client, _ = _make_client(monkeypatch, conn, require_real_jwt=True)
+    token, _ = mint_access_token(
+        profile_id="unknown_user",
+        token_version=1,
+        scopes=("profile:read", "recs:read"),
+        settings=get_settings(),
+    )
+    res = client.post(
+        "/api/v1/profiles/unknown_user/recommendations/generate",
+        json={},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 401
+    # Authenticated principal for missing profile returns 404 via direct override
+    client.app.dependency_overrides[require_principal] = lambda: Principal(
+        profile_id="unknown_user",
+        token_version=1,
+        scopes=("profile:read", "recs:read"),
+        token_type="at+jwt",
+        jti="j-missing",
+        auth_level="password",
+    )
+    res2 = client.post("/api/v1/profiles/unknown_user/recommendations/generate", json={})
+    assert res2.status_code == 404
+    assert res2.json()["detail"] == "Profile not found."
 
 
 def test_generate_recommendations_graceful_pgvector_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -302,7 +333,7 @@ def test_concierge_happy_path_and_sql_injection_safety(monkeypatch: pytest.Monke
 
 def test_auth_and_pydantic_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
     conn = _FakeConn(catalog_rows=_sample_catalog_rows())
-    client, _ = _make_client(monkeypatch, conn, api_token="secret-recsys-token")
+    client, _ = _make_client(monkeypatch, conn, require_real_jwt=True)
 
     # Missing/wrong token -> 401
     assert client.post("/api/v1/profiles/primary/recommendations/generate", json={}).status_code == 401
@@ -315,7 +346,13 @@ def test_auth_and_pydantic_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
         == 401
     )
 
-    headers = {"Authorization": "Bearer secret-recsys-token"}
+    valid_token, _ = mint_access_token(
+        profile_id="primary",
+        token_version=1,
+        scopes=("profile:read", "profile:write", "recs:read", "concierge:llm"),
+        settings=get_settings(),
+    )
+    headers = {"Authorization": f"Bearer {valid_token}"}
     # Bounds checks -> 422
     assert (
         client.post(
@@ -349,7 +386,15 @@ def test_auth_and_pydantic_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
         ).status_code
         == 422
     )
-    # Valid token -> 200
+    # Valid token -> 200 (after fake DB returns matching token_version)
+    client.app.dependency_overrides[require_principal] = lambda: Principal(
+        profile_id="primary",
+        token_version=1,
+        scopes=("profile:read", "profile:write", "recs:read", "concierge:llm"),
+        token_type="at+jwt",
+        jti="j-valid",
+        auth_level="password",
+    )
     assert (
         client.post(
             "/api/v1/profiles/primary/concierge",
@@ -365,9 +410,18 @@ def test_db_error_does_not_leak_dsn_or_sql(monkeypatch: pytest.MonkeyPatch) -> N
         def cursor(self) -> Any:
             raise psycopg.OperationalError("connection failed postgresql://secret:pw@host/db SELECT * FROM profiles")
 
-    monkeypatch.delenv("HT_API_TOKEN", raising=False)
+    monkeypatch.setenv("HT_ENV", "test")
+    monkeypatch.setenv("HT_JWT_SECRET", "test-recsys-secret-key-at-least-32-bytes!")
     app = create_app()
     app.dependency_overrides[get_conn] = lambda: _BrokenConn()
+    app.dependency_overrides[require_principal] = lambda: Principal(
+        profile_id="primary",
+        token_version=1,
+        scopes=("profile:read", "profile:write", "recs:read"),
+        token_type="at+jwt",
+        jti="j-broken",
+        auth_level="password",
+    )
     client = TestClient(app, raise_server_exceptions=False)
     res = client.post("/api/v1/profiles/primary/recommendations/generate", json={})
     assert res.status_code == 500

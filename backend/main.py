@@ -20,10 +20,14 @@ def create_app() -> FastAPI:
     if cfg.env == "local":
         logger.info("Starting Home Theatre AI API in local mode (cookie_secure=%s).", cfg.cookie_secure)
 
+    is_dev = cfg.env in ("local", "test")
     app = FastAPI(
         title=cfg.app_title,
         version=cfg.app_version,
         description="Netflix-style multi-profile API backed exclusively by Neon Lakebase Postgres 17.",
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -32,6 +36,21 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=()")
+        if request.url.path.startswith("/api/v1/auth") or request.url.path.endswith("/export"):
+            response.headers["Cache-Control"] = "no-store"
+        if cfg.cookie_secure:
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
 
     @app.exception_handler(psycopg.Error)
     async def db_error_handler(_request: Request, exc: psycopg.Error) -> JSONResponse:

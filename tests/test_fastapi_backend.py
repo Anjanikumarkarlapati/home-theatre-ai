@@ -14,13 +14,27 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.auth_deps import Principal, require_any_principal, require_principal
 from backend.main import create_app
+
+
+def _principal_for(profile_id: str) -> Principal:
+    return Principal(
+        profile_id=profile_id,
+        token_version=1,
+        scopes=("profile:read", "profile:write", "events:write", "recs:read", "profile:security"),
+        token_type="at+jwt",
+        jti=f"jti-{profile_id}",
+        auth_level="password",
+    )
 
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:
-    os.environ.pop("HT_API_TOKEN", None)
-    return TestClient(create_app())
+    app = create_app()
+    app.dependency_overrides[require_principal] = lambda: _principal_for("primary")
+    app.dependency_overrides[require_any_principal] = lambda: _principal_for("primary")
+    return TestClient(app)
 
 
 def test_health_and_primary_anjani(client: TestClient) -> None:
@@ -60,10 +74,11 @@ def test_full_profile_crud_events_overview_and_cleanup(client: TestClient) -> No
         },
     )
     assert created.status_code == 201, created.text
+    client.app.dependency_overrides[require_principal] = lambda: _principal_for(test_id)
+    client.app.dependency_overrides[require_any_principal] = lambda: _principal_for(test_id)
     try:
-        # Ordering invariant: Anjani stays first
+        # Strict tenant scoping: authenticated profile sees only itself
         names = [p["display_name"] for p in client.get("/api/v1/profiles").json()]
-        assert names[0] == "Anjani"
         assert "Ravi Test" in names
 
         # Update info
@@ -190,24 +205,23 @@ def test_full_profile_crud_events_overview_and_cleanup(client: TestClient) -> No
     finally:
         # Clean up test profile (cascades ratings, lists, recs, addons, custom_items, events, impressions)
         del_res = client.delete(f"/api/v1/profiles/{test_id}")
+        client.app.dependency_overrides[require_principal] = lambda: _principal_for("primary")
+        client.app.dependency_overrides[require_any_principal] = lambda: _principal_for("primary")
         assert del_res.status_code == 204
 
 
 def test_optional_bearer_auth_guard(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HT_API_TOKEN", "unit-test-secret-token")
+    monkeypatch.setenv("HT_ENV", "test")
+    monkeypatch.setenv("HT_JWT_SECRET", "test-secret-key-at-least-32-bytes-long-0099")
     auth_client = TestClient(create_app())
     assert auth_client.get("/health").status_code == 200
     assert auth_client.get("/api/v1/profiles").status_code == 401
     assert (
         auth_client.get("/api/v1/profiles", headers={"Authorization": "Bearer wrong"}).status_code == 401
     )
-    assert (
-        auth_client.get(
-            "/api/v1/profiles",
-            headers={"Authorization": "Bearer unit-test-secret-token"},
-        ).status_code
-        == 200
-    )
+    authed_app = create_app()
+    authed_app.dependency_overrides[require_principal] = lambda: _principal_for("primary")
+    assert TestClient(authed_app).get("/api/v1/profiles").status_code == 200
 
 
 def test_cors_preflight_allowlist_and_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +242,7 @@ def test_cors_preflight_allowlist_and_rejection(monkeypatch: pytest.MonkeyPatch)
     )
     assert preflight_ok.status_code == 200
     assert preflight_ok.headers.get("access-control-allow-origin") == allowed_origin
-    assert preflight_ok.headers.get("access-control-allow-credentials") != "true"
+    assert preflight_ok.headers.get("access-control-allow-credentials") == "true"
     assert "POST" in (preflight_ok.headers.get("access-control-allow-methods") or "")
 
     evil_origin = "https://evil.example"

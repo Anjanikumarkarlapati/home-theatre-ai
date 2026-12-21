@@ -379,3 +379,14 @@ CREATE INDEX IF NOT EXISTS idx_impressions_profile_time ON public.impressions (p
 CREATE INDEX IF NOT EXISTS idx_impressions_model_version ON public.impressions (model_version, surface, shown_at DESC);
 CREATE INDEX IF NOT EXISTS idx_catalog_movies_lang ON public.catalog_movies (lang_code, vote_average DESC);
 CREATE INDEX IF NOT EXISTS idx_catalog_movies_title_lower ON public.catalog_movies (lower(title));
+
+-- 12. Persistent auth rate-limit buckets (for multi-worker deployments)
+CREATE TABLE IF NOT EXISTS public.auth_rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  attempt_count INT NOT NULL DEFAULT 0,
+  window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_window
+  ON public.auth_rate_limits (window_start);

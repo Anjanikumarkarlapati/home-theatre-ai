@@ -341,7 +341,15 @@ def test_external_768_dim_embeddings_supported():
     rng = np.random.default_rng(123)
     ext_embs = {m["id"]: rng.standard_normal(768).astype(np.float32) for m in catalog}
     pipe = PersonalRecSysPipeline()
-    res = pipe.recommend("emb_user", _make_events(catalog, 16), catalog, embeddings=ext_embs, top_k=8, today=TODAY)
+    res = pipe.recommend(
+        "emb_user",
+        _make_events(catalog, 16),
+        catalog,
+        embeddings=ext_embs,
+        top_k=8,
+        today=TODAY,
+        train_models=True,
+    )
     assert len(res["items"]) == 8
     assert res["cold_start_stage"] == "multi_model_gbdt"
 

@@ -200,7 +200,21 @@ def build(refresh: bool = False, report: bool = False) -> dict:
         supported = len(urls) >= 2 or tkey not in needs_corroboration
         if not supported:
             continue
-        platform = "reddit" if any("reddit.com" in u for u in urls) else ("x" if any(("x.com" in u or "twitter" in u or "rattibha" in u) for u in urls) else ("instagram" if any("instagram.com" in u for u in urls) else "web"))
+        from urllib.parse import urlparse
+
+        hosts = {(urlparse(u).hostname or "").lower() for u in urls}
+
+        def _has_host(domains: tuple[str, ...]) -> bool:
+            return any(h == d or h.endswith("." + d) for h in hosts for d in domains)
+
+        if _has_host(("reddit.com",)):
+            platform = "reddit"
+        elif _has_host(("x.com", "twitter.com", "rattibha.com")):
+            platform = "x"
+        elif _has_host(("instagram.com",)):
+            platform = "instagram"
+        else:
+            platform = "web"
         sources[platform] += 1
         vote = float(movie.get("vote_average") or 0.0)
         items.append(

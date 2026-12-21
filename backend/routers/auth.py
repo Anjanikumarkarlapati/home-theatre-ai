@@ -11,15 +11,20 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from backend.auth_deps import (
     Principal,
+    _ensure_utc,
     extract_client_ip,
+    login_ip_rate_limiter,
     login_rate_limiter,
+    logout_rate_limiter,
     open_session_rate_limiter,
+    pair_global_rate_limiter,
     pair_rate_limiter,
+    pairing_code_rate_limiter,
     refresh_rate_limiter,
     require_csrf,
-    require_principal,
+    require_scope,
 )
-from backend.auth_passwords import verify_and_upgrade_password
+from backend.auth_passwords import dummy_verify_password, verify_and_upgrade_password
 from backend.auth_tokens import (
     ACCESS_TOKEN_TYP,
     REMOTE_TOKEN_TYP,
@@ -42,6 +47,7 @@ from backend.schemas import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 REFRESH_COOKIE_NAME = "ht_refresh"
+_MAX_COOKIE_TOKEN_LEN = 256
 DEFAULT_SCOPES = (
     "profile:read",
     "profile:write",
@@ -150,7 +156,8 @@ def login_profile(
     """Authenticate a password-protected profile, upgrading legacy PBKDF2 hashes to Argon2id."""
     cfg = get_settings()
     ip = _client_ip(request)
-    login_rate_limiter.check(ip, body.profile_id)
+    login_ip_rate_limiter.check_db(conn, ip, "*")
+    login_rate_limiter.check_db(conn, ip, body.profile_id)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -158,28 +165,33 @@ def login_profile(
             (body.profile_id,),
         )
         row = cur.fetchone()
-        if not row or not row.get("password_hash"):
-            login_rate_limiter.record_failure(ip, body.profile_id)
+        stored_hash = row.get("password_hash") if row else None
+        if not row or not stored_hash:
+            # Spend comparable Argon2id/PBKDF2 time to prevent profile enumeration timing oracle.
+            dummy_verify_password(body.password)
+            login_ip_rate_limiter.record_failure_db(conn, ip, "*")
+            login_rate_limiter.record_failure_db(conn, ip, body.profile_id)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid profile or password.",
             )
 
-        matched, upgraded_hash = verify_and_upgrade_password(body.password, row["password_hash"])
+        matched, upgraded_hash = verify_and_upgrade_password(body.password, stored_hash)
         if not matched:
-            login_rate_limiter.record_failure(ip, body.profile_id)
+            login_ip_rate_limiter.record_failure_db(conn, ip, "*")
+            login_rate_limiter.record_failure_db(conn, ip, body.profile_id)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid profile or password.",
             )
 
         if upgraded_hash:
+            # Compare-and-swap avoids clobbering a password rotated concurrently.
             cur.execute(
-                "UPDATE public.profiles SET password_hash = %s WHERE id = %s",
-                (upgraded_hash, body.profile_id),
+                "UPDATE public.profiles SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                (upgraded_hash, body.profile_id, stored_hash),
             )
 
-        login_rate_limiter.reset(ip, body.profile_id)
         payload = _issue_session(
             cur,
             response,
@@ -189,7 +201,8 @@ def login_profile(
             cfg,
         )
         conn.commit()
-        return payload
+    login_rate_limiter.reset_db(conn, ip, body.profile_id)
+    return payload
 
 
 @router.post("/open-session", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])
@@ -202,7 +215,7 @@ def open_unpassworded_session(
     """Issue a scoped `auth_level=open` session ONLY for profiles without a password."""
     cfg = get_settings()
     ip = _client_ip(request)
-    open_session_rate_limiter.hit(ip, body.profile_id)
+    open_session_rate_limiter.hit_db(conn, ip, body.profile_id)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, password_hash, COALESCE(token_version, 1) AS token_version FROM public.profiles WHERE id = %s",
@@ -239,9 +252,10 @@ def refresh_session(
 ) -> dict[str, Any]:
     """Rotate HttpOnly refresh cookie with 5s grace window and family-wide replay revocation."""
     cfg = get_settings()
-    refresh_rate_limiter.hit(_client_ip(request), "refresh")
+    refresh_rate_limiter.hit_db(conn, _client_ip(request), "refresh")
     raw_cookie = request.cookies.get(REFRESH_COOKIE_NAME)
-    if not raw_cookie:
+    if not raw_cookie or len(raw_cookie) > _MAX_COOKIE_TOKEN_LEN:
+        _clear_refresh_cookie(response, cfg)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh cookie.")
 
     token_hash = hash_token(raw_cookie)
@@ -251,9 +265,10 @@ def refresh_session(
         cur.execute(
             """
             SELECT s.id, s.family_id, s.profile_id, s.refresh_token_hash, s.previous_token_hash,
-                   s.rotated_at, s.revoked_at, s.expires_at,
+                   s.rotated_at, s.revoked_at, s.expires_at, s.created_at,
                    COALESCE(p.token_version, 1) AS token_version,
-                   (p.password_hash IS NOT NULL AND p.password_hash <> '') AS has_password
+                   (p.password_hash IS NOT NULL AND p.password_hash <> '') AS has_password,
+                   p.password_updated_at
             FROM public.profile_sessions s
             JOIN public.profiles p ON p.id = s.profile_id
             WHERE s.refresh_token_hash = %s OR s.previous_token_hash = %s
@@ -267,11 +282,27 @@ def refresh_session(
             _clear_refresh_cookie(response, cfg)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
 
-        if sess.get("revoked_at") is not None or sess["expires_at"] <= now:
+        expires_at = _ensure_utc(sess["expires_at"]) if sess.get("expires_at") else now
+        if sess.get("revoked_at") is not None or expires_at <= now:
             _clear_refresh_cookie(response, cfg)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired or revoked.")
 
         has_pw = bool(sess.get("has_password"))
+        pw_updated_at = sess.get("password_updated_at")
+        sess_created_at = sess.get("created_at")
+        if has_pw and pw_updated_at is not None and sess_created_at is not None:
+            if _ensure_utc(sess_created_at) < _ensure_utc(pw_updated_at):
+                cur.execute(
+                    "UPDATE public.profile_sessions SET revoked_at = now() WHERE family_id = %s AND revoked_at IS NULL",
+                    (sess["family_id"],),
+                )
+                conn.commit()
+                _clear_refresh_cookie(response, cfg)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session invalidated by password change.",
+                )
+
         scopes = DEFAULT_SCOPES if has_pw else OPEN_PROFILE_SCOPES
         auth_level = "password" if has_pw else "open"
 
@@ -280,7 +311,7 @@ def refresh_session(
             rotated_at = sess.get("rotated_at")
             within_grace = (
                 rotated_at is not None
-                and (now - rotated_at).total_seconds() <= cfg.refresh_grace_seconds
+                and (now - _ensure_utc(rotated_at)).total_seconds() <= cfg.refresh_grace_seconds
             )
             if not within_grace:
                 # Replayed refresh token outside grace window: revoke ENTIRE token family
@@ -294,7 +325,8 @@ def refresh_session(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Refresh token reuse detected; session family revoked.",
                 )
-            # Within grace window: mint a fresh access token without breaking the concurrent caller
+            # Release FOR UPDATE lock cleanly before returning access token
+            conn.commit()
             access_token, _ = mint_access_token(
                 profile_id=sess["profile_id"],
                 token_version=int(sess.get("token_version") or 1),
@@ -352,8 +384,9 @@ def logout_session(
 ) -> None:
     """Revoke the current refresh session family and clear the HttpOnly cookie."""
     cfg = get_settings()
+    logout_rate_limiter.hit_db(conn, _client_ip(request), "logout")
     raw_cookie = request.cookies.get(REFRESH_COOKIE_NAME)
-    if raw_cookie:
+    if raw_cookie and len(raw_cookie) <= _MAX_COOKIE_TOKEN_LEN:
         token_hash = hash_token(raw_cookie)
         with conn.cursor() as cur:
             cur.execute(
@@ -373,11 +406,13 @@ def logout_session(
 
 @router.post("/pairing-code", response_model=PairingCodeResponse)
 def create_pairing_code(
-    principal: Principal = Depends(require_principal),
+    request: Request,
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Mint a single-use 6-char CSPRNG pairing code bound to the authenticated TV profile."""
     cfg = get_settings()
+    pairing_code_rate_limiter.hit_db(conn, _client_ip(request), principal.profile_id)
     code = generate_pairing_code()
     code_hash = hash_token(code)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=cfg.pairing_code_ttl_seconds)
@@ -404,6 +439,7 @@ def exchange_pairing_code(
     """Atomically consume a single-use pairing code and mint a 2h `rmt+jwt` (`remote:control`)."""
     cfg = get_settings()
     ip = _client_ip(request)
+    pair_global_rate_limiter.check_db(conn, "global", "pair")
     pair_rate_limiter.check_db(conn, ip, "pair")
     code_hash = hash_token(body.code.strip().upper())
 
@@ -421,6 +457,7 @@ def exchange_pairing_code(
         )
         row = cur.fetchone()
         if not row:
+            pair_global_rate_limiter.record_failure_db(conn, "global", "pair")
             pair_rate_limiter.record_failure_db(conn, ip, "pair")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -433,7 +470,13 @@ def exchange_pairing_code(
             (profile_id,),
         )
         prof = cur.fetchone()
-        token_version = int((prof or {}).get("token_version") or 1)
+        if not prof:
+            conn.commit()
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Pairing code is invalid, expired, or already used.",
+            )
+        token_version = int(prof.get("token_version") or 1)
         conn.commit()
 
     pair_rate_limiter.reset_db(conn, ip, "pair")

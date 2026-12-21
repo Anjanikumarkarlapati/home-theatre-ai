@@ -327,6 +327,11 @@ def run_channel(
             hint=f"agent-reach is not installed; run `agent-reach add {channel}`",
         )
 
+    safe_timeout = float(timeout)
+    if safe_timeout != safe_timeout or safe_timeout <= 0:
+        safe_timeout = 20.0
+    safe_timeout = max(0.1, min(120.0, safe_timeout))
+
     try:
         proc = subprocess.run(
             [exe, *argv[1:]],
@@ -334,7 +339,7 @@ def run_channel(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
+            timeout=safe_timeout,
             check=False,
         )
     except subprocess.TimeoutExpired:

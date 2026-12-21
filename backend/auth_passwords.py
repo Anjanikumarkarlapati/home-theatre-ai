@@ -18,6 +18,7 @@ DEFAULT_ITERATIONS = 100_000
 _LEGACY_PREFIX = "pbkdf2_sha256"
 _SALT_BYTES = 16
 _MAX_PASSWORD_LEN = 128
+_MAX_ITERATIONS = 2_000_000
 
 try:
     from pwdlib import PasswordHash
@@ -26,6 +27,16 @@ try:
     _ARGON2_HASHER: PasswordHash | None = PasswordHash((Argon2Hasher(),))
 except ImportError:
     _ARGON2_HASHER = None
+
+_DUMMY_HASH: str | None = None
+
+
+def _validate_iterations(iterations: int) -> int:
+    if isinstance(iterations, bool) or not isinstance(iterations, int):
+        raise ValueError("Iteration count must be a positive integer.")
+    if iterations < 1 or iterations > _MAX_ITERATIONS:
+        raise ValueError(f"Iteration count must be between 1 and {_MAX_ITERATIONS}.")
+    return iterations
 
 
 def is_legacy_hash(stored_hash: str | None) -> bool:
@@ -37,9 +48,7 @@ def hash_password_pbkdf2(password: str, *, iterations: int = DEFAULT_ITERATIONS)
     """Legacy PBKDF2-SHA256 helper retained for test fixtures & minimal stdlib fallback."""
     if not isinstance(password, str) or len(password) == 0 or len(password) > _MAX_PASSWORD_LEN:
         raise ValueError(f"Password must be a string between 1 and {_MAX_PASSWORD_LEN} characters.")
-    iters = int(iterations)
-    if iters < 1:
-        raise ValueError("Iteration count must be a positive integer.")
+    iters = _validate_iterations(iterations)
     salt = secrets.token_bytes(_SALT_BYTES)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
     return f"{_LEGACY_PREFIX}${iters}${salt.hex()}${dk.hex()}"
@@ -49,9 +58,24 @@ def hash_password(password: str, *, iterations: int = DEFAULT_ITERATIONS) -> str
     """Hash a password (length 1..128) using Argon2id (preferred) or PBKDF2-SHA256 fallback."""
     if not isinstance(password, str) or len(password) == 0 or len(password) > _MAX_PASSWORD_LEN:
         raise ValueError(f"Password must be a string between 1 and {_MAX_PASSWORD_LEN} characters.")
+    iters = _validate_iterations(iterations)
     if _ARGON2_HASHER is not None:
         return _ARGON2_HASHER.hash(password)
-    return hash_password_pbkdf2(password, iterations=iterations)
+    return hash_password_pbkdf2(password, iterations=iters)
+
+
+def get_dummy_hash() -> str:
+    """Return a runtime-generated random hash for constant-time missing-account checks."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
+    return _DUMMY_HASH
+
+
+def dummy_verify_password(password: str) -> None:
+    """Spend comparable hashing time when a profile is absent or unpassworded."""
+    candidate = password if (isinstance(password, str) and 1 <= len(password) <= _MAX_PASSWORD_LEN) else "x"
+    verify_password(candidate, get_dummy_hash())
 
 
 def _verify_legacy_pbkdf2(password: str, stored_hash: str) -> bool:
@@ -63,7 +87,7 @@ def _verify_legacy_pbkdf2(password: str, stored_hash: str) -> bool:
         return False
     try:
         iters = int(iter_str)
-        if iters < 1 or iters > 2_000_000:
+        if iters < 1 or iters > _MAX_ITERATIONS:
             return False
         salt = bytes.fromhex(salt_hex)
         expected_bytes = bytes.fromhex(dk_hex)

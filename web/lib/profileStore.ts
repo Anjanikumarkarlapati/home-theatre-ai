@@ -187,8 +187,41 @@ function migrateLegacyData(): ProfileData | null {
   };
 }
 
+function sanitizeCustomItems(arr: unknown): CustomMovieItem[] {
+  if (!Array.isArray(arr)) return [];
+  const out: CustomMovieItem[] = [];
+  for (const raw of arr.slice(0, 500)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const rec = raw as Record<string, unknown>;
+    const id = Number(rec.id);
+    const title = typeof rec.title === "string" ? rec.title.trim().slice(0, 120) : "";
+    if (!Number.isInteger(id) || !title) continue;
+    const starsNum = Number(rec.stars);
+    out.push({
+      id,
+      title,
+      year: typeof rec.year === "string" ? rec.year.trim().slice(0, 10) : String(Number(rec.year) || ""),
+      genres: Array.isArray(rec.genres) ? rec.genres.slice(0, 10).map((g) => String(g).slice(0, 40)) : [],
+      lang_code: typeof rec.lang_code === "string" ? rec.lang_code.trim().slice(0, 8) : "te",
+      stars: Number.isFinite(starsNum) && starsNum >= 1 && starsNum <= 5 ? Math.round(starsNum) : undefined,
+      note: typeof rec.note === "string" ? rec.note.slice(0, 240) : undefined,
+      added_at: Number.isFinite(Number(rec.added_at)) ? Number(rec.added_at) : Date.now(),
+    });
+  }
+  return out;
+}
+
+function sanitizeAddons(arr: unknown): string[] {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .slice(0, 100)
+    .filter((v) => typeof v === "string" || typeof v === "number")
+    .map((v) => String(v).trim().slice(0, 80))
+    .filter(Boolean);
+}
+
 function normalizeProfile(raw: Partial<Profile>): Profile {
-  const rawId = String(raw.id || `p_${Date.now()}`);
+  const rawId = String(raw.id || `p_${Date.now()}`).slice(0, 80);
   const id = rawId === "anjani" ? PRIMARY_PROFILE_ID : rawId;
   const isPrimary = id === PRIMARY_PROFILE_ID || Boolean(raw.isPrimary);
   const data = raw.data || createEmptyProfileData();
@@ -213,9 +246,11 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
       watched: uniqPositiveInts(data.watched),
       watchlist: uniqPositiveInts(data.watchlist),
       inProgress: normalizeInProgress(data.inProgress),
-      customItems: Array.isArray(data.customItems) ? data.customItems : [],
-      addons: Array.isArray(data.addons) ? data.addons.map(String) : [],
-      events: Array.isArray(data.events) ? data.events : [],
+      customItems: sanitizeCustomItems(data.customItems),
+      addons: sanitizeAddons(data.addons),
+      events: Array.isArray(data.events)
+        ? data.events.filter((ev) => Boolean(ev) && typeof ev === "object" && !Array.isArray(ev))
+        : [],
     },
   };
 }
@@ -649,8 +684,8 @@ export function importProfileJson(raw: string): Partial<ProfileData> | null {
     watched: uniqPositiveInts(src.watched),
     watchlist: uniqPositiveInts(src.watchlist),
     inProgress: normalizeInProgress(src.inProgress),
-    customItems: Array.isArray(src.customItems) ? (src.customItems as CustomMovieItem[]) : [],
-    addons: Array.isArray(src.addons) ? src.addons.map(String) : [],
+    customItems: sanitizeCustomItems(src.customItems),
+    addons: sanitizeAddons(src.addons),
   };
 }
 

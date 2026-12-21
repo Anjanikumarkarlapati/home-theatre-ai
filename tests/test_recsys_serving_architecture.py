@@ -259,15 +259,15 @@ def test_precomputed_cache_invalidation() -> None:
 
 def test_candidate_retrieval_caps_pool_and_blocks_dislikes() -> None:
     np = pytest.importorskip("numpy")
-    from recsys_models._features import build_item_feature_matrix, build_profile_state
+    from recsys_models._features import build_catalog_embeddings, build_user_state
     from recsys_models.candidate_retrieval import retrieve_candidates
 
     catalog = _make_catalog(450)
     events = _make_events()
-    matrix, id_to_idx = build_item_feature_matrix(catalog)
-    state = build_profile_state("primary", events, catalog, id_to_idx, matrix)
+    _ids, id_to_idx, matrix = build_catalog_embeddings(catalog, dim=64)
+    state = build_user_state(events)
 
-    out = retrieve_candidates(
+    cand_idxs, source_counts = retrieve_candidates(
         state,
         catalog,
         id_to_idx,
@@ -275,13 +275,13 @@ def test_candidate_retrieval_caps_pool_and_blocks_dislikes() -> None:
         max_candidates=120,
         include_muse_cross_lang=True,
     )
-    cand_ids = {int(m["tmdb_id"]) for m in out["candidates"]}
-    assert 0 < len(out["candidates"]) <= 120
+    cand_ids = {int(catalog[i]["tmdb_id"]) for i in cand_idxs}
+    assert 0 < len(cand_idxs) <= 120
     # Disliked item 10002 must never leak into candidates
     assert 10002 not in cand_ids
     # Already interacted positive items must not leak into candidates
     assert 10001 not in cand_ids
-    assert sum(out["source_counts"].values()) >= len(out["candidates"])
+    assert sum(source_counts.values()) == len(cand_idxs)
     assert np.isfinite(matrix).all()
 
 

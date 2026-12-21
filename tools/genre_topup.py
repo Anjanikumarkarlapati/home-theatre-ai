@@ -126,7 +126,27 @@ def main(argv: list[str] | None = None) -> int:
     merged = existing_bucket + [m for m in new_movies if int(m.get("id") or 0) not in have_ids]
     catalog["genre_expansion"] = merged
     catalog["genre_expansion_report"] = report
-    cache_path.write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+    import tempfile
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=cache_path.parent,
+            prefix=f".{cache_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            json.dump(catalog, tmp, ensure_ascii=False)
+        os.replace(tmp_path, cache_path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     print(f"cache updated: genre_expansion={len(merged)} titles ({cache_path.stat().st_size // 1024} KB)")
     print("rebuild the page with: $env:HT_RENDER_ONLY=1; python generate_feed.py")
     return 0

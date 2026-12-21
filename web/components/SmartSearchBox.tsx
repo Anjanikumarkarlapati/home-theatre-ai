@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
+import { isSafeHttpsUrl } from "@/lib/ottPlatforms";
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "@/lib/outlierDetector";
 import type { SmartSearchResult } from "@/lib/smartSearch";
 import type { Movie } from "@/lib/types";
@@ -170,9 +171,9 @@ export function SmartSearchBox({
                         isActive ? "bg-[#25221d] ring-1 ring-[#e66c49]" : "hover:bg-[#1b1916]"
                       }`}
                     >
-                      {hit.movie.poster_url ? (
+                      {isSafeHttpsUrl(hit.movie.poster_url) ? (
                         <img
-                          src={hit.movie.poster_url}
+                          src={hit.movie.poster_url.trim()}
                           alt=""
                           className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#131210]"
                         />
@@ -243,9 +244,9 @@ export function SmartSearchBox({
                         isActive ? "bg-[#25221d] ring-1 ring-[#63b58b]" : "hover:bg-[#1b1916]"
                       }`}
                     >
-                      {near.movie.poster_url ? (
+                      {isSafeHttpsUrl(near.movie.poster_url) ? (
                         <img
-                          src={near.movie.poster_url}
+                          src={near.movie.poster_url.trim()}
                           alt=""
                           className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#131210]"
                         />

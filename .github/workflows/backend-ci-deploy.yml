@@ -12,6 +12,7 @@ on:
       - "recommender.py"
       - "social_pulse.py"
       - "requirements-backend.txt"
+      - "backend/requirements-pipeline.txt"
       - ".github/workflows/backend-ci-deploy.yml"
   pull_request:
     paths:
@@ -20,32 +21,46 @@ on:
       - "recsys_models/**"
       - "shared/**"
       - "recsys_contract.py"
+      - "recommender.py"
+      - "social_pulse.py"
       - "requirements-backend.txt"
+      - "backend/requirements-pipeline.txt"
+      - ".github/workflows/backend-ci-deploy.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-tests:
     name: Backend Unit & Security Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
-          cache-dependency-path: "requirements-backend.txt"
-      - name: Install backend dependencies
+          cache-dependency-path: |
+            requirements-backend.txt
+            backend/requirements-pipeline.txt
+      - name: Install backend and pipeline test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-backend.txt pytest
+          pip install -r requirements-backend.txt -r backend/requirements-pipeline.txt pytest
       - name: Run auth, contract, and backend tests
         env:
           HT_ENV: test
-          HT_JWT_SECRET: "ci-ephemeral-test-secret-minimum-32-bytes-long-0001"
         run: |
+          HT_JWT_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export HT_JWT_SECRET
           python -m pytest \
             tests/test_recsys_contract.py \
             tests/test_auth_passwords.py \
@@ -61,23 +76,44 @@ jobs:
   https-deploy-gate:
     name: Enforce HTTPS-Only Backend Origin
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: backend-tests
     if: github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v4
       - name: Verify production backend URL uses HTTPS (Android TV WebView policy)
         env:
           BACKEND_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL }}
         run: |
           python - <<'PY'
           import os, sys
+          from urllib.parse import urlparse
+
           url = (os.getenv("BACKEND_URL") or "").strip()
           if not url:
               print("No NEXT_PUBLIC_API_BASE_URL configured; running in offline-first LOCAL_ONLY mode.")
               sys.exit(0)
-          if not url.startswith("https://"):
-              print(f"ERROR: Production backend URL must use https:// (got: {url!r}). "
+          if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+              print("ERROR: Production backend URL contains whitespace or control characters.")
+              sys.exit(1)
+          parsed = urlparse(url)
+          try:
+              port = parsed.port
+          except ValueError:
+              print("ERROR: Production backend URL has an invalid port.")
+              sys.exit(1)
+          if parsed.scheme != "https":
+              print(f"ERROR: Production backend URL must use https:// (got scheme: {parsed.scheme!r}). "
                     "Android TV WebView enforces usesCleartextTraffic=false and MIXED_CONTENT_NEVER_ALLOW.")
               sys.exit(1)
-          print(f"OK: HTTPS backend origin verified ({url}).")
+          if not parsed.hostname:
+              print("ERROR: Production backend URL is missing a valid hostname.")
+              sys.exit(1)
+          if parsed.username is not None or parsed.password is not None:
+              print("ERROR: Production backend URL must not embed credentials.")
+              sys.exit(1)
+          if parsed.query or parsed.fragment:
+              print("ERROR: Production backend URL must not contain query parameters or fragments.")
+              sys.exit(1)
+          origin = f"https://{parsed.hostname}" + (f":{port}" if port is not None else "")
+          print(f"OK: HTTPS backend origin verified ({origin}).")
           PY

@@ -16,6 +16,7 @@ Hard invariants preserved:
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any, Mapping
 
@@ -63,7 +64,8 @@ def _matches_filters(
         return False
     if req_plat:
         plats = [p.lower() for p in item_platforms(movie)]
-        if not any(req_plat in p for p in plats):
+        plat_re = re.compile(rf"(?<!\w){re.escape(req_plat)}(?!\w)")
+        if not any(plat_re.search(p) for p in plats):
             return False
     if req_rt > 0:
         rt = item_runtime(movie)
@@ -117,7 +119,8 @@ def retrieve_candidates(
 
     excluded_ids = set(state.get("excluded_ids") or ())
     neg_ids = set(state.get("neg_ids") or ())
-    blocked_ids = excluded_ids | neg_ids
+    pos_ids = set(state.get("pos_ids") or ())
+    blocked_ids = excluded_ids | neg_ids | pos_ids
 
     main_mask = np.zeros(n, dtype=bool)
     muse_mask = np.zeros(n, dtype=bool)

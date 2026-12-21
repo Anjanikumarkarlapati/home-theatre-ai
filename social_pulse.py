@@ -714,7 +714,9 @@ def parse_wikipedia_monthly_html(html_text: str, year: int = 2026) -> dict[int, 
 
 def scrape_monthly_telugu_releases(year: int | None = None) -> dict[int, list[dict[str, Any]]]:
     """Fetch live monthly Telugu releases from Wikipedia via Scrapling, requests, and Wikimedia API."""
-    target_year = year or datetime.now(timezone.utc).year
+    target_year = int(year) if year is not None else datetime.now(timezone.utc).year
+    if not (1900 <= target_year <= 2100):
+        return {m: [] for m in range(1, 13)}
     page_title = f"List_of_Telugu_films_of_{target_year}"
     url = WIKIPEDIA_TELUGU_YEAR_URL.format(year=target_year)
     wiki_headers = {
@@ -781,12 +783,29 @@ def extract_social_mentions(text: str, catalog_titles: dict[int, str]) -> dict[i
     return hits
 
 
+_MAX_RSS_BYTES = 2 * 1024 * 1024
+
+
 def fetch_live_reddit_mentions() -> dict[str, int]:
     """Fetch live Telugu/Indian cinema community mentions via Reddit RSS + optional Agent Reach snapshot."""
     corpus_chunks: list[str] = []
+    headers = {"User-Agent": "HomeTheatreAI/3.1 (https://github.com/Anjanikumarkarlapati/home-theatre-ai)"}
     for _label, rss_url in REDDIT_FEEDS:
         try:
-            parsed = feedparser.parse(rss_url)
+            resp = requests.get(rss_url, headers=headers, timeout=12, stream=True)
+            if resp.status_code != 200:
+                continue
+            buf = bytearray()
+            try:
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if not chunk:
+                        continue
+                    buf.extend(chunk)
+                    if len(buf) > _MAX_RSS_BYTES:
+                        break
+            finally:
+                resp.close()
+            parsed = feedparser.parse(bytes(buf))
             entries = getattr(parsed, "entries", []) or []
             fetched_text = " ".join(
                 f"{getattr(e, 'title', '')} {getattr(e, 'summary', '')}" for e in entries[:25]
@@ -898,8 +917,29 @@ def update_mention_snapshot(
     }
     sorted_days = sorted(existing.keys())[-max(1, int(keep_days)) :]
     pruned = {day: existing[day] for day in sorted_days}
+    import os
+    import tempfile
+
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    snapshot_path.write_text(json.dumps(pruned, indent=2, sort_keys=True), encoding="utf-8")
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=snapshot_path.parent,
+            prefix=f".{snapshot_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            json.dump(pruned, tmp, indent=2, sort_keys=True)
+        os.replace(tmp_path, snapshot_path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     return pruned
 
 

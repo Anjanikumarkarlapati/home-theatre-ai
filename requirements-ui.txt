@@ -1,2 +1,2 @@
 -r backend/requirements-pipeline.txt
-playwright>=1.49
+playwright>=1.55.1

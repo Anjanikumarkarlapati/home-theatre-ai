@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
+import logging
 import os
 import threading
 import time
@@ -19,6 +22,8 @@ from jwt import InvalidTokenError
 from backend.auth_tokens import ACCESS_TOKEN_TYP, REMOTE_TOKEN_TYP, decode_access_token
 from backend.config import get_settings
 from backend.db import get_conn
+
+logger = logging.getLogger("home_theatre_api.auth")
 
 _bearer = HTTPBearer(auto_error=False)
 CSRF_HEADER_NAME = "X-Requested-With"
@@ -38,16 +43,62 @@ class Principal:
         return scope in self.scopes
 
 
+def _normalize_ip(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    candidate = raw.strip()
+    if not candidate:
+        return None
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
 def extract_client_ip(request: Request) -> str:
-    """Extract client IP safely; honors X-Forwarded-For only when HT_TRUST_PROXY=true."""
+    """Extract client IP safely; honors rightmost trusted X-Forwarded-For hop only when HT_TRUST_PROXY=true."""
     trust_proxy = os.getenv("HT_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes", "on")
     if trust_proxy:
         xff = (request.headers.get("x-forwarded-for") or "").strip()
         if xff:
-            first = xff.split(",")[0].strip()
-            if first:
-                return first[:64]
-    return request.client.host if request.client else "unknown"
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                try:
+                    hops = max(1, int(os.getenv("HT_TRUSTED_PROXY_HOPS", "1").strip() or "1"))
+                except ValueError:
+                    hops = 1
+                idx = max(0, len(parts) - hops)
+                parsed = _normalize_ip(parts[idx])
+                if parsed is not None:
+                    return parsed
+    host = request.client.host if request.client else None
+    parsed_host = _normalize_ip(host)
+    if parsed_host is not None:
+        return parsed_host
+    return (host or "unknown")[:64]
+
+
+def _safe_rollback(conn: Any, savepoint: str | None = None) -> None:
+    if savepoint is not None:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                cur.execute(f"RELEASE SAVEPOINT {savepoint}")
+            return
+        except Exception:
+            pass
+    rollback = getattr(conn, "rollback", None)
+    if callable(rollback):
+        try:
+            rollback()
+        except Exception:
+            pass
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 class SlidingWindowRateLimiter:
@@ -88,7 +139,11 @@ class SlidingWindowRateLimiter:
             self._attempts.pop(oldest_key, None)
 
     def _db_bucket_key(self, client_ip: str, scope_key: str) -> str:
-        return f"{self.namespace}:{client_ip or 'unknown'}:{scope_key}"[:200]
+        raw = f"{self.namespace}:{client_ip or 'unknown'}:{scope_key}"
+        if len(raw) <= 200:
+            return raw
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+        return f"{self.namespace}:h:{digest}"
 
     def _raise_429(self, retry_after: int) -> None:
         raise HTTPException(
@@ -129,13 +184,15 @@ class SlidingWindowRateLimiter:
         client_ip: str,
         scope_key: str,
     ) -> None:
-        """Check DB-backed bucket when available, falling back to in-memory limiter."""
+        """Check DB-backed bucket when available, falling back cleanly without poisoning conn."""
         self.check(client_ip, scope_key)
         if conn is None:
             return
         db_key = self._db_bucket_key(client_ip, scope_key)
+        sp = "sp_auth_rl_check"
         try:
             with conn.cursor() as cur:
+                cur.execute(f"SAVEPOINT {sp}")
                 cur.execute(
                     """
                     SELECT attempt_count, window_start
@@ -145,12 +202,15 @@ class SlidingWindowRateLimiter:
                     (db_key,),
                 )
                 row = cur.fetchone()
-        except Exception:
+                cur.execute(f"RELEASE SAVEPOINT {sp}")
+        except Exception as exc:
+            logger.debug("Rate-limit DB check fallback (%s): %s", self.namespace, type(exc).__name__)
+            _safe_rollback(conn, savepoint=sp)
             return
         if not row or not row.get("window_start"):
             return
         now_dt = datetime.now(timezone.utc)
-        elapsed = (now_dt - row["window_start"]).total_seconds()
+        elapsed = (now_dt - _ensure_utc(row["window_start"])).total_seconds()
         if elapsed < self.window_seconds and int(row.get("attempt_count") or 0) >= self.max_attempts:
             self._raise_429(int(self.window_seconds - elapsed))
 
@@ -164,8 +224,10 @@ class SlidingWindowRateLimiter:
         if conn is None:
             return
         db_key = self._db_bucket_key(client_ip, scope_key)
+        sp = "sp_auth_rl_record"
         try:
             with conn.cursor() as cur:
+                cur.execute(f"SAVEPOINT {sp}")
                 cur.execute(
                     """
                     INSERT INTO public.auth_rate_limits (bucket_key, attempt_count, window_start, updated_at)
@@ -185,9 +247,59 @@ class SlidingWindowRateLimiter:
                     """,
                     (db_key, self.window_seconds, self.window_seconds),
                 )
+                cur.execute(f"RELEASE SAVEPOINT {sp}")
                 conn.commit()
-        except Exception:
+        except Exception as exc:
+            logger.debug("Rate-limit DB record fallback (%s): %s", self.namespace, type(exc).__name__)
+            _safe_rollback(conn, savepoint=sp)
             return
+
+    def hit_db(
+        self,
+        conn: psycopg.Connection[dict[str, Any]] | None,
+        client_ip: str,
+        scope_key: str,
+    ) -> None:
+        """Atomically check and increment in-memory + DB-backed bucket (multi-worker safe)."""
+        self.hit(client_ip, scope_key)
+        if conn is None:
+            return
+        db_key = self._db_bucket_key(client_ip, scope_key)
+        sp = "sp_auth_rl_hit"
+        row: dict[str, Any] | None = None
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"SAVEPOINT {sp}")
+                cur.execute(
+                    """
+                    INSERT INTO public.auth_rate_limits (bucket_key, attempt_count, window_start, updated_at)
+                    VALUES (%s, 1, now(), now())
+                    ON CONFLICT (bucket_key) DO UPDATE
+                    SET attempt_count = CASE
+                          WHEN EXTRACT(EPOCH FROM (now() - public.auth_rate_limits.window_start)) >= %s
+                            THEN 1
+                          ELSE public.auth_rate_limits.attempt_count + 1
+                        END,
+                        window_start = CASE
+                          WHEN EXTRACT(EPOCH FROM (now() - public.auth_rate_limits.window_start)) >= %s
+                            THEN now()
+                          ELSE public.auth_rate_limits.window_start
+                        END,
+                        updated_at = now()
+                    RETURNING attempt_count, window_start
+                    """,
+                    (db_key, self.window_seconds, self.window_seconds),
+                )
+                row = cur.fetchone()
+                cur.execute(f"RELEASE SAVEPOINT {sp}")
+                conn.commit()
+        except Exception as exc:
+            logger.debug("Rate-limit DB hit fallback (%s): %s", self.namespace, type(exc).__name__)
+            _safe_rollback(conn, savepoint=sp)
+            return
+        if row and row.get("window_start") and int(row.get("attempt_count") or 0) > self.max_attempts:
+            elapsed = (datetime.now(timezone.utc) - _ensure_utc(row["window_start"])).total_seconds()
+            self._raise_429(int(self.window_seconds - elapsed))
 
     def reset(self, client_ip: str, scope_key: str) -> None:
         key = (client_ip or "unknown", scope_key)
@@ -204,11 +316,16 @@ class SlidingWindowRateLimiter:
         if conn is None:
             return
         db_key = self._db_bucket_key(client_ip, scope_key)
+        sp = "sp_auth_rl_reset"
         try:
             with conn.cursor() as cur:
+                cur.execute(f"SAVEPOINT {sp}")
                 cur.execute("DELETE FROM public.auth_rate_limits WHERE bucket_key = %s", (db_key,))
+                cur.execute(f"RELEASE SAVEPOINT {sp}")
                 conn.commit()
-        except Exception:
+        except Exception as exc:
+            logger.debug("Rate-limit DB reset fallback (%s): %s", self.namespace, type(exc).__name__)
+            _safe_rollback(conn, savepoint=sp)
             return
 
     def clear_all(self) -> None:
@@ -219,20 +336,39 @@ class SlidingWindowRateLimiter:
 LoginRateLimiter = SlidingWindowRateLimiter
 
 login_rate_limiter = SlidingWindowRateLimiter(max_attempts=5, window_seconds=900, namespace="login")
+login_ip_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=900, namespace="login_ip")
 open_session_rate_limiter = SlidingWindowRateLimiter(max_attempts=15, window_seconds=300, namespace="open_session")
 pair_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=900, namespace="pair")
+pair_global_rate_limiter = SlidingWindowRateLimiter(max_attempts=60, window_seconds=300, namespace="pair_global")
+pairing_code_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=300, namespace="pairing_code")
 refresh_rate_limiter = SlidingWindowRateLimiter(max_attempts=30, window_seconds=300, namespace="refresh")
+logout_rate_limiter = SlidingWindowRateLimiter(max_attempts=30, window_seconds=300, namespace="logout")
+recs_rate_limiter = SlidingWindowRateLimiter(max_attempts=60, window_seconds=60, namespace="recs")
+retrain_rate_limiter = SlidingWindowRateLimiter(max_attempts=6, window_seconds=300, namespace="retrain")
+concierge_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=60, namespace="concierge")
+
+
+def _normalize_origin(raw: str) -> str | None:
+    stripped = raw.strip().rstrip("/")
+    if not stripped:
+        return None
+    if stripped.lower() == "null":
+        return "null"
+    parsed = urlparse(stripped)
+    scheme = parsed.scheme.lower()
+    netloc = parsed.netloc.lower()
+    if scheme not in ("http", "https") or not netloc:
+        return None
+    return f"{scheme}://{netloc}"
 
 
 def _extract_origin(request: Request) -> str | None:
     origin = request.headers.get("origin")
-    if origin:
-        return origin.strip().rstrip("/")
+    if origin is not None and origin.strip():
+        return _normalize_origin(origin)
     referer = request.headers.get("referer")
-    if referer:
-        parsed = urlparse(referer.strip())
-        if parsed.scheme and parsed.netloc:
-            return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    if referer is not None and referer.strip():
+        return _normalize_origin(referer)
     return None
 
 
@@ -247,7 +383,7 @@ def require_csrf(request: Request) -> None:
         )
 
     origin = _extract_origin(request)
-    allowed = {o.rstrip("/") for o in cfg.cors_origins}
+    allowed = {norm for o in cfg.cors_origins if (norm := _normalize_origin(o)) and norm != "null"}
     if cfg.env not in ("local", "test") and origin is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -279,7 +415,13 @@ def _resolve_principal(
         ) from exc
 
     profile_id = str(claims.get("sub") or "")
-    token_version = int(claims.get("tv") or 0)
+    raw_tv = claims.get("tv")
+    if not profile_id or isinstance(raw_tv, bool) or not isinstance(raw_tv, int) or raw_tv < 1:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
+        )
+    token_version = raw_tv
     jti = str(claims.get("jti") or "")
     token_type = str(claims.get("_typ") or ACCESS_TOKEN_TYP)
     auth_level = str(claims.get("auth_level") or "password")

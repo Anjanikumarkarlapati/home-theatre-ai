@@ -8,15 +8,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
 from psycopg.types.json import Jsonb
 
 from backend.auth_deps import (
     Principal,
     extract_client_ip,
+    login_ip_rate_limiter,
     login_rate_limiter,
-    require_principal,
     require_same_profile,
+    require_scope,
 )
 from backend.auth_passwords import hash_password, verify_and_upgrade_password
 from backend.db import get_conn
@@ -24,6 +25,7 @@ from backend.recsys_runtime import invalidate_profile_recommendations, precomput
 from backend.routers.recommendations import schedule_profile_retrain
 from backend.schemas import (
     PROFILE_COLORS,
+    PROFILE_ID_PATTERN,
     AddonResponse,
     AddonUpsert,
     CustomItemResponse,
@@ -46,6 +48,21 @@ from backend.schemas import (
 )
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
+
+_MAX_PROFILES = 50
+_ALLOWED_PROFILE_UPDATE_COLS = frozenset(
+    {
+        "display_name",
+        "avatar_initials",
+        "avatar_color",
+        "bio",
+        "favorite_genres",
+        "preferred_languages",
+        "preferred_platforms",
+        "notes",
+        "custom_data",
+    }
+)
 
 
 def _slugify(value: str, fallback: str = "item") -> str:
@@ -72,7 +89,7 @@ def _ensure_profile(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> dic
 
 @router.get("", response_model=list[ProfileSummaryResponse])
 def list_profiles(
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     """Return the authenticated caller's profile summary (strict tenant scoping)."""
@@ -84,13 +101,23 @@ def list_profiles(
 @router.post("", response_model=ProfileSummaryResponse, status_code=status.HTTP_201_CREATED)
 def create_profile(
     body: ProfileCreate,
-    _principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:security")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Create a new household user profile (authenticated)."""
+    """Create a new household user profile (requires password-authenticated profile:security)."""
+    if principal.auth_level == "open":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password-authenticated session required to create profiles.",
+        )
     with conn.cursor() as cur:
         cur.execute("SELECT COALESCE(MAX(sort_order), 0) AS max_order, count(*)::int AS cnt FROM public.profiles")
         meta = cur.fetchone() or {"max_order": 0, "cnt": 1}
+        if int(meta["cnt"]) >= _MAX_PROFILES:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Maximum household profile limit reached.",
+            )
         profile_id = body.id or f"prof_{_slugify(body.display_name, 'user')[:20]}_{secrets.token_hex(2)}"
         color = body.avatar_color or PROFILE_COLORS[int(meta["cnt"]) % len(PROFILE_COLORS)]
         sort_order = max(1, int(meta["max_order"]) + 1)
@@ -141,7 +168,7 @@ def create_profile(
 @router.get("/{profile_id}", response_model=ProfileSummaryResponse)
 def get_profile(
     profile_id: str,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
@@ -153,7 +180,7 @@ def get_profile(
 def update_profile(
     profile_id: str,
     body: ProfileUpdate,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Update profile info (name, bio, favorite genres, languages, OTTs, notes, custom JSON)."""
@@ -178,6 +205,12 @@ def update_profile(
         if "custom_data" in data and data["custom_data"] is not None:
             updates["custom_data"] = Jsonb(data["custom_data"])
         if updates:
+            invalid_cols = set(updates.keys()) - _ALLOWED_PROFILE_UPDATE_COLS
+            if invalid_cols:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Unsupported profile update field.",
+                )
             assignments = ", ".join(f"{col} = %s" for col in updates)
             cur.execute(
                 f"UPDATE public.profiles SET {assignments} WHERE id = %s",
@@ -201,13 +234,24 @@ def update_profile(
 @router.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_profile(
     profile_id: str,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:security")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
-    """Delete a non-primary profile (primary is protected)."""
+    """Delete a non-primary profile (primary is protected; requires profile:security)."""
     require_same_profile(profile_id, principal)
+    if principal.auth_level == "open":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password-authenticated session required to delete a profile.",
+        )
     with conn.cursor() as cur:
-        row = _ensure_profile(cur, profile_id)
+        cur.execute(
+            "SELECT id, is_primary FROM public.profiles WHERE id = %s FOR UPDATE",
+            (profile_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
         if row["is_primary"]:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -220,7 +264,7 @@ def delete_profile(
 @router.get("/{profile_id}/overview", response_model=ProfileOverviewResponse)
 def get_profile_overview(
     profile_id: str,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Return full Netflix-style profile view scoped to the authenticated principal."""
@@ -299,7 +343,7 @@ def get_profile_overview(
 @router.get("/{profile_id}/addons", response_model=list[AddonResponse])
 def list_addons(
     profile_id: str,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
@@ -316,7 +360,7 @@ def list_addons(
 def upsert_addon(
     profile_id: str,
     body: AddonUpsert,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
@@ -344,8 +388,8 @@ def upsert_addon(
 @router.delete("/{profile_id}/addons/{addon_key}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_addon(
     profile_id: str,
-    addon_key: str,
-    principal: Principal = Depends(require_principal),
+    addon_key: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
     require_same_profile(profile_id, principal)
@@ -365,7 +409,7 @@ def delete_addon(
 def list_ratings(
     profile_id: str,
     stars: int | None = Query(default=None, ge=1, le=5),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
@@ -387,10 +431,10 @@ def list_ratings(
 @router.put("/{profile_id}/ratings/{tmdb_id}", response_model=RatingResponse)
 def upsert_rating(
     profile_id: str,
-    tmdb_id: int,
     body: RatingUpsert,
     background_tasks: BackgroundTasks,
-    principal: Principal = Depends(require_principal),
+    tmdb_id: int = Path(..., gt=0, le=2_147_483_647),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
@@ -440,9 +484,9 @@ def upsert_rating(
 @router.delete("/{profile_id}/ratings/{tmdb_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_rating(
     profile_id: str,
-    tmdb_id: int,
     background_tasks: BackgroundTasks,
-    principal: Principal = Depends(require_principal),
+    tmdb_id: int = Path(..., gt=0, le=2_147_483_647),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
     require_same_profile(profile_id, principal)
@@ -469,7 +513,7 @@ def delete_rating(
 def get_list_items(
     profile_id: str,
     list_type: ListType,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
@@ -486,10 +530,10 @@ def get_list_items(
 def upsert_list_item(
     profile_id: str,
     list_type: ListType,
-    tmdb_id: int,
     body: MovieListItemUpsert,
     background_tasks: BackgroundTasks,
-    principal: Principal = Depends(require_principal),
+    tmdb_id: int = Path(..., gt=0, le=2_147_483_647),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
@@ -560,9 +604,9 @@ def upsert_list_item(
 def delete_list_item(
     profile_id: str,
     list_type: ListType,
-    tmdb_id: int,
     background_tasks: BackgroundTasks,
-    principal: Principal = Depends(require_principal),
+    tmdb_id: int = Path(..., gt=0, le=2_147_483_647),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
     require_same_profile(profile_id, principal)
@@ -584,7 +628,7 @@ def delete_list_item(
 def get_recommendations(
     profile_id: str,
     limit: int = Query(default=20, ge=1, le=200),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
@@ -601,7 +645,7 @@ def get_recommendations(
 def save_recommendations(
     profile_id: str,
     body: RecommendationBatchUpsert,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
@@ -653,7 +697,7 @@ def save_recommendations(
 @router.get("/{profile_id}/custom-items", response_model=list[CustomItemResponse])
 def list_custom_items(
     profile_id: str,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
@@ -669,9 +713,9 @@ def list_custom_items(
 @router.put("/{profile_id}/custom-items/{tmdb_id}", response_model=CustomItemResponse)
 def upsert_custom_item(
     profile_id: str,
-    tmdb_id: int,
     body: CustomItemUpsert,
-    principal: Principal = Depends(require_principal),
+    tmdb_id: int = Path(..., gt=0, le=2_147_483_647),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
@@ -696,8 +740,8 @@ def upsert_custom_item(
 @router.delete("/{profile_id}/custom-items/{tmdb_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_custom_item(
     profile_id: str,
-    tmdb_id: int,
-    principal: Principal = Depends(require_principal),
+    tmdb_id: int = Path(..., gt=0, le=2_147_483_647),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
     require_same_profile(profile_id, principal)
@@ -715,16 +759,17 @@ def set_profile_password(
     profile_id: str,
     body: PasswordSetRequest,
     request: Request,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Set or rotate password (Argon2id), bumping token_version and revoking active sessions."""
     require_same_profile(profile_id, principal)
     ip = extract_client_ip(request)
+    login_ip_rate_limiter.check_db(conn, ip, "*")
     login_rate_limiter.check_db(conn, ip, profile_id)
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, password_hash FROM public.profiles WHERE id = %s",
+            "SELECT id, password_hash FROM public.profiles WHERE id = %s FOR UPDATE",
             (profile_id,),
         )
         row = cur.fetchone()
@@ -733,6 +778,11 @@ def set_profile_password(
 
         existing_hash = row.get("password_hash")
         if existing_hash:
+            if principal.auth_level == "open" or not principal.has_scope("profile:security"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Missing required scope: profile:security.",
+                )
             if not body.current_password:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -740,6 +790,7 @@ def set_profile_password(
                 )
             matched, _ = verify_and_upgrade_password(body.current_password, existing_hash)
             if not matched:
+                login_ip_rate_limiter.record_failure_db(conn, ip, "*")
                 login_rate_limiter.record_failure_db(conn, ip, profile_id)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -768,12 +819,12 @@ def set_profile_password(
             (profile_id,),
         )
         conn.commit()
-        login_rate_limiter.reset_db(conn, ip, profile_id)
-        return {
-            "profile_id": profile_id,
-            "has_password": True,
-            "password_updated_at": updated_row.get("password_updated_at") if updated_row else None,
-        }
+    login_rate_limiter.reset_db(conn, ip, profile_id)
+    return {
+        "profile_id": profile_id,
+        "has_password": True,
+        "password_updated_at": updated_row.get("password_updated_at") if updated_row else None,
+    }
 
 
 @router.post("/{profile_id}/verify-password", response_model=PasswordVerifyResponse)
@@ -781,12 +832,13 @@ def verify_profile_password(
     profile_id: str,
     body: PasswordVerifyRequest,
     request: Request,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Verify a password against the profile's stored hash and upgrade PBKDF2 to Argon2id."""
     require_same_profile(profile_id, principal)
     ip = extract_client_ip(request)
+    login_ip_rate_limiter.check_db(conn, ip, "*")
     login_rate_limiter.check_db(conn, ip, profile_id)
     with conn.cursor() as cur:
         cur.execute(
@@ -803,24 +855,26 @@ def verify_profile_password(
 
         matched, upgraded = verify_and_upgrade_password(body.password, stored_hash)
         if not matched:
+            login_ip_rate_limiter.record_failure_db(conn, ip, "*")
             login_rate_limiter.record_failure_db(conn, ip, profile_id)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
 
         if upgraded:
+            # Compare-and-swap avoids clobbering a password rotated concurrently.
             cur.execute(
-                "UPDATE public.profiles SET password_hash = %s WHERE id = %s",
-                (upgraded, profile_id),
+                "UPDATE public.profiles SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                (upgraded, profile_id, stored_hash),
             )
             conn.commit()
 
-        login_rate_limiter.reset_db(conn, ip, profile_id)
-        return {"profile_id": profile_id, "verified": True, "has_password": True}
+    login_rate_limiter.reset_db(conn, ip, profile_id)
+    return {"profile_id": profile_id, "verified": True, "has_password": True}
 
 
 @router.get("/{profile_id}/export", response_model=ProfileOverviewResponse)
 def export_profile(
     profile_id: str,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Export complete JSON backup for the authenticated profile."""

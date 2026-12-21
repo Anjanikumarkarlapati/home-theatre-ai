@@ -59,9 +59,12 @@ class Settings:
         raw_secret = os.getenv("HT_JWT_SECRET", "").strip()
 
         if env != "local":
-            if len(raw_secret.encode("utf-8")) < _MIN_JWT_SECRET_BYTES:
+            if (
+                len(raw_secret.encode("utf-8")) < _MIN_JWT_SECRET_BYTES
+                or raw_secret == _LOCAL_DEV_FALLBACK_JWT_SECRET
+            ):
                 raise RuntimeError(
-                    "HT_JWT_SECRET must be at least 32 bytes when HT_ENV != 'local'."
+                    "HT_JWT_SECRET must be a unique secret of at least 32 bytes when HT_ENV != 'local'."
                 )
             jwt_secret = raw_secret
         else:
@@ -70,7 +73,12 @@ class Settings:
             jwt_secret = raw_secret or _LOCAL_DEV_FALLBACK_JWT_SECRET
 
         cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(env != "local"))
-        origins = [o for o in _parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)) if o != "*"]
+        origins: list[str] = []
+        for raw_origin in _parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)):
+            normalized = raw_origin.rstrip("/")
+            if not normalized or normalized == "*" or normalized.lower() == "null":
+                continue
+            origins.append(normalized)
 
         return cls(
             database_url=os.getenv("DATABASE_URL", "").strip(),

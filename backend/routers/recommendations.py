@@ -9,9 +9,17 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
 
-from backend.auth_deps import Principal, require_principal, require_same_profile
+from backend.auth_deps import (
+    Principal,
+    concierge_rate_limiter,
+    extract_client_ip,
+    recs_rate_limiter,
+    require_same_profile,
+    require_scope,
+    retrain_rate_limiter,
+)
 from backend.db import get_conn, open_fresh_connection
 from backend.recsys_runtime import (
     BASELINE_FALLBACK_VERSION,
@@ -25,6 +33,7 @@ from backend.recsys_runtime import (
 )
 from backend.schemas import (
     PROFILE_ID_PATTERN,
+    SURFACE_PATTERN,
     ConciergeRequest,
     ConciergeResponse,
     MuseDiscoveryItem,
@@ -40,6 +49,7 @@ router = APIRouter(prefix="/profiles", tags=["recommendations"])
 
 # Exact pgvector scan only while catalog K < 10,000.
 _CATALOG_SCAN_LIMIT = 10000
+_EVENTS_LOAD_LIMIT = 10000
 _EMBEDDING_DIMS = 768
 _MIN_RELEASE_YEAR = 2000
 
@@ -71,11 +81,17 @@ def _load_events(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> list[d
         """
         SELECT id, profile_id, event_type, tmdb_id, media_type, value, meta,
                device_class, client_event_id, created_at
-        FROM public.user_events
-        WHERE profile_id = %s
+        FROM (
+            SELECT id, profile_id, event_type, tmdb_id, media_type, value, meta,
+                   device_class, client_event_id, created_at
+            FROM public.user_events
+            WHERE profile_id = %s
+            ORDER BY created_at DESC
+            LIMIT %s
+        ) recent
         ORDER BY created_at ASC
         """,
-        (profile_id,),
+        (profile_id, _EVENTS_LOAD_LIMIT),
     )
     events: list[dict[str, Any]] = []
     for row in cur.fetchall():
@@ -259,6 +275,14 @@ def _build_filters(lang: str | None, platform: str | None, max_runtime: int | No
     return filters
 
 
+def _safe_finite(value: Any) -> float:
+    try:
+        fv = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return fv if math.isfinite(fv) else 0.0
+
+
 def _normalize_items(raw_items: Any) -> list[RecommendationRankedItem]:
     items: list[RecommendationRankedItem] = []
     if not isinstance(raw_items, list):
@@ -266,15 +290,22 @@ def _normalize_items(raw_items: Any) -> list[RecommendationRankedItem]:
     for raw in raw_items:
         if not isinstance(raw, dict):
             continue
-        tmdb_id = int(raw.get("tmdb_id") or 0)
+        try:
+            tmdb_id = int(raw.get("tmdb_id") or 0)
+        except (TypeError, ValueError):
+            continue
         if tmdb_id <= 0:
             continue
-        score = float(raw.get("score") or 0.0)
-        if not math.isfinite(score):
-            score = 0.0
-        match_pct = max(0, min(100, int(raw.get("match_pct") or 0)))
+        score = _safe_finite(raw.get("score"))
+        try:
+            match_pct = max(0, min(100, int(raw.get("match_pct") or 0)))
+        except (TypeError, ValueError):
+            match_pct = 0
         anchor_raw = raw.get("anchor_tmdb_id")
-        anchor_id = int(anchor_raw) if isinstance(anchor_raw, (int, float)) and int(anchor_raw) > 0 else None
+        anchor_id = None
+        if isinstance(anchor_raw, (int, float)) and not isinstance(anchor_raw, bool) and math.isfinite(float(anchor_raw)):
+            if int(anchor_raw) > 0:
+                anchor_id = int(anchor_raw)
         raw_scores = raw.get("model_scores")
         model_scores: dict[str, float] = {}
         if isinstance(raw_scores, dict):
@@ -306,22 +337,28 @@ def _normalize_muse_items(raw_muse: Any) -> list[MuseDiscoveryItem]:
     for raw in raw_muse:
         if not isinstance(raw, dict):
             continue
-        tmdb_id = int(raw.get("tmdb_id") or raw.get("id") or 0)
+        try:
+            tmdb_id = int(raw.get("tmdb_id") or raw.get("id") or 0)
+        except (TypeError, ValueError):
+            continue
         if tmdb_id <= 0:
             continue
-        score = float(raw.get("score") or 0.0)
-        novelty = float(raw.get("novelty_score") or 0.0)
-        bridge = float(raw.get("bridge_score") or 0.0)
+        score = _safe_finite(raw.get("score"))
+        novelty = _safe_finite(raw.get("novelty_score"))
+        bridge = _safe_finite(raw.get("bridge_score"))
         anchor_raw = raw.get("anchor_id") or raw.get("anchor_tmdb_id")
-        anchor_id = int(anchor_raw) if isinstance(anchor_raw, (int, float)) and int(anchor_raw) > 0 else None
+        anchor_id = None
+        if isinstance(anchor_raw, (int, float)) and not isinstance(anchor_raw, bool) and math.isfinite(float(anchor_raw)):
+            if int(anchor_raw) > 0:
+                anchor_id = int(anchor_raw)
         out.append(
             MuseDiscoveryItem(
                 tmdb_id=tmdb_id,
                 title=str(raw.get("title") or "")[:200],
                 lang_code=str(raw.get("lang_code") or "")[:12].lower(),
-                score=score if math.isfinite(score) else 0.0,
-                novelty_score=novelty if math.isfinite(novelty) else 0.0,
-                bridge_score=bridge if math.isfinite(bridge) else 0.0,
+                score=score,
+                novelty_score=novelty,
+                bridge_score=bridge,
                 anchor_id=anchor_id,
                 anchor_title=str(raw["anchor_title"])[:200] if raw.get("anchor_title") else None,
                 muse_reason=str(raw.get("muse_reason") or raw.get("reason") or "")[:500],
@@ -465,9 +502,9 @@ def _run_online_scoring(
 def get_precomputed_recommendations(
     background_tasks: BackgroundTasks,
     profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
-    surface: str = Query(default="home", min_length=1, max_length=60),
+    surface: str = Query(default="home", min_length=1, max_length=60, pattern=SURFACE_PATTERN),
     top_k: int = Query(default=20, ge=1, le=100, alias="topK"),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> RecommendationGenerateResponse:
     """Fast precomputed read path for Smart TV & Web home rails (falls back to online scoring on miss)."""
@@ -532,12 +569,14 @@ def get_precomputed_recommendations(
     if model_state is None and len(events) >= 3:
         schedule_profile_retrain(background_tasks, profile_id, new_events=len(events))
 
+    raw_latency = result.get("latency_ms")
+    latency_ms = _safe_finite(raw_latency) if raw_latency is not None else round((time.perf_counter() - t0) * 1000.0, 2)
     return RecommendationGenerateResponse(
         profile_id=str(result.get("profile_id") or profile_id),
         model_version=str(result.get("model_version") or model_version),
         cold_start_stage=str(result.get("cold_start_stage") or "cold"),
         active_models=[str(m) for m in (result.get("active_models") or [])],
-        latency_ms=float(result.get("latency_ms") or round((time.perf_counter() - t0) * 1000.0, 2)),
+        latency_ms=latency_ms,
         persisted_count=len(items),
         served_from_cache=False,
         fallback_used=bool(result.get("fallback_used", False)),
@@ -554,12 +593,14 @@ def get_precomputed_recommendations(
 def generate_recommendations(
     body: RecommendationGenerateRequest,
     background_tasks: BackgroundTasks,
+    request: Request,
     profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> RecommendationGenerateResponse:
     """Serve personalized recommendations using precomputed cache or fast online scoring (train_models=False)."""
     require_same_profile(profile_id, principal)
+    recs_rate_limiter.hit_db(conn, extract_client_ip(request), profile_id)
     t0 = time.perf_counter()
     filters = _build_filters(body.lang, body.platform, body.max_runtime)
 
@@ -618,28 +659,30 @@ def generate_recommendations(
     model_version = str(result.get("model_version") or champion_version)[:40]
 
     # Persist unfiltered home/surface results without poisoning the home cache with filtered slices
-    persist_surface = body.surface if not filters else f"{body.surface}:filtered"
-    if not filters:
+    should_persist = not filters
+    if should_persist:
         background_tasks.add_task(
             _persist_recommendations_bg,
             profile_id,
             items,
             model_version,
             body.replace_existing,
-            persist_surface,
+            body.surface,
         )
 
     # Bootstrap offline training asynchronously if profile has history but no cached model weights yet
     if model_state is None and len(events) >= 3:
         schedule_profile_retrain(background_tasks, profile_id, new_events=len(events))
 
+    raw_latency = result.get("latency_ms")
+    latency_ms = _safe_finite(raw_latency) if raw_latency is not None else round((time.perf_counter() - t0) * 1000.0, 2)
     return RecommendationGenerateResponse(
         profile_id=str(result.get("profile_id") or profile_id),
         model_version=str(result.get("model_version") or model_version),
         cold_start_stage=str(result.get("cold_start_stage") or "cold"),
         active_models=[str(m) for m in (result.get("active_models") or [])],
-        latency_ms=float(result.get("latency_ms") or round((time.perf_counter() - t0) * 1000.0, 2)),
-        persisted_count=len(items),
+        latency_ms=latency_ms,
+        persisted_count=len(items) if should_persist else 0,
         served_from_cache=False,
         fallback_used=bool(result.get("fallback_used", False)),
         candidate_count=int(result.get("candidate_count") or len(items)),
@@ -654,13 +697,15 @@ def generate_recommendations(
 )
 def trigger_profile_retrain(
     background_tasks: BackgroundTasks,
+    request: Request,
     profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
     force: bool = Query(default=True),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> RetrainTriggerResponse:
     """Explicitly schedule offline profile model training & precomputation in the background."""
     require_same_profile(profile_id, principal)
+    retrain_rate_limiter.hit_db(conn, extract_client_ip(request), profile_id)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
     scheduled = schedule_profile_retrain(
@@ -684,7 +729,7 @@ def trigger_profile_retrain(
 def get_recommendation_metrics(
     profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
     min_impressions: int = Query(default=20, ge=1, le=10000, alias="minImpressions"),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> OfflineEvalMetricsResponse:
     """Read-only closed-loop impression evaluation (CTR, dwell rate, NDCG@10) and champion status."""
@@ -713,15 +758,17 @@ def get_recommendation_metrics(
 def evaluate_and_sync_champion_route(
     profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
     min_impressions: int = Query(default=20, ge=1, le=10000, alias="minImpressions"),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("profile:security")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> OfflineEvalMetricsResponse:
     """Evaluate closed-loop impressions and promote or roll back the global model champion."""
     require_same_profile(profile_id, principal)
-    if principal.profile_id != "primary" and not principal.has_scope("recsys:admin"):
+    if principal.auth_level == "open" or (
+        principal.profile_id != "primary" and not principal.has_scope("recsys:admin")
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the primary profile or recsys:admin scope can update the active model champion.",
+            detail="Only the password-authenticated primary profile or recsys:admin scope can update the active model champion.",
         )
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
@@ -747,17 +794,19 @@ def evaluate_and_sync_champion_route(
 )
 def concierge_recommendations(
     body: ConciergeRequest,
+    request: Request,
     profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> ConciergeResponse:
     """Natural-language Agentic RAG concierge endpoint grounded strictly in catalog items."""
     require_same_profile(profile_id, principal)
-    if body.use_llm and not principal.has_scope("concierge:llm"):
+    if body.use_llm and (principal.auth_level == "open" or not principal.has_scope("concierge:llm")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Missing required scope: concierge:llm.",
         )
+    concierge_rate_limiter.hit_db(conn, extract_client_ip(request), profile_id)
 
     filters = _build_filters(body.lang, body.platform, body.max_runtime)
     with conn.cursor() as cur:
@@ -793,7 +842,7 @@ def concierge_recommendations(
         model_version=str(result.get("model_version") or champion_version),
         cold_start_stage=str(result.get("cold_start_stage") or "cold"),
         active_models=[str(m) for m in (result.get("active_models") or [])],
-        latency_ms=float(result.get("latency_ms") or 0.0),
+        latency_ms=_safe_finite(result.get("latency_ms")),
         parsed_constraints=(
             result.get("parsed_constraints") if isinstance(result.get("parsed_constraints"), dict) else None
         ),

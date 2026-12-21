@@ -26,8 +26,8 @@ def test_edge_function_contract():
         'channel === "sms"',            # sms: body → relay
         'data?.transcript',             # AgentPhone STT field
         "ht-voice-",                    # same channel family the hub listens on
-        "event: \"msg\"",               # same broadcast event the hub handles
-        "type: kind",                   # transcript/text typed payload
+        'event: "voice_query"',         # same broadcast event the Next.js hub handles
+        'type: "voice_query"',          # typed voice_query payload
         "Date.now()",                   # ts freshness stamp (hub drops >15 min)
         '"text"',                       # voice webhooks must reply {"text": ...}
     ]:
@@ -40,7 +40,8 @@ def test_setup_script_safety():
     src = SETUP.read_text(encoding="utf-8")
     # The key is only ever sent to the AgentPhone base URL.
     assert src.count("https://api.agentphone.to") == 1, "single, dedicated base URL"
-    assert "api.agentphone.to" not in src.split("BASE = ")[1].split("\n")[0].split("https://api.agentphone.to")[1] or True
+    base_line = src.split("BASE = ", 1)[1].split("\n", 1)[0]
+    assert base_line.strip() == '"https://api.agentphone.to/v1"', f"unexpected BASE URL: {base_line!r}"
     # Mutations are opt-in.
     assert '--execute' in src and "DRY-RUN" in src
     # Number purchase requires explicit confirmation.

@@ -2,6 +2,7 @@
 
 import React from "react";
 import { OttLogo } from "@/components/OttLogo";
+import { isSafeHttpsUrl } from "@/lib/ottPlatforms";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -32,7 +33,8 @@ export function MovieCard({
   onFocusStart,
   onFocusEnd,
 }: MovieCardProps) {
-  const poster = movie.poster_url || movie.backdrop_url || "";
+  const rawPoster = movie.poster_url || movie.backdrop_url || "";
+  const poster = isSafeHttpsUrl(rawPoster) ? rawPoster.trim() : "";
   const trendBadge = movie.social?.trend_badge;
   const ott = assessIndianOttAvailability(movie, preferredPlatform);
 

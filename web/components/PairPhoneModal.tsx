@@ -46,7 +46,7 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
 
   if (!open) return null;
 
-  const remoteHref = withBasePath(`/remote/?code=${code}`);
+  const remoteHref = withBasePath(`/remote/?code=${encodeURIComponent(code)}`);
 
   const handleCopy = async () => {
     try {

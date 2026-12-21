@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -39,10 +41,16 @@ jobs:
 
       - name: Resolve release tag
         id: tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          TAG="${{ inputs.release_tag }}"
+          TAG="${RELEASE_TAG}"
           if [ -z "$TAG" ]; then
             TAG="$(tr -d '[:space:]' < android-tv-app/VERSION)"
+          fi
+          if [[ ! "$TAG" =~ ^[vV]?[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]] || [[ "$TAG" == *".."* ]]; then
+            echo "ERROR: Invalid release tag format: '$TAG'"
+            exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Releasing as $TAG"

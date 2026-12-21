@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 from typing import Any, Literal
 
@@ -12,6 +13,10 @@ from recsys_contract import CONTRACT
 
 MAX_JSONB_BYTES = int(CONTRACT.get("max_event_meta_bytes", 4096))
 PROFILE_ID_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
+HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{3,8}$"
+MEDIA_TYPE_PATTERN = r"^[a-zA-Z0-9_-]{1,24}$"
+SURFACE_PATTERN = r"^[a-zA-Z0-9_:-]{1,60}$"
+_MAX_TAG_ITEM_LEN = 48
 
 ListType = Literal["like", "dislike", "watchlist", "watched", "recommendation"]
 EventType = Literal[
@@ -39,9 +44,29 @@ PROFILE_COLORS = ("#e66c49", "#63b58b", "#c9a461", "#6c91c2", "#a57fb8", "#c26c8
 def _validate_jsonb_size(value: dict[str, Any] | None, *, field_name: str = "payload") -> dict[str, Any] | None:
     if value is None:
         return None
-    encoded = json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")
+    try:
+        encoded = json.dumps(value, separators=(",", ":"), default=str, allow_nan=False).encode("utf-8")
+    except ValueError as exc:
+        raise ValueError(f"{field_name} contains non-finite numeric values.") from exc
     if len(encoded) > MAX_JSONB_BYTES:
         raise ValueError(f"{field_name} exceeds maximum size of {MAX_JSONB_BYTES} bytes.")
+    return value
+
+
+def _validate_finite_float(value: float | None, *, field_name: str = "value") -> float | None:
+    if value is None:
+        return None
+    if not math.isfinite(float(value)):
+        raise ValueError(f"{field_name} must be a finite number.")
+    return float(value)
+
+
+def _validate_tag_list(value: list[str] | None, *, field_name: str = "list") -> list[str] | None:
+    if value is None:
+        return None
+    for item in value:
+        if len(item) > _MAX_TAG_ITEM_LEN:
+            raise ValueError(f"Each item in {field_name} must be at most {_MAX_TAG_ITEM_LEN} characters.")
     return value
 
 
@@ -96,7 +121,7 @@ class PairExchangeRequest(_ApiModel):
 
 class ProfileBase(_ApiModel):
     display_name: str = Field(..., min_length=1, max_length=60, alias="displayName")
-    avatar_color: str = Field(default="#e66c49", max_length=32, alias="avatarColor")
+    avatar_color: str = Field(default="#e66c49", max_length=32, pattern=HEX_COLOR_PATTERN, alias="avatarColor")
     bio: str = Field(default="", max_length=400)
     favorite_genres: list[str] = Field(default_factory=list, max_length=25, alias="favoriteGenres")
     preferred_languages: list[str] = Field(
@@ -107,6 +132,11 @@ class ProfileBase(_ApiModel):
     preferred_platforms: list[str] = Field(default_factory=list, max_length=25, alias="preferredPlatforms")
     notes: str = Field(default="", max_length=1000)
     custom_data: dict[str, Any] = Field(default_factory=dict, alias="customData")
+
+    @field_validator("favorite_genres", "preferred_languages", "preferred_platforms")
+    @classmethod
+    def _cap_tag_items(cls, v: list[str]) -> list[str]:
+        return _validate_tag_list(v, field_name="profile tags") or []
 
     @field_validator("custom_data")
     @classmethod
@@ -135,13 +165,18 @@ class ProfileCreate(ProfileBase):
 
 class ProfileUpdate(_ApiModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=60, alias="displayName")
-    avatar_color: str | None = Field(default=None, max_length=32, alias="avatarColor")
+    avatar_color: str | None = Field(default=None, max_length=32, pattern=HEX_COLOR_PATTERN, alias="avatarColor")
     bio: str | None = Field(default=None, max_length=400)
     favorite_genres: list[str] | None = Field(default=None, max_length=25, alias="favoriteGenres")
     preferred_languages: list[str] | None = Field(default=None, max_length=12, alias="preferredLanguages")
     preferred_platforms: list[str] | None = Field(default=None, max_length=25, alias="preferredPlatforms")
     notes: str | None = Field(default=None, max_length=1000)
     custom_data: dict[str, Any] | None = Field(default=None, alias="customData")
+
+    @field_validator("favorite_genres", "preferred_languages", "preferred_platforms")
+    @classmethod
+    def _cap_tag_items(cls, v: list[str] | None) -> list[str] | None:
+        return _validate_tag_list(v, field_name="profile tags")
 
     @field_validator("custom_data")
     @classmethod
@@ -234,7 +269,7 @@ class AddonResponse(_ApiModel):
 
 class RatingUpsert(_ApiModel):
     stars: int = Field(..., ge=1, le=5)
-    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    media_type: str = Field(default="movie", max_length=24, pattern=MEDIA_TYPE_PATTERN, alias="mediaType")
     title: str = Field(default="", max_length=200)
     review: str = Field(default="", max_length=2000)
     source: str = Field(default="app", max_length=40)
@@ -256,7 +291,7 @@ class RatingResponse(_ApiModel):
 
 
 class MovieListItemUpsert(_ApiModel):
-    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    media_type: str = Field(default="movie", max_length=24, pattern=MEDIA_TYPE_PATTERN, alias="mediaType")
     title: str = Field(default="", max_length=200)
     rating: int | None = Field(default=None, ge=1, le=5)
     reason: str = Field(default="", max_length=500)
@@ -287,14 +322,19 @@ class MovieListItemResponse(_ApiModel):
 
 
 class RecommendationItem(_ApiModel):
-    tmdb_id: int = Field(..., gt=0, alias="tmdbId")
-    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    tmdb_id: int = Field(..., gt=0, le=2_147_483_647, alias="tmdbId")
+    media_type: str = Field(default="movie", max_length=24, pattern=MEDIA_TYPE_PATTERN, alias="mediaType")
     title: str = Field(default="", max_length=200)
     score: float = 0.0
     match_pct: int | None = Field(default=None, ge=0, le=100, alias="matchPct")
     reason: str = Field(default="", max_length=500)
-    anchor_tmdb_id: int | None = Field(default=None, gt=0, alias="anchorTmdbId")
+    anchor_tmdb_id: int | None = Field(default=None, gt=0, le=2_147_483_647, alias="anchorTmdbId")
     model_version: str = Field(default="stage0-v1", max_length=40, alias="modelVersion")
+
+    @field_validator("score")
+    @classmethod
+    def _finite_score(cls, v: float) -> float:
+        return _validate_finite_float(v, field_name="score") or 0.0
 
 
 class RecommendationBatchUpsert(_ApiModel):
@@ -361,13 +401,18 @@ class EventIn(_ApiModel):
         alias="profileId",
     )
     event_type: EventType = Field(..., alias="eventType")
-    tmdb_id: int = Field(default=0, ge=0, alias="tmdbId")
-    media_type: str = Field(default="movie", max_length=24, alias="mediaType")
+    tmdb_id: int = Field(default=0, ge=0, le=2_147_483_647, alias="tmdbId")
+    media_type: str = Field(default="movie", max_length=24, pattern=MEDIA_TYPE_PATTERN, alias="mediaType")
     value: float | None = None
     meta: dict[str, Any] = Field(default_factory=dict)
     device_class: str = Field(default="web", max_length=40, alias="deviceClass")
     client_event_id: str = Field(..., min_length=1, max_length=160, alias="clientEventId")
     created_at: datetime | None = Field(default=None, alias="createdAt")
+
+    @field_validator("value")
+    @classmethod
+    def _finite_value(cls, v: float | None) -> float | None:
+        return _validate_finite_float(v, field_name="value")
 
     @field_validator("meta")
     @classmethod
@@ -389,22 +434,27 @@ class EventBatchResponse(_ApiModel):
 
 
 class ImpressionIn(_ApiModel):
-    profile_id: str = Field(
-        default="primary",
+    profile_id: str | None = Field(
+        default=None,
         min_length=1,
         max_length=64,
         pattern=PROFILE_ID_PATTERN,
         alias="profileId",
     )
-    surface: str = Field(..., min_length=1, max_length=80)
+    surface: str = Field(..., min_length=1, max_length=60, pattern=SURFACE_PATTERN)
     position: int = Field(..., ge=0, le=1000)
-    tmdb_id: int = Field(..., ge=0, alias="tmdbId")
+    tmdb_id: int = Field(..., ge=0, le=2_147_483_647, alias="tmdbId")
     score: float | None = None
     model_version: str = Field(default="stage0-v1", max_length=40, alias="modelVersion")
     is_explore: bool = Field(default=False, alias="isExplore")
     clicked: bool = False
     dwell_ms: int = Field(default=0, ge=0, le=3_600_000, alias="dwellMs")
     client_impression_id: str | None = Field(default=None, max_length=160, alias="clientImpressionId")
+
+    @field_validator("score")
+    @classmethod
+    def _finite_score(cls, v: float | None) -> float | None:
+        return _validate_finite_float(v, field_name="score")
 
 
 class ImpressionBatchRequest(_ApiModel):
@@ -428,7 +478,7 @@ class RecommendationGenerateRequest(_ApiModel):
     top_k: int = Field(default=20, ge=1, le=100, alias="topK")
     replace_existing: bool = Field(default=True, alias="replaceExisting")
     use_embeddings: bool = Field(default=True, alias="useEmbeddings")
-    surface: str = Field(default="home", min_length=1, max_length=60)
+    surface: str = Field(default="home", min_length=1, max_length=60, pattern=SURFACE_PATTERN)
     force_refresh: bool = Field(default=False, alias="forceRefresh")
     latency_budget_ms: float = Field(default=300.0, ge=50.0, le=5000.0, alias="latencyBudgetMs")
 

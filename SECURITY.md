@@ -1,43 +1,64 @@
 # Security Policy — Home Theatre AI (Telugu Cinema TV)
 
-Last reviewed: 2026-12-01 (security-auditor pass, v3.3.1)
+Last reviewed: 2026-12-21 (multi-component security hardening pass)
 
-## What is stored where (and what is NOT)
+## Architecture & secret boundaries
 
 | Item | Location | Secret? |
 |---|---|---|
-| TMDB API key | GitHub secret `TMDB_API_KEY` + local untracked `.env` | 🔒 secret |
-| Gemini API key | GitHub secret `GEMINI_API_KEY` + local untracked `.env` | 🔒 secret |
-| TV release keystore | GitHub secret `SIGNING_KEYSTORE_B64` (base64) — a copy also lives in the repo, which is useless without the passwords | 🔒/⚠️ |
-| Keystore passwords | GitHub secrets `SIGNING_STORE_PASS` / `SIGNING_KEY_PASS` | 🔒 secret |
-| Movie catalog / social scores | Public data from TMDB, Wikipedia, Reddit — no PII | public |
+| TMDB API key | GitHub secret `TMDB_API_KEY` + untracked local `.env` (build-time pipeline only) | Secret |
+| Gemini API key | GitHub secret `GEMINI_API_KEY` + untracked local `.env` (`x-goog-api-key` header only, never URL query string) | Secret |
+| Neon Postgres DSN | Server env `DATABASE_URL` + GitHub secret for optional CD seed (never browser JS) | Secret |
+| JWT signing secret | Server env `HT_JWT_SECRET` (minimum 32 bytes when `HT_ENV != "local"`) | Secret |
+| AgentPhone API key | Local CLI env `AGENTPHONE_API_KEY` (never logged; sent only to `api.agentphone.to`, redirects disabled) | Secret |
+| AgentPhone webhook secret | Supabase secret `AGENTPHONE_WEBHOOK_SECRET` (constant-time SHA-256 comparison) | Secret |
+| Supabase service role key | Auto-injected into Edge Function runtime only (never in `voice-config.js`, `remote.html`, or client bundles) | Secret |
+| Supabase anon key / URL | Public client config (`voice-config.js` / `NEXT_PUBLIC_SUPABASE_*`) for ephemeral Realtime broadcast | Public |
+| TV release keystore | GitHub secret `SIGNING_KEYSTORE_B64` (copy remains tracked in repo history; useless without passwords) | Restricted / accepted risk |
+| Keystore passwords | GitHub secrets `SIGNING_STORE_PASS` / `SIGNING_KEY_PASS` | Secret |
+| Movie catalog / social scores | Public metadata exported to `index.html` and `web/public/data/*.json` (no PII) | Public |
 
-No API key, token, or password is committed to this repository, and a full
-history scan (2026-12-01) confirmed none ever was.
+## Component security controls
 
-## TV app threat model (WebView shell)
+### Next.js web app & Vercel / GitHub Pages (`web/`, `remote.html`)
+- Canonical frontend (`web/`) builds as a static export (`output: "export"`) with no server secrets embedded in client bundles.
+- Vercel security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `HSTS`) harden hosted responses.
+- Phone companion (`remote.html`) enforces `referrer=no-referrer`, CSP, `maxlength=120`, HTTPS-only Supabase URL validation (no embedded credentials), refusal of privileged (`sb_secret_` / `service_role`) keys, CSPRNG presence keys, and allowlisted message types/languages with control-character stripping.
+- Browser code never references `DATABASE_URL`, `GEMINI_API_KEY`, `TMDB_API_KEY`, or Supabase service-role credentials.
 
-- The shell (`android-tv-app`) renders **only** the HTTPS GitHub Pages hub
-  (`anjanikumarkarlapati.github.io`). Cleartext HTTP, mixed content, file/content
-  access are disabled; SafeBrowsing is on; `allowBackup=false`.
-- All `@JavascriptInterface` bridge methods (`launchOtt`, `startVoiceSearch`,
-  `playClickSound`, `hasVoiceSearch`) are gated on the trusted Pages origin.
-- Off-site navigation is blocked with a user-visible toast — a stray link in
-  remote data can never load a phishing page inside the shell.
-- OTT launches go exclusively through an allowlisted package + deep-link table
-  (`tvapp://` scheme and known OTT schemes/hosts). `http` links are blocked.
-- The voice transcript is injected via `JSONObject.quote()` — never eval'd.
-- localStorage on the TV holds only watch-list IDs and UI preferences (no PII).
+### FastAPI backend & Neon Postgres (`backend/`, `neon/`)
+- Profile passwords use Argon2id hashing (`backend/auth_passwords.py`) with legacy PBKDF2 upgrade support and validated cost/iteration parameters.
+- Authentication uses signed JWTs (`HT_JWT_SECRET`, issuer/audience validation, `HttpOnly; Secure; SameSite` refresh cookies) with timing-oracle mitigations and scope checks.
+- Login/auth rate limiting is DB-backed (`neon/migrations/004_rate_limit_and_security.sql`) with safe rollback on error.
+- CORS disallows wildcard `*` origins (`HT_CORS_ORIGINS` allowlist).
+- SQL queries use strict `%s` parameterization, with `SAVEPOINT`-guarded `halfvec(768)` exact-scan fallback in recommendations.
+- Legacy Supabase schema (`supabase/migrations/20261219_single_profile_recsys.sql`) enables owner-scoped Row Level Security on all 6 tables.
 
-## Accepted risks
+### Supabase Edge Function relay (`supabase/functions/agentphone-webhook/index.ts`)
+- Enforces `POST`-only requests (`405`), constant-time SHA-256 shared-secret verification (`x-webhook-secret` header preferred; `?secret=` kept for AgentPhone URL compatibility), 64 KiB streaming body cap (`413`), strict JSON object validation, ASCII control-character stripping, 120-character query cap, HTTPS `SUPABASE_URL` check, and guaranteed channel cleanup (`try/finally`).
+- Broadcasts `event: "voice_query"` matching `web/lib/voicePayload.ts` and `web/app/remote/page.tsx`.
 
-1. **Release keystore in-repo** (no password): exists purely so future CI builds
-   keep a stable signature for `adb install -r` sideload updates. Useless for
-   signing without the GitHub secrets. If you prefer zero keystore in the repo,
-   delete `android-tv-app/tv-release.keystore`, keep `SIGNING_KEYSTORE_B64`,
-   and add the file to `.gitignore`.
-2. **Commit author email**: push history carries the account's personal email;
-   switch to a GitHub `noreply` address to minimize metadata exposure.
+### Build pipeline, ML & tooling (`tools/`, `gemini_enrich.py`, `embeddings.py`, `recsys_models/`)
+- Gemini API keys travel strictly in the `x-goog-api-key` HTTP header across all enrichment, embedding, and optional RAG explanation callers. Model identifiers and embedding dimensions are validated before constructing API URLs.
+- Untrusted movie metadata and search queries passed to Gemini include explicit data-boundary instructions; LLM outputs are length-capped with control characters stripped.
+- All cache/JSON writes use atomic temp-file replacement (`NamedTemporaryFile` + `os.replace`).
+- `social_pulse.py` enforces year bounds and fetches RSS feeds with explicit timeouts and a 2 MiB size cap before parsing.
+- `tools/setup_agentphone.py` blocks HTTP redirects, enforces HTTPS relay URLs without embedded credentials, validates country/area-code inputs, caps response sizes, and redacts webhook secrets from plan/log output.
+- Recommendation and RAG critique paths enforce `year >= 2000`, `is_released`, zero hallucinated IDs, zero disliked/excluded-item leakage, word-boundary matching for short language/OTT/movie tokens, and bounded matrix dimensions on JSONB bandit state hydration (zero `pickle`).
+
+### Android TV WebView shell (`android-tv-app/`)
+- Renders only the HTTPS GitHub Pages hub (`anjanikumarkarlapati.github.io`); `usesCleartextTraffic="false"`, `allowBackup="false"`, mixed content disabled, file/content access disabled, and SafeBrowsing enabled.
+- `@JavascriptInterface` bridge methods (`launchOtt`, `startVoiceSearch`, `playClickSound`, `hasVoiceSearch`) are gated on the trusted HTTPS origin.
+- Off-site HTTP/HTTPS navigation is blocked; OTT launches use an allowlisted package/URI table (`tvapp://` and verified OTT schemes/hosts).
+- Voice transcripts are passed through `JSONObject.quote()`.
+- Note: `CookieManager.setAcceptThirdPartyCookies(webView, true)` is enabled solely for `HttpOnly; Secure; SameSite=None` refresh cookies between GitHub Pages and the HTTPS FastAPI backend.
+
+## Accepted risks & known follow-ups
+
+1. **Release keystore tracked in repository history** (no password): `android-tv-app/tv-release.keystore` remains tracked for stable sideload update signatures (`adb install -r`). It cannot sign APKs without `SIGNING_STORE_PASS` and `SIGNING_KEY_PASS`. See `docs/KEYSTORE_ROTATION_RUNBOOK.md` if migrating exclusively to `SIGNING_KEYSTORE_B64` and purging history.
+2. **Commit author email metadata**: public Git history includes personal commit email metadata; configure a GitHub `noreply` email for future commits to reduce exposure.
+3. **Unpinned CDN scripts without SRI**: `remote.html` and the legacy `generate_feed.py` template load `@supabase/supabase-js@2` (and `qrcode@1.5.4` in `generate_feed.py`) from jsDelivr without Subresource Integrity hashes; pin exact versions and add verified `integrity` hashes when next updating those assets.
+4. **Legacy hub vs Next.js voice event name**: `agentphone-webhook` broadcasts `voice_query` (matching `web/app/remote/page.tsx` and `web/lib/voicePayload.ts`), whereas the legacy `generate_feed.py` / `remote.html` hub listens on `event: "msg"`.
 
 ## Local release builds
 
@@ -50,5 +71,4 @@ bash android-tv-app/build_apk.sh
 
 ## Reporting
 
-Found a security issue? Open a private GitHub security advisory (Security tab →
-Report a vulnerability) rather than a public issue.
+Found a security issue? Open a private GitHub security advisory (Security tab -> Report a vulnerability) rather than a public issue.

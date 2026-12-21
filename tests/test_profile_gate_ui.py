@@ -79,7 +79,15 @@ def test_profile_gate_password_lock_and_muse_strip() -> None:
 
 def test_profile_gate_no_plaintext_default_password_in_source() -> None:
     needle = "Ak" + "12"
-    for rel in ("generate_feed.py", "index.html", "frontend/src/passwordHash.js", "frontend/src/App.jsx"):
+    for rel in (
+        "generate_feed.py",
+        "index.html",
+        "frontend/src/passwordHash.js",
+        "frontend/src/App.jsx",
+        "web/lib/profileStore.ts",
+        "web/components/ProfileGate.tsx",
+        "web/lib/passwordHash.ts",
+    ):
         p = ROOT / rel
         if p.exists():
             assert needle not in p.read_text(encoding="utf-8"), f"Plaintext default password leaked in {rel}"

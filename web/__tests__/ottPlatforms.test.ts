@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildFallbackOttUrl,
   FILTER_PLATFORMS,
+  isSafeHttpsUrl,
+  isSafeTvDeepLink,
   matchPlatformFilter,
   normalizeOttKey,
   resolveMovieOttActions,
@@ -70,15 +72,21 @@ describe("ottPlatforms registry, alias matching, and redirection", () => {
     expect(actions[1].package).toBe("com.netflix.ninja");
   });
 
-  it("blocks unsafe javascript: URLs and always produces valid https trailer URLs", () => {
+  it("blocks unsafe javascript: URLs, embedded credentials, and non-allowlisted TV schemes", () => {
     const badMovie = sampleMovie({
       platforms: ["aha"],
-      actions: [{ platform: "aha", launch_url: "javascript:alert(1)" }],
+      actions: [{ platform: "aha", launch_url: "javascript:alert(1)", tv_url: "vbscript:msgbox(1)" }],
       trailer_url: "javascript:void(0)",
     });
     const actions = resolveMovieOttActions(badMovie);
     expect(actions[0].launch_url).toMatch(/^https:\/\/www\.aha\.video\/search\?q=/);
+    expect(actions[0].tv_url).toMatch(/^https:\/\/www\.aha\.video\/search\?q=/);
     expect(launchOttDeepLink("aha", undefined, undefined, "javascript:alert(1)")).toBe(false);
+    expect(isSafeHttpsUrl("https://user:pass@example.com/watch")).toBe(false);
+    expect(isSafeTvDeepLink("hotstar://content/123")).toBe(true);
+    expect(isSafeTvDeepLink("sunnxt://deeplink/123")).toBe(true);
+    expect(isSafeTvDeepLink("file:///etc/passwd")).toBe(false);
+    expect(isSafeTvDeepLink("http://example.com")).toBe(false);
 
     const trailer = resolveTrailerUrl(badMovie);
     expect(trailer).toMatch(/^https:\/\/www\.youtube\.com\/results\?search_query=/);

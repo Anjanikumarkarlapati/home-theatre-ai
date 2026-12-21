@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef } from "react";
 import { OttLogo } from "@/components/OttLogo";
-import { resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
+import { isSafeHttpsUrl, resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -145,9 +145,9 @@ export function MovieDetailModal({
 
         {/* Backdrop header */}
         <div className="relative h-44 w-full overflow-hidden bg-[#141210] sm:h-60">
-          {(movie.backdrop_url || movie.poster_url) && (
+          {isSafeHttpsUrl(movie.backdrop_url || movie.poster_url) && (
             <img
-              src={movie.backdrop_url || movie.poster_url}
+              src={(movie.backdrop_url || movie.poster_url || "").trim()}
               alt=""
               className="h-full w-full object-cover opacity-55"
             />

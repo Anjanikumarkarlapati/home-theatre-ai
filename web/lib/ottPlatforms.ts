@@ -246,8 +246,46 @@ export function matchPlatformFilter(moviePlatforms: string[], activePlatform: st
   });
 }
 
+const ALLOWED_TV_SCHEMES = new Set([
+  "https:",
+  "hotstar:",
+  "sunnxt:",
+  "netflix:",
+  "primevideo:",
+  "zee5:",
+  "sonyliv:",
+  "aha:",
+  "etvwin:",
+  "lionsgateplay:",
+  "mubi:",
+  "appletv:",
+  "vnd.youtube:",
+]);
+
 export function isSafeHttpsUrl(url: string | undefined | null): url is string {
-  return typeof url === "string" && /^https:\/\//i.test(url.trim());
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeTvDeepLink(url: string | undefined | null): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (!ALLOWED_TV_SCHEMES.has(parsed.protocol)) return false;
+    if (parsed.protocol === "https:" && (parsed.username || parsed.password)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function buildFallbackOttUrl(platform: string, title: string, year?: string): string {
@@ -288,12 +326,7 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
       ? rawUrl
       : buildFallbackOttUrl(raw.platform, movie.title, movie.year);
 
-    const safeTvUrl =
-      typeof raw.tv_url === "string" &&
-      raw.tv_url.trim() &&
-      !/^\s*(javascript|data):/i.test(raw.tv_url)
-        ? raw.tv_url.trim()
-        : safeUrl;
+    const safeTvUrl = isSafeTvDeepLink(raw.tv_url) ? raw.tv_url.trim() : safeUrl;
 
     resolved.push({
       key,

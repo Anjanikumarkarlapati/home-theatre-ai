@@ -59,6 +59,10 @@ def mint_access_token(
     cfg = settings or get_settings()
     if token_type not in (ACCESS_TOKEN_TYP, REMOTE_TOKEN_TYP):
         raise ValueError(f"Unsupported token type: {token_type}")
+    if not isinstance(profile_id, str) or not profile_id.strip():
+        raise ValueError("profile_id must be a non-empty string.")
+    if isinstance(token_version, bool) or int(token_version) < 1:
+        raise ValueError("token_version must be a positive integer.")
 
     now = datetime.now(timezone.utc)
     if ttl_seconds is None:
@@ -67,6 +71,8 @@ def mint_access_token(
             if token_type == REMOTE_TOKEN_TYP
             else cfg.access_token_ttl_seconds
         )
+    if isinstance(ttl_seconds, bool) or int(ttl_seconds) < 1:
+        raise ValueError("ttl_seconds must be a positive integer.")
     exp = now + timedelta(seconds=int(ttl_seconds))
     jti = secrets.token_hex(16)
     scope_list = [str(s).strip() for s in scopes if str(s).strip()]
@@ -167,6 +173,16 @@ def decode_access_token(
         )
     except InvalidTokenError as exc:
         raise JWTAuthError(str(exc)) from exc
+
+    sub = payload.get("sub")
+    jti = payload.get("jti")
+    tv = payload.get("tv")
+    if not isinstance(sub, str) or not sub.strip():
+        raise JWTAuthError("Invalid sub claim.")
+    if not isinstance(jti, str) or not jti.strip():
+        raise JWTAuthError("Invalid jti claim.")
+    if isinstance(tv, bool) or not isinstance(tv, int) or tv < 1:
+        raise JWTAuthError("Invalid tv claim.")
 
     payload["_typ"] = typ
     return payload

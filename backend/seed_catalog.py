@@ -175,9 +175,19 @@ def main() -> None:
         with conn.cursor() as cur:
             for mid, m in movies.items():
                 year_raw = str(m.get("year") or (m.get("release_date") or "")[:4]).strip()
-                year = int(year_raw) if year_raw.isdigit() else None
+                parsed_year = int(year_raw) if year_raw.isdigit() else None
+                year = parsed_year if (parsed_year is not None and 1880 <= parsed_year <= 2100) else None
                 vote_count = max(0, int(m.get("vote_count") or 0))
                 director = str(m.get("director") or "").strip()[:160]
+                vote_avg_raw = m.get("vote_average")
+                vote_avg: float | None = None
+                if vote_avg_raw is not None:
+                    try:
+                        cand_avg = float(vote_avg_raw)
+                        if math.isfinite(cand_avg):
+                            vote_avg = max(0.0, min(10.0, round(cand_avg, 2)))
+                    except (TypeError, ValueError):
+                        vote_avg = None
                 cur.execute(
                     """
                     INSERT INTO public.catalog_movies (
@@ -210,7 +220,7 @@ def main() -> None:
                         _clean_str_list(m.get("moods"), limit=15, item_max=48),
                         _clean_str_list(m.get("platforms"), limit=20, item_max=60),
                         director,
-                        float(m["vote_average"]) if m.get("vote_average") is not None else None,
+                        vote_avg,
                         vote_count,
                         str(m.get("poster_path") or "")[:200],
                         Jsonb(build_metadata(m)),

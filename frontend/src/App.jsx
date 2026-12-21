@@ -361,19 +361,39 @@ export default function App() {
     setPwBusy(true);
     setPwFeedback("");
     try {
-      const nextHash = await hashPassword(newPassword);
-      setProfiles((prev) =>
-        prev.map((p) => (p.id === activeProfile.id ? { ...p, passwordHash: nextHash } : p))
-      );
+      if (activeProfile.passwordHash && activeProfile.passwordHash.startsWith("pbkdf2_sha256$")) {
+        const ok = await verifyPassword(currentPassword, activeProfile.passwordHash);
+        if (!ok) {
+          setPwFeedback("Current password did not match.");
+          return;
+        }
+      }
       let apiSynced = false;
       if (apiOnline) {
         try {
           await setProfilePassword(activeProfile.id, newPassword, confirmPassword, currentPassword);
           apiSynced = true;
-        } catch {
+        } catch (err) {
+          const st = err && typeof err.status === "number" ? err.status : 0;
+          if (st === 429) {
+            setPwFeedback("Too many attempts. Please wait and try again.");
+            return;
+          }
+          if (st === 400 || st === 401 || st === 403 || st === 422) {
+            setPwFeedback(
+              st === 403
+                ? "Re-authenticate with your password before changing security settings."
+                : "Current password was rejected or passwords did not match."
+            );
+            return;
+          }
           setStatusNote("Password updated locally (API sync pending)");
         }
       }
+      const nextHash = await hashPassword(newPassword);
+      setProfiles((prev) =>
+        prev.map((p) => (p.id === activeProfile.id ? { ...p, passwordHash: nextHash } : p))
+      );
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -789,8 +809,12 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
           const res = await loginProfile(selectedProfile.id, password);
           ok = Boolean(res && typeof res.access_token === "string" && res.access_token.length > 0);
         } catch (err) {
-          if (err && (err.status === 401 || err.status === 403)) {
+          if (err && (err.status === 401 || err.status === 403 || err.status === 429)) {
             ok = false;
+            if (err.status === 429) {
+              setError("Too many attempts. Please wait and try again.");
+              return;
+            }
           } else {
             ok = await verifyPassword(password, selectedProfile.passwordHash);
           }
@@ -999,9 +1023,10 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
 
 function MovieCard({ movie, rating, reason, isMuse, onRate }) {
   const id = movie.id || movie.tmdb_id;
-  const poster = movie.poster_path
-    ? `https://image.tmdb.org/t/p/w342${movie.poster_path}`
-    : null;
+  const poster =
+    typeof movie.poster_path === "string" && /^\/[a-zA-Z0-9._-]+$/.test(movie.poster_path)
+      ? `https://image.tmdb.org/t/p/w342${movie.poster_path}`
+      : null;
   return (
     <article className={`card ${isMuse ? "card-muse" : ""}`}>
       {poster ? (

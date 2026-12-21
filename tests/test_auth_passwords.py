@@ -27,3 +27,14 @@ def test_hash_verify_and_pbkdf2_upgrade_on_verify() -> None:
     if auth_passwords._ARGON2_HASHER is not None:
         assert upgraded is not None and upgraded.startswith("$argon2")
     assert auth_passwords.verify_password("wrong-legacy", legacy_hash) is False
+
+
+def test_dummy_verify_and_iteration_validation() -> None:
+    import pytest
+
+    auth_passwords.dummy_verify_password("missing-user-attempt")
+    dummy_h = auth_passwords.get_dummy_hash()
+    assert dummy_h.startswith("$argon2") or dummy_h.startswith("pbkdf2_sha256$")
+    for bad in (0, -1, 2_000_001, True):
+        with pytest.raises(ValueError):
+            auth_passwords.hash_password("valid", iterations=bad)  # type: ignore[arg-type]

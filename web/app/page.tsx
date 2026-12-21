@@ -556,10 +556,9 @@ export default function HomePage() {
         showVoiceToast(`Voice search: "${q}"`, 2500);
       },
       onRestoreFocus: () => {
-        if (lastFocusedCardRef.current) {
-          const el = document.querySelector<HTMLElement>(
-            `[data-movie-id="${lastFocusedCardRef.current}"]`
-          );
+        const focusId = lastFocusedCardRef.current;
+        if (focusId !== null && Number.isInteger(focusId)) {
+          const el = document.querySelector<HTMLElement>(`[data-movie-id="${focusId}"]`);
           el?.focus();
         }
       },
@@ -607,7 +606,7 @@ export default function HomePage() {
   const closeMovieModal = useCallback(() => {
     setSelectedMovie(null);
     const targetId = lastFocusedCardRef.current;
-    if (targetId && typeof window !== "undefined") {
+    if (targetId !== null && Number.isInteger(targetId) && typeof window !== "undefined") {
       window.requestAnimationFrame(() => {
         const el = document.querySelector<HTMLElement>(`[data-movie-id="${targetId}"]`);
         el?.focus();

@@ -13,10 +13,14 @@ from backend.db import get_conn
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("/search")
 def search_catalog(
     q: str = Query(default="", max_length=120),
-    lang: str | None = Query(default=None, max_length=12),
+    lang: str | None = Query(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$"),
     limit: int = Query(default=24, ge=1, le=100),
     _principal: Principal = Depends(require_any_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
@@ -24,8 +28,8 @@ def search_catalog(
     clauses: list[str] = []
     params: list[Any] = []
     if q.strip():
-        like = f"%{q.strip()}%"
-        clauses.append("(title ILIKE %s OR director ILIKE %s)")
+        like = f"%{_escape_like(q.strip())}%"
+        clauses.append("(title ILIKE %s ESCAPE '\\' OR director ILIKE %s ESCAPE '\\')")
         params.extend([like, like])
     if lang and lang.upper() != "ALL":
         clauses.append("lang_code = %s")

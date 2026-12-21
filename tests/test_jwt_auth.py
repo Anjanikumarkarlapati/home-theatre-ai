@@ -196,3 +196,268 @@ def test_open_session_and_pair_rate_limiting_and_event_scoping(monkeypatch: pyte
     login_rate_limiter.clear_all()
     open_session_rate_limiter.clear_all()
     pair_rate_limiter.clear_all()
+
+
+def test_db_rate_limiter_rolls_back_on_error_and_enforces_db_limit() -> None:
+    from datetime import datetime, timezone
+
+    class _FailingCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def execute(self, sql: str, _params=()) -> None:
+            if "SELECT" in sql.upper() or "INSERT" in sql.upper() or "DELETE" in sql.upper():
+                raise RuntimeError("relation public.auth_rate_limits does not exist")
+
+    class _FailingConn:
+        def __init__(self) -> None:
+            self.rolled_back = 0
+
+        def cursor(self):
+            return _FailingCursor()
+
+        def rollback(self) -> None:
+            self.rolled_back += 1
+
+        def commit(self) -> None:
+            pass
+
+    limiter = SlidingWindowRateLimiter(max_attempts=2, window_seconds=300, namespace="rltest")
+    conn = _FailingConn()
+    limiter.check_db(conn, "10.0.0.2", "primary")
+    limiter.record_failure_db(conn, "10.0.0.2", "primary")
+    limiter.reset_db(conn, "10.0.0.2", "primary")
+    # Savepoint rollback runs inside cursor; no uncaught exception poisoned the connection.
+    assert conn.rolled_back == 0
+
+    class _HitCursor:
+        def __init__(self, conn: "_HitConn") -> None:
+            self._conn = conn
+            self._row = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def execute(self, sql: str, _params=()) -> None:
+            if "INSERT INTO PUBLIC.AUTH_RATE_LIMITS" in " ".join(sql.split()).upper():
+                self._conn.count += 1
+                self._row = {
+                    "attempt_count": self._conn.count,
+                    "window_start": datetime.now(timezone.utc),
+                }
+
+        def fetchone(self):
+            return self._row
+
+    class _HitConn:
+        def __init__(self) -> None:
+            self.count = 0
+
+        def cursor(self):
+            return _HitCursor(self)
+
+        def commit(self) -> None:
+            pass
+
+    hit_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=300, namespace="hittest")
+    hconn = _HitConn()
+    hconn.count = 10  # simulate another worker having exhausted the DB quota
+    with pytest.raises(HTTPException) as exc:
+        hit_limiter.hit_db(hconn, "10.0.0.9", "primary")
+    assert exc.value.status_code == 429
+
+
+def test_extract_client_ip_uses_rightmost_trusted_hop(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+    from backend.auth_deps import extract_client_ip
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "headers": [(b"x-forwarded-for", b"1.2.3.4, 198.51.100.42")],
+        "client": ("10.0.0.1", 12345),
+    }
+    req = Request(scope)
+    monkeypatch.setenv("HT_TRUST_PROXY", "true")
+    monkeypatch.setenv("HT_TRUSTED_PROXY_HOPS", "1")
+    assert extract_client_ip(req) == "198.51.100.42"
+
+    monkeypatch.setenv("HT_TRUST_PROXY", "false")
+    assert extract_client_ip(req) == "10.0.0.1"
+
+
+def test_prod_rejects_dev_fallback_secret_and_origin_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.config import _LOCAL_DEV_FALLBACK_JWT_SECRET
+
+    monkeypatch.setenv("HT_ENV", "production")
+    monkeypatch.setenv("HT_JWT_SECRET", _LOCAL_DEV_FALLBACK_JWT_SECRET)
+    with pytest.raises(RuntimeError):
+        get_settings()
+
+    monkeypatch.setenv("HT_JWT_SECRET", "prod-unique-secret-key-at-least-32-bytes-ok")
+    monkeypatch.setenv("HT_CORS_ORIGINS", "https://anjanikumarkarlapati.github.io,*,null")
+    cfg = get_settings()
+    assert cfg.cors_origins == ["https://anjanikumarkarlapati.github.io"]
+
+    app = create_app()
+    client = TestClient(app)
+    res_null = client.post(
+        "/api/v1/auth/refresh",
+        headers={"X-Requested-With": "HomeTheatreAI", "Origin": "null"},
+    )
+    assert res_null.status_code == 403
+    assert "default-src 'none'" in (res_null.headers.get("content-security-policy") or "")
+    assert res_null.headers.get("cross-origin-opener-policy") == "same-origin"
+
+    # Oversized (> 4 MiB) and negative Content-Length rejected before route handling
+    res_big = client.post(
+        "/api/v1/auth/login",
+        headers={"Content-Length": str(5 * 1024 * 1024), "X-Requested-With": "HomeTheatreAI"},
+        content=b"{}",
+    )
+    assert res_big.status_code == 413
+    res_neg = client.post(
+        "/api/v1/auth/login",
+        headers={"Content-Length": "-1", "X-Requested-With": "HomeTheatreAI"},
+        content=b"{}",
+    )
+    assert res_neg.status_code == 400
+
+
+def test_login_timing_dummy_verify_refresh_revocation_and_impression_spoof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from backend.auth_deps import login_ip_rate_limiter, refresh_rate_limiter
+    from backend.routers import auth as auth_router
+
+    monkeypatch.setenv("HT_ENV", "test")
+    monkeypatch.setenv("HT_JWT_SECRET", "test-secret-key-at-least-32-bytes-long-0088")
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
+    refresh_rate_limiter.clear_all()
+
+    dummy_calls: list[str] = []
+    monkeypatch.setattr(auth_router, "dummy_verify_password", lambda pw: dummy_calls.append(pw))
+
+    now = datetime.now(timezone.utc)
+
+    class _AuthCursor:
+        def __init__(self, mode: str) -> None:
+            self._mode = mode
+            self._sql = ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def execute(self, sql: str, _params=()) -> None:
+            self._sql = " ".join(sql.split()).upper()
+
+        def fetchone(self):
+            if self._mode == "missing" and "FROM PUBLIC.PROFILES" in self._sql:
+                return None
+            if self._mode == "pre_pw_refresh" and "FROM PUBLIC.PROFILE_SESSIONS" in self._sql:
+                return {
+                    "id": "s1",
+                    "family_id": "f1",
+                    "profile_id": "primary",
+                    "refresh_token_hash": "h1",
+                    "previous_token_hash": None,
+                    "rotated_at": None,
+                    "revoked_at": None,
+                    "expires_at": now + timedelta(days=1),
+                    "created_at": now - timedelta(hours=2),
+                    "token_version": 1,
+                    "has_password": True,
+                    "password_updated_at": now - timedelta(hours=1),
+                }
+            return None
+
+    class _AuthConn:
+        def __init__(self, mode: str) -> None:
+            self._mode = mode
+            self.committed = False
+
+        def cursor(self):
+            return _AuthCursor(self._mode)
+
+        def commit(self) -> None:
+            self.committed = True
+
+        def rollback(self) -> None:
+            pass
+
+    app = create_app()
+    app.dependency_overrides[get_conn] = lambda: _AuthConn("missing")
+    client = TestClient(app)
+
+    r_missing = client.post(
+        "/api/v1/auth/login",
+        json={"profile_id": "nonexistent", "password": "secret"},
+        headers={"X-Requested-With": "HomeTheatreAI"},
+    )
+    assert r_missing.status_code == 401
+    assert dummy_calls == ["secret"]
+
+    # Pre-password refresh session must be rejected and revoked even if not yet marked revoked
+    refresh_conn = _AuthConn("pre_pw_refresh")
+    app.dependency_overrides[get_conn] = lambda: refresh_conn
+    client.cookies.set("ht_refresh", "valid-shape-token")
+    r_ref = client.post(
+        "/api/v1/auth/refresh",
+        headers={"X-Requested-With": "HomeTheatreAI"},
+    )
+    client.cookies.clear()
+    assert r_ref.status_code == 401
+    assert refresh_conn.committed is True
+
+    # Guest cannot spoof "primary" in /impressions/batch and non-finite score is rejected (422)
+    app.dependency_overrides[require_principal] = lambda: Principal(
+        profile_id="guest",
+        token_version=1,
+        scopes=("profile:read", "profile:write", "events:write", "recs:read"),
+        token_type="at+jwt",
+        jti="j-open",
+        auth_level="open",
+    )
+    r_imp = client.post(
+        "/api/v1/impressions/batch",
+        json={
+            "impressions": [
+                {"profileId": "primary", "surface": "home", "position": 0, "tmdbId": 579974}
+            ]
+        },
+    )
+    assert r_imp.status_code == 403
+
+    r_nan = client.post(
+        "/api/v1/events/batch",
+        content='{"events":[{"eventType":"rate","tmdbId":579974,"value":NaN,"clientEventId":"nan-1"}]}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert r_nan.status_code == 422
+
+    # Open session cannot use concierge LLM or evaluate global champion
+    assert (
+        client.post(
+            "/api/v1/profiles/guest/concierge",
+            json={"query": "thriller", "useLlm": True},
+        ).status_code
+        == 403
+    )
+    assert client.post("/api/v1/profiles/guest/recommendations/evaluate").status_code == 403
+
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
+    refresh_rate_limiter.clear_all()

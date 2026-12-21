@@ -194,7 +194,14 @@ def _make_client(
     return TestClient(app), pipe
 
 
-def test_generate_recommendations_persists_and_parameterizes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_generate_recommendations_filtered_parameterizes_without_poisoning_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.auth_deps import recs_rate_limiter
+    from backend.recsys_runtime import reset_runtime_caches
+
+    reset_runtime_caches()
+    recs_rate_limiter.clear_all()
     vec = [0.0] * DEFAULT_DIMS
     vec[0] = 1.0
     conn = _FakeConn(
@@ -233,15 +240,20 @@ def test_generate_recommendations_persists_and_parameterizes(monkeypatch: pytest
     assert body["model_version"] == "ensemble-v1"
     assert body["cold_start_stage"] == "warm"
     assert body["active_models"] == ["two_tower_ncf", "linucb", "calibrated_mmr"]
-    assert body["persisted_count"] == 1
+    assert body["persisted_count"] == 0
+    assert body["served_from_cache"] is False
     assert body["items"][0]["tmdb_id"] == 579974
     assert body["items"][0]["match_pct"] == 94
 
-    # Verify DB persistence & transaction commit
-    assert conn.committed is True
-    assert conn.deleted_profiles == ["primary"]
-    assert len(conn.upserted_recs) == 1
-    assert conn.upserted_recs[0][1] == 579974
+    # Filtered slices must NOT overwrite the unfiltered home recommendation cache
+    # (recs_rate_limiter.hit_db legitimately commits auth_rate_limits on conn).
+    assert conn.deleted_profiles == []
+    assert conn.upserted_recs == []
+    assert not any(
+        "delete from public.profile_recommendations" in q[0].lower()
+        or "insert into public.profile_recommendations" in q[0].lower()
+        for q in conn.queries
+    )
 
     # Verify embeddings + filters forwarded to pipeline
     call = pipe.calls[0]
@@ -252,12 +264,86 @@ def test_generate_recommendations_persists_and_parameterizes(monkeypatch: pytest
     assert call["query"] is None
     assert call["use_llm"] is False
 
-    # Verify SQL parameterization for catalog query
+    # Verify SQL parameterization for full-catalog scan (preserves cross-language Muse candidates)
     cat_sql, cat_params = next((q for q in conn.queries if "from public.catalog_movies" in q[0].lower()))
-    assert "lang_code = %s" in cat_sql
-    assert "%s = ANY(platforms)" in cat_sql
+    assert "year >= %s" in cat_sql
+    assert "limit %s" in cat_sql.lower()
     assert "Netflix" not in cat_sql
-    assert cat_params == ["te", "Netflix", 200, 10000]
+    assert cat_params == (2000, 10000)
+
+    # Verify user_events query is bounded with LIMIT
+    ev_sql, ev_params = next((q for q in conn.queries if "from public.user_events" in q[0].lower()))
+    assert "limit %s" in ev_sql.lower()
+    assert ev_params == ("primary", 10000)
+
+
+def test_generate_recommendations_persists_and_parameterizes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import contextmanager
+
+    from backend.auth_deps import recs_rate_limiter
+    from backend.recsys_runtime import reset_runtime_caches
+
+    reset_runtime_caches()
+    recs_rate_limiter.clear_all()
+    vec = [0.0] * DEFAULT_DIMS
+    vec[0] = 1.0
+    conn = _FakeConn(
+        events=[
+            {
+                "id": "ev-1",
+                "profile_id": "primary",
+                "event_type": "like",
+                "tmdb_id": 256040,
+                "media_type": "movie",
+                "value": 1,
+                "meta": {"title": "Baahubali"},
+                "device_class": "web",
+                "client_event_id": "c1",
+                "created_at": datetime(2026, 10, 1, tzinfo=timezone.utc),
+            }
+        ],
+        catalog_rows=_sample_catalog_rows(),
+        embedding_rows=[
+            {
+                "tmdb_id": 579974,
+                "dims": DEFAULT_DIMS,
+                "embedding_text": "[" + ",".join(str(x) for x in vec) + "]",
+            }
+        ],
+    )
+    bg_conn = _FakeConn()
+
+    @contextmanager
+    def _fake_bg_conn():
+        yield bg_conn
+
+    monkeypatch.setattr(rec_router, "open_fresh_connection", _fake_bg_conn)
+    client, pipe = _make_client(monkeypatch, conn)
+
+    res = client.post(
+        "/api/v1/profiles/primary/recommendations/generate",
+        json={"topK": 10, "forceRefresh": True},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["profile_id"] == "primary"
+    assert body["model_version"] == "ensemble-v1"
+    assert body["persisted_count"] == 1
+    assert body["served_from_cache"] is False
+    assert body["items"][0]["tmdb_id"] == 579974
+
+    # Verify async background persistence uses an independent DB connection & commits
+    assert bg_conn.committed is True
+    assert bg_conn.deleted_profiles == ["primary"]
+    assert len(bg_conn.upserted_recs) == 1
+    assert bg_conn.upserted_recs[0][1] == 579974
+    assert pipe.calls[0]["filters"] is None
+    assert pipe.calls[0]["embeddings"] is not None and 579974 in pipe.calls[0]["embeddings"]
+    assert pipe.calls[0]["top_k"] == 10
+    cat_sql, cat_params = next((q for q in conn.queries if "from public.catalog_movies" in q[0].lower()))
+    assert "year >= %s" in cat_sql
+    assert cat_params == (2000, 10000)
+    reset_runtime_caches()
 
 
 def test_generate_recommendations_404_when_profile_missing(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,12 @@
 .env
+.env.*
+!.env.example
 __pycache__/
 *.pyc
 .pytest_cache/
+.venv/
+venv/
+node_modules/
 catalog_cache.json
 .catalog_cache.json
 .gemini_cache.json
@@ -13,9 +18,15 @@ android-tv-app/build/
 !android-tv-app/tv-release.keystore
 *.jks
 *.idsig
+*.pem
+*.key
+*.p12
+*.pfx
+*.tmp
 HomeTheatreAI.apk
 HomeTheatreAI*.apk
 debug.log
+*.log
 
 # Local Hallmark tool cache (parallel session workbench)
 .hallmark/

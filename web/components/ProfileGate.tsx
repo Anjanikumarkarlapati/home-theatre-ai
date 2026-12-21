@@ -3,13 +3,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
-import { loginProfile, openUnpasswordedSession } from "@/lib/authClient";
+import { AuthError, loginProfile, openUnpasswordedSession } from "@/lib/authClient";
 import {
   createProfile,
   toggleProfileListId,
   updateProfileRating,
 } from "@/lib/profileStore";
-import { setProfilePasswordRemote, withBasePath } from "@/lib/apiClient";
+import { ApiError, setProfilePasswordRemote, withBasePath } from "@/lib/apiClient";
 import type { Movie, Profile } from "@/lib/types";
 
 interface ProfileGateProps {
@@ -105,6 +105,7 @@ export function ProfileGate({
   const handleSelectProfile = (p: Profile) => {
     setError(null);
     setPassword("");
+    setShowUnlockPw(false);
     setShowAdd(false);
     setSettingPwFor(null);
     if (!p.passwordHash) {
@@ -135,13 +136,20 @@ export function ProfileGate({
           onUnlock(selected);
           return;
         } catch (err) {
-          if (err instanceof Error && err.message.includes("(401)")) {
-            setError("Incorrect password, try again");
-            setPassword("");
-            pwInputRef.current?.focus();
-            return;
+          if (err instanceof AuthError) {
+            if (err.status === 429) {
+              setError("Too many attempts. Please wait and try again.");
+              setPassword("");
+              return;
+            }
+            if (err.status === 401 || err.status === 403) {
+              setError("Incorrect password, try again");
+              setPassword("");
+              pwInputRef.current?.focus();
+              return;
+            }
           }
-          // Network/offline: fall back cleanly to local PBKDF2 check
+          // Network/offline/5xx: fall back cleanly to local PBKDF2 check
         }
       }
       const ok = await verifyPassword(password, selected.passwordHash);
@@ -174,8 +182,27 @@ export function ProfileGate({
       if (apiBase) {
         try {
           await setProfilePasswordRemote(settingPwFor.id, existingNewPw, undefined, existingConfirmPw);
-        } catch {
-          // Offline/unauthenticated: persist locally so household UX still completes
+        } catch (err) {
+          if (err instanceof ApiError) {
+            if (err.status === 429) {
+              setSetPwError("Too many attempts. Please wait and try again.");
+              return;
+            }
+            if (
+              err.status === 400 ||
+              err.status === 401 ||
+              err.status === 403 ||
+              err.status === 422
+            ) {
+              setSetPwError(
+                err.status === 401 || err.status === 403
+                  ? "Sign in to this profile on the server before setting a password."
+                  : "Server rejected the password. Check your entries and try again."
+              );
+              return;
+            }
+          }
+          // Network/offline/5xx: persist locally so offline household UX still completes
         }
       }
       const hash = await hashPassword(existingNewPw);
@@ -279,7 +306,7 @@ export function ProfileGate({
           id="ht-gate-title"
           className="text-3xl font-semibold tracking-tight text-[#f0ebe1] sm:text-4xl"
         >
-          {showAdd && addStep === 2 ? "Pick your taste" : "Who\u2019s watching?"}
+          {showAdd && addStep === 2 ? "Pick your taste" : "Who's watching?"}
         </h1>
         <p className="mt-2 max-w-md text-sm text-[#b5ada0]">
           {showAdd && addStep === 2
@@ -506,7 +533,12 @@ export function ProfileGate({
               </div>
               <div>
                 <div className="text-base font-semibold text-[#f0ebe1]">{selected.name}</div>
-                <div className="text-xs text-[#8f877b]">Locked with PBKDF2-SHA256</div>
+                <div className="text-xs text-[#8f877b]">
+                  {(process.env.NEXT_PUBLIC_API_BASE_URL || "").trim() ||
+                  selected.passwordHash?.startsWith("$argon2")
+                    ? "Protected with Argon2id on server · PBKDF2-SHA256 locally"
+                    : "Locked locally with PBKDF2-SHA256"}
+                </div>
               </div>
             </div>
 
@@ -522,6 +554,7 @@ export function ProfileGate({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
                 autoComplete="current-password"
+                maxLength={128}
                 className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
               />
               <button
@@ -557,6 +590,7 @@ export function ProfileGate({
                 onClick={() => {
                   setSelected(null);
                   setPassword("");
+                  setShowUnlockPw(false);
                   setError(null);
                 }}
                 className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] hover:border-[#f0ebe1]/45"

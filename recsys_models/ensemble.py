@@ -9,6 +9,7 @@ Shared contract with ``backend/routers/recommendations.py``:
 from __future__ import annotations
 
 import math
+import re
 import time
 from datetime import date
 from typing import Any, Mapping
@@ -413,6 +414,7 @@ class PersonalRecSysPipeline:
         rank_ids = full_ids
         rank_id_to_idx = full_id_to_idx
         rank_matrix = full_matrix
+        retrieved_candidate_count = len(rank_catalog)
 
         if (
             not (query and str(query).strip())
@@ -429,6 +431,7 @@ class PersonalRecSysPipeline:
                 max_candidates=candidate_pool_size,
                 include_muse_cross_lang=True,
             )
+            retrieved_candidate_count = len(cand_idxs)
             # Keep user history rows in the subset so sequential / anchor models can index them
             hist_idxs: list[int] = []
             cand_set = set(cand_idxs)
@@ -546,6 +549,7 @@ class PersonalRecSysPipeline:
                 except (TypeError, ValueError):
                     req_rt = 0.0
 
+            req_plat_re = re.compile(rf"(?<!\w){re.escape(req_plat)}(?!\w)") if req_plat else None
             eligible_indices: list[int] = []
             for idx, m in enumerate(rank_catalog):
                 mid = item_id(m)
@@ -553,9 +557,9 @@ class PersonalRecSysPipeline:
                     continue
                 if req_lang and item_lang(m) != req_lang:
                     continue
-                if req_plat:
+                if req_plat_re is not None:
                     plats = [p.lower() for p in item_platforms(m)]
-                    if not any(req_plat in p for p in plats):
+                    if not any(req_plat_re.search(p) for p in plats):
                         continue
                 if req_rt > 0:
                     rt = item_runtime(m)
@@ -598,7 +602,7 @@ class PersonalRecSysPipeline:
             m = rank_catalog[idx]
             mid = item_id(m)
             # Final hard safety check
-            if mid <= 0 or not is_modern_release(m) or not is_released(m.get("release_date"), today):
+            if mid <= 0 or mid in excluded_ids or not is_modern_release(m) or not is_released(m.get("release_date"), today):
                 continue
             match_pct = int(max(0, min(100, round(sc * 100.0))))
             items_out.append(
@@ -634,7 +638,7 @@ class PersonalRecSysPipeline:
             "active_models": active_models,
             "latency_ms": round(elapsed_ms, 2),
             "fallback_used": fallback_used,
-            "candidate_count": len(rank_catalog),
+            "candidate_count": retrieved_candidate_count,
             "candidate_sources": cand_sources,
             "parsed_constraints": parsed_constraints,
             "critique_trace": critique_trace,

@@ -36,6 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -48,8 +49,10 @@ jobs:
 
       - name: Install test dependencies
         shell: bash
+        env:
+          INPUT_PLAYWRIGHT: ${{ inputs.playwright }}
         run: |
-          if [ "${{ inputs.playwright }}" = "true" ]; then
+          if [ "$INPUT_PLAYWRIGHT" = "true" ]; then
             python -m pip install -r requirements-ui.txt pytest
           else
             python -m pip install -r backend/requirements-pipeline.txt pytest
@@ -68,8 +71,10 @@ jobs:
       - name: Install Chromium
         if: inputs.playwright
         shell: bash
+        env:
+          CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: |
-          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+          if [ "$CACHE_HIT" = "true" ]; then
             python -m playwright install-deps chromium
           else
             python -m playwright install --with-deps chromium
@@ -77,10 +82,16 @@ jobs:
 
       - name: Run suite
         shell: bash
+        env:
+          INPUT_SUITE: ${{ inputs.suite }}
         run: |
+          case "$INPUT_SUITE" in
+            ui|unit) ;;
+            *) echo "ERROR: unsupported suite '$INPUT_SUITE'"; exit 1 ;;
+          esac
           mkdir -p reports
-          if [ "${{ inputs.suite }}" = "ui" ]; then
-            python -m pytest -q --durations=10 --junitxml=reports/ui.xml \
+          if [ "$INPUT_SUITE" = "ui" ]; then
+            python -m pytest -v --tb=short --durations=10 --junitxml=reports/ui.xml \
               tests/test_scroll_smoothness.py \
               tests/test_new_arrivals_and_recs.py \
               tests/test_recommendation_quality.py \
@@ -99,12 +110,14 @@ jobs:
               tests/test_sync_and_impressions.py \
               tests/test_plus_data_ui.py \
               tests/test_multi_ratio_layout.py \
-              tests/test_virtual_tv_e2e.py
+              tests/test_virtual_tv_e2e.py \
+              tests/test_profile_gate_ui.py
           else
             python -m py_compile \
               recommender.py \
               generate_feed.py \
               agent_reach_sources.py \
+              embeddings.py \
               gemini_enrich.py \
               genre_expansion.py \
               social_pulse.py \
@@ -130,9 +143,17 @@ jobs:
               --ignore=tests/test_plus_data_ui.py \
               --ignore=tests/test_multi_ratio_layout.py \
               --ignore=tests/test_virtual_tv_e2e.py \
+              --ignore=tests/test_profile_gate_ui.py \
+              --ignore=tests/test_nextjs_parity.py \
               --ignore=tests/test_recsys_models.py \
               --ignore=tests/test_recsys_api.py \
-              --ignore=tests/test_fastapi_backend.py
+              --ignore=tests/test_recsys_serving_architecture.py \
+              --ignore=tests/test_fastapi_backend.py \
+              --ignore=tests/test_jwt_auth.py \
+              --ignore=tests/test_profile_passwords.py \
+              --ignore=tests/test_muse_agent.py \
+              --ignore=tests/test_embeddings.py \
+              --ignore=tests/test_stage0_engine.py
           fi
 
       - name: Year-floor gate (all languages >= 2000)

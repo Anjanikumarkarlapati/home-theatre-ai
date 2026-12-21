@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from psycopg.types.json import Jsonb
 
-from backend.auth_deps import Principal, require_principal
+from backend.auth_deps import Principal, require_scope
 from backend.db import get_conn
 from backend.recsys_runtime import invalidate_profile_recommendations
 from backend.routers.recommendations import schedule_profile_retrain
@@ -16,6 +16,7 @@ from backend.schemas import (
     EventBatchRequest,
     EventBatchResponse,
     EventIn,
+    EventType,
     ImpressionBatchRequest,
     ImpressionBatchResponse,
 )
@@ -48,8 +49,8 @@ def _mirror_event_to_state(
                 ev.media_type,
                 title,
                 stars,
-                str(meta.get("review") or ""),
-                str(meta.get("source") or "sync"),
+                str(meta.get("review") or "")[:2000],
+                str(meta.get("source") or "sync")[:40],
             ),
         )
     elif ev.event_type in ("like", "dislike", "ignore", "dismiss", "watchlist_add", "watch") and ev.tmdb_id > 0:
@@ -75,7 +76,7 @@ def _mirror_event_to_state(
                 ev.media_type,
                 list_map[ev.event_type],
                 title,
-                str(meta.get("reason") or ""),
+                str(meta.get("reason") or "")[:500],
             ),
         )
     elif ev.event_type in ("unlike", "undislike", "unignore", "watchlist_remove", "unwatch") and ev.tmdb_id > 0:
@@ -96,11 +97,18 @@ def _mirror_event_to_state(
 def ingest_events_batch(
     body: EventBatchRequest,
     background_tasks: BackgroundTasks,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("events:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Idempotently ingest client events strictly scoped to the authenticated principal."""
     owner_id = principal.profile_id
+    for ev in body.events:
+        if ev.profile_id is not None and ev.profile_id != owner_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot submit events for another profile.",
+            )
+
     inserted = 0
     duplicates = 0
     has_rating_change = False
@@ -108,11 +116,6 @@ def ingest_events_batch(
 
     with conn.cursor() as cur:
         for ev in body.events:
-            if ev.profile_id is not None and ev.profile_id != owner_id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Cannot submit events for another profile.",
-                )
             cur.execute(
                 """
                 INSERT INTO public.user_events (
@@ -164,10 +167,10 @@ def ingest_events_batch(
 
 @router.get("/events")
 def list_events(
-    event_type: str | None = Query(default=None),
+    event_type: EventType | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    principal: Principal = Depends(require_principal),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     clauses: list[str] = ["profile_id = %s"]
@@ -194,21 +197,23 @@ def list_events(
 @router.post("/impressions/batch", response_model=ImpressionBatchResponse)
 def ingest_impressions_batch(
     body: ImpressionBatchRequest,
-    principal: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_scope("events:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Idempotently ingest dwell-gated impressions strictly scoped to the authenticated principal."""
     owner_id = principal.profile_id
+    for imp in body.impressions:
+        if imp.profile_id is not None and imp.profile_id != owner_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot submit impressions for another profile.",
+            )
+
     acked_ids: list[str] = []
     inserted = 0
 
     with conn.cursor() as cur:
         for imp in body.impressions:
-            if imp.profile_id and imp.profile_id != owner_id and imp.profile_id != "primary":
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Cannot submit impressions for another profile.",
-                )
             if imp.client_impression_id:
                 cur.execute(
                     """

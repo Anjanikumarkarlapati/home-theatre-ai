@@ -65,7 +65,13 @@ def _unlock_with_temp_profile(page, name: str = "TestViewer", pw: str = "temp-te
     page.locator("#ht-gate-add-btn").click()
     page.locator("#ht-new-profile-name").fill(name)
     page.locator("#ht-new-profile-pw").fill(pw)
+    if pw:
+        page.locator("#ht-new-profile-pw-confirm").fill(pw)
     page.locator("#ht-gate-add-form button[type='submit']").click()
+    # When catalog movies are loaded, step 2 onboarding appears before unlocking.
+    page.wait_for_selector("#ht-gate-onboard-form, #ht-hero", timeout=10000)
+    if page.locator("#ht-gate-onboard-form").is_visible():
+        page.locator("#ht-gate-onboard-form button:has-text('Skip for now')").click()
     page.wait_for_selector("#ht-hero", timeout=10000)
 
 
@@ -83,8 +89,16 @@ def test_gate_password_reject_and_profile_lock_flow(base_url: str) -> None:
         assert page.locator("#ht-profile-gate").is_visible()
         assert "Who's watching?" in page.locator("#ht-gate-title").inner_text()
 
-        # Wrong password rejects inline on locked Anjani primary profile
-        page.locator("[data-profile-id='anjani']").click()
+        # Primary profile starts open (zero default password hash); set a password, lock, and verify reject/unlock
+        page.locator("[data-set-pw-profile='primary']").click()
+        page.locator("#ht-existing-pw-input").fill("primary-lock-42")
+        page.locator("#ht-existing-pw-confirm-input").fill("primary-lock-42")
+        page.locator("#ht-gate-set-pw-form button[type='submit']").click()
+        page.wait_for_selector("#ht-hero", timeout=10000)
+
+        page.locator("#ht-lock-switch-btn").click()
+        page.wait_for_selector("#ht-profile-gate", timeout=5000)
+        page.locator("[data-profile-id='primary']").click()
         page.locator("#ht-gate-pw-input").fill("definitely-wrong-password")
         page.locator("#ht-gate-password-form button[type='submit']").click()
         page.wait_for_selector("#ht-gate-error", timeout=5000)

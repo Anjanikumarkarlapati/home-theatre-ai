@@ -105,21 +105,30 @@ def _load_gemini_key() -> str:
     return ""
 
 
+_MODEL_NAME_RE = __import__("re").compile(r"^[A-Za-z0-9._-]{1,80}$")
+
+
 def _embed_gemini_batch(texts: list[str], dims: int, model: str = "gemini-embedding-001", task_type: str = "RETRIEVAL_DOCUMENT") -> list[list[float]]:
     key = _load_gemini_key()
     if not key:
         raise RuntimeError("GEMINI_API_KEY required for gemini-embedding-001")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
+    clean_model = str(model or "").strip()
+    if not _MODEL_NAME_RE.match(clean_model):
+        raise ValueError(f"Invalid Gemini embedding model identifier: {model!r}")
+    dims_i = int(dims)
+    if not (1 <= dims_i <= 4096):
+        raise ValueError(f"Embedding dims out of allowed range [1, 4096]: {dims!r}")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:batchEmbedContents"
     out: list[list[float]] = []
     for i in range(0, len(texts), _BATCH_SIZE):
         chunk = texts[i : i + _BATCH_SIZE]
         body = {
             "requests": [
                 {
-                    "model": f"models/{model}",
+                    "model": f"models/{clean_model}",
                     "content": {"parts": [{"text": t}]},
                     "taskType": task_type,
-                    "outputDimensionality": dims,
+                    "outputDimensionality": dims_i,
                 }
                 for t in chunk
             ]
@@ -157,10 +166,29 @@ def _load_cache(cache_path: str | Path) -> dict[str, list[float]]:
 
 
 def _save_cache(cache_path: str | Path, cache: dict[str, list[float]]) -> None:
+    import tempfile
+
     p = Path(cache_path)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(cache), encoding="utf-8")
-    tmp.replace(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=p.parent,
+            prefix=f".{p.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            json.dump(cache, tmp)
+        os.replace(tmp_path, p)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def compute_embeddings(
@@ -247,7 +275,13 @@ def load_quantized(bin_path: str | Path, idx_path: str | Path) -> dict[int, np.n
     ids = [int(i) for i in meta["ids"]]
     dims = int(meta["dims"])
     scales = np.asarray(meta["scales"], dtype=np.float32)
-    raw = np.frombuffer(Path(bin_path).read_bytes(), dtype=np.int8).reshape((len(ids), dims))
+    if dims <= 0 or dims > 4096 or len(ids) != len(scales):
+        raise ValueError("Invalid quantized embedding index metadata")
+    buf = Path(bin_path).read_bytes()
+    expected_bytes = len(ids) * dims
+    if len(buf) != expected_bytes:
+        raise ValueError(f"Quantized embedding size mismatch: expected {expected_bytes} bytes, got {len(buf)}")
+    raw = np.frombuffer(buf, dtype=np.int8).reshape((len(ids), dims))
     out: dict[int, np.ndarray] = {}
     for row_idx, mid in enumerate(ids):
         out[mid] = _l2_normalize(raw[row_idx].astype(np.float32) * scales[row_idx])

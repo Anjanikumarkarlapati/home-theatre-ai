@@ -10,6 +10,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#131210">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'; form-action 'none';">
 <meta name="description" content="Home Theatre AI phone remote: push-to-talk microphone and keyboard paired to your TV session.">
 <link rel="icon" type="image/svg+xml" href="logo.svg">
 <title>Home Theatre AI: Phone Remote</title>
@@ -152,7 +154,7 @@
     </button>
     <div class="interim" id="interim" aria-live="polite"></div>
     <div class="row">
-      <input type="text" id="text" placeholder="…or type here and Send" autocomplete="off" enterkeyhint="send" aria-label="Type to search on TV">
+      <input type="text" id="text" maxlength="120" placeholder="…or type here and Send" autocomplete="off" enterkeyhint="send" aria-label="Type to search on TV">
       <button type="button" class="send" id="send-btn">Send</button>
     </div>
     <div class="status ok" id="connected-status" role="status" aria-atomic="true">Connected to the TV</div>
@@ -165,6 +167,9 @@
 (function () {
   "use strict";
   var cfg = window.HT_VOICE_CONFIG || {};
+  var ALLOWED_LANGS = { "te-IN": true, "en-IN": true, "hi-IN": true };
+  var ALLOWED_TYPES = { "transcript": true, "text": true };
+  var CTRL_RE = /[\u0000-\u001f\u007f]+/g;
   var connectCard = document.getElementById("connect-card");
   var inputCard = document.getElementById("input-card");
   var codeInput = document.getElementById("code");
@@ -182,6 +187,40 @@
   function setStatus(msg, cls) {
     statusEl.textContent = msg;
     statusEl.className = "status" + (cls ? " " + cls : "");
+  }
+
+  function isSafeHttpsUrl(raw) {
+    try {
+      var u = new URL(String(raw || ""));
+      return u.protocol === "https:" && Boolean(u.hostname) && !u.username && !u.password;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isPrivilegedSupabaseKey(key) {
+    var k = String(key || "").trim();
+    if (k.indexOf("sb_secret_") === 0) return true;
+    var parts = k.split(".");
+    if (parts.length === 3) {
+      try {
+        var b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+        var payload = JSON.parse(atob(b64));
+        if (payload && payload.role === "service_" + "role") return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function randomPresenceSuffix() {
+    if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+      var buf = new Uint8Array(6);
+      window.crypto.getRandomValues(buf);
+      var out = "";
+      for (var i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, "0");
+      return out;
+    }
+    return Math.random().toString(36).slice(2, 10);
   }
 
   // Pre-fill the code from the QR / shared link: remote.html#code=1234
@@ -203,6 +242,10 @@
       setStatus("Relay not configured — ask the TV owner to fill voice-config.js", "err");
       return;
     }
+    if (!isSafeHttpsUrl(cfg.supabaseUrl) || isPrivilegedSupabaseKey(cfg.supabaseKey)) {
+      setStatus("Invalid relay configuration — check voice-config.js", "err");
+      return;
+    }
     if (!window.supabase || !window.supabase.createClient) {
       setStatus("Relay library still loading…", "");
       return;
@@ -214,7 +257,7 @@
     client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey,
       { realtime: { params: { eventsPerSecond: 8 } } });
     channel = client.channel("ht-voice-" + code, {
-      config: { presence: { key: "phone-" + Math.random().toString(36).slice(2, 10) } }
+      config: { presence: { key: "phone-" + randomPresenceSuffix() } }
     });
     channel.subscribe(function (s) {
       if (s === "SUBSCRIBED") {
@@ -234,10 +277,12 @@
 
   function send(type, text) {
     if (!connected || !channel) return false;
-    var t = String(text || "").trim();
+    var safeType = ALLOWED_TYPES[type] ? type : "text";
+    var safeLang = ALLOWED_LANGS[langSel.value] ? langSel.value : "te-IN";
+    var t = String(text || "").replace(CTRL_RE, " ").replace(/\s+/g, " ").trim();
     if (!t || t.length > 120) return false;
     channel.send({ type: "broadcast", event: "msg", payload: {
-      type: type, text: t, lang: langSel.value, ts: Date.now()
+      type: safeType, text: t, lang: safeLang, ts: Date.now()
     }});
     return true;
   }

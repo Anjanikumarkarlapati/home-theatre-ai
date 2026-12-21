@@ -1,4 +1,4 @@
-import { authFetch } from "./authClient";
+import { authFetch, getAuthApiBase, normalizeSafeServiceUrl } from "./authClient";
 import type { CatalogMeta, ConciergeResponse, Movie, Profile, VoiceConfig } from "./types";
 
 export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
@@ -9,12 +9,12 @@ export function withBasePath(assetPath: string): string {
 }
 
 export function getApiBase(): string {
-  return (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+  return getAuthApiBase();
 }
 
 export function getVoiceConfig(): VoiceConfig {
   return {
-    supabaseUrl: (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, ""),
+    supabaseUrl: normalizeSafeServiceUrl(process.env.NEXT_PUBLIC_SUPABASE_URL || ""),
     supabaseKey: (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim(),
     hotlineNumber: (process.env.NEXT_PUBLIC_HOTLINE_NUMBER || "").trim(),
   };

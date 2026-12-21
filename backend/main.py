@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import psycopg
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -15,16 +17,34 @@ from backend.routers import auth, catalog, events, health, profiles, recommendat
 logger = logging.getLogger("home_theatre_api")
 
 
+_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB (covers max 500-event batch at 4 KiB/event)
+
+
+def _sanitize_json(value: object) -> object:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json(v) for v in value]
+    if isinstance(value, Exception):
+        return str(value)
+    return value
+
+
 def create_app() -> FastAPI:
     cfg = get_settings()
+    is_dev = cfg.env in ("local", "test")
     if cfg.env == "local":
         logger.info("Starting Home Theatre AI API in local mode (cookie_secure=%s).", cfg.cookie_secure)
+    elif not is_dev and not cfg.cookie_secure:
+        logger.warning("HT_COOKIE_SECURE is disabled while HT_ENV=%s; cookies will lack the Secure flag.", cfg.env)
 
-    is_dev = cfg.env in ("local", "test")
     app = FastAPI(
         title=cfg.app_title,
         version=cfg.app_version,
         description="Netflix-style multi-profile API backed exclusively by Neon Lakebase Postgres 17.",
+        debug=False,
         docs_url="/docs" if is_dev else None,
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
@@ -35,22 +55,70 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        expose_headers=["Retry-After"],
+        max_age=600,
     )
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                parsed_length = int(content_length)
+            except ValueError:
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+            if parsed_length < 0:
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+            if parsed_length > _MAX_REQUEST_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request payload is too large."},
+                )
+
         response = await call_next(request)
+        path = request.url.path
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=()")
-        if request.url.path.startswith("/api/v1/auth") or request.url.path.endswith("/export"):
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        )
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("X-DNS-Prefetch-Control", "off")
+        if not (is_dev and path in ("/docs", "/redoc")):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            )
+        if (
+            path.startswith("/api/v1/auth")
+            or path.startswith("/api/v1/profiles")
+            or path.startswith("/api/v1/events")
+            or path.startswith("/api/v1/impressions")
+            or path.endswith("/export")
+        ):
             response.headers["Cache-Control"] = "no-store"
+            response.headers.setdefault("Pragma", "no-cache")
         if cfg.cookie_secure:
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Sanitize non-finite floats (NaN/Infinity) so validation errors always return 422 JSON cleanly.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": _sanitize_json(exc.errors())},
+        )
 
     @app.exception_handler(psycopg.Error)
     async def db_error_handler(_request: Request, exc: psycopg.Error) -> JSONResponse:
@@ -58,9 +126,14 @@ def create_app() -> FastAPI:
         logger.error("Database error (%s): %s", exc.sqlstate, type(exc).__name__)
         if exc.sqlstate == "23505":
             return JSONResponse(status_code=409, content={"detail": "Record conflicts with existing data."})
-        if exc.sqlstate in ("23503", "23514"):
+        if exc.sqlstate in ("23502", "23503", "23514", "22P02"):
             return JSONResponse(status_code=400, content={"detail": "Invalid reference or field constraint."})
         return JSONResponse(status_code=500, content={"detail": "Database operation failed."})
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logger.error("Unhandled server error: %s", type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
     app.include_router(health.router)
     app.include_router(auth.router, prefix="/api/v1")

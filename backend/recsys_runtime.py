@@ -128,9 +128,10 @@ class _PrecomputedEntry:
 class PrecomputedRecsCache:
     """In-memory fast path backed by indexed ``public.profile_recommendations`` rows."""
 
-    def __init__(self, ttl_sec: float = DEFAULT_PRECOMPUTED_TTL_SEC) -> None:
+    def __init__(self, ttl_sec: float = DEFAULT_PRECOMPUTED_TTL_SEC, max_entries: int = 1024) -> None:
         self._lock = threading.RLock()
         self._ttl_sec = float(ttl_sec)
+        self._max_entries = max(1, int(max_entries))
         self._entries: dict[tuple[str, str], _PrecomputedEntry] = {}
 
     def get_mem(self, profile_id: str, surface: str = "home") -> _PrecomputedEntry | None:
@@ -153,11 +154,20 @@ class PrecomputedRecsCache:
     ) -> None:
         if not items:
             return
+        now = time.monotonic()
         with self._lock:
-            self._entries[(profile_id, surface)] = _PrecomputedEntry(
+            key = (profile_id, surface)
+            if key not in self._entries and len(self._entries) >= self._max_entries:
+                expired = [k for k, v in self._entries.items() if (now - v.generated_at) >= self._ttl_sec]
+                for k in expired:
+                    self._entries.pop(k, None)
+                while len(self._entries) >= self._max_entries:
+                    oldest_key = next(iter(self._entries))
+                    self._entries.pop(oldest_key, None)
+            self._entries[key] = _PrecomputedEntry(
                 items=list(items),
                 model_version=model_version,
-                generated_at=time.monotonic(),
+                generated_at=now,
             )
 
     def invalidate_mem(self, profile_id: str) -> None:
@@ -188,9 +198,11 @@ class RetrainTriggerManager:
         *,
         event_threshold: int = DEFAULT_RETRAIN_EVENT_THRESHOLD,
         debounce_sec: float = DEFAULT_RETRAIN_DEBOUNCE_SEC,
+        max_profiles: int = 2048,
     ) -> None:
         self._event_threshold = max(1, int(event_threshold))
         self._debounce_sec = max(0.0, float(debounce_sec))
+        self._max_profiles = max(1, int(max_profiles))
         self._guard = threading.RLock()
         self._states: dict[str, _TriggerState] = {}
 
@@ -198,6 +210,10 @@ class RetrainTriggerManager:
         with self._guard:
             st = self._states.get(profile_id)
             if st is None:
+                if len(self._states) >= self._max_profiles:
+                    evictable = [k for k, v in self._states.items() if not v.in_flight]
+                    if evictable:
+                        self._states.pop(evictable[0], None)
                 st = _TriggerState()
                 self._states[profile_id] = st
             return st

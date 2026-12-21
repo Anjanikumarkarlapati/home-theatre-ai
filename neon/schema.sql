@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMPTZ;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_profiles_token_version_pos') THEN
+    ALTER TABLE public.profiles ADD CONSTRAINT chk_profiles_token_version_pos CHECK (token_version >= 1);
+  END IF;
+END $$;
 
 -- Guardrail: enforce unique primary profile at the database level
 CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_single_primary
@@ -135,6 +141,8 @@ ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS model_scores
 ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS is_stale BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 5. Append-only event stream (ratings, likes, dislikes, watched, watchlist, launches, searches)
+-- Note: client_event_id is globally UNIQUE for backwards compatibility; consider migrating to
+-- UNIQUE (profile_id, client_event_id) in a future breaking migration for untrusted multi-tenancy.
 CREATE TABLE IF NOT EXISTS public.user_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -157,13 +165,13 @@ CREATE TABLE IF NOT EXISTS public.impressions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
   surface TEXT NOT NULL,
-  position INT NOT NULL,
+  position INT NOT NULL CHECK (position >= 0),
   tmdb_id INT NOT NULL,
   score NUMERIC,
   model_version TEXT NOT NULL DEFAULT 'stage0-v1',
   is_explore BOOLEAN NOT NULL DEFAULT FALSE,
   clicked BOOLEAN NOT NULL DEFAULT FALSE,
-  dwell_ms INT NOT NULL DEFAULT 0,
+  dwell_ms INT NOT NULL DEFAULT 0 CHECK (dwell_ms >= 0),
   client_impression_id TEXT,
   shown_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -186,6 +194,19 @@ CREATE TABLE IF NOT EXISTS public.profile_sessions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS idx_profile_sessions_profile
+  ON public.profile_sessions (profile_id, revoked_at, expires_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_profile_sessions_family
+  ON public.profile_sessions (family_id);
+
+CREATE INDEX IF NOT EXISTS idx_profile_sessions_prev_hash
+  ON public.profile_sessions (previous_token_hash)
+  WHERE previous_token_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_profile_sessions_expires
+  ON public.profile_sessions (expires_at);
+
 -- 6c. Single-use CSPRNG pairing codes for phone remote -> rmt+jwt
 CREATE TABLE IF NOT EXISTS public.pairing_codes (
   code_hash TEXT PRIMARY KEY,
@@ -195,6 +216,12 @@ CREATE TABLE IF NOT EXISTS public.pairing_codes (
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE INDEX IF NOT EXISTS idx_pairing_codes_profile_expires
+  ON public.pairing_codes (profile_id, expires_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_pairing_codes_expires
+  ON public.pairing_codes (expires_at);
 
 -- 7. Per-profile personalization model state (versioned JSONB, zero pickle)
 CREATE TABLE IF NOT EXISTS public.profile_model_state (
@@ -241,7 +268,7 @@ ON CONFLICT (model_version) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.catalog_embeddings (
   tmdb_id INT PRIMARY KEY,
   provider TEXT NOT NULL,
-  dims INT NOT NULL DEFAULT 768,
+  dims INT NOT NULL DEFAULT 768 CHECK (dims = 768),
   content_hash TEXT NOT NULL,
   embedding halfvec(768) NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -274,7 +301,7 @@ CREATE TABLE IF NOT EXISTS public.profile_ratings (
 CREATE TABLE IF NOT EXISTS public.catalog_movies (
   tmdb_id INT PRIMARY KEY,
   title TEXT NOT NULL,
-  year SMALLINT,
+  year SMALLINT CHECK (year IS NULL OR (year BETWEEN 1880 AND 2100)),
   original_language TEXT NOT NULL DEFAULT '',
   lang_code TEXT NOT NULL DEFAULT '',
   genres TEXT[] NOT NULL DEFAULT '{}'::text[],
@@ -282,7 +309,7 @@ CREATE TABLE IF NOT EXISTS public.catalog_movies (
   platforms TEXT[] NOT NULL DEFAULT '{}'::text[],
   director TEXT NOT NULL DEFAULT '',
   vote_average NUMERIC(4,2),
-  vote_count INT NOT NULL DEFAULT 0,
+  vote_count INT NOT NULL DEFAULT 0 CHECK (vote_count >= 0),
   poster_path TEXT NOT NULL DEFAULT '',
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -319,7 +346,7 @@ CREATE TRIGGER trg_catalog_movies_updated_at
   BEFORE UPDATE ON public.catalog_movies
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
--- Summary & ratings views (always ordered with Anjani first)
+-- Summary & ratings views (always ordered with Anjani first; never exposes password_hash)
 CREATE OR REPLACE VIEW public.v_profile_ratings AS
 SELECT
   profile_id,
@@ -363,7 +390,8 @@ SELECT
   (SELECT count(*) FROM public.profile_movie_lists l WHERE l.profile_id = p.id AND l.list_type = 'watchlist') AS watchlist_count,
   (SELECT count(*) FROM public.profile_movie_lists l WHERE l.profile_id = p.id AND l.list_type = 'watched') AS watched_count,
   (SELECT count(*) FROM public.profile_addons a WHERE a.profile_id = p.id) AS addons_count,
-  p.password_updated_at
+  p.password_updated_at,
+  (p.password_hash IS NOT NULL AND p.password_hash <> '') AS has_password
 FROM public.profiles p
 ORDER BY p.is_primary DESC, p.sort_order ASC, p.created_at ASC;
 
@@ -383,10 +411,22 @@ CREATE INDEX IF NOT EXISTS idx_catalog_movies_title_lower ON public.catalog_movi
 -- 12. Persistent auth rate-limit buckets (for multi-worker deployments)
 CREATE TABLE IF NOT EXISTS public.auth_rate_limits (
   bucket_key TEXT PRIMARY KEY,
-  attempt_count INT NOT NULL DEFAULT 0,
+  attempt_count INT NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
   window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_window
   ON public.auth_rate_limits (window_start);
+
+-- Recommended least-privilege & RLS hardening (run manually after provisioning a dedicated app role):
+--   CREATE ROLE ht_app LOGIN PASSWORD '<generated-secret>' NOINHERIT;
+--   REVOKE ALL ON SCHEMA public FROM PUBLIC;
+--   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+--   GRANT USAGE ON SCHEMA public TO ht_app;
+--   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ht_app;
+--   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ht_app;
+--   -- Periodic cleanup job (daily cron):
+--   DELETE FROM public.profile_sessions WHERE expires_at < now() OR (revoked_at IS NOT NULL AND revoked_at < now() - INTERVAL '7 days');
+--   DELETE FROM public.pairing_codes WHERE expires_at < now() - INTERVAL '1 hour' OR consumed_at IS NOT NULL;
+--   DELETE FROM public.auth_rate_limits WHERE window_start < now() - INTERVAL '1 day';

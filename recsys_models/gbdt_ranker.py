@@ -102,6 +102,8 @@ class LinUCBScorer:
             return False
         if a_mat.ndim != 2 or b_vec.ndim != 1 or a_mat.shape[0] != a_mat.shape[1] or a_mat.shape[0] != b_vec.shape[0]:
             return False
+        if a_mat.shape[0] > 512:
+            return False
         if not (np.all(np.isfinite(a_mat)) and np.all(np.isfinite(b_vec))):
             return False
         try:

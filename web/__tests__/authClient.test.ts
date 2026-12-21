@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AuthError,
   authFetch,
   clearAuthState,
   getAccessToken,
+  loginProfile,
+  logoutSession,
+  normalizeSafeServiceUrl,
   setAccessToken,
 } from "../lib/authClient";
 
@@ -93,5 +97,41 @@ describe("authClient", () => {
     expect(r2.status).toBe(200);
     expect(r3.status).toBe(200);
     expect(getAccessToken()).toBe("fresh-jwt-token");
+  });
+
+  it("refuses to send Bearer tokens or credentials to a cross-origin URL", async () => {
+    setAccessToken("secret-access-jwt");
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(authFetch("https://evil.example.test/steal")).rejects.toBeInstanceOf(AuthError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("throws typed AuthError with numeric status and clears token cleanly on offline logout", async () => {
+    setAccessToken("active-token");
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(JSON.stringify({ detail: "rate limited" }), { status: 429 });
+    }) as unknown as typeof fetch;
+
+    await expect(loginProfile("primary", "wrong")).rejects.toMatchObject({
+      name: "AuthError",
+      status: 429,
+    });
+
+    globalThis.fetch = vi.fn(async () => {
+      throw new Error("network down");
+    }) as unknown as typeof fetch;
+
+    await expect(logoutSession()).resolves.toBeUndefined();
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it("validates service base URLs (allows https and loopback http, rejects remote http and credentials)", () => {
+    expect(normalizeSafeServiceUrl("https://api.example.test/")).toBe("https://api.example.test");
+    expect(normalizeSafeServiceUrl("http://127.0.0.1:8000/")).toBe("http://127.0.0.1:8000");
+    expect(normalizeSafeServiceUrl("http://remote.example.test")).toBe("");
+    expect(normalizeSafeServiceUrl("https://user:pass@api.example.test")).toBe("");
+    expect(normalizeSafeServiceUrl("javascript:alert(1)")).toBe("");
   });
 });

@@ -20,7 +20,7 @@ env:
 
 jobs:
   live:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -33,10 +33,10 @@ jobs:
           catalog_code="000"
           fresh="false"
           for i in $(seq 1 30); do
-            code=$(curl -sS -o /tmp/live.html -w '%{http_code}' "$PAGES_URL" || true)
-            remote_code=$(curl -sS -o /tmp/remote.html -w '%{http_code}' "${PAGES_URL}remote/" || true)
-            meta_code=$(curl -sS -o /tmp/meta.json -w '%{http_code}' "${PAGES_URL}data/meta.json" || true)
-            catalog_code=$(curl -sS -o /tmp/catalog.json -w '%{http_code}' "${PAGES_URL}data/catalog.json" || true)
+            code=$(curl -sS --max-time 15 -o /tmp/live.html -w '%{http_code}' "$PAGES_URL" || true)
+            remote_code=$(curl -sS --max-time 15 -o /tmp/remote.html -w '%{http_code}' "${PAGES_URL}remote/" || true)
+            meta_code=$(curl -sS --max-time 15 -o /tmp/meta.json -w '%{http_code}' "${PAGES_URL}data/meta.json" || true)
+            catalog_code=$(curl -sS --max-time 15 -o /tmp/catalog.json -w '%{http_code}' "${PAGES_URL}data/catalog.json" || true)
             if [ "$code" = "200" ] \
               && [ "$remote_code" = "200" ] \
               && [ "$meta_code" = "200" ] \
@@ -62,6 +62,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python for live catalog & Playwright smoke checks
         uses: actions/setup-python@v5
@@ -148,9 +150,11 @@ jobs:
 
       - name: Verify live Next.js app gate, unlock, rating re-rank & mobile layout (Playwright)
         shell: bash
+        env:
+          CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: |
           python -m pip install --quiet -r requirements-ui.txt
-          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+          if [ "$CACHE_HIT" = "true" ]; then
             python -m playwright install-deps chromium
           else
             python -m playwright install --with-deps chromium
@@ -163,6 +167,18 @@ jobs:
           errors = []
           failed_404s = []
 
+          def finish_temp_profile(page, name, pw):
+              page.locator("#ht-gate-add-btn").click()
+              page.locator("#ht-new-profile-name").fill(name)
+              page.locator("#ht-new-profile-pw").fill(pw)
+              if pw:
+                  page.locator("#ht-new-profile-pw-confirm").fill(pw)
+              page.locator("#ht-gate-add-form button[type='submit']").click()
+              page.wait_for_selector("#ht-gate-onboard-form, #ht-hero", timeout=10000)
+              if page.locator("#ht-gate-onboard-form").is_visible():
+                  page.locator("#ht-gate-onboard-form button:has-text('Skip for now')").click()
+              page.wait_for_selector("#ht-hero", timeout=10000)
+
           with sync_playwright() as p:
               browser = p.chromium.launch()
               page = browser.new_page(viewport={"width": 1280, "height": 800})
@@ -173,8 +189,16 @@ jobs:
               assert page.locator("#ht-profile-gate").is_visible(), "Profile gate not visible"
               assert "Who's watching?" in page.locator("#ht-gate-title").inner_text()
 
-              # Wrong password rejects inline on primary locked profile
-              page.locator("[data-profile-id='anjani']").click()
+              # Primary profile starts open (zero default password hash); set a password, lock, and verify rejection
+              page.locator("[data-set-pw-profile='primary']").click()
+              page.locator("#ht-existing-pw-input").fill("primary-smoke-42")
+              page.locator("#ht-existing-pw-confirm-input").fill("primary-smoke-42")
+              page.locator("#ht-gate-set-pw-form button[type='submit']").click()
+              page.wait_for_selector("#ht-hero", timeout=10000)
+
+              page.locator("#ht-lock-switch-btn").click()
+              page.wait_for_selector("#ht-profile-gate", timeout=5000)
+              page.locator("[data-profile-id='primary']").click()
               page.locator("#ht-gate-pw-input").fill("definitely-wrong-password")
               page.locator("#ht-gate-password-form button[type='submit']").click()
               page.wait_for_selector("#ht-gate-error", timeout=5000)
@@ -182,11 +206,7 @@ jobs:
 
               # Create a temp locked profile, verify unlock -> lock/switch -> wrong/right password
               page.locator("#ht-gate-password-form button:has-text('Back')").click()
-              page.locator("#ht-gate-add-btn").click()
-              page.locator("#ht-new-profile-name").fill("SmokeViewer")
-              page.locator("#ht-new-profile-pw").fill("smoke-pass-42")
-              page.locator("#ht-gate-add-form button[type='submit']").click()
-              page.wait_for_selector("#ht-hero", timeout=10000)
+              finish_temp_profile(page, "SmokeViewer", "smoke-pass-42")
 
               page.locator("#ht-lock-switch-btn").click()
               page.wait_for_selector("#ht-profile-gate", timeout=5000)
@@ -239,10 +259,7 @@ jobs:
               mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
               mobile_page.on("pageerror", lambda e: errors.append(str(e)))
               mobile_page.goto(pages_url, wait_until="networkidle")
-              mobile_page.locator("#ht-gate-add-btn").click()
-              mobile_page.locator("#ht-new-profile-name").fill("MobileSmoke")
-              mobile_page.locator("#ht-new-profile-pw").fill("")
-              mobile_page.locator("#ht-gate-add-form button[type='submit']").click()
+              finish_temp_profile(mobile_page, "MobileSmoke", "")
               mobile_page.wait_for_selector("#rail-new_arrivals .ht-card", timeout=10000)
               overflow = mobile_page.evaluate(
                   "() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })"

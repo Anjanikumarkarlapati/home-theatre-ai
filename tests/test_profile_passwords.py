@@ -164,6 +164,9 @@ def _make_profile_row(profile_id: str, display_name: str, *, is_primary: bool = 
 def _client_with_fake_db(
     store: dict[str, dict[str, Any]],
     principal_id: str = "guest",
+    *,
+    scopes: tuple[str, ...] = ("profile:read", "profile:write", "profile:security", "concierge:llm"),
+    auth_level: str = "password",
 ) -> tuple[TestClient, _FakeConn]:
     app = create_app()
     fake_conn = _FakeConn(store)
@@ -176,8 +179,9 @@ def _client_with_fake_db(
             profile_id=principal_id,
             token_type="at+jwt",
             token_version=1,
-            scopes=frozenset({"profile:read", "profile:write", "concierge:llm"}),
+            scopes=scopes,
             jti="test-jti",
+            auth_level=auth_level,
         )
 
     app.dependency_overrides[get_conn] = _override_conn
@@ -209,6 +213,12 @@ def test_hash_rejects_empty_and_overlong_passwords() -> None:
         hash_password("a" * 129)
     with pytest.raises(ValueError):
         hash_password("valid", iterations=0)
+    with pytest.raises(ValueError):
+        hash_password("valid", iterations=-5)
+    with pytest.raises(ValueError):
+        hash_password("valid", iterations=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        hash_password("valid", iterations=2_000_001)
 
 
 def test_verify_handles_malformed_and_empty_hashes() -> None:
@@ -222,6 +232,10 @@ def test_verify_handles_malformed_and_empty_hashes() -> None:
 
 
 def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
+    from backend.auth_deps import login_ip_rate_limiter, login_rate_limiter
+
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
     store = {
         "primary": _make_profile_row("primary", "Anjani", is_primary=True, password_hash=None),
         "guest": _make_profile_row("guest", "Guest", is_primary=False, password_hash=None),
@@ -264,9 +278,15 @@ def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
     res_bad = client.post("/api/v1/profiles/guest/verify-password", json={"password": "wrong"})
     assert res_bad.status_code == 401
     assert "password_hash" not in res_bad.text
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
 
 
 def test_confirm_password_mismatch_and_profile_create_password() -> None:
+    from backend.auth_deps import login_ip_rate_limiter, login_rate_limiter
+
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
     store = {
         "primary": _make_profile_row("primary", "Anjani", is_primary=True, password_hash=None),
         "guest": _make_profile_row("guest", "Guest", is_primary=False, password_hash=None),
@@ -329,5 +349,48 @@ def test_confirm_password_mismatch_and_profile_create_password() -> None:
     assert "password_hash" not in res_create_ok.text
     assert store["family"]["password_hash"] != "FamilyPass!1"
     assert verify_password("FamilyPass!1", store["family"]["password_hash"]) is True
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
 
 
+def test_open_token_scope_restrictions_and_initial_password_setup() -> None:
+    from backend.auth_deps import login_ip_rate_limiter, login_rate_limiter
+
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()
+    store = {
+        "primary": _make_profile_row("primary", "Anjani", is_primary=True, password_hash=None),
+        "guest": _make_profile_row("guest", "Guest", is_primary=False, password_hash=None),
+    }
+    client, _ = _client_with_fake_db(
+        store,
+        principal_id="guest",
+        scopes=("profile:read", "profile:write", "events:write", "recs:read"),
+        auth_level="open",
+    )
+
+    # Open session cannot create or delete profiles
+    assert client.post("/api/v1/profiles", json={"displayName": "Rogue"}).status_code == 403
+    assert client.delete("/api/v1/profiles/guest").status_code == 403
+
+    # Open session CAN set the initial password on its own unpassworded profile
+    init_res = client.put(
+        "/api/v1/profiles/guest/password",
+        json={"password": "InitialPassword!1", "confirm_password": "InitialPassword!1"},
+    )
+    assert init_res.status_code == 200
+    assert verify_password("InitialPassword!1", store["guest"]["password_hash"]) is True
+
+    # Once a password exists, open session CANNOT rotate/overwrite it even if it knows current_password
+    rot_res = client.put(
+        "/api/v1/profiles/guest/password",
+        json={
+            "password": "HijackPassword!2",
+            "confirm_password": "HijackPassword!2",
+            "current_password": "InitialPassword!1",
+        },
+    )
+    assert rot_res.status_code == 403
+    assert verify_password("InitialPassword!1", store["guest"]["password_hash"]) is True
+    login_rate_limiter.clear_all()
+    login_ip_rate_limiter.clear_all()

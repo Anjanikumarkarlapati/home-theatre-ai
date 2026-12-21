@@ -15,8 +15,6 @@ router = APIRouter(tags=["health"])
 @router.get("/health")
 def health_check(conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn)) -> dict[str, Any]:
     with conn.cursor() as cur:
-        cur.execute("SELECT current_database() AS db, version() AS version")
-        info = cur.fetchone() or {}
         cur.execute(
             """
             SELECT count(*)::int AS table_count
@@ -42,7 +40,6 @@ def health_check(conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn)) -
     return {
         "status": "ok",
         "database": "neon",
-        "db_name": info.get("db"),
         "table_count": tables.get("table_count", 0),
         "primary_profile": primary["display_name"],
         "primary_profile_id": primary["id"],

@@ -14,9 +14,10 @@ from collections import Counter, OrderedDict
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping
 
-import numpy as np
-import torch
-from sklearn.feature_extraction.text import TfidfVectorizer
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - minimal non-ML export environment
+    np = None  # type: ignore[assignment]
 
 import sys
 from pathlib import Path
@@ -72,7 +73,12 @@ def seed_everything(seed: int = 42) -> None:
     """Seed Python, NumPy, and PyTorch CPU RNGs deterministically."""
     s = int(seed) % (2**31 - 1)
     random.seed(s)
-    np.random.seed(s)
+    if np is not None:
+        np.random.seed(s)
+    try:
+        import torch
+    except ImportError:  # pragma: no cover - optional non-ML env
+        return
     torch.manual_seed(s)
 
 
@@ -414,6 +420,8 @@ def l2_normalize_rows(mat: np.ndarray) -> np.ndarray:
 
 def _deterministic_text_embeddings(texts: list[str], dim: int) -> np.ndarray:
     """Offline TF-IDF + sparse random projection -> L2-normalized dense float32 matrix."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
     if not texts:
         return np.zeros((0, dim), dtype=np.float32)
     safe_texts = [t if t else "unknown" for t in texts]
@@ -563,13 +571,13 @@ def build_profile_vector(
 def extract_static_signals(
     catalog: list[dict[str, Any]],
     today: date | str | None = None,
-) -> dict[str, np.ndarray]:
+) -> dict[str, Any]:
     """Vectorized bounded [0, 1] quality, freshness, and social buzz features."""
     n = len(catalog)
-    bayes = np.zeros(n, dtype=np.float32)
-    fresh = np.zeros(n, dtype=np.float32)
-    buzz = np.zeros(n, dtype=np.float32)
-    runtimes = np.zeros(n, dtype=np.float32)
+    bayes_vals = [0.0] * n
+    fresh_vals = [0.0] * n
+    buzz_vals = [0.0] * n
+    rt_vals = [0.0] * n
     for i, m in enumerate(catalog):
         social = m.get("social") if isinstance(m.get("social"), Mapping) else {}
         if social.get("bayesian") is not None:
@@ -579,15 +587,22 @@ def extract_static_signals(
                 b = bayesian_quality(m.get("vote_average"), m.get("vote_count"))
         else:
             b = bayesian_quality(m.get("vote_average"), m.get("vote_count"))
-        bayes[i] = max(0.0, min(1.0, b / 10.0))
-        fresh[i] = max(0.0, min(1.0, float(freshness_score(m.get("release_date"), today))))
-        buzz[i] = item_social_buzz(m)
-        runtimes[i] = item_runtime(m)
+        bayes_vals[i] = max(0.0, min(1.0, b / 10.0))
+        fresh_vals[i] = max(0.0, min(1.0, float(freshness_score(m.get("release_date"), today))))
+        buzz_vals[i] = item_social_buzz(m)
+        rt_vals[i] = item_runtime(m)
+    if np is not None:
+        return {
+            "bayesian_quality": np.asarray(bayes_vals, dtype=np.float32),
+            "freshness": np.asarray(fresh_vals, dtype=np.float32),
+            "social_buzz": np.asarray(buzz_vals, dtype=np.float32),
+            "runtime": np.asarray(rt_vals, dtype=np.float32),
+        }
     return {
-        "bayesian_quality": bayes,
-        "freshness": fresh,
-        "social_buzz": buzz,
-        "runtime": runtimes,
+        "bayesian_quality": bayes_vals,
+        "freshness": fresh_vals,
+        "social_buzz": buzz_vals,
+        "runtime": rt_vals,
     }
 
 
@@ -637,9 +652,10 @@ def extract_ott_match(
     out = np.full(n, 0.5, dtype=np.float32)
     target_plat = str((filters or {}).get("platform") or "").strip().lower()
     if target_plat:
+        plat_re = re.compile(rf"(?<!\w){re.escape(target_plat)}(?!\w)")
         for i, m in enumerate(catalog):
             plats = {p.lower() for p in item_platforms(m)}
-            out[i] = 1.0 if any(target_plat in p for p in plats) else 0.0
+            out[i] = 1.0 if any(plat_re.search(p) for p in plats) else 0.0
         return out
 
     plat_weights: Counter[str] = Counter()

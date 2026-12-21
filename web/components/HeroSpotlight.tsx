@@ -2,7 +2,7 @@
 
 import React from "react";
 import { OttLogo } from "@/components/OttLogo";
-import { resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
+import { isSafeHttpsUrl, resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -38,7 +38,8 @@ export function HeroSpotlight({
   const playLabel = primaryAction ? `Play on ${primaryAction.shortLabel}` : "Watch Trailer";
   const playPlatform = primaryAction ? primaryAction.platform : "YouTube";
   const playUrl = primaryAction ? primaryAction.launch_url : trailerUrl;
-  const backdrop = movie.backdrop_url || movie.poster_url || "";
+  const rawBackdrop = movie.backdrop_url || movie.poster_url || "";
+  const backdrop = isSafeHttpsUrl(rawBackdrop) ? rawBackdrop.trim() : "";
 
   return (
     <section

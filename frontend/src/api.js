@@ -4,7 +4,40 @@
  * single-flight refresh rotation, and X-Requested-With: HomeTheatreAI CSRF header.
  */
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+function normalizeSafeApiBase(raw) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "http://127.0.0.1:8000";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return "";
+    if (parsed.protocol === "https:") return trimmed;
+    const isLoopback =
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "[::1]";
+    if (parsed.protocol === "http:" && isLoopback) return trimmed;
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+const API_BASE = normalizeSafeApiBase(import.meta.env.VITE_API_BASE_URL);
+
+function assertApiBase() {
+  if (!API_BASE) {
+    const err = new Error("Invalid API base URL configuration");
+    err.status = 0;
+    throw err;
+  }
+  return API_BASE;
+}
+
+function httpError(label, status) {
+  const err = new Error(`${label} (${status})`);
+  err.status = status;
+  return err;
+}
 
 let accessToken = null;
 let refreshPromise = null;
@@ -30,7 +63,7 @@ export async function refreshAccessToken() {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+      const res = await fetch(`${assertApiBase()}/api/v1/auth/refresh`, {
         method: "POST",
         mode: "cors",
         credentials: "include",
@@ -41,8 +74,8 @@ export async function refreshAccessToken() {
         return null;
       }
       const data = await res.json();
-      if (data && typeof data.access_token === "string" && data.access_token.length > 0) {
-        accessToken = data.access_token;
+      if (data && typeof data.access_token === "string" && data.access_token.trim().length > 0) {
+        accessToken = data.access_token.trim();
         return accessToken;
       }
       accessToken = null;
@@ -57,6 +90,15 @@ export async function refreshAccessToken() {
 }
 
 async function authFetch(input, init = {}) {
+  const base = assertApiBase();
+  const baseOrigin = new URL(base).origin;
+  const resolved = new URL(String(input), base);
+  if (resolved.origin !== baseOrigin) {
+    const err = new Error("Refusing to send authenticated request to an untrusted origin");
+    err.status = 0;
+    throw err;
+  }
+
   const buildInit = (token) => {
     const headers = buildHeaders(init.headers || {});
     if (token) {
@@ -73,7 +115,7 @@ async function authFetch(input, init = {}) {
   };
 
   let res = await fetch(input, buildInit(accessToken));
-  if (res.status !== 401) return res;
+  if (res.status !== 401 || resolved.pathname === "/api/v1/auth/refresh") return res;
 
   const refreshed = await refreshAccessToken();
   if (!refreshed) return res;
@@ -83,48 +125,42 @@ async function authFetch(input, init = {}) {
 }
 
 export async function loginProfile(profileId, password) {
-  const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
+  const res = await fetch(`${assertApiBase()}/api/v1/auth/login`, {
     method: "POST",
     mode: "cors",
     credentials: "include",
     headers: buildHeaders(),
     body: JSON.stringify({ profile_id: profileId, password }),
   });
-  if (!res.ok) {
-    const err = new Error(`Login failed (${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
+  if (!res.ok) throw httpError("Login failed", res.status);
   const data = await res.json();
-  if (data && typeof data.access_token === "string") {
-    accessToken = data.access_token;
+  if (!data || typeof data.access_token !== "string" || !data.access_token.trim()) {
+    throw httpError("Login returned an invalid token response", 502);
   }
+  accessToken = data.access_token.trim();
   return data;
 }
 
 export async function openUnpasswordedSession(profileId) {
-  const res = await fetch(`${API_BASE}/api/v1/auth/open-session`, {
+  const res = await fetch(`${assertApiBase()}/api/v1/auth/open-session`, {
     method: "POST",
     mode: "cors",
     credentials: "include",
     headers: buildHeaders(),
     body: JSON.stringify({ profile_id: profileId }),
   });
-  if (!res.ok) {
-    const err = new Error(`Open session failed (${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
+  if (!res.ok) throw httpError("Open session failed", res.status);
   const data = await res.json();
-  if (data && typeof data.access_token === "string") {
-    accessToken = data.access_token;
+  if (!data || typeof data.access_token !== "string" || !data.access_token.trim()) {
+    throw httpError("Open session returned an invalid token response", 502);
   }
+  accessToken = data.access_token.trim();
   return data;
 }
 
 export async function logoutSession() {
   try {
-    await fetch(`${API_BASE}/api/v1/auth/logout`, {
+    await fetch(`${assertApiBase()}/api/v1/auth/logout`, {
       method: "POST",
       mode: "cors",
       credentials: "include",
@@ -138,57 +174,57 @@ export async function logoutSession() {
 }
 
 export async function checkApiHealth() {
-  const res = await fetch(`${API_BASE}/health`, {
+  const res = await fetch(`${assertApiBase()}/health`, {
     method: "GET",
     mode: "cors",
     credentials: "omit",
   });
-  if (!res.ok) throw new Error(`Health check failed (${res.status})`);
+  if (!res.ok) throw httpError("Health check failed", res.status);
   return res.json();
 }
 
 export async function fetchProfiles() {
-  const res = await authFetch(`${API_BASE}/api/v1/profiles`, {
+  const res = await authFetch(`${assertApiBase()}/api/v1/profiles`, {
     method: "GET",
   });
-  if (!res.ok) throw new Error(`Profiles fetch failed (${res.status})`);
+  if (!res.ok) throw httpError("Profiles fetch failed", res.status);
   return res.json();
 }
 
 export async function saveProfileRating(profileId, tmdbId, stars) {
   const method = stars > 0 ? "PUT" : "DELETE";
   const res = await authFetch(
-    `${API_BASE}/api/v1/profiles/${encodeURIComponent(profileId)}/ratings/${encodeURIComponent(tmdbId)}`,
+    `${assertApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/ratings/${encodeURIComponent(tmdbId)}`,
     {
       method,
       body: stars > 0 ? JSON.stringify({ stars }) : undefined,
     }
   );
-  if (!res.ok) throw new Error(`Rating update failed (${res.status})`);
+  if (!res.ok) throw httpError("Rating update failed", res.status);
   return res.status === 204 ? null : res.json();
 }
 
 export async function generateRecommendations(profileId, payload = {}) {
   const res = await authFetch(
-    `${API_BASE}/api/v1/profiles/${encodeURIComponent(profileId)}/recommendations/generate`,
+    `${assertApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/recommendations/generate`,
     {
       method: "POST",
       body: JSON.stringify(payload),
     }
   );
-  if (!res.ok) throw new Error(`Recommendation generate failed (${res.status})`);
+  if (!res.ok) throw httpError("Recommendation generate failed", res.status);
   return res.json();
 }
 
 export async function askConcierge(profileId, query, filters = {}) {
   const res = await authFetch(
-    `${API_BASE}/api/v1/profiles/${encodeURIComponent(profileId)}/concierge`,
+    `${assertApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/concierge`,
     {
       method: "POST",
       body: JSON.stringify({ query, filters, top_k: 8, use_llm: false }),
     }
   );
-  if (!res.ok) throw new Error(`Concierge failed (${res.status})`);
+  if (!res.ok) throw httpError("Concierge failed", res.status);
   return res.json();
 }
 

@@ -1,3 +1,5 @@
+import { isSafeHttpsUrl, isSafeTvDeepLink } from "./ottPlatforms";
+
 /**
  * Android TV WebView bridge (`window.HTAndroidBridge`), D-pad keycode normalization,
  * 3-tier Smart Back, viewport zoom calibration, and Web Crypto CSPRNG pairing code.
@@ -52,9 +54,8 @@ export function launchOttDeepLink(
   webUrl: string
 ): boolean {
   const cleanedWebUrl = (webUrl || "").trim();
-  if (!cleanedWebUrl || !/^https:\/\//i.test(cleanedWebUrl)) return false;
-  const safeTvUrl =
-    typeof tvUrl === "string" && !/^\s*(javascript|data):/i.test(tvUrl) ? tvUrl.trim() : "";
+  if (!isSafeHttpsUrl(cleanedWebUrl)) return false;
+  const safeTvUrl = isSafeTvDeepLink(tvUrl) ? tvUrl.trim() : "";
 
   if (typeof window !== "undefined" && window.HTAndroidBridge?.launchOtt) {
     try {

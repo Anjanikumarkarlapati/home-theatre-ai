@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
-import { setProfilePasswordRemote } from "@/lib/apiClient";
+import { ApiError, setProfilePasswordRemote } from "@/lib/apiClient";
 import {
   addCustomItem,
   exportProfileJson,
@@ -14,6 +14,8 @@ import {
 import { trapFocusInContainer } from "@/lib/spatialNav";
 import type { SyncState } from "@/lib/syncStateMachine";
 import type { Movie, Profile } from "@/lib/types";
+
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
 interface PlusProfileModalProps {
   open: boolean;
@@ -90,35 +92,45 @@ export function PlusProfileModal({
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    if (file.name.toLowerCase().endsWith(".csv")) {
-      const rows = parseRatingsCsv(text);
-      const byTitle = new Map(allMovies.map((m) => [m.title.toLowerCase(), m]));
-      let updated = profile;
-      let matched = 0;
-      const nowMs = Date.now();
-      for (const r of rows) {
-        const hit = byTitle.get(r.title.toLowerCase());
-        if (hit && r.stars >= 1) {
-          updated = updateProfileRating(updated, hit.id, r.stars, nowMs);
-          matched++;
-        }
+    try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        setStatus({ kind: "error", text: "Import file is too large (5 MB max)." });
+        return;
       }
-      onUpdateProfile(updated);
-      setStatus({ kind: "ok", text: `Imported ${matched} matched ratings from CSV.` });
-      return;
-    }
+      const text = await file.text();
+      if (file.name.toLowerCase().endsWith(".csv")) {
+        const rows = parseRatingsCsv(text);
+        const byTitle = new Map(allMovies.map((m) => [m.title.toLowerCase(), m]));
+        let updated = profile;
+        let matched = 0;
+        const nowMs = Date.now();
+        for (const r of rows) {
+          const hit = byTitle.get(r.title.toLowerCase());
+          if (hit && r.stars >= 1) {
+            updated = updateProfileRating(updated, hit.id, r.stars, nowMs);
+            matched++;
+          }
+        }
+        onUpdateProfile(updated);
+        setStatus({ kind: "ok", text: `Imported ${matched} matched ratings from CSV.` });
+        return;
+      }
 
-    const imported = importProfileJson(text);
-    if (!imported) {
-      setStatus({ kind: "error", text: "Could not parse JSON backup." });
-      return;
+      const imported = importProfileJson(text);
+      if (!imported) {
+        setStatus({ kind: "error", text: "Could not parse JSON backup." });
+        return;
+      }
+      onUpdateProfile({
+        ...profile,
+        data: { ...profile.data, ...imported },
+      });
+      setStatus({ kind: "ok", text: "Imported profile backup JSON." });
+    } catch {
+      setStatus({ kind: "error", text: "Could not read import file." });
+    } finally {
+      e.target.value = "";
     }
-    onUpdateProfile({
-      ...profile,
-      data: { ...profile.data, ...imported },
-    });
-    setStatus({ kind: "ok", text: "Imported profile backup JSON." });
   };
 
   const pwCheck = validateNewPasswordPair(newPass, confirmPass, { optional: false });
@@ -155,10 +167,26 @@ export function PlusProfileModal({
         );
         syncedRemote = true;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Server update failed";
-        if (msg.includes("(401)") || msg.includes("(400)") || msg.includes("(422)")) {
-          setStatus({ kind: "error", text: "Current password was rejected or passwords did not match." });
-          return;
+        if (err instanceof ApiError) {
+          if (err.status === 429) {
+            setStatus({ kind: "error", text: "Too many attempts. Please wait and try again." });
+            return;
+          }
+          if (
+            err.status === 400 ||
+            err.status === 401 ||
+            err.status === 403 ||
+            err.status === 422
+          ) {
+            setStatus({
+              kind: "error",
+              text:
+                err.status === 403
+                  ? "Re-authenticate with your password before changing security settings."
+                  : "Current password was rejected or passwords did not match.",
+            });
+            return;
+          }
         }
       }
     }
@@ -344,6 +372,7 @@ export function PlusProfileModal({
                       setStatus(null);
                     }}
                     autoComplete="current-password"
+                    maxLength={128}
                     placeholder="Current password"
                     className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
                   />

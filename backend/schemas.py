@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from recsys_contract import CONTRACT
+
+MAX_JSONB_BYTES = int(CONTRACT.get("max_event_meta_bytes", 4096))
+PROFILE_ID_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
 
 ListType = Literal["like", "dislike", "watchlist", "watched", "recommendation"]
 EventType = Literal[
@@ -18,6 +24,7 @@ EventType = Literal[
     "unwatch",
     "ignore",
     "unignore",
+    "dismiss",
     "watchlist_add",
     "watchlist_remove",
     "ott_launch",
@@ -29,8 +36,59 @@ EventType = Literal[
 PROFILE_COLORS = ("#e66c49", "#63b58b", "#c9a461", "#6c91c2", "#a57fb8", "#c26c84")
 
 
+def _validate_jsonb_size(value: dict[str, Any] | None, *, field_name: str = "payload") -> dict[str, Any] | None:
+    if value is None:
+        return None
+    encoded = json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")
+    if len(encoded) > MAX_JSONB_BYTES:
+        raise ValueError(f"{field_name} exceeds maximum size of {MAX_JSONB_BYTES} bytes.")
+    return value
+
+
 class _ApiModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=True)
+
+
+class _PasswordModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=False)
+
+
+# --- Auth ---
+
+
+class AuthProfileSummary(_ApiModel):
+    profile_id: str
+    display_name: str
+    is_primary: bool
+    has_password: bool
+
+
+class LoginRequest(_PasswordModel):
+    profile_id: str = Field(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
+    password: str = Field(..., min_length=1, max_length=128)
+    device_label: str = Field(default="web", max_length=64)
+
+
+class OpenSessionRequest(_ApiModel):
+    profile_id: str = Field(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
+    device_label: str = Field(default="web", max_length=64)
+
+
+class AuthTokenResponse(_ApiModel):
+    access_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_in: int
+    profile_id: str
+    scopes: list[str]
+
+
+class PairingCodeResponse(_ApiModel):
+    code: str
+    expires_in: int
+
+
+class PairExchangeRequest(_ApiModel):
+    code: str = Field(..., min_length=6, max_length=12, pattern=r"^[A-Za-z0-9]+$")
 
 
 # --- Profiles ---
@@ -50,9 +108,14 @@ class ProfileBase(_ApiModel):
     notes: str = Field(default="", max_length=1000)
     custom_data: dict[str, Any] = Field(default_factory=dict, alias="customData")
 
+    @field_validator("custom_data")
+    @classmethod
+    def _cap_custom_data(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validate_jsonb_size(v, field_name="custom_data") or {}
+
 
 class ProfileCreate(ProfileBase):
-    id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+    id: str | None = Field(default=None, min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
 
 
 class ProfileUpdate(_ApiModel):
@@ -64,6 +127,11 @@ class ProfileUpdate(_ApiModel):
     preferred_platforms: list[str] | None = Field(default=None, max_length=25, alias="preferredPlatforms")
     notes: str | None = Field(default=None, max_length=1000)
     custom_data: dict[str, Any] | None = Field(default=None, alias="customData")
+
+    @field_validator("custom_data")
+    @classmethod
+    def _cap_custom_data(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _validate_jsonb_size(v, field_name="custom_data")
 
 
 class ProfileSummaryResponse(_ApiModel):
@@ -91,12 +159,9 @@ class ProfileSummaryResponse(_ApiModel):
     has_password: bool = False
 
 
-class _PasswordModel(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=False)
-
-
 class PasswordSetRequest(_PasswordModel):
     password: str = Field(..., min_length=1, max_length=128)
+    current_password: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PasswordSetResponse(_ApiModel):
@@ -122,6 +187,11 @@ class AddonUpsert(_ApiModel):
     addon_label: str = Field(..., min_length=1, max_length=80, alias="addonLabel")
     addon_value: str = Field(default="", max_length=1000, alias="addonValue")
     addon_meta: dict[str, Any] = Field(default_factory=dict, alias="addonMeta")
+
+    @field_validator("addon_meta")
+    @classmethod
+    def _cap_addon_meta(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validate_jsonb_size(v, field_name="addon_meta") or {}
 
 
 class AddonResponse(_ApiModel):
@@ -168,6 +238,11 @@ class MovieListItemUpsert(_ApiModel):
     reason: str = Field(default="", max_length=500)
     notes: str = Field(default="", max_length=1000)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("metadata")
+    @classmethod
+    def _cap_metadata(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validate_jsonb_size(v, field_name="metadata") or {}
 
 
 class MovieListItemResponse(_ApiModel):
@@ -222,6 +297,11 @@ class RecommendationResponse(_ApiModel):
 class CustomItemUpsert(_ApiModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("payload")
+    @classmethod
+    def _cap_payload(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validate_jsonb_size(v, field_name="payload") or {}
+
 
 class CustomItemResponse(_ApiModel):
     tmdb_id: int
@@ -249,7 +329,13 @@ class ProfileOverviewResponse(_ApiModel):
 
 
 class EventIn(_ApiModel):
-    profile_id: str = Field(default="primary", min_length=1, max_length=64, alias="profileId")
+    profile_id: str = Field(
+        default="primary",
+        min_length=1,
+        max_length=64,
+        pattern=PROFILE_ID_PATTERN,
+        alias="profileId",
+    )
     event_type: EventType = Field(..., alias="eventType")
     tmdb_id: int = Field(default=0, ge=0, alias="tmdbId")
     media_type: str = Field(default="movie", max_length=24, alias="mediaType")
@@ -258,6 +344,11 @@ class EventIn(_ApiModel):
     device_class: str = Field(default="web", max_length=40, alias="deviceClass")
     client_event_id: str = Field(..., min_length=1, max_length=160, alias="clientEventId")
     created_at: datetime | None = Field(default=None, alias="createdAt")
+
+    @field_validator("meta")
+    @classmethod
+    def _cap_meta(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validate_jsonb_size(v, field_name="meta") or {}
 
 
 class EventBatchRequest(_ApiModel):
@@ -269,10 +360,18 @@ class EventBatchResponse(_ApiModel):
     received: int
     inserted: int
     duplicates: int
+    accepted: int = 0
+    acked_ids: list[str] = Field(default_factory=list)
 
 
 class ImpressionIn(_ApiModel):
-    profile_id: str = Field(default="primary", min_length=1, max_length=64, alias="profileId")
+    profile_id: str = Field(
+        default="primary",
+        min_length=1,
+        max_length=64,
+        pattern=PROFILE_ID_PATTERN,
+        alias="profileId",
+    )
     surface: str = Field(..., min_length=1, max_length=80)
     position: int = Field(..., ge=0, le=1000)
     tmdb_id: int = Field(..., ge=0, alias="tmdbId")
@@ -280,6 +379,8 @@ class ImpressionIn(_ApiModel):
     model_version: str = Field(default="stage0-v1", max_length=40, alias="modelVersion")
     is_explore: bool = Field(default=False, alias="isExplore")
     clicked: bool = False
+    dwell_ms: int = Field(default=0, ge=0, le=3_600_000, alias="dwellMs")
+    client_impression_id: str | None = Field(default=None, max_length=160, alias="clientImpressionId")
 
 
 class ImpressionBatchRequest(_ApiModel):
@@ -289,6 +390,8 @@ class ImpressionBatchRequest(_ApiModel):
 class ImpressionBatchResponse(_ApiModel):
     status: str = "ok"
     inserted: int
+    accepted: int = 0
+    acked_ids: list[str] = Field(default_factory=list)
 
 
 # --- RecSys Generation & Agentic RAG Concierge ---
@@ -301,6 +404,9 @@ class RecommendationGenerateRequest(_ApiModel):
     top_k: int = Field(default=20, ge=1, le=100, alias="topK")
     replace_existing: bool = Field(default=True, alias="replaceExisting")
     use_embeddings: bool = Field(default=True, alias="useEmbeddings")
+    surface: str = Field(default="home", min_length=1, max_length=60)
+    force_refresh: bool = Field(default=False, alias="forceRefresh")
+    latency_budget_ms: float = Field(default=300.0, ge=50.0, le=5000.0, alias="latencyBudgetMs")
 
 
 class RecommendationRankedItem(_ApiModel):
@@ -313,6 +419,18 @@ class RecommendationRankedItem(_ApiModel):
     model_scores: dict[str, float] = Field(default_factory=dict)
 
 
+class MuseDiscoveryItem(_ApiModel):
+    tmdb_id: int = Field(..., gt=0)
+    title: str = Field(default="", max_length=200)
+    lang_code: str = Field(default="", max_length=12)
+    score: float = 0.0
+    novelty_score: float = 0.0
+    bridge_score: float = 0.0
+    anchor_id: int | None = Field(default=None, gt=0)
+    anchor_title: str | None = Field(default=None, max_length=200)
+    muse_reason: str = Field(default="", max_length=500)
+
+
 class RecommendationGenerateResponse(_ApiModel):
     profile_id: str
     model_version: str = Field(default="recsys-v1", max_length=64)
@@ -320,7 +438,25 @@ class RecommendationGenerateResponse(_ApiModel):
     active_models: list[str] = Field(default_factory=list)
     latency_ms: float = 0.0
     persisted_count: int = 0
+    served_from_cache: bool = False
+    fallback_used: bool = False
+    candidate_count: int = 0
     items: list[RecommendationRankedItem] = Field(default_factory=list)
+    muse_discoveries: list[MuseDiscoveryItem] = Field(default_factory=list)
+
+
+class RetrainTriggerResponse(_ApiModel):
+    profile_id: str
+    scheduled: bool
+    reason: str = ""
+
+
+class OfflineEvalMetricsResponse(_ApiModel):
+    profile_id: str | None = None
+    champion_version: str
+    decision: dict[str, Any] = Field(default_factory=dict)
+    metrics_by_version: dict[str, Any] = Field(default_factory=dict)
+    total_impressions: int = 0
 
 
 class ConciergeRequest(_ApiModel):
@@ -341,3 +477,4 @@ class ConciergeResponse(_ApiModel):
     parsed_constraints: dict[str, Any] | None = None
     critique_trace: dict[str, Any] | None = None
     items: list[RecommendationRankedItem] = Field(default_factory=list)
+    muse_discoveries: list[MuseDiscoveryItem] = Field(default_factory=list)

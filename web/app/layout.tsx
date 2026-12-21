@@ -1,9 +1,24 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
+
 export const metadata: Metadata = {
   title: "Home Theatre AI",
-  description: "Smart TV & multi-device Indian OTT movie discovery with Taste Home, Muse serendipity, and household profiles.",
+  description:
+    "Smart TV & multi-device Indian OTT movie discovery with Taste Home, Personal Recommendations, and household profiles.",
+  appleWebApp: {
+    capable: true,
+    title: "HomeTheatre",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: [
+      { url: `${basePath}/logo.svg`, type: "image/svg+xml" },
+      { url: `${basePath}/pwa-192x192.png`, sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: `${basePath}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export const viewport: Viewport = {

@@ -13,7 +13,7 @@ on:
       - "genre_expansion.py"
       - "recommender.py"
       - "tools/**"
-      - "requirements.txt"
+      - "backend/requirements-pipeline.txt"
       - ".github/workflows/weekly-update.yml"
   schedule:
     # Daily at 00:00 IST (18:30 UTC): refresh every movie, rebuild the "Just Added"
@@ -48,10 +48,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: backend/requirements-pipeline.txt
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt pytest
+        run: python -m pip install -r backend/requirements-pipeline.txt pytest
 
       - name: Cache Gemini and embedding artifacts
         uses: actions/cache@v4

@@ -2,45 +2,23 @@
 
 from __future__ import annotations
 
-import hmac
 import logging
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend.config import get_settings
-from backend.routers import catalog, events, health, profiles, recommendations
+from backend.routers import auth, catalog, events, health, profiles, recommendations
 
 logger = logging.getLogger("home_theatre_api")
-_bearer = HTTPBearer(auto_error=False)
-
-
-def require_api_token(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-) -> None:
-    """Enforce Bearer token auth on /api/v1/* whenever HT_API_TOKEN is configured."""
-    expected = get_settings().api_token
-    if not expected:
-        return  # Local-dev mode (explicitly logged at startup).
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token.",
-        )
-    if not hmac.compare_digest(credentials.credentials, expected):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid bearer token.",
-        )
 
 
 def create_app() -> FastAPI:
     cfg = get_settings()
-    if not cfg.api_token:
-        logger.warning("HT_API_TOKEN is not set; /api/v1 routes are running in local-dev unauthenticated mode.")
+    if cfg.env == "local":
+        logger.info("Starting Home Theatre AI API in local mode (cookie_secure=%s).", cfg.cookie_secure)
 
     app = FastAPI(
         title=cfg.app_title,
@@ -50,9 +28,9 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
     )
 
     @app.exception_handler(psycopg.Error)
@@ -66,11 +44,11 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=500, content={"detail": "Database operation failed."})
 
     app.include_router(health.router)
-    api_deps = [Depends(require_api_token)]
-    app.include_router(profiles.router, prefix="/api/v1", dependencies=api_deps)
-    app.include_router(recommendations.router, prefix="/api/v1", dependencies=api_deps)
-    app.include_router(events.router, prefix="/api/v1", dependencies=api_deps)
-    app.include_router(catalog.router, prefix="/api/v1", dependencies=api_deps)
+    app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(profiles.router, prefix="/api/v1")
+    app.include_router(recommendations.router, prefix="/api/v1")
+    app.include_router(events.router, prefix="/api/v1")
+    app.include_router(catalog.router, prefix="/api/v1")
     return app
 
 

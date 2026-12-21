@@ -1,0 +1,317 @@
+# Home Theatre AI Multi-Device and Multi-Ecosystem UI/UX Implementation Plan
+
+> **For agentic workers:** Use `superpowers:executing-plans` (native single-session execution, default per workspace rules) or `superpowers:subagent-driven-development` if explicitly requested. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Upgrade the Home Theatre AI Next.js 15 web app (`web/`) and Figma design system (`mtV0ffSLpu7Ngin3LxgZyV`) into a unified multi-device UI and UX system across Smart TVs (Android TV, Google TV, Fire TV, Samsung Tizen, LG webOS, Apple tvOS browser), Laptops and Desktops (macOS, Windows, Linux, ultrawide), Tablets and Foldables (iPadOS, Android tablets, Galaxy/Pixel Fold), and Phones (iOS Safari/PWA, Android Chrome/PWA, and `/remote` Phone Mic).
+
+**Architecture:** Build one semantic design-token and container-query layer in `web/app/globals.css` (Tailwind CSS v4 `@theme`, `@container`, `pointer-coarse`, `pointer-fine`), paired with a device/ecosystem detector (`web/lib/deviceProfile.ts`) and a 4-direction spatial D-pad engine (`web/lib/spatialNav.ts`). Each surface adapts only its navigation chrome, sheet/dialog presentation, card density, and target size while keeping the Matinee Charcoal and Vermilion palette, Taste Home, Muse Discoveries, and household profile lock identical. Sync the updated token set, component variants, and missing device artboards directly in Figma file `mtV0ffSLpu7Ngin3LxgZyV` before coding.
+
+**Tech Stack:** Next.js `^15.5.31` (`output: "export"`), React `^19.0.0`, Tailwind CSS `^4.1.0` (`@tailwindcss/postcss`), TypeScript `^5.7.0`, Vitest `^3.0.0`, Playwright (`pytest`), Figma Plugin API (`use_figma` on `mtV0ffSLpu7Ngin3LxgZyV`).
+
+**Specs:** [DESIGN_THESIS.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/DESIGN_THESIS.md) and [BUTTON_PLACEMENT_MANUAL.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/BUTTON_PLACEMENT_MANUAL.md).
+
+## Global Constraints
+
+- Zero `backdrop-filter: blur` anywhere (headers, rails, bottom navs, drawers, modals, sheets) to hold 60 fps on Smart TV WebViews.
+- Safe areas use `env(safe-area-inset-*)`, `vw`, and `vh`/`dvh` tokens. Never use `padding: 5%` on TV viewports.
+- Minimum hit targets: `44x44 CSS px` on touch (`390x844`, `768x1024`, `960x840`), `24x24 CSS px` on fine pointer (`1440x900`), `48x48` logical px on TV (`62px` in Easy Mode), and `>= 88x88 px` on the `/remote` Speak button.
+- Focus ring uses `#f2d08a` (`12.63:1` contrast on canvas) with `scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom))` so focused controls stay unobscured (WCAG 2.4.11).
+- Reuse `Matinee Charcoal & Vermilion` tokens (`#0e0d0b`, `#141210`, `#1b1916`, `#25221d`, `#f0ebe1`, `#b5ada0`, `#8f877b`, `#e66c49`, `#c9a461`, `#63b58b`, `#f2d08a`). No off-token hexes.
+- Keep `output: "export"` static compatibility for GitHub Pages and Android TV WebView. Do not add SSR-only APIs.
+- Never commit `working.md`, `.env`, or `.catalog_cache.json`. Never push to Git or mutate live databases without approval.
+
+## Review Focus
+
+1. **Mobile filter reachability (`390x844`, `430x932`):** Currently `SidebarNav` is `hidden md:flex`, so phone users cannot switch Language (Telugu, Hindi, English), Mood, or OTT Platform at all. Task 5 adds a thumb-zone Filter Bottom Sheet and quick chips, tested by Playwright at `390x844`.
+2. **Tablet and Foldable rail squeeze (`768x1024`, `960x840`):** Currently the `228px` sidebar stays permanently expanded at `768px`, consuming 30% of the viewport. Task 4 switches `768px` to `1023px` to a collapsible `68px` icon rail, tested at `768x1024` and `960x840`.
+3. **Smart TV 4-direction D-pad trapping (`1280x720`, `1920x1080`):** Currently `page.tsx` only handles `Back`; arrow keys do not move focus across the Sidebar, Hero, Taste Home, Muse, Rails, or Movie Modal. Task 3 adds deterministic 4-way spatial navigation with per-rail focus memory and modal focus trapping, tested by Vitest and Playwright.
+4. **Ultrawide button stranding (`2560x1080`, `3440x1440`, `5120x1440`):** Hero backdrops must bleed edge-to-edge while interactive rails and buttons stay centered inside `--stage-max-width: 1960px`. Task 2 and Task 7 verify stage width and zero horizontal overflow.
+5. **Hybrid input switching (LG webOS Magic Remote, iPad with trackpad, desktop keyboard + mouse):** Switching between pointer hover and arrow keys must not drop focus, hide scroll paddles mid-click, or shift layout geometry. Task 2 uses `pointer-fine` and `pointer-coarse` media variants instead of user-agent guesses for hover/paddle controls.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Figma updates in `mtV0ffSLpu7Ngin3LxgZyV`:** Task 1 will add a new page `Next.js v4 · Ecosystem Screens` in your existing Figma file `mtV0ffSLpu7Ngin3LxgZyV` (leaving existing pages `Direction B · All Devices` and `Design Thesis · Multi-Device Manual` untouched) with updated component variants and artboards for 4K/FHD TV (`1920x1080`), Ultrawide (`2560x1080`), Foldable (`960x840`), Mobile Bottom Sheet (`390x844`), and Profile Gate.
+
+> [!NOTE]
+> **Execution scope:** My opinion is to implement all code changes inside `web/` (the active Next.js 15 app) and leave legacy `generate_feed.py` untouched unless you also want the old static HTML generator updated.
+
+## Open Questions
+
+1. Should we keep the existing Figma pages intact and add the new `Next.js v4 · Ecosystem Screens` page alongside them, or replace the frames on `Direction B · All Devices` directly?
+2. For Smart TVs without `HTAndroidBridge` (such as Samsung Tizen, LG webOS, Fire TV Silk, or Apple TV browsers), should 10-foot TV layout activate automatically on TV user-agents plus `?tv=1` query override, or also include a manual "TV Mode" toggle in the sidebar footer?
+
+---
+
+## Multi-Device Ecosystem Architecture
+
+```mermaid
+flowchart TD
+    Tokens["globals.css (@theme + @container + pointer-coarse/fine)"] --> Detector["deviceProfile.ts (ecosystem + safe area + input mode)"]
+    Detector --> TV["Smart TV (1280x720 / 1920x1080 / 4K): 304px Rail + Spatial D-Pad + Overscan Safe Zone"]
+    Detector --> Desktop["Laptop / Desktop / Ultrawide (1280x800 to 5120x1440): 248px Rail + 1960px Stage Cap + Keyboard Shortcuts"]
+    Detector --> Tablet["Tablet / Foldable (768x1024 / 960x840 / 1024x768): 68px Collapsible Icon Rail + Hybrid Touch/Pointer"]
+    Detector --> Mobile["Phone / PWA (360x800 to 430x932): Sticky Top Bar + 5-Tab Bottom Bar + Bottom Sheets + /remote"]
+    Spatial["spatialNav.ts (4-way D-pad + rail focus memory + modal trap)"] --> TV
+    Spatial --> Desktop
+```
+
+### Target Device Matrix
+
+| Ecosystem | Viewports | Navigation Chrome | Modal Presentation | Rail Paddles | Safe-Area Rule |
+|---|---|---|---|---|---|
+| Android TV / Google TV / Fire TV / Tizen / webOS / tvOS | `1280x720`, `1920x1080`, `3840x2160` | Sticky `264px` left rail + helper hint bar | Centered 10-foot dialog, D-pad trapped | Hidden (D-pad Left/Right only) | `64x36px` (720p), `80x60px` (1080p+) |
+| macOS / Windows / Linux Laptop & Ultrawide | `1280x800`, `1440x900`, `2560x1080`, `5120x1440` | Sticky `248px` left rail + centered `1960px` stage | Centered dialog (`max-w-3xl`), `Esc` close | Visible on `pointer-fine` | `24x16px` (`max(80px, 4vw)` on ultrawide) |
+| iPadOS / Android Tablet / Foldables | `768x1024`, `960x840`, `1024x768` | Collapsible `68px` icon rail (expands to `248px`) | Centered or wide sheet (`max-w-2xl`) | Visible on `pointer-fine` only | `20x16px` (`48x36px` on 4:3 TV) |
+| iOS Safari / Android Chrome / PWA | `360x800`, `390x844`, `430x932` | Compact top bar + Filter chip strip + 5-tab `#ht-bottom-nav` | Bottom sheet (`rounded-t-2xl`, full width) | Hidden (touch horizontal snap) | `16px` horizontal + `env(safe-area-inset-top/bottom)` |
+| Phone Mic Companion (`/remote`) | `360x800`, `390x844`, `430x932` | Single-column centered control pad | Inline status | None | `env(safe-area-inset-*)`, `96x96px` Speak CTA |
+
+---
+
+## Proposed Changes
+
+### Task 1: Sync Design System and Multi-Ecosystem Artboards in Figma
+
+**Files / Surface:**
+- Figma file: `mtV0ffSLpu7Ngin3LxgZyV` (existing variable collection `Matinee Charcoal & Vermilion`)
+- New Figma page: `Next.js v4 · Ecosystem Screens`
+
+**Interfaces:**
+- Consumes: Existing `VariableCollectionId:2:2` (`Matinee Charcoal & Vermilion`, 22 variables).
+- Produces: Reusable Figma components (`Button` Tiers 1 to 4, `MovieCard` Default/Hover/TV-Focus, `NavRail` Expanded/Collapsed, `BottomNav`, `BottomSheet`) and 6 device frames (`Smart TV 1920x1080`, `Ultrawide 2560x1080`, `Laptop 1440x900`, `Foldable 960x840`, `Mobile 390x844 + Filter Sheet`, `Profile Gate 1280x720`).
+
+- [ ] **Step 1: Load companion Figma skills**
+  Read `figma-generate-design` and `figma-generate-library` skills per `figma-use` prerequisite before mutating Figma.
+- [ ] **Step 2: Create `Next.js v4 · Ecosystem Screens` page and bind component library**
+  Run one retry-safe `use_figma` call (`skillNames: "figma-use,figma-generate-library"`) to create the page and build Auto Layout component sets bound to `VariableCollectionId:2:2` variables. Return all created node IDs and counts.
+- [ ] **Step 3: Compose the 6 multi-ecosystem frames from component instances**
+  Run `use_figma` (`skillNames: "figma-use,figma-generate-design"`) to assemble the 6 device artboards with explicit overscan safe-area guides (`80x60px` on 1080p TV, `env(safe-area-inset)` on Mobile) and return frame bounds.
+- [ ] **Step 4: Visual validation**
+  Capture one inline `await frame.screenshot()` on the composed overview to confirm zero clipped text, zero overlaps, and correct token bindings. Fix only if defects appear, then take one post-fix screenshot.
+
+---
+
+### Task 2: Upgrade Multi-Ratio Tokens, Input Variants, and PWA Manifest
+
+**Files:**
+- Modify: [globals.css](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/app/globals.css)
+- Create: [deviceProfile.ts](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/lib/deviceProfile.ts)
+- Create: [manifest.ts](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/app/manifest.ts)
+- Modify: [layout.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/app/layout.tsx)
+- Test: [deviceProfile.test.ts](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/__tests__/deviceProfile.test.ts)
+
+**Interfaces:**
+- Produces in `web/lib/deviceProfile.ts`:
+  - `export type DeviceEcosystem = "tv-android" | "tv-tizen" | "tv-webos" | "tv-fire" | "tv-apple" | "tv-generic" | "mobile-ios" | "mobile-android" | "tablet" | "desktop";`
+  - `export type FormFactor = "tv" | "ultrawide" | "desktop" | "tablet" | "mobile";`
+  - `export interface DeviceProfile { ecosystem: DeviceEcosystem; formFactor: FormFactor; isTv: boolean; isTouch: boolean; safeInsetX: number; safeInsetY: number; }`
+  - `export function detectDeviceProfile(ua: string, width: number, height: number, opts?: { hasBridge?: boolean; search?: string; coarsePointer?: boolean }): DeviceProfile`
+- Produces in `globals.css`:
+  - Tailwind v4 `@theme` tokens (`--container-stage: 1960px`, `--color-bg-canvas` etc.)
+  - CSS variables: `--tv-safe-x`, `--tv-safe-y`, `--stage-max-width: 1960px`, `--touch-min-target: 44px`, `--pointer-min-target: 24px`, `--tv-min-target: 48px`
+  - `scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom))` and `scroll-padding-top: 24px`
+  - `.ht-tv-mode` overscan safe-area enforcement (`64px 36px` at 720p, `80px 60px` at 1080p+)
+
+- [ ] **Step 1: Write failing unit tests for `detectDeviceProfile`**
+  Create `web/__tests__/deviceProfile.test.ts` testing:
+  - Android TV (`hasBridge: true`, `1280x720`) returns `ecosystem: "tv-android"`, `formFactor: "tv"`, `isTv: true`, `safeInsetX: 64`, `safeInsetY: 36`.
+  - Samsung Tizen (`Tizen 6.5 SmartTV`, `1920x1080`) returns `ecosystem: "tv-tizen"`, `isTv: true`, `safeInsetX: 80`, `safeInsetY: 60`.
+  - LG webOS (`Web0S; Linux/SmartTV`, `1920x1080`) returns `ecosystem: "tv-webos"`, `isTv: true`.
+  - Fire TV (`AFTMM Build/`, `1920x1080`) returns `ecosystem: "tv-fire"`, `isTv: true`.
+  - `?tv=1` query override forces `isTv: true` on any desktop UA.
+  - Ultrawide (`2560x1080`, desktop UA) returns `formFactor: "ultrawide"`, `isTv: false`.
+  - Tablet (`768x1024`, iPad UA) and Foldable (`960x840`, coarsePointer) return `formFactor: "tablet"`, `isTouch: true`.
+  - iPhone (`390x844`, iOS Safari UA) returns `ecosystem: "mobile-ios"`, `formFactor: "mobile"`, `isTouch: true`.
+- [ ] **Step 2: Run Vitest to confirm tests fail**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npx vitest run __tests__/deviceProfile.test.ts`
+  Expected: FAIL with module not found.
+- [ ] **Step 3: Implement `deviceProfile.ts`, update `globals.css`, add `app/manifest.ts`, update `layout.tsx`**
+  - Implement `detectDeviceProfile` using pure UA + viewport + pointer inputs (no side effects).
+  - Update `globals.css` with Tailwind v4 `@container` support, `scroll-padding-bottom`, `--touch-min-target`, `--pointer-min-target`, ultrawide `@media (min-width: 2100px)`, 4:3 `@media (max-aspect-ratio: 4/3)`, and `.ht-tv-mode` safe insets while preserving zero `backdrop-filter`.
+  - Add `web/app/manifest.ts` returning `MetadataRoute.Manifest` (`name: "Home Theatre AI"`, `display: "standalone"`, `background_color: "#0e0d0b"`, `theme_color: "#0e0d0b"`, icons pointing to `/logo.svg`).
+  - Update `web/app/layout.tsx` metadata with `appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Home Theatre AI" }`.
+- [ ] **Step 4: Run Vitest and typecheck**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npx vitest run; npm run typecheck`
+  Expected: PASS (0 TS errors).
+- [ ] **Step 5: Commit**
+  Commit `web/lib/deviceProfile.ts`, `web/app/globals.css`, `web/app/manifest.ts`, `web/app/layout.tsx`, and `web/__tests__/deviceProfile.test.ts`.
+
+---
+
+### Task 3: Build 4-Direction Spatial D-Pad & Keyboard Navigation Engine
+
+**Files:**
+- Create: [spatialNav.ts](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/lib/spatialNav.ts)
+- Modify: [tvBridge.ts](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/lib/tvBridge.ts) (extend `calibrateTvZoom` to accept `isTv: boolean`)
+- Test: [spatialNav.test.ts](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/__tests__/spatialNav.test.ts)
+
+**Interfaces:**
+- Produces in `web/lib/spatialNav.ts`:
+  - `export interface RectLike { left: number; top: number; right: number; bottom: number; width: number; height: number; }`
+  - `export type NavDirection = "up" | "down" | "left" | "right";`
+  - `export function findBestSpatialCandidate<T extends { rect: RectLike }>(current: RectLike, candidates: T[], direction: NavDirection): T | null`
+  - `export function trapFocusInContainer(container: HTMLElement, e: KeyboardEvent): void`
+  - `export function createRailFocusMemory(): { remember(railId: string, movieId: number): void; recall(railId: string): number | null; }`
+
+- [ ] **Step 1: Write failing unit tests for `spatialNav.ts`**
+  Create `web/__tests__/spatialNav.test.ts` verifying:
+  - `findBestSpatialCandidate` picks the nearest horizontally aligned card on `right`/`left` and nearest vertically aligned row element on `down`/`up` (preferring visual-X overlap over diagonal jumps, matching Samsung Tizen UX Checklist).
+  - Returns `null` when at the boundary of a direction so callers never wrap unexpectedly.
+  - `createRailFocusMemory` stores and recalls the last focused `movieId` per `railId`.
+- [ ] **Step 2: Run Vitest to confirm failure**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npx vitest run __tests__/spatialNav.test.ts`
+  Expected: FAIL.
+- [ ] **Step 3: Implement `web/lib/spatialNav.ts` and update `calibrateTvZoom` in `web/lib/tvBridge.ts`**
+  - Implement directional cone + primary-axis weighted distance scoring (`primaryDist + secondaryDist * 2.5`) in `findBestSpatialCandidate`.
+  - Implement `trapFocusInContainer` for `Tab` and `Shift+Tab` inside open modals.
+  - Update `calibrateTvZoom(isTv?: boolean)` in `tvBridge.ts` to keep backward compatibility with existing tests while supporting non-Android TV ecosystems.
+- [ ] **Step 4: Run Vitest**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npx vitest run`
+  Expected: PASS.
+- [ ] **Step 5: Commit**
+  Commit `web/lib/spatialNav.ts`, `web/lib/tvBridge.ts`, and `web/__tests__/spatialNav.test.ts`.
+
+---
+
+### Task 4: Adaptive Tablet/Foldable Collapsible Rail, Desktop Shortcuts, and TV D-Pad Wiring
+
+**Files:**
+- Modify: [SidebarNav.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/SidebarNav.tsx)
+- Modify: [HeroSpotlight.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/HeroSpotlight.tsx)
+- Modify: [MovieRail.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/MovieRail.tsx)
+- Modify: [MovieCard.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/MovieCard.tsx)
+
+**Interfaces:**
+- `SidebarNavProps` adds `collapsed?: boolean`, `onToggleCollapsed?: () => void`, `isTv?: boolean`, `onToggleTvMode?: () => void`.
+- `MovieRail` adds `data-rail-id={railId}` and switches paddle visibility from `hidden md:flex` to `hidden pointer-fine:flex` so touch tablets and TV D-pads never see mouse-only paddles.
+- `MovieCard` adds `@container` responsive width tokens (`w-[144px] sm:w-[164px] lg:w-[184px] xl:w-[196px]`), crisp `pointer-fine:hover:border-[#e66c49]/80`, and `data-focus-group="rail"` for spatial navigation.
+
+- [ ] **Step 1: Upgrade `SidebarNav.tsx` for Tablet/Foldable collapsible icon rail (`68px` -> `248px`) and TV single-column bands**
+  - At `md` (`768px` to `1023px`), default to a `68px` icon-only rail with a `44x44px` expand/collapse toggle (`aria-expanded`), expanding cleanly to `248px` on tap or focus.
+  - At `lg` (`1024px+`), stay expanded (`248px` on Laptop/Desktop, `264px` on TV) with clear `Find`, `Language`, `Moods`, `Platforms`, and `Tools` bands.
+  - Add a compact `TV Mode` indicator/toggle and keyboard hint (`/` to search) visible only on `pointer-fine` desktop.
+- [ ] **Step 2: Upgrade `HeroSpotlight.tsx` for ultrawide bleed and 4:3/mobile stacking**
+  - Keep strict 2-CTA cap (`Play on <OTT>` and `Details`), `>= 48px` height, full-bleed backdrop inside rounded container, and `@container` responsive typography so `4:3` (`1024x768`) and `390x844` never clip CTAs.
+- [ ] **Step 3: Upgrade `MovieRail.tsx` and `MovieCard.tsx`**
+  - Add `snap-x snap-mandatory` on `pointer-coarse` touch rails (`pointer-coarse:snap-x pointer-coarse:snap-mandatory`) and `snap-start` on cards for smooth phone/tablet swiping.
+  - Hide scroll paddles on touch/TV (`hidden pointer-fine:flex`) so they never intercept D-pad edges.
+  - Add optional quick Watchlist/Rating indicator on cards without adding competing buttons inside the card `<button>`.
+- [ ] **Step 4: Run typecheck and Vitest**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npm run typecheck; npx vitest run`
+  Expected: PASS.
+- [ ] **Step 5: Commit**
+  Commit `SidebarNav.tsx`, `HeroSpotlight.tsx`, `MovieRail.tsx`, and `MovieCard.tsx`.
+
+---
+
+### Task 5: Mobile Filter Bottom Sheet, Adaptive Bottom-Sheet Modals, and Watchlist Parity
+
+**Files:**
+- Create: [MobileFilterSheet.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/MobileFilterSheet.tsx)
+- Modify: [MobileBottomNav.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/MobileBottomNav.tsx)
+- Modify: [MovieDetailModal.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/MovieDetailModal.tsx)
+- Modify: [PlusProfileModal.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/PlusProfileModal.tsx)
+- Modify: [PairPhoneModal.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/components/PairPhoneModal.tsx)
+
+**Interfaces:**
+- Produces `MobileFilterSheetProps`: `{ open: boolean; activeLang: "all" | "te" | "hi" | "en"; activeMood: string; activePlatform: string; menu: MenuItem[]; onLangChange: (l: "all" | "te" | "hi" | "en") => void; onMoodChange: (m: string) => void; onPlatformChange: (p: string) => void; onReset: () => void; onClose: () => void; }`
+- `MovieDetailModalProps` adds `isWatchlisted: boolean` and `onToggleWatchlist: (movie: Movie) => void`.
+- `MobileBottomNavProps` updates `activeTab` to `"home" | "taste" | "filters" | "search" | "profile"` (5 tabs max, each `>= 48x52px` with inline SVG icons, plus active filter count badge on `Filters`).
+
+- [ ] **Step 1: Create `MobileFilterSheet.tsx`**
+  - Renders as a bottom sheet (`fixed inset-0 z-50 flex items-end bg-[#0e0d0b]/92 md:hidden`, sheet panel `rounded-t-2xl border-t border-[#f0ebe1]/15 bg-[#1b1916] pb-[calc(20px+env(safe-area-inset-bottom))]`).
+  - Contains Language selector (Telugu, Hindi, English, All), OTT Platform chips, Mood pills, `Reset filters`, and `Apply` (`min-h-[48px]`). All controls `>= 44x44px`.
+- [ ] **Step 2: Upgrade `MobileBottomNav.tsx`**
+  - Add crisp 20px inline SVG icons (no external icon pack needed) for `Home`, `Taste`, `Filters`, `Search`, `Profile`, with an active dot badge on `Filters` when any filter is active.
+- [ ] **Step 3: Upgrade `MovieDetailModal.tsx`, `PlusProfileModal.tsx`, and `PairPhoneModal.tsx` to responsive Bottom Sheet on Mobile / Centered Dialog on Tablet+TV**
+  - Backdrop uses `items-end sm:items-center justify-center p-0 sm:p-6`.
+  - Panel uses `rounded-t-2xl sm:rounded-2xl max-h-[90dvh]` with `pb-[env(safe-area-inset-bottom)]`.
+  - Wire `trapFocusInContainer` from `spatialNav.ts` and initial focus onto the primary CTA (`Play on <OTT>` or `Close`) when opened.
+  - Add `Save to Watchlist` toggle button in `MovieDetailModal.tsx` wired to `profile.data.watchlist`.
+- [ ] **Step 4: Run typecheck and Vitest**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npm run typecheck; npx vitest run`
+  Expected: PASS.
+- [ ] **Step 5: Commit**
+  Commit `MobileFilterSheet.tsx`, `MobileBottomNav.tsx`, `MovieDetailModal.tsx`, `PlusProfileModal.tsx`, and `PairPhoneModal.tsx`.
+
+---
+
+### Task 6: Wire Multi-Device Shell, Spatial D-Pad, Keyboard Shortcuts, and Watchlist in `page.tsx` and `/remote`
+
+**Files:**
+- Modify: [page.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/app/page.tsx)
+- Modify: [remote/page.tsx](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/web/app/remote/page.tsx)
+
+**Interfaces:**
+- Consumes: `detectDeviceProfile`, `findBestSpatialCandidate`, `createRailFocusMemory`, `MobileFilterSheet`, updated `SidebarNav`, `MovieDetailModal`, `MobileBottomNav`.
+- Produces: Complete cross-device interactive runtime with:
+  - Automatic ecosystem detection (`ht-tv-mode` class on root when `deviceProfile.isTv` is true).
+  - Global `keydown` handler supporting:
+    - `/` on desktop to focus search input.
+    - `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight` spatial navigation when no text input is focused, scrolling the focused element cleanly into view (`scrollIntoView({ block: "nearest", inline: "center" })`).
+    - Number keys `1` to `9` to jump directly to Moods on TV.
+    - 3-tier Smart Back (`Back` / `Escape`) closing Filter Sheet, Movie Modal, Plus Modal, Pair Modal -> clearing filters -> scrolling to top.
+  - Mobile quick-filter strip below search (showing active Language/Platform/Mood pills + `Filters` button and `Roll Tonight` button, all `>= 44px`).
+  - Watchlist rail (`My Watchlist`) rendered when `activeProfile.data.watchlist.length > 0`.
+  - Safe-area padding (`pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]`) on `/remote/page.tsx` plus quick D-pad / quick-search mood chips on the phone remote.
+
+- [ ] **Step 1: Wire `deviceProfile`, `spatialNav`, `MobileFilterSheet`, Watchlist toggle, and keyboard shortcuts in `web/app/page.tsx`**
+- [ ] **Step 2: Polish `web/app/remote/page.tsx` with safe-area insets and quick-query chips**
+  Keep `#remote-mic-btn` at `96x96px` (`h-24 w-24`), all buttons `>= 44px`, and add 4 one-tap voice-free quick mood buttons (`Thriller`, `Comedy`, `New Telugu`, `Hidden Gems`) for quiet rooms.
+- [ ] **Step 3: Build static export and run unit tests**
+  Run: `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npm run typecheck; npx vitest run; npm run build`
+  Expected: Static export succeeds cleanly into `web/out/` with zero errors.
+- [ ] **Step 4: Commit**
+  Commit `web/app/page.tsx` and `web/app/remote/page.tsx`.
+
+---
+
+### Task 7: Automated Multi-Ecosystem Playwright Verification & Security Guidance Audit
+
+**Files:**
+- Create: [test_web_multidevice.py](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/tests/test_web_multidevice.py)
+
+**Interfaces:**
+- Serves `web/out/` over a local ephemeral Python HTTP server during pytest and tests all 8 target viewports + `/remote/`.
+
+- [ ] **Step 1: Write Playwright multi-device test suite `tests/test_web_multidevice.py`**
+  Test matrix:
+  - `390x844` (Mobile iOS/Android): unlock profile -> verify zero horizontal overflow -> open Filter Bottom Sheet -> switch Language to Hindi -> verify Movie Detail opens as bottom sheet (`bottom` aligned) -> verify every visible `<button>` has `height >= 44`.
+  - `768x1024` (Tablet Portrait) and `960x840` (Foldable): verify `SidebarNav` starts collapsed at `68px`, expands on toggle click, and zero horizontal overflow.
+  - `1024x768` (4:3 Legacy / iPad Landscape): verify Hero CTAs do not clip or overflow.
+  - `1280x720` (HD Smart TV, `?tv=1`) and `1920x1080` (FHD TV, `?tv=1`): verify `.ht-tv-mode` active, 4-direction `ArrowRight` / `ArrowDown` / `ArrowLeft` / `ArrowUp` moves `document.activeElement` across cards and rails, `Escape` closes modal and restores card focus, zero `backdrop-filter` blur.
+  - `1440x900` (Laptop) and `2560x1080` (21:9 Ultrawide): verify `/` focuses search, ultrawide stage width capped `<= 2040px`, scroll paddles visible on fine pointer.
+  - `/remote/` at `390x844`: verify `#remote-mic-btn` is `>= 88x88px` and all controls `>= 44px`.
+- [ ] **Step 2: Run full verification suite**
+  Run:
+  - `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"; npm run typecheck; npx vitest run; npm run build`
+  - `Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai"; python -m pytest tests/test_web_multidevice.py -q`
+  Expected: All Vitest and Playwright assertions pass with zero `pageerror`s.
+- [ ] **Step 3: Run security guidance check**
+  Verify zero `dangerouslySetInnerHTML`, zero unvalidated `launchOttDeepLink` URLs (strict `^https?://`), zero secrets in `web/public` or `web/out`, and safe `textContent`/React JSX escaping on all user inputs.
+- [ ] **Step 4: Commit**
+  Commit `tests/test_web_multidevice.py`.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+1. **Unit & Typecheck (Vitest + TypeScript):**
+   ```powershell
+   Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai\web"
+   npm run typecheck
+   npx vitest run
+   npm run build
+   ```
+2. **Multi-Device Playwright E2E (8 viewports + `/remote/`):**
+   ```powershell
+   Set-Location "c:\Users\anjan\Desktop\TV\home-theatre-ai"
+   python -m pytest tests/test_web_multidevice.py -q
+   ```
+
+### Manual Verification
+1. Open Figma file `mtV0ffSLpu7Ngin3LxgZyV` and review the `Next.js v4 · Ecosystem Screens` page across all 6 device artboards.
+2. Open `web/out/` in a desktop browser, resize across `390x844`, `768x1024`, `1440x900`, and `1920x1080?tv=1`, and test keyboard/D-pad navigation (`Arrow` keys, `Enter`, `Escape`, `/`), the Mobile Filter Bottom Sheet, and `/remote/`.

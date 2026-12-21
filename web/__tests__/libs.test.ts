@@ -1,21 +1,25 @@
-import { describe, expect, it } from "vitest";
-import { PRIMARY_DEFAULT_HASH, hashPassword, verifyPassword } from "../lib/passwordHash";
+import { describe, expect, it, vi } from "vitest";
+import { hashPassword, verifyPassword } from "../lib/passwordHash";
 import {
+  PRIMARY_PROFILE_ID,
   createEmptyProfileData,
   createProfile,
   importProfileJson,
+  migrateAnjaniToPrimary,
   parseRatingsCsv,
   toggleProfileListId,
   updateProfileRating,
 } from "../lib/profileStore";
 import {
   buildTasteModel,
+  calibratedMmr,
   computeMuseDiscoveries,
   rankTasteHome,
   ratingRecencyWeight,
   tasteDailyKey,
 } from "../lib/tasteEngine";
-import { handleSmartBack, newPairCode, normalizeTvKey } from "../lib/tvBridge";
+import { handleSmartBack, launchOttDeepLink, newPairCode, normalizeTvKey } from "../lib/tvBridge";
+import { buildVoiceCommandPayload, parseVoiceCommandPayload } from "../lib/voicePayload";
 import type { Movie } from "../lib/types";
 
 function makeMovie(overrides: Partial<Movie> & { id: number; title: string }): Movie {
@@ -41,7 +45,7 @@ describe("passwordHash", () => {
     const h1 = await hashPassword("my-secret-pass");
     const h2 = await hashPassword("my-secret-pass");
     expect(h1.startsWith("pbkdf2_sha256$100000$")).toBe(true);
-    expect(h1).not.toBe(h2); // random salt per hash
+    expect(h1).not.toBe(h2);
     expect(await verifyPassword("my-secret-pass", h1)).toBe(true);
     expect(await verifyPassword("wrong-pass", h1)).toBe(false);
     expect(await verifyPassword("anything", "not-a-hash")).toBe(false);
@@ -50,13 +54,6 @@ describe("passwordHash", () => {
   it("rejects empty or overlong passwords", async () => {
     await expect(hashPassword("")).rejects.toThrow();
     await expect(hashPassword("a".repeat(129))).rejects.toThrow();
-  });
-
-  it("primary default hash is well-formed PBKDF2-SHA256", () => {
-    const parts = PRIMARY_DEFAULT_HASH.split("$");
-    expect(parts.length).toBe(4);
-    expect(parts[0]).toBe("pbkdf2_sha256");
-    expect(Number(parts[1])).toBe(100000);
   });
 });
 
@@ -72,17 +69,34 @@ describe("tasteEngine", () => {
   ];
 
   it("computes IST daily key rollover correctly", () => {
-    // 18:29 UTC is 23:59 IST same day; 18:31 UTC is 00:01 IST next day
     expect(tasteDailyKey(new Date("2026-12-21T18:29:00Z"))).toBe("2026-12-21");
     expect(tasteDailyKey(new Date("2026-12-21T18:31:00Z"))).toBe("2026-12-22");
   });
 
-  it("decays recency weight monotonically with age", () => {
+  it("decays long-term and short-term recency weights monotonically", () => {
     const now = Date.now();
-    const todayW = ratingRecencyWeight(now, now);
-    const oldW = ratingRecencyWeight(now - 90 * 86400 * 1000, now);
-    expect(todayW).toBeGreaterThan(oldW);
-    expect(oldW).toBeGreaterThanOrEqual(0.35);
+    const todayLong = ratingRecencyWeight(now, now, "long");
+    const oldLong = ratingRecencyWeight(now - 90 * 86400 * 1000, now, "long");
+    const oldShort = ratingRecencyWeight(now - 90 * 86400 * 1000, now, "short");
+    expect(todayLong).toBeGreaterThan(oldLong);
+    expect(oldLong).toBeGreaterThanOrEqual(0.55);
+    expect(oldShort).toBeLessThan(oldLong);
+    expect(oldShort).toBeLessThan(0.5);
+  });
+
+  it("enforces maxPerDirector <= 2 in calibratedMmr", () => {
+    const sameDirMovies = [1, 2, 3, 4].map((id) => ({
+      movie: makeMovie({ id, title: `Film ${id}`, director: "S. S. Rajamouli" }),
+      score: 1 - id * 0.05,
+    }));
+    const otherDirMovie = {
+      movie: makeMovie({ id: 5, title: "Other Film", director: "Trivikram" }),
+      score: 0.6,
+    };
+    const picked = calibratedMmr([...sameDirMovies, otherDirMovie], 5, { maxPerDirector: 2 });
+    const rajamouliCount = picked.filter((m) => m.director === "S. S. Rajamouli").length;
+    expect(rajamouliCount).toBeLessThanOrEqual(2);
+    expect(picked.some((m) => m.id === 5)).toBe(true);
   });
 
   it("excludes disliked, rated, pre-2000, and unreleased items from Taste Home & Muse", () => {
@@ -111,13 +125,43 @@ describe("tasteEngine", () => {
   });
 });
 
-describe("tvBridge", () => {
+describe("tvBridge & voicePayload", () => {
   it("normalizes Android TV confirm/back/digit keys", () => {
     expect(normalizeTvKey("Unknown", 23)).toEqual({ type: "confirm" });
     expect(normalizeTvKey("Unknown", 66)).toEqual({ type: "confirm" });
     expect(normalizeTvKey("Unknown", 160)).toEqual({ type: "confirm" });
     expect(normalizeTvKey("Escape")).toEqual({ type: "back" });
     expect(normalizeTvKey("3")).toEqual({ type: "shortcut", digit: 3 });
+  });
+
+  it("invokes Android TV launchOtt with all 4 arguments (platform, pkg, tvUrl, webUrl)", () => {
+    const launchOtt = vi.fn();
+    const prevWin = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      HTAndroidBridge: { launchOtt },
+    };
+    try {
+      const ok = launchOttDeepLink(
+        "Netflix",
+        "com.netflix.ninja",
+        "netflix://title/81476453",
+        "https://www.netflix.com/title/81476453"
+      );
+      expect(ok).toBe(true);
+      expect(launchOtt).toHaveBeenCalledTimes(1);
+      expect(launchOtt).toHaveBeenCalledWith(
+        "Netflix",
+        "com.netflix.ninja",
+        "netflix://title/81476453",
+        "https://www.netflix.com/title/81476453"
+      );
+    } finally {
+      if (prevWin === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window?: unknown }).window = prevWin;
+      }
+    }
   });
 
   it("handles 3-tier Smart Back priority", () => {
@@ -152,6 +196,19 @@ describe("tvBridge", () => {
       expect(Number(code)).toBeLessThanOrEqual(9999);
     }
   });
+
+  it("unifies canonical and legacy VoiceCommandPayload formats", () => {
+    const now = Date.now();
+    const canonical = buildVoiceCommandPayload("thriller telugu", "remote", now);
+    expect(canonical).not.toBeNull();
+    expect(canonical?.type).toBe("voice_query");
+    expect(canonical?.query).toBe("thriller telugu");
+    expect(parseVoiceCommandPayload(canonical, now)?.query).toBe("thriller telugu");
+    expect(parseVoiceCommandPayload({ text: "comedy under 2 hours", ts: now }, now)?.query).toBe(
+      "comedy under 2 hours"
+    );
+    expect(parseVoiceCommandPayload({ type: "voice_query", query: "   " }, now)).toBeNull();
+  });
 });
 
 describe("parseRatingsCsv", () => {
@@ -166,6 +223,22 @@ describe("parseRatingsCsv", () => {
 });
 
 describe("profileStore invariants", () => {
+  it("uses canonical primary profile id and migrates legacy anjani profile safely", () => {
+    expect(PRIMARY_PROFILE_ID).toBe("primary");
+    const migrated = migrateAnjaniToPrimary([
+      {
+        id: "anjani",
+        name: "Anjani",
+        isPrimary: true,
+        passwordHash: null,
+        data: { ...createEmptyProfileData(), likes: [101] },
+      },
+    ]);
+    expect(migrated.length).toBe(1);
+    expect(migrated[0].id).toBe("primary");
+    expect(migrated[0].data.likes).toContain(101);
+  });
+
   it("keeps likes and dislikes mutually exclusive across rating & toggle updates", () => {
     let p = createProfile("Tester", null);
     p = updateProfileRating(p, 101, 5);

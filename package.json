@@ -1,0 +1,14 @@
+{
+  "name": "home-theatre-ai",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["web"],
+  "scripts": {
+    "dev": "npm run dev --workspace=home-theatre-ai-web",
+    "build": "npm run build --workspace=home-theatre-ai-web",
+    "start": "npm run start --workspace=home-theatre-ai-web",
+    "lint": "npm run lint --workspace=home-theatre-ai-web",
+    "typecheck": "npm run typecheck --workspace=home-theatre-ai-web",
+    "test": "npm run test --workspace=home-theatre-ai-web"
+  }
+}

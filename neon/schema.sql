@@ -28,14 +28,16 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   notes TEXT NOT NULL DEFAULT '',
   custom_data JSONB NOT NULL DEFAULT '{}'::jsonb,
   password_hash TEXT,
+  token_version INT NOT NULL DEFAULT 1,
   is_primary BOOLEAN NOT NULL DEFAULT FALSE,
   sort_order INT NOT NULL DEFAULT 100,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Ensure existing databases gain password_hash without destructive changes
+-- Ensure existing databases gain password_hash and token_version without destructive changes
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1;
 
 -- Guardrail: enforce unique primary profile at the database level
 CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_single_primary
@@ -60,20 +62,20 @@ CREATE TRIGGER trg_profiles_prevent_primary_delete
   FOR EACH ROW EXECUTE FUNCTION public.prevent_primary_delete();
 
 -- Seed first profile: Anjani (always kept first with sort_order = 0, is_primary = true)
+-- Zero default password hashes are committed in source; set via PUT /api/v1/profiles/primary/password.
 INSERT INTO public.profiles (id, display_name, avatar_initials, avatar_color, password_hash, is_primary, sort_order)
 VALUES (
   'primary',
   'Anjani',
   'A',
   '#e66c49',
-  'pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$1c0cd65a52d2b5d1c50d006bcbdff6e49584d5e090cf0cdda358294f793918ec',
+  NULL,
   TRUE,
   0
 )
 ON CONFLICT (id) DO UPDATE
 SET display_name = EXCLUDED.display_name,
     avatar_initials = EXCLUDED.avatar_initials,
-    password_hash = COALESCE(public.profiles.password_hash, EXCLUDED.password_hash),
     is_primary = TRUE,
     sort_order = 0,
     updated_at = now();
@@ -107,10 +109,11 @@ CREATE TABLE IF NOT EXISTS public.profile_movie_lists (
   PRIMARY KEY (profile_id, tmdb_id, list_type)
 );
 
--- 4. Ranked per-profile recommendations snapshot
+-- 4. Ranked per-profile recommendations snapshot (surface-scoped precomputed cache)
 CREATE TABLE IF NOT EXISTS public.profile_recommendations (
   profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   tmdb_id INT NOT NULL,
+  surface TEXT NOT NULL DEFAULT 'home',
   media_type TEXT NOT NULL DEFAULT 'movie',
   title TEXT NOT NULL DEFAULT '',
   score NUMERIC NOT NULL DEFAULT 0,
@@ -118,9 +121,16 @@ CREATE TABLE IF NOT EXISTS public.profile_recommendations (
   reason TEXT NOT NULL DEFAULT '',
   anchor_tmdb_id INT,
   model_version TEXT NOT NULL DEFAULT 'stage0-v1',
+  model_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_stale BOOLEAN NOT NULL DEFAULT FALSE,
   generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (profile_id, tmdb_id)
 );
+
+-- Non-destructive column additions for existing Neon databases
+ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS surface TEXT NOT NULL DEFAULT 'home';
+ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS model_scores JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS is_stale BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 5. Append-only event stream (ratings, likes, dislikes, watched, watchlist, launches, searches)
 CREATE TABLE IF NOT EXISTS public.user_events (
@@ -128,7 +138,7 @@ CREATE TABLE IF NOT EXISTS public.user_events (
   profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
   event_type TEXT NOT NULL CHECK (event_type IN (
     'rate', 'like', 'unlike', 'dislike', 'undislike', 'watch', 'unwatch',
-    'ignore', 'unignore', 'watchlist_add', 'watchlist_remove', 'ott_launch',
+    'ignore', 'unignore', 'dismiss', 'watchlist_add', 'watchlist_remove', 'ott_launch',
     'search', 'skip', 'profile_info_update'
   )),
   tmdb_id INT NOT NULL DEFAULT 0,
@@ -140,7 +150,7 @@ CREATE TABLE IF NOT EXISTS public.user_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 6. Impressions log for recommendation evaluation
+-- 6. Impressions log for recommendation evaluation (dwell-gated + idempotent)
 CREATE TABLE IF NOT EXISTS public.impressions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -151,18 +161,79 @@ CREATE TABLE IF NOT EXISTS public.impressions (
   model_version TEXT NOT NULL DEFAULT 'stage0-v1',
   is_explore BOOLEAN NOT NULL DEFAULT FALSE,
   clicked BOOLEAN NOT NULL DEFAULT FALSE,
+  dwell_ms INT NOT NULL DEFAULT 0,
+  client_impression_id TEXT,
   shown_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 7. Per-profile personalization model state
+CREATE UNIQUE INDEX IF NOT EXISTS uq_impressions_profile_client_id
+  ON public.impressions (profile_id, client_impression_id)
+  WHERE client_impression_id IS NOT NULL;
+
+-- 6b. Refresh token sessions (family-based rotation + replay revocation)
+CREATE TABLE IF NOT EXISTS public.profile_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  family_id UUID NOT NULL,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  refresh_token_hash TEXT NOT NULL UNIQUE,
+  previous_token_hash TEXT,
+  rotated_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL,
+  device_label TEXT NOT NULL DEFAULT 'web',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 6c. Single-use CSPRNG pairing codes for phone remote -> rmt+jwt
+CREATE TABLE IF NOT EXISTS public.pairing_codes (
+  code_hash TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_by_jti TEXT NOT NULL DEFAULT '',
+  consumed_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 7. Per-profile personalization model state (versioned JSONB, zero pickle)
 CREATE TABLE IF NOT EXISTS public.profile_model_state (
   profile_id TEXT PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
   model_version TEXT NOT NULL DEFAULT 'stage0-v1',
   ridge_w JSONB NOT NULL DEFAULT '[]'::jsonb,
   linucb_a JSONB NOT NULL DEFAULT '[]'::jsonb,
   linucb_b JSONB NOT NULL DEFAULT '[]'::jsonb,
+  event_count INT NOT NULL DEFAULT 0,
+  state_meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+  trained_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.profile_model_state ADD COLUMN IF NOT EXISTS event_count INT NOT NULL DEFAULT 0;
+ALTER TABLE public.profile_model_state ADD COLUMN IF NOT EXISTS state_meta JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.profile_model_state ADD COLUMN IF NOT EXISTS trained_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- 7b. Model registry for champion/challenger versioning and offline metric rollback
+CREATE TABLE IF NOT EXISTS public.model_registry (
+  model_version TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'challenger' CHECK (status IN ('champion', 'challenger', 'archived', 'rolled_back')),
+  ctr NUMERIC,
+  ndcg_at_10 NUMERIC,
+  impressions_count INT NOT NULL DEFAULT 0,
+  promoted_at TIMESTAMPTZ,
+  rolled_back_at TIMESTAMPTZ,
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Enforce strictly one active champion model version at the database level
+CREATE UNIQUE INDEX IF NOT EXISTS uq_model_registry_single_champion
+  ON public.model_registry (status)
+  WHERE status = 'champion';
+
+INSERT INTO public.model_registry (model_version, status, notes, promoted_at)
+VALUES
+  ('recsys-v2-multi', 'champion', 'Default multi-model CPU ensemble champion', now()),
+  ('stage0-v1', 'archived', 'Fast Stage 0 fallback baseline', NULL)
+ON CONFLICT (model_version) DO NOTHING;
 
 -- 8. Shared catalog embeddings (exact scan only while K < 10,000)
 CREATE TABLE IF NOT EXISTS public.catalog_embeddings (
@@ -298,8 +369,10 @@ CREATE INDEX IF NOT EXISTS idx_profiles_order ON public.profiles (is_primary DES
 CREATE INDEX IF NOT EXISTS idx_profile_ratings_profile_stars ON public.profile_ratings (profile_id, stars DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_profile_movie_lists_type ON public.profile_movie_lists (profile_id, list_type, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_profile_recs_score ON public.profile_recommendations (profile_id, score DESC);
+CREATE INDEX IF NOT EXISTS idx_profile_recs_surface_fresh ON public.profile_recommendations (profile_id, surface, is_stale, score DESC);
 CREATE INDEX IF NOT EXISTS idx_profile_addons_profile ON public.profile_addons (profile_id, addon_key);
 CREATE INDEX IF NOT EXISTS idx_user_events_profile_time ON public.user_events (profile_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_impressions_profile_time ON public.impressions (profile_id, shown_at DESC);
+CREATE INDEX IF NOT EXISTS idx_impressions_model_version ON public.impressions (model_version, surface, shown_at DESC);
 CREATE INDEX IF NOT EXISTS idx_catalog_movies_lang ON public.catalog_movies (lang_code, vote_average DESC);
 CREATE INDEX IF NOT EXISTS idx_catalog_movies_title_lower ON public.catalog_movies (lower(title));

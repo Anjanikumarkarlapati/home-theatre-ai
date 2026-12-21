@@ -12,13 +12,16 @@ import math
 from typing import Any, Mapping
 
 import numpy as np
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 
 try:
     import xgboost as xgb  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover - optional dependency
     xgb = None
+
+from recsys_eval import stage1_gate_ready
 
 __all__ = [
     "FEATURE_NAMES",
@@ -26,6 +29,7 @@ __all__ = [
     "MIN_GBDT_EVENTS",
     "LinUCBScorer",
     "GBDTMetaRanker",
+    "CalibratedActionHeads",
 ]
 
 FEATURE_NAMES: tuple[str, ...] = (
@@ -69,6 +73,69 @@ class LinUCBScorer:
         self.reg_lambda = float(reg_lambda)
         self._theta: np.ndarray | None = None
         self._a_inv: np.ndarray | None = None
+        self._a_mat: np.ndarray | None = None
+        self._b_vec: np.ndarray | None = None
+
+    def serialize_state(self) -> dict[str, Any]:
+        """Return safe JSON-serializable bandit weights (zero pickle)."""
+        return {
+            "ridge_w": [round(float(x), 6) for x in self._theta.tolist()] if self._theta is not None else [],
+            "linucb_a": (
+                [[round(float(v), 6) for v in row] for row in self._a_mat.tolist()]
+                if self._a_mat is not None
+                else []
+            ),
+            "linucb_b": [round(float(x), 6) for x in self._b_vec.tolist()] if self._b_vec is not None else [],
+        }
+
+    def load_state(self, payload: Mapping[str, Any]) -> bool:
+        """Hydrate bandit matrices from validated JSONB lists."""
+        raw_a = payload.get("linucb_a")
+        raw_b = payload.get("linucb_b")
+        raw_w = payload.get("ridge_w")
+        if not isinstance(raw_a, list) or not isinstance(raw_b, list) or not raw_a or not raw_b:
+            return False
+        try:
+            a_mat = np.asarray(raw_a, dtype=np.float64)
+            b_vec = np.asarray(raw_b, dtype=np.float64)
+        except (TypeError, ValueError):
+            return False
+        if a_mat.ndim != 2 or b_vec.ndim != 1 or a_mat.shape[0] != a_mat.shape[1] or a_mat.shape[0] != b_vec.shape[0]:
+            return False
+        if not (np.all(np.isfinite(a_mat)) and np.all(np.isfinite(b_vec))):
+            return False
+        try:
+            a_inv = np.linalg.inv(a_mat)
+        except np.linalg.LinAlgError:
+            return False
+        if isinstance(raw_w, list) and len(raw_w) == b_vec.shape[0]:
+            try:
+                theta = np.asarray(raw_w, dtype=np.float64)
+                if not np.all(np.isfinite(theta)):
+                    theta = a_inv @ b_vec
+            except (TypeError, ValueError):
+                theta = a_inv @ b_vec
+        else:
+            theta = a_inv @ b_vec
+        self._a_mat = a_mat.astype(np.float32)
+        self._b_vec = b_vec.astype(np.float32)
+        self._a_inv = a_inv.astype(np.float32)
+        self._theta = theta.astype(np.float32)
+        return True
+
+    def score_cached(self, item_matrix: np.ndarray) -> np.ndarray | None:
+        """Fast hot-path scoring using hydrated JSONB matrices without refitting."""
+        if self._theta is None or self._a_inv is None or item_matrix.shape[0] == 0:
+            return None
+        if item_matrix.shape[1] != self._theta.shape[0]:
+            return None
+        x_all = item_matrix.astype(np.float64)
+        theta = self._theta.astype(np.float64)
+        a_inv = self._a_inv.astype(np.float64)
+        mean = x_all @ theta
+        var = np.sum((x_all @ a_inv) * x_all, axis=1)
+        ucb = mean + self.alpha * np.sqrt(np.maximum(0.0, var))
+        return np.clip(ucb, 0.0, 1.0).astype(np.float32)
 
     def fit_and_score(
         self,
@@ -90,6 +157,9 @@ class LinUCBScorer:
             obs_y.append(float(ev["label"]))
 
         if not obs_x:
+            cached = self.score_cached(item_matrix)
+            if cached is not None:
+                return cached
             return np.full(n_items, 0.5, dtype=np.float32)
 
         x_mat = np.stack(obs_x, axis=0).astype(np.float64)
@@ -99,6 +169,8 @@ class LinUCBScorer:
         b_vec = x_mat.T @ y_vec
         a_inv = np.linalg.inv(a_mat)
         theta = a_inv @ b_vec
+        self._a_mat = a_mat.astype(np.float32)
+        self._b_vec = b_vec.astype(np.float32)
         self._a_inv = a_inv.astype(np.float32)
         self._theta = theta.astype(np.float32)
 
@@ -264,3 +336,111 @@ class GBDTMetaRanker:
         alpha = max(0.0, min(1.0, float(blend_with_stage0)))
         combined = (1.0 - alpha) * np.clip(raw, 0.0, 1.0) + alpha * base
         return np.clip(combined, 0.0, 1.0).astype(np.float32)
+
+
+class CalibratedActionHeads:
+    """Offline calibrated binary action heads: P(finish), P(save), P(dismiss).
+
+    Strictly gated behind ``stage1_gate_ready(events, impressions)`` (>= 500 impressions
+    and >= 50 explicit negatives) so small datasets never overfit or leak noisy probabilities.
+    """
+
+    HEAD_EVENTS: dict[str, set[str]] = {
+        "finish": {"watch", "like"},
+        "save": {"watchlist_add"},
+        "dismiss": {"dismiss", "ignore", "dislike", "skip"},
+    }
+
+    def __init__(self) -> None:
+        self.active: bool = False
+        self.heads: dict[str, Any] = {}
+        self.gate_summary: dict[str, Any] = {}
+
+    def fit(
+        self,
+        feature_matrix: np.ndarray,
+        events: list[dict[str, Any]],
+        impressions: list[dict[str, Any]],
+        id_to_idx: Mapping[int, int],
+        *,
+        candidate_metrics: dict[str, float] | None = None,
+        baseline_metrics: dict[str, float] | None = None,
+        seed: int = 42,
+    ) -> dict[str, Any]:
+        ready, summary = stage1_gate_ready(
+            events,
+            impressions,
+            candidate_metrics=candidate_metrics,
+            baseline_metrics=baseline_metrics,
+        )
+        self.gate_summary = summary
+        if not ready:
+            self.active = False
+            self.heads = {}
+            return {"active": False, **summary}
+
+        action_by_item: dict[int, set[str]] = {}
+        for ev in events:
+            mid = int(ev.get("tmdb_id") or ev.get("itemId") or 0)
+            etype = str(ev.get("event_type") or ev.get("type") or "").strip().lower()
+            if mid > 0 and etype:
+                action_by_item.setdefault(mid, set()).add(etype)
+
+        x_rows: list[np.ndarray] = []
+        head_labels: dict[str, list[int]] = {name: [] for name in self.HEAD_EVENTS}
+        for imp in impressions:
+            mid = int(imp.get("tmdb_id") or imp.get("itemId") or 0)
+            idx = id_to_idx.get(mid)
+            if idx is None:
+                continue
+            acts = action_by_item.get(mid, set())
+            x_rows.append(feature_matrix[idx])
+            for head_name, trigger_types in self.HEAD_EVENTS.items():
+                head_labels[head_name].append(1 if (acts & trigger_types) else 0)
+
+        if len(x_rows) < 20:
+            self.active = False
+            self.heads = {}
+            return {"active": False, "reason": "insufficient_matched_impressions", **summary}
+
+        x_mat = np.stack(x_rows, axis=0).astype(np.float32)
+        fitted_heads: dict[str, Any] = {}
+        for head_name, labels in head_labels.items():
+            y = np.asarray(labels, dtype=np.int32)
+            pos_count = int(np.sum(y == 1))
+            neg_count = int(np.sum(y == 0))
+            if pos_count < 3 or neg_count < 3:
+                continue
+            cv_folds = min(3, pos_count, neg_count)
+            base = LogisticRegression(C=1.0, max_iter=200, random_state=seed)
+            clf = CalibratedClassifierCV(base, method="sigmoid", cv=cv_folds)
+            clf.fit(x_mat, y)
+            fitted_heads[head_name] = clf
+
+        self.heads = fitted_heads
+        self.active = bool(fitted_heads)
+        return {
+            "active": self.active,
+            "trained_heads": sorted(fitted_heads.keys()),
+            "rows": len(x_rows),
+            **summary,
+        }
+
+    def predict_proba(self, feature_matrix: np.ndarray) -> dict[str, np.ndarray]:
+        n = feature_matrix.shape[0]
+        if not self.active or n == 0:
+            return {
+                "finish": np.full(n, 0.5, dtype=np.float32),
+                "save": np.full(n, 0.25, dtype=np.float32),
+                "dismiss": np.full(n, 0.1, dtype=np.float32),
+            }
+        out: dict[str, np.ndarray] = {}
+        defaults = {"finish": 0.5, "save": 0.25, "dismiss": 0.1}
+        for head_name, default_val in defaults.items():
+            clf = self.heads.get(head_name)
+            if clf is None:
+                out[head_name] = np.full(n, default_val, dtype=np.float32)
+            else:
+                probs = np.asarray(clf.predict_proba(feature_matrix)[:, 1], dtype=np.float32)
+                out[head_name] = np.clip(probs, 0.0, 1.0)
+        return out

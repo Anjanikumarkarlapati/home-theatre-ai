@@ -43,7 +43,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
+            backend/requirements-pipeline.txt
             requirements-ui.txt
 
       - name: Install test dependencies
@@ -52,7 +52,7 @@ jobs:
           if [ "${{ inputs.playwright }}" = "true" ]; then
             python -m pip install -r requirements-ui.txt pytest
           else
-            python -m pip install -r requirements.txt pytest
+            python -m pip install -r backend/requirements-pipeline.txt pytest
           fi
 
       - name: Cache Chromium

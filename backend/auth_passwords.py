@@ -1,4 +1,12 @@
-"""Salted PBKDF2-SHA256 password hashing and verification for user profiles."""
+"""Argon2id password hashing with transparent PBKDF2-SHA256 upgrade-on-verify.
+
+Security invariants:
+- Zero default password hashes or plaintext passwords exist anywhere in source.
+- New passwords are hashed with Argon2id via `pwdlib` (falls back to PBKDF2-SHA256
+  only if `pwdlib` is not installed in a minimal stdlib environment).
+- Legacy `pbkdf2_sha256$<iters>$<salt>$<dk>` hashes verify in constant time and
+  return an upgraded Argon2id hash via `verify_and_upgrade_password()`.
+"""
 
 from __future__ import annotations
 
@@ -7,56 +15,99 @@ import hmac
 import secrets
 
 DEFAULT_ITERATIONS = 100_000
-_HASH_PREFIX = "pbkdf2_sha256"
+_LEGACY_PREFIX = "pbkdf2_sha256"
 _SALT_BYTES = 16
 _MAX_PASSWORD_LEN = 128
 
-# Default seeded hash for the 'primary' (Anjani) profile. Never store plaintext in code or tests.
-PRIMARY_DEFAULT_HASH = (
-    "pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$"
-    "1c0cd65a52d2b5d1c50d006bcbdff6e49584d5e090cf0cdda358294f793918ec"
-)
+try:
+    from pwdlib import PasswordHash
+    from pwdlib.hashers.argon2 import Argon2Hasher
+
+    _ARGON2_HASHER: PasswordHash | None = PasswordHash((Argon2Hasher(),))
+except ImportError:
+    _ARGON2_HASHER = None
 
 
-def hash_password(password: str, *, iterations: int = DEFAULT_ITERATIONS) -> str:
-    """Hash a non-empty password (any characters/symbols/unicode) with a random salt."""
+def is_legacy_hash(stored_hash: str | None) -> bool:
+    """Return True if stored_hash uses the legacy PBKDF2-SHA256 format."""
+    return isinstance(stored_hash, str) and stored_hash.startswith(f"{_LEGACY_PREFIX}$")
+
+
+def hash_password_pbkdf2(password: str, *, iterations: int = DEFAULT_ITERATIONS) -> str:
+    """Legacy PBKDF2-SHA256 helper retained for test fixtures & minimal stdlib fallback."""
     if not isinstance(password, str) or len(password) == 0 or len(password) > _MAX_PASSWORD_LEN:
         raise ValueError(f"Password must be a string between 1 and {_MAX_PASSWORD_LEN} characters.")
     iters = int(iterations)
     if iters < 1:
         raise ValueError("Iteration count must be a positive integer.")
-
     salt = secrets.token_bytes(_SALT_BYTES)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
-    return f"{_HASH_PREFIX}${iters}${salt.hex()}${dk.hex()}"
+    return f"{_LEGACY_PREFIX}${iters}${salt.hex()}${dk.hex()}"
 
 
-def verify_password(password: str, stored_hash: str | None) -> bool:
-    """Constant-time password check against a stored pbkdf2_sha256 hash string."""
-    if not isinstance(password, str) or not password or len(password) > _MAX_PASSWORD_LEN:
-        return False
-    if not isinstance(stored_hash, str) or not stored_hash:
-        return False
+def hash_password(password: str, *, iterations: int = DEFAULT_ITERATIONS) -> str:
+    """Hash a password (length 1..128) using Argon2id (preferred) or PBKDF2-SHA256 fallback."""
+    if not isinstance(password, str) or len(password) == 0 or len(password) > _MAX_PASSWORD_LEN:
+        raise ValueError(f"Password must be a string between 1 and {_MAX_PASSWORD_LEN} characters.")
+    if _ARGON2_HASHER is not None:
+        return _ARGON2_HASHER.hash(password)
+    return hash_password_pbkdf2(password, iterations=iterations)
 
+
+def _verify_legacy_pbkdf2(password: str, stored_hash: str) -> bool:
     parts = stored_hash.split("$")
     if len(parts) != 4:
         return False
-
     algo, iter_str, salt_hex, dk_hex = parts
-    if algo != _HASH_PREFIX:
+    if algo != _LEGACY_PREFIX:
         return False
-
     try:
         iters = int(iter_str)
-        if iters < 1:
+        if iters < 1 or iters > 2_000_000:
             return False
         salt = bytes.fromhex(salt_hex)
         expected_bytes = bytes.fromhex(dk_hex)
     except ValueError:
         return False
-
     if not salt or not expected_bytes:
         return False
-
     computed = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
     return hmac.compare_digest(computed, expected_bytes)
+
+
+def verify_and_upgrade_password(
+    password: str,
+    stored_hash: str | None,
+) -> tuple[bool, str | None]:
+    """Verify password and return `(matched, upgraded_hash_or_none)`.
+
+    When a legacy `pbkdf2_sha256$` hash matches and Argon2id is available,
+    returns `(True, new_argon2id_hash)` so the caller can persist the upgrade.
+    """
+    if not isinstance(password, str) or not password or len(password) > _MAX_PASSWORD_LEN:
+        return (False, None)
+    if not isinstance(stored_hash, str) or not stored_hash:
+        return (False, None)
+
+    if is_legacy_hash(stored_hash):
+        ok = _verify_legacy_pbkdf2(password, stored_hash)
+        if not ok:
+            return (False, None)
+        if _ARGON2_HASHER is not None:
+            return (True, _ARGON2_HASHER.hash(password))
+        return (True, None)
+
+    if stored_hash.startswith("$argon2") and _ARGON2_HASHER is not None:
+        try:
+            ok, updated = _ARGON2_HASHER.verify_and_update(password, stored_hash)
+            return (bool(ok), updated if ok else None)
+        except Exception:
+            return (False, None)
+
+    return (False, None)
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """Constant-time password check against Argon2id or legacy pbkdf2_sha256 hashes."""
+    matched, _ = verify_and_upgrade_password(password, stored_hash)
+    return matched

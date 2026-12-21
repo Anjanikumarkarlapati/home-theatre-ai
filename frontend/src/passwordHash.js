@@ -1,10 +1,8 @@
 /**
  * Pure Web Crypto PBKDF2-SHA256 password hashing and verification helper.
  * Format: pbkdf2_sha256$<iterations>$<salt_hex>$<dk_hex>
+ * Zero default password hashes are bundled in client code.
  */
-
-export const PRIMARY_DEFAULT_HASH =
-  "pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$1c0cd65a52d2b5d1c50d006bcbdff6e49584d5e090cf0cdda358294f793918ec";
 
 const ITERATIONS = 100000;
 const HASH_SCHEME = "pbkdf2_sha256";

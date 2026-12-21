@@ -1,2 +1,2 @@
--r requirements.txt
+-r backend/requirements-pipeline.txt
 playwright>=1.49

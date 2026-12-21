@@ -1,0 +1,83 @@
+name: Backend CI & HTTPS Deploy Gate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "neon/**"
+      - "recsys_models/**"
+      - "shared/**"
+      - "recsys_contract.py"
+      - "recommender.py"
+      - "social_pulse.py"
+      - "requirements-backend.txt"
+      - ".github/workflows/backend-ci-deploy.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "neon/**"
+      - "recsys_models/**"
+      - "shared/**"
+      - "recsys_contract.py"
+      - "requirements-backend.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    name: Backend Unit & Security Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements-backend.txt"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-backend.txt pytest
+      - name: Run auth, contract, and backend tests
+        env:
+          HT_ENV: test
+          HT_JWT_SECRET: "ci-ephemeral-test-secret-minimum-32-bytes-long-0001"
+        run: |
+          python -m pytest \
+            tests/test_recsys_contract.py \
+            tests/test_auth_passwords.py \
+            tests/test_jwt_auth_schema.py \
+            tests/test_jwt_auth.py \
+            tests/test_social_pulse_provenance.py \
+            tests/test_canonical_dedup.py \
+            tests/test_trending_velocity.py \
+            tests/test_surface_rankers.py \
+            tests/test_docs_canonical_frontend.py \
+            -q
+
+  https-deploy-gate:
+    name: Enforce HTTPS-Only Backend Origin
+    runs-on: ubuntu-latest
+    needs: backend-tests
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production backend URL uses HTTPS (Android TV WebView policy)
+        env:
+          BACKEND_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          url = (os.getenv("BACKEND_URL") or "").strip()
+          if not url:
+              print("No NEXT_PUBLIC_API_BASE_URL configured; running in offline-first LOCAL_ONLY mode.")
+              sys.exit(0)
+          if not url.startswith("https://"):
+              print(f"ERROR: Production backend URL must use https:// (got: {url!r}). "
+                    "Android TV WebView enforces usesCleartextTraffic=false and MIXED_CONTENT_NEVER_ALLOW.")
+              sys.exit(1)
+          print(f"OK: HTTPS backend origin verified ({url}).")
+          PY

@@ -1,5 +1,11 @@
-import { PRIMARY_DEFAULT_HASH } from "./passwordHash";
-import type { CustomMovieItem, Profile, ProfileData, RatingEvent } from "./types";
+import { RECSYS_CONTRACT } from "./recsysContract";
+import type {
+  CustomMovieItem,
+  InProgressEntry,
+  Profile,
+  ProfileData,
+  RatingEvent,
+} from "./types";
 
 const STORAGE_KEY = "ht_profiles_v2";
 const SESSION_UNLOCKED_KEY = "ht_unlocked_profile_id";
@@ -14,7 +20,14 @@ const LEGACY_KEYS = {
   watchlist: "ht_watchlist_v1",
 } as const;
 
-export const PRIMARY_PROFILE_ID = "anjani";
+export const PRIMARY_PROFILE_ID = RECSYS_CONTRACT.primary_profile_id;
+
+export function newClientEventId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `evt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function createEmptyProfileData(): ProfileData {
   return {
@@ -25,6 +38,7 @@ export function createEmptyProfileData(): ProfileData {
     ignored: [],
     watched: [],
     watchlist: [],
+    inProgress: [],
     customItems: [],
     addons: [],
     events: [],
@@ -36,7 +50,7 @@ export function createDefaultPrimaryProfile(): Profile {
     id: PRIMARY_PROFILE_ID,
     name: "Anjani",
     isPrimary: true,
-    passwordHash: PRIMARY_DEFAULT_HASH,
+    passwordHash: null,
     createdAt: 0,
     data: createEmptyProfileData(),
   };
@@ -63,6 +77,70 @@ function uniqPositiveInts(arr: unknown): number[] {
     }
   }
   return out;
+}
+
+function normalizeInProgress(arr: unknown): InProgressEntry[] {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set<number>();
+  const out: InProgressEntry[] = [];
+  for (const raw of arr) {
+    if (!raw || typeof raw !== "object") continue;
+    const rec = raw as Partial<InProgressEntry>;
+    const movieId = Number(rec.movie_id);
+    if (!Number.isInteger(movieId) || movieId <= 0 || seen.has(movieId)) continue;
+    seen.add(movieId);
+    out.push({
+      movie_id: movieId,
+      platform: typeof rec.platform === "string" && rec.platform.trim() ? rec.platform.trim() : "OTT",
+      launched_at: Number(rec.launched_at) || Date.now(),
+    });
+  }
+  return out.sort((a, b) => b.launched_at - a.launched_at);
+}
+
+/**
+ * Unsynced-preserving ring buffer:
+ * - Never drops `synced !== true` events until `hardCap` is exceeded.
+ * - Between `softCap` and `hardCap`, evicts oldest `synced === true` events first.
+ */
+export function appendEventWithRingCap(
+  events: RatingEvent[],
+  next: RatingEvent,
+  softCap: number = RECSYS_CONTRACT.local_event_ring_capacity,
+  hardCap: number = RECSYS_CONTRACT.local_event_ring_hard_cap
+): { events: RatingEvent[]; droppedUnsynced: number } {
+  const stamped: RatingEvent = {
+    ...next,
+    client_event_id: next.client_event_id || newClientEventId(),
+    synced: next.synced ?? false,
+  };
+  const buf = [...events, stamped];
+  let droppedUnsynced = 0;
+
+  if (buf.length > softCap) {
+    // Evict oldest synced events first
+    const kept: RatingEvent[] = [];
+    let excess = buf.length - softCap;
+    for (const ev of buf) {
+      if (excess > 0 && ev.synced === true) {
+        excess -= 1;
+        continue;
+      }
+      kept.push(ev);
+    }
+    buf.length = 0;
+    buf.push(...kept);
+  }
+
+  if (buf.length > hardCap) {
+    const overflow = buf.length - hardCap;
+    const evicted = buf.splice(0, overflow);
+    for (const ev of evicted) {
+      if (ev.synced !== true) droppedUnsynced += 1;
+    }
+  }
+
+  return { events: buf, droppedUnsynced };
 }
 
 function migrateLegacyData(): ProfileData | null {
@@ -102,6 +180,7 @@ function migrateLegacyData(): ProfileData | null {
     ignored: uniqPositiveInts(safeParseJson(ignoredRaw, [])),
     watched: uniqPositiveInts(safeParseJson(watchedRaw, [])),
     watchlist: uniqPositiveInts(safeParseJson(watchlistRaw, [])),
+    inProgress: [],
     customItems: [],
     addons: [],
     events: [],
@@ -109,18 +188,21 @@ function migrateLegacyData(): ProfileData | null {
 }
 
 function normalizeProfile(raw: Partial<Profile>): Profile {
-  const isPrimary = raw.id === PRIMARY_PROFILE_ID || Boolean(raw.isPrimary);
+  const rawId = String(raw.id || `p_${Date.now()}`);
+  const id = rawId === "anjani" ? PRIMARY_PROFILE_ID : rawId;
+  const isPrimary = id === PRIMARY_PROFILE_ID || Boolean(raw.isPrimary);
   const data = raw.data || createEmptyProfileData();
+  const validHash =
+    typeof raw.passwordHash === "string" &&
+    (raw.passwordHash.startsWith("pbkdf2_sha256$") || raw.passwordHash.startsWith("$argon2"))
+      ? raw.passwordHash
+      : null;
+
   return {
-    id: String(raw.id || `p_${Date.now()}`),
-    name: String(raw.name || "Profile").trim().slice(0, 40) || "Profile",
+    id,
+    name: String(raw.name || (isPrimary ? "Anjani" : "Profile")).trim().slice(0, 40) || "Profile",
     isPrimary,
-    passwordHash:
-      typeof raw.passwordHash === "string" && raw.passwordHash.startsWith("pbkdf2_sha256$")
-        ? raw.passwordHash
-        : isPrimary
-          ? PRIMARY_DEFAULT_HASH
-          : null,
+    passwordHash: validHash,
     createdAt: Number(raw.createdAt) || Date.now(),
     data: {
       ratings: typeof data.ratings === "object" && data.ratings ? { ...data.ratings } : {},
@@ -130,6 +212,7 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
       ignored: uniqPositiveInts(data.ignored),
       watched: uniqPositiveInts(data.watched),
       watchlist: uniqPositiveInts(data.watchlist),
+      inProgress: normalizeInProgress(data.inProgress),
       customItems: Array.isArray(data.customItems) ? data.customItems : [],
       addons: Array.isArray(data.addons) ? data.addons.map(String) : [],
       events: Array.isArray(data.events) ? data.events : [],
@@ -137,20 +220,111 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
   };
 }
 
+function mergeProfileData(base: ProfileData, incoming: ProfileData): ProfileData {
+  const ratings = { ...base.ratings };
+  const ratingTs = { ...base.ratingTs };
+  for (const [k, stars] of Object.entries(incoming.ratings || {})) {
+    const incTs = incoming.ratingTs?.[k] || 0;
+    const baseTs = ratingTs[k] || 0;
+    if (!(k in ratings) || incTs >= baseTs) {
+      ratings[k] = stars;
+      if (incTs > 0) ratingTs[k] = incTs;
+    }
+  }
+  const seenEvents = new Set<string>();
+  const mergedEvents: RatingEvent[] = [];
+  for (const ev of [...(base.events || []), ...(incoming.events || [])]) {
+    const key = ev.client_event_id || `${ev.item_id}:${ev.type}:${ev.ts}:${ev.value ?? ""}`;
+    if (seenEvents.has(key)) continue;
+    seenEvents.add(key);
+    mergedEvents.push(ev);
+  }
+  const seenCustom = new Set<number>();
+  const mergedCustom: CustomMovieItem[] = [];
+  for (const item of [...(base.customItems || []), ...(incoming.customItems || [])]) {
+    if (seenCustom.has(item.id)) continue;
+    seenCustom.add(item.id);
+    mergedCustom.push(item);
+  }
+  return {
+    ratings,
+    ratingTs,
+    likes: uniqPositiveInts([...(base.likes || []), ...(incoming.likes || [])]),
+    dislikes: uniqPositiveInts([...(base.dislikes || []), ...(incoming.dislikes || [])]),
+    ignored: uniqPositiveInts([...(base.ignored || []), ...(incoming.ignored || [])]),
+    watched: uniqPositiveInts([...(base.watched || []), ...(incoming.watched || [])]),
+    watchlist: uniqPositiveInts([...(base.watchlist || []), ...(incoming.watchlist || [])]),
+    inProgress: normalizeInProgress([...(base.inProgress || []), ...(incoming.inProgress || [])]),
+    customItems: mergedCustom,
+    addons: Array.from(new Set([...(base.addons || []), ...(incoming.addons || [])])),
+    events: mergedEvents,
+  };
+}
+
+/**
+ * Deterministically migrate legacy `"anjani"` profile records to `"primary"` without
+ * creating duplicate primary entries or losing ratings/history.
+ */
+export function migrateAnjaniToPrimary(rawProfiles: Partial<Profile>[]): Profile[] {
+  const normalized = rawProfiles.map(normalizeProfile);
+  const primaryCandidates: Profile[] = [];
+  const others: Profile[] = [];
+  const seenOther = new Set<string>();
+
+  for (const p of normalized) {
+    if (p.id === PRIMARY_PROFILE_ID) {
+      primaryCandidates.push(p);
+    } else if (!seenOther.has(p.id)) {
+      seenOther.add(p.id);
+      others.push({ ...p, isPrimary: false });
+    }
+  }
+
+  let primary: Profile;
+  if (primaryCandidates.length === 0) {
+    primary = createDefaultPrimaryProfile();
+  } else {
+    primary = { ...primaryCandidates[0], id: PRIMARY_PROFILE_ID, isPrimary: true };
+    for (let i = 1; i < primaryCandidates.length; i++) {
+      const next = primaryCandidates[i];
+      primary = {
+        ...primary,
+        name: primary.name || next.name,
+        passwordHash: primary.passwordHash || next.passwordHash,
+        createdAt: Math.min(primary.createdAt || Date.now(), next.createdAt || Date.now()),
+        data: mergeProfileData(primary.data, next.data),
+      };
+    }
+  }
+
+  return [primary, ...others];
+}
+
 export function loadProfiles(): Profile[] {
   if (typeof window === "undefined") {
     return [createDefaultPrimaryProfile()];
   }
+
+  // Rewrite legacy unlocked session key from "anjani" -> "primary"
+  try {
+    if (window.sessionStorage.getItem(SESSION_UNLOCKED_KEY) === "anjani") {
+      window.sessionStorage.setItem(SESSION_UNLOCKED_KEY, PRIMARY_PROFILE_ID);
+    }
+  } catch {
+    // ignore storage errors
+  }
+
   const stored = safeParseJson<Partial<Profile>[] | null>(
     window.localStorage.getItem(STORAGE_KEY),
     null
   );
   if (Array.isArray(stored) && stored.length > 0) {
-    const normalized = stored.map(normalizeProfile);
-    if (!normalized.some((p) => p.id === PRIMARY_PROFILE_ID)) {
-      normalized.unshift(createDefaultPrimaryProfile());
+    const hadAnjani = stored.some((p) => p?.id === "anjani");
+    const migrated = migrateAnjaniToPrimary(stored);
+    if (hadAnjani) {
+      saveProfiles(migrated);
     }
-    return normalized;
+    return migrated;
   }
 
   const primary = createDefaultPrimaryProfile();
@@ -173,7 +347,12 @@ export function saveProfiles(profiles: Profile[]): void {
 export function getUnlockedProfileId(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.sessionStorage.getItem(SESSION_UNLOCKED_KEY);
+    const raw = window.sessionStorage.getItem(SESSION_UNLOCKED_KEY);
+    if (raw === "anjani") {
+      window.sessionStorage.setItem(SESSION_UNLOCKED_KEY, PRIMARY_PROFILE_ID);
+      return PRIMARY_PROFILE_ID;
+    }
+    return raw;
   } catch {
     return null;
   }
@@ -183,7 +362,8 @@ export function setUnlockedProfileId(profileId: string | null): void {
   if (typeof window === "undefined") return;
   try {
     if (profileId) {
-      window.sessionStorage.setItem(SESSION_UNLOCKED_KEY, profileId);
+      const canonical = profileId === "anjani" ? PRIMARY_PROFILE_ID : profileId;
+      window.sessionStorage.setItem(SESSION_UNLOCKED_KEY, canonical);
     } else {
       window.sessionStorage.removeItem(SESSION_UNLOCKED_KEY);
     }
@@ -237,11 +417,15 @@ export function updateProfileRating(
   }
 
   const event: RatingEvent = {
+    client_event_id: newClientEventId(),
     item_id: movieId,
     type: "rate",
     value: stars >= 1 && stars <= 5 ? Math.round(stars) : 0,
     ts: nowMs,
+    synced: false,
   };
+
+  const { events } = appendEventWithRingCap(profile.data.events, event);
 
   return {
     ...profile,
@@ -251,7 +435,39 @@ export function updateProfileRating(
       ratingTs: nextTs,
       likes: Array.from(likes),
       dislikes: Array.from(dislikes),
-      events: [...profile.data.events.slice(-499), event],
+      events,
+    },
+  };
+}
+
+export function recordInProgress(
+  profile: Profile,
+  movieId: number,
+  platform: string,
+  nowMs: number = Date.now()
+): Profile {
+  const existing = profile.data.inProgress || [];
+  const nextInProgress: InProgressEntry[] = [
+    { movie_id: movieId, platform: platform || "OTT", launched_at: nowMs },
+    ...existing.filter((e) => e.movie_id !== movieId),
+  ].slice(0, 20);
+
+  const event: RatingEvent = {
+    client_event_id: newClientEventId(),
+    item_id: movieId,
+    type: "ott_launch",
+    meta: { platform: platform || "OTT" },
+    ts: nowMs,
+    synced: false,
+  };
+  const { events } = appendEventWithRingCap(profile.data.events, event);
+
+  return {
+    ...profile,
+    data: {
+      ...profile.data,
+      inProgress: nextInProgress,
+      events,
     },
   };
 }
@@ -274,16 +490,27 @@ export function toggleProfileListId(
     updates.dislikes = profile.data.dislikes.filter((id) => id !== movieId);
   }
 
+  // Clear Continue Watching when user marks watched, ignored/dismissed, or disliked
+  if (adding && (field === "watched" || field === "ignored" || field === "dislikes")) {
+    updates.inProgress = (profile.data.inProgress || []).filter((e) => e.movie_id !== movieId);
+  }
+
   const eventMap: Record<typeof field, RatingEvent["type"] | null> = {
     likes: adding ? "like" : "unlike",
     dislikes: adding ? "dislike" : null,
-    ignored: adding ? "ignore" : null,
+    ignored: adding ? "dismiss" : "unignore",
     watched: adding ? "watch" : "unwatch",
-    watchlist: null,
+    watchlist: adding ? "watchlist" : "unwatchlist",
   };
   const evType = eventMap[field];
   const nextEvents = evType
-    ? [...profile.data.events.slice(-499), { item_id: movieId, type: evType, ts: nowMs }]
+    ? appendEventWithRingCap(profile.data.events, {
+        client_event_id: newClientEventId(),
+        item_id: movieId,
+        type: evType,
+        ts: nowMs,
+        synced: false,
+      }).events
     : profile.data.events;
 
   return {
@@ -292,6 +519,71 @@ export function toggleProfileListId(
       ...profile.data,
       ...updates,
       events: nextEvents,
+    },
+  };
+}
+
+export function recordMovieOpen(
+  profile: Profile,
+  movieId: number,
+  surface: string = "catalog",
+  nowMs: number = Date.now()
+): Profile {
+  const recent = profile.data.events[profile.data.events.length - 1];
+  if (
+    recent &&
+    recent.type === "movie_open" &&
+    recent.item_id === movieId &&
+    nowMs - recent.ts < 30_000
+  ) {
+    return profile;
+  }
+  const { events } = appendEventWithRingCap(profile.data.events, {
+    client_event_id: newClientEventId(),
+    item_id: movieId,
+    type: "movie_open",
+    meta: { surface },
+    ts: nowMs,
+    synced: false,
+  });
+  return {
+    ...profile,
+    data: {
+      ...profile.data,
+      events,
+    },
+  };
+}
+
+export function recordSearchEvent(
+  profile: Profile,
+  query: string,
+  nowMs: number = Date.now()
+): Profile {
+  const cleaned = query.trim().slice(0, 120);
+  if (cleaned.length < 2) return profile;
+  const recent = profile.data.events[profile.data.events.length - 1];
+  if (
+    recent &&
+    recent.type === "search" &&
+    String(recent.meta?.query || "").toLowerCase() === cleaned.toLowerCase() &&
+    nowMs - recent.ts < 60_000
+  ) {
+    return profile;
+  }
+  const { events } = appendEventWithRingCap(profile.data.events, {
+    client_event_id: newClientEventId(),
+    item_id: 0,
+    type: "search",
+    meta: { query: cleaned },
+    ts: nowMs,
+    synced: false,
+  });
+  return {
+    ...profile,
+    data: {
+      ...profile.data,
+      events,
     },
   };
 }
@@ -356,6 +648,7 @@ export function importProfileJson(raw: string): Partial<ProfileData> | null {
     ignored: uniqPositiveInts(src.ignored),
     watched: uniqPositiveInts(src.watched),
     watchlist: uniqPositiveInts(src.watchlist),
+    inProgress: normalizeInProgress(src.inProgress),
     customItems: Array.isArray(src.customItems) ? (src.customItems as CustomMovieItem[]) : [],
     addons: Array.isArray(src.addons) ? src.addons.map(String) : [],
   };

@@ -1,0 +1,47 @@
+{
+  "primary_profile_id": "primary",
+  "recency_half_life_days_long": 180,
+  "recency_floor_long": 0.55,
+  "recency_half_life_days_short": 45,
+  "recency_floor_short": 0.20,
+  "daily_rotation_band_width": 0.16,
+  "preview_debounce_ms": 400,
+  "dwell_impression_ms": 1500,
+  "min_release_year": 2000,
+  "director_fatigue_cap_per_rail": 2,
+  "max_event_meta_bytes": 4096,
+  "local_event_ring_capacity": 2000,
+  "local_event_ring_hard_cap": 5000,
+  "surface_configs": {
+    "home": {
+      "weights": { "quality": 0.34, "affinity": 0.52, "freshness": 0.08, "velocity": 0.06 },
+      "max_per_director": 2,
+      "strict_max_runtime": null
+    },
+    "muse": {
+      "weights": { "quality": 0.34, "bridge": 0.30, "novelty": 0.36 },
+      "max_per_director": 2,
+      "strict_max_runtime": null
+    },
+    "continue_watching": {
+      "weights": { "recency": 1.0 },
+      "max_per_director": 2,
+      "strict_max_runtime": null
+    },
+    "weeknight_sub2h": {
+      "weights": { "quality": 0.40, "affinity": 0.48, "freshness": 0.12 },
+      "max_per_director": 2,
+      "strict_max_runtime": 120
+    },
+    "trending_velocity": {
+      "weights": { "velocity": 0.58, "quality": 0.24, "freshness": 0.18 },
+      "max_per_director": 2,
+      "strict_max_runtime": null
+    },
+    "because_you_watched": {
+      "weights": { "anchor_similarity": 0.62, "quality": 0.28, "affinity": 0.10 },
+      "max_per_director": 2,
+      "strict_max_runtime": null
+    }
+  }
+}

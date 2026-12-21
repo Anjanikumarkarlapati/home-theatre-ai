@@ -1,3 +1,4 @@
+import { authFetch } from "./authClient";
 import type { CatalogMeta, ConciergeResponse, Movie, Profile, VoiceConfig } from "./types";
 
 export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
@@ -11,24 +12,19 @@ export function getApiBase(): string {
   return (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 }
 
-function getApiToken(): string {
-  return (process.env.NEXT_PUBLIC_API_TOKEN || "").trim();
-}
-
 export function getVoiceConfig(): VoiceConfig {
   return {
     supabaseUrl: (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, ""),
     supabaseKey: (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim(),
     hotlineNumber: (process.env.NEXT_PUBLIC_HOTLINE_NUMBER || "").trim(),
-    fixedCode: (process.env.NEXT_PUBLIC_FIXED_PAIR_CODE || "").trim(),
   };
 }
 
-function buildHeaders(): HeadersInit {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getApiToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
+function buildJsonHeaders(): HeadersInit {
+  return {
+    "Content-Type": "application/json",
+    "X-Requested-With": "HomeTheatreAI",
+  };
 }
 
 export class ApiError extends Error {
@@ -51,11 +47,9 @@ export async function checkApiHealth(): Promise<{ status: string }> {
 }
 
 export async function fetchRemoteProfiles(): Promise<Profile[]> {
-  const res = await fetch(`${getApiBase()}/api/v1/profiles`, {
+  const res = await authFetch(`${getApiBase()}/api/v1/profiles`, {
     method: "GET",
-    mode: "cors",
-    credentials: "omit",
-    headers: buildHeaders(),
+    headers: buildJsonHeaders(),
   });
   if (!res.ok) throw new ApiError(`Profiles fetch failed (${res.status})`, res.status);
   return res.json() as Promise<Profile[]>;
@@ -67,13 +61,11 @@ export async function saveProfileRating(
   stars: number
 ): Promise<unknown> {
   const method = stars > 0 ? "PUT" : "DELETE";
-  const res = await fetch(
+  const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/ratings/${encodeURIComponent(String(tmdbId))}`,
     {
       method,
-      mode: "cors",
-      credentials: "omit",
-      headers: buildHeaders(),
+      headers: buildJsonHeaders(),
       body: stars > 0 ? JSON.stringify({ stars }) : undefined,
     }
   );
@@ -85,13 +77,11 @@ export async function generateRecommendations(
   profileId: string,
   payload: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> {
-  const res = await fetch(
+  const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/recommendations/generate`,
     {
       method: "POST",
-      mode: "cors",
-      credentials: "omit",
-      headers: buildHeaders(),
+      headers: buildJsonHeaders(),
       body: JSON.stringify(payload),
     }
   );
@@ -104,13 +94,11 @@ export async function askConcierge(
   query: string,
   filters: Record<string, unknown> = {}
 ): Promise<ConciergeResponse> {
-  const res = await fetch(
+  const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/concierge`,
     {
       method: "POST",
-      mode: "cors",
-      credentials: "omit",
-      headers: buildHeaders(),
+      headers: buildJsonHeaders(),
       body: JSON.stringify({ query, filters, top_k: 8, use_llm: false }),
     }
   );
@@ -119,34 +107,38 @@ export async function askConcierge(
 }
 
 export async function postEventsBatch(
-  profileId: string,
   events: Array<Record<string, unknown>>
-): Promise<unknown> {
-  const res = await fetch(
-    `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/events/batch`,
-    {
-      method: "POST",
-      mode: "cors",
-      credentials: "omit",
-      headers: buildHeaders(),
-      body: JSON.stringify({ events }),
-    }
-  );
+): Promise<{ accepted: number; acked_ids?: string[] }> {
+  const res = await authFetch(`${getApiBase()}/api/v1/events/batch`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify({ events }),
+  });
   if (!res.ok) throw new ApiError(`Events batch failed (${res.status})`, res.status);
-  return res.json();
+  return res.json() as Promise<{ accepted: number; acked_ids?: string[] }>;
+}
+
+export async function postImpressionsBatch(
+  impressions: Array<Record<string, unknown>>
+): Promise<{ accepted: number; acked_ids?: string[] }> {
+  const res = await authFetch(`${getApiBase()}/api/v1/impressions/batch`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify({ impressions }),
+  });
+  if (!res.ok) throw new ApiError(`Impressions batch failed (${res.status})`, res.status);
+  return res.json() as Promise<{ accepted: number; acked_ids?: string[] }>;
 }
 
 export async function verifyProfilePasswordRemote(
   profileId: string,
   password: string
 ): Promise<{ verified: boolean }> {
-  const res = await fetch(
+  const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/verify-password`,
     {
       method: "POST",
-      mode: "cors",
-      credentials: "omit",
-      headers: buildHeaders(),
+      headers: buildJsonHeaders(),
       body: JSON.stringify({ password }),
     }
   );
@@ -156,16 +148,17 @@ export async function verifyProfilePasswordRemote(
 
 export async function setProfilePasswordRemote(
   profileId: string,
-  password: string
+  password: string,
+  currentPassword?: string
 ): Promise<unknown> {
-  const res = await fetch(
+  const body: Record<string, string> = { password };
+  if (currentPassword) body.current_password = currentPassword;
+  const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/password`,
     {
       method: "PUT",
-      mode: "cors",
-      credentials: "omit",
-      headers: buildHeaders(),
-      body: JSON.stringify({ password }),
+      headers: buildJsonHeaders(),
+      body: JSON.stringify(body),
     }
   );
   if (!res.ok) throw new ApiError(`Password update failed (${res.status})`, res.status);

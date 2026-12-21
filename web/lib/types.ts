@@ -16,6 +16,9 @@ export interface MovieSocial {
   sentiment?: string;
   summary?: string;
   badge?: string;
+  velocity_score?: number | null;
+  rank_delta?: number | null;
+  trend_badge?: "rising" | "steady" | "falling" | null;
   [key: string]: unknown;
 }
 
@@ -64,6 +67,8 @@ export interface Movie {
   fan_consensus?: string;
   buzz_source?: string;
   real_buzz_mentions?: number;
+  entity_id?: string;
+  audio_langs?: string[];
   actions: MovieAction[];
   social: MovieSocial;
   classifier: MovieClassifier;
@@ -87,10 +92,45 @@ export interface CatalogMeta {
 }
 
 export interface RatingEvent {
+  client_event_id?: string;
   item_id: number;
-  type: "rate" | "like" | "unlike" | "dislike" | "ignore" | "watch" | "unwatch";
+  type:
+    | "rate"
+    | "like"
+    | "unlike"
+    | "dislike"
+    | "ignore"
+    | "unignore"
+    | "dismiss"
+    | "watch"
+    | "unwatch"
+    | "watchlist"
+    | "unwatchlist"
+    | "movie_open"
+    | "ott_launch"
+    | "search"
+    | "skip";
   value?: number;
+  meta?: Record<string, unknown>;
   ts: number;
+  synced?: boolean;
+}
+
+export interface InProgressEntry {
+  movie_id: number;
+  platform: string;
+  launched_at: number;
+}
+
+export interface QueuedImpression {
+  client_impression_id: string;
+  tmdb_id: number;
+  surface: string;
+  position: number;
+  dwell_ms: number;
+  clicked: boolean;
+  shown_at: number;
+  synced?: boolean;
 }
 
 export interface CustomMovieItem {
@@ -112,6 +152,7 @@ export interface ProfileData {
   ignored: number[];
   watched: number[];
   watchlist: number[];
+  inProgress?: InProgressEntry[];
   customItems: CustomMovieItem[];
   addons: string[];
   events: RatingEvent[];
@@ -134,6 +175,19 @@ export interface MusePick {
   anchorId: number | null;
   anchorTitle: string | null;
   museReason: string;
+  availableInIndia: boolean;
+  primaryOtt: string | null;
+  availabilityMessage: string;
+}
+
+export interface RankedCard {
+  movie: Movie;
+  score: number;
+  reason?: string;
+  surface: string;
+  availableInIndia?: boolean;
+  primaryOtt?: string | null;
+  availabilityMessage?: string;
 }
 
 export interface ConciergeResponse {
@@ -144,6 +198,16 @@ export interface ConciergeResponse {
     score?: number;
     reason?: string;
   }>;
+  muse_discoveries?: Array<{
+    tmdb_id: number;
+    title: string;
+    score?: number;
+    novelty_score?: number;
+    bridge_score?: number;
+    anchor_id?: number | null;
+    anchor_title?: string | null;
+    muse_reason?: string;
+  }>;
   summary?: string;
 }
 
@@ -153,13 +217,16 @@ export interface TasteModel {
   moodWeights: Record<string, number>;
   langWeights: Record<string, number>;
   directorWeights: Record<string, number>;
+  platformWeights: Record<string, number>;
   positiveIds: Set<number>;
   negativeIds: Set<number>;
   excludedIds: Set<number>;
   ratedCount: number;
+  signalCount: number;
   dominantGenre: string | null;
   dominantMood: string | null;
   dominantLang: string | null;
+  dominantPlatform: string | null;
   dnaTags: string[];
 }
 
@@ -167,5 +234,11 @@ export interface VoiceConfig {
   supabaseUrl: string;
   supabaseKey: string;
   hotlineNumber: string;
-  fixedCode: string;
+}
+
+export interface VoiceCommandPayload {
+  type: "voice_query";
+  query: string;
+  ts: number;
+  source: "remote" | "agentphone" | "tv";
 }

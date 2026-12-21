@@ -376,9 +376,11 @@ def main() -> int:
     sa = report["seed_anchors"]
     print(f"  seed anchors {sa['in_bucket']}/{sa['checked']} in bucket ({sa['ratio']:.0%})")
     st = report["structural"]
-    print(f"  structural: {'OK' if st['ok'] else f'{len(st['issues'])} issue(s)'}")
+    st_summary = "OK" if st["ok"] else f"{len(st['issues'])} issue(s)"
+    print(f"  structural: {st_summary}")
     pa = report.get("platform_alignment") or {}
-    print(f"  OTT alignment: {'OK' if pa.get('ok', True) else f'{len(pa['issues'])} issue(s)'}")
+    pa_summary = "OK" if pa.get("ok", True) else f"{len(pa['issues'])} issue(s)"
+    print(f"  OTT alignment: {pa_summary}")
     # social-gold holdout results, when the fixture exists
     sg = report.get("social_gold")
     if sg:

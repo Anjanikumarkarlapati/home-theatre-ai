@@ -11,7 +11,33 @@ import math
 from collections import Counter
 from typing import Any, Callable
 
-from scipy.stats import spearmanr
+from datetime import datetime, timezone
+
+try:
+    from scipy.stats import spearmanr  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover - optional dependency
+    spearmanr = None
+
+
+def _parse_event_ts(raw: Any) -> int:
+    try:
+        from recsys_models._features import parse_ts
+        return int(parse_ts(raw))
+    except Exception:
+        if isinstance(raw, (int, float)):
+            return int(raw)
+        if isinstance(raw, str) and raw.strip():
+            s = raw.strip()
+            if s.isdigit():
+                return int(s)
+            try:
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return int(dt.timestamp())
+            except ValueError:
+                return 0
+        return 0
 
 
 def _genre_dist(items: list[dict[str, Any]]) -> dict[str, float]:
@@ -62,8 +88,13 @@ def temporal_cv(
 ) -> dict[str, Any]:
     """Expanding-window chronological CV; future events never enter training history."""
     ordered = sorted(
-        [e for e in events if e.get("itemId") and e.get("ts") is not None],
-        key=lambda e: int(e["ts"]),
+        [
+            e
+            for e in events
+            if (e.get("itemId") or e.get("tmdb_id"))
+            and (e.get("ts") is not None or e.get("created_at") is not None)
+        ],
+        key=lambda e: _parse_event_ts(e.get("ts") if e.get("ts") is not None else e.get("created_at")),
     )
     if len(ordered) <= min_train or not catalog_items:
         return {
@@ -94,7 +125,7 @@ def temporal_cv(
     for idx in range(min_train, len(ordered)):
         train_ev = ordered[:idx]
         target = ordered[idx]
-        tid = int(target["itemId"])
+        tid = int(target.get("itemId") or target.get("tmdb_id") or 0)
         if tid not in item_by_id:
             continue
 
@@ -104,9 +135,10 @@ def temporal_cv(
         top_ids = [int(m["id"]) for m in top_k]
         recommended_ids.update(top_ids)
 
+        ttype = target.get("type") or target.get("event_type")
         is_pos = (
-            target.get("type") in ("like", "watch", "watchlist_add")
-            or (target.get("type") == "rate" and float(target.get("value") or 0.0) >= 4.0)
+            ttype in ("like", "watch", "watchlist_add")
+            or (ttype == "rate" and float(target.get("value") or 0.0) >= 4.0)
         )
         if is_pos:
             if tid in top_ids:
@@ -117,15 +149,18 @@ def temporal_cv(
                 ndcgs.append(0.0)
                 hits.append(0.0)
 
-        if target.get("type") == "rate" and target.get("value") is not None:
+        if ttype == "rate" and target.get("value") is not None:
             y_true.append(float(target["value"]))
             y_pred.append(float(scores.get(tid, 0.0)))
 
         train_pos_items = [
-            item_by_id[int(e["itemId"])]
+            item_by_id[int(e.get("itemId") or e.get("tmdb_id") or 0)]
             for e in train_ev
-            if int(e["itemId"]) in item_by_id
-            and (e.get("type") in ("like", "watch") or (e.get("type") == "rate" and float(e.get("value") or 0.0) >= 4.0))
+            if int(e.get("itemId") or e.get("tmdb_id") or 0) in item_by_id
+            and (
+                (e.get("type") or e.get("event_type")) in ("like", "watch")
+                or ((e.get("type") or e.get("event_type")) == "rate" and float(e.get("value") or 0.0) >= 4.0)
+            )
         ]
         kls.append(_kl_divergence(_genre_dist(train_pos_items), _genre_dist(top_k)))
         ilds.append(_ild(top_k))
@@ -134,7 +169,7 @@ def temporal_cv(
 
     mae = (sum(abs(a - b) for a, b in zip(y_true, y_pred)) / len(y_true)) if y_true else 0.0
     sp_corr = 0.0
-    if len(y_true) >= 3 and len(set(y_true)) > 1 and len(set(y_pred)) > 1:
+    if spearmanr is not None and len(y_true) >= 3 and len(set(y_true)) > 1 and len(set(y_pred)) > 1:
         corr_val = spearmanr(y_true, y_pred).statistic
         sp_corr = 0.0 if math.isnan(corr_val) else float(corr_val)
 
@@ -163,13 +198,13 @@ def stage1_gate_ready(
     min_negatives: int = 50,
     max_regression: float = 0.02,
 ) -> tuple[bool, dict[str, Any]]:
-    """Gate promotion of shadow Stage 1 LightGBM/CatBoost reranker over Stage 0 linear+LinUCB."""
+    """Gate promotion of shadow Stage 1 LightGBM/CatBoost/Calibrated heads over Stage 0 linear+LinUCB."""
     imp_count = len(impressions)
     neg_count = sum(
         1
         for e in events
-        if e.get("type") in ("ignore", "skip")
-        or (e.get("type") == "rate" and float(e.get("value") or 0.0) <= 2.0)
+        if (e.get("type") or e.get("event_type")) in ("ignore", "skip", "dismiss", "dislike")
+        or ((e.get("type") or e.get("event_type")) == "rate" and float(e.get("value") or 0.0) <= 2.0)
     ) + sum(1 for imp in impressions if imp.get("clicked") is False and imp.get("skipped") is True)
 
     summary = {"impressions": imp_count, "negatives": neg_count, "events": len(events)}

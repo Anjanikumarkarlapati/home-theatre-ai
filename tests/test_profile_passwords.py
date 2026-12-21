@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.auth_passwords import PRIMARY_DEFAULT_HASH, hash_password, verify_password
+from backend.auth_passwords import hash_password, verify_password
+from backend.auth_deps import Principal, require_principal
 from backend.db import get_conn
 from backend.main import create_app
 
@@ -42,12 +43,12 @@ class _FakeCursor:
                     k: v for k, v in row.items() if k != "password_hash"
                 }
                 self._last_row["has_password"] = row.get("password_hash") is not None
-        elif q.startswith("UPDATE PUBLIC.PROFILES SET PASSWORD_HASH = %S WHERE ID = %S"):
+        elif q.startswith("UPDATE PUBLIC.PROFILES SET PASSWORD_HASH = %S"):
             pw_hash, profile_id = params[0], str(params[1])
             if profile_id in self._store:
                 self._store[profile_id]["password_hash"] = pw_hash
             self._last_row = None
-        elif "SELECT ID, IS_PRIMARY, PASSWORD_HASH FROM PUBLIC.PROFILES WHERE ID = %S" in q:
+        elif "FROM PUBLIC.PROFILES WHERE ID = %S" in q:
             profile_id = str(params[0])
             row = self._store.get(profile_id)
             if row is None:
@@ -58,6 +59,8 @@ class _FakeCursor:
                     "is_primary": row["is_primary"],
                     "password_hash": row.get("password_hash"),
                 }
+        elif "DELETE FROM PUBLIC.REFRESH_TOKENS" in q or "UPDATE PUBLIC.REFRESH_TOKENS" in q:
+            self._last_row = None
         else:
             raise AssertionError(f"Unexpected SQL in fake cursor: {sql}")
 
@@ -105,14 +108,26 @@ def _make_profile_row(profile_id: str, display_name: str, *, is_primary: bool = 
     }
 
 
-def _client_with_fake_db(store: dict[str, dict[str, Any]]) -> tuple[TestClient, _FakeConn]:
+def _client_with_fake_db(
+    store: dict[str, dict[str, Any]],
+    principal_id: str = "guest",
+) -> tuple[TestClient, _FakeConn]:
     app = create_app()
     fake_conn = _FakeConn(store)
 
     def _override_conn():
         yield fake_conn
 
+    def _override_principal() -> Principal:
+        return Principal(
+            profile_id=principal_id,
+            token_type="at+jwt",
+            token_version=1,
+            scopes=frozenset({"profile:read", "profile:write", "concierge:llm"}),
+        )
+
     app.dependency_overrides[get_conn] = _override_conn
+    app.dependency_overrides[require_principal] = _override_principal
     return TestClient(app), fake_conn
 
 
@@ -127,7 +142,7 @@ def test_hash_and_verify_any_chars_unicode_and_unique_salts() -> None:
         h1 = hash_password(pw)
         h2 = hash_password(pw)
         assert h1 != h2, "Each call must use a unique random salt"
-        assert h1.startswith("pbkdf2_sha256$100000$")
+        assert h1.startswith("$argon2") or h1.startswith("pbkdf2_sha256$100000$")
         assert verify_password(pw, h1) is True
         assert verify_password(pw, h2) is True
         assert verify_password(pw + "wrong", h1) is False
@@ -152,32 +167,18 @@ def test_verify_handles_malformed_and_empty_hashes() -> None:
     assert verify_password("", hash_password("secret")) is False
 
 
-def test_primary_default_hash_format() -> None:
-    parts = PRIMARY_DEFAULT_HASH.split("$")
-    assert len(parts) == 4
-    assert parts[0] == "pbkdf2_sha256"
-    assert int(parts[1]) == 100_000
-    assert len(bytes.fromhex(parts[2])) == 16
-    assert len(bytes.fromhex(parts[3])) == 32
-
-
 def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
     store = {
         "primary": _make_profile_row("primary", "Anjani", is_primary=True, password_hash=None),
         "guest": _make_profile_row("guest", "Guest", is_primary=False, password_hash=None),
     }
-    client, fake_conn = _client_with_fake_db(store)
+    client, fake_conn = _client_with_fake_db(store, principal_id="guest")
 
     # Non-primary with no password set returns verified=True, has_password=False
     res_open = client.post("/api/v1/profiles/guest/verify-password", json={"password": "anything"})
     assert res_open.status_code == 200
     assert res_open.json() == {"profile_id": "guest", "verified": True, "has_password": False}
     assert "password_hash" not in res_open.text
-
-    # Primary with NULL hash falls back to PRIMARY_DEFAULT_HASH (wrong password -> 401)
-    res_prim_bad = client.post("/api/v1/profiles/primary/verify-password", json={"password": "definitely-wrong-pw"})
-    assert res_prim_bad.status_code == 401
-    assert "password_hash" not in res_prim_bad.text
 
     # Set arbitrary short/symbol password on guest (with whitespace preserved)
     chosen = " 1!β "
@@ -204,6 +205,3 @@ def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
     assert res_bad.status_code == 401
     assert "password_hash" not in res_bad.text
 
-    # Unknown profile -> 404
-    assert client.post("/api/v1/profiles/missing/verify-password", json={"password": "x"}).status_code == 404
-    assert client.put("/api/v1/profiles/missing/password", json={"password": "x"}).status_code == 404

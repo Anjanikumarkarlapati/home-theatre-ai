@@ -10,8 +10,14 @@ interface MovieRailProps {
   title: string;
   subtitle?: string;
   movies: Movie[];
+  preferredPlatform?: string;
+  subtitlesById?: Record<number, string>;
+  badge?: string;
   ratings: Record<string, number>;
-  onOpenMovie: (movie: Movie) => void;
+  onOpenMovie: (movie: Movie, position?: number) => void;
+  onDismissMovie?: (movie: Movie) => void;
+  onFocusStart?: (movieId: number, position: number) => void;
+  onFocusEnd?: (movieId: number) => void;
 }
 
 export function MovieRail({
@@ -20,8 +26,14 @@ export function MovieRail({
   title,
   subtitle,
   movies,
+  preferredPlatform,
+  subtitlesById,
+  badge,
   ratings,
   onOpenMovie,
+  onDismissMovie,
+  onFocusStart,
+  onFocusEnd,
 }: MovieRailProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -52,12 +64,13 @@ export function MovieRail({
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}
-              className="min-h-[36px] rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-3 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+              className="min-h-[44px] rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-3 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] pointer-fine:min-h-[36px]"
             >
               {expanded ? "Collapse" : `View All (${movies.length})`}
             </button>
           )}
-          <div className="hidden items-center gap-1 md:flex">
+          {/* Scroll paddles strictly shown for fine pointers (desktop mouse), hidden on touch & TV */}
+          <div className="hidden items-center gap-1 pointer-fine:flex">
             <button
               type="button"
               aria-label={`Scroll ${title} left`}
@@ -79,13 +92,23 @@ export function MovieRail({
       </div>
 
       {expanded ? (
-        <div id={railId} className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {visibleMovies.map((mv) => (
+        <div
+          id={railId}
+          data-rail-id={railId}
+          className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+        >
+          {visibleMovies.map((mv, idx) => (
             <MovieCard
               key={mv.id}
               movie={mv}
+              preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
-              onOpen={onOpenMovie}
+              badge={badge}
+              subtitle={subtitlesById?.[mv.id]}
+              onOpen={(m) => onOpenMovie(m, idx)}
+              onDismiss={onDismissMovie}
+              onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
+              onFocusEnd={onFocusEnd}
             />
           ))}
         </div>
@@ -93,14 +116,21 @@ export function MovieRail({
         <div
           ref={scrollerRef}
           id={railId}
-          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2"
+          data-rail-id={railId}
+          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2 pointer-coarse:snap-x pointer-coarse:snap-mandatory scroll-pl-1"
         >
-          {visibleMovies.map((mv) => (
+          {visibleMovies.map((mv, idx) => (
             <MovieCard
               key={mv.id}
               movie={mv}
+              preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
-              onOpen={onOpenMovie}
+              badge={badge}
+              subtitle={subtitlesById?.[mv.id]}
+              onOpen={(m) => onOpenMovie(m, idx)}
+              onDismiss={onDismissMovie}
+              onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
+              onFocusEnd={onFocusEnd}
             />
           ))}
         </div>

@@ -6,23 +6,45 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args: object, **_kwargs: object) -> bool:
+        return False
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT_DIR / ".env", override=False)
+
+_LOCAL_DEV_FALLBACK_JWT_SECRET = "local-dev-only-insecure-ephemeral-secret-32b!"
+_MIN_JWT_SECRET_BYTES = 32
 
 
 def _parse_csv(raw: str) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _parse_bool(raw: str | None, default: bool) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
-    api_token: str
     cors_origins: list[str]
+    env: str = "local"
+    jwt_secret: str = ""
+    cookie_secure: bool = False
+    jwt_issuer: str = "home-theatre-ai"
+    jwt_audience: str = "home-theatre-ai-clients"
+    access_token_ttl_seconds: int = 900
+    remote_token_ttl_seconds: int = 7200
+    refresh_token_ttl_days: int = 30
+    refresh_grace_seconds: int = 5
+    pairing_code_ttl_seconds: int = 300
     app_title: str = "Home Theatre AI API"
-    app_version: str = "1.0.0"
+    app_version: str = "2.0.0"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -33,10 +55,31 @@ class Settings:
             "http://localhost:4173,http://127.0.0.1:4173,"
             "https://anjanikumarkarlapati.github.io"
         )
+        env = os.getenv("HT_ENV", "local").strip().lower() or "local"
+        raw_secret = os.getenv("HT_JWT_SECRET", "").strip()
+
+        if env != "local":
+            if len(raw_secret.encode("utf-8")) < _MIN_JWT_SECRET_BYTES:
+                raise RuntimeError(
+                    "HT_JWT_SECRET must be at least 32 bytes when HT_ENV != 'local'."
+                )
+            jwt_secret = raw_secret
+        else:
+            if raw_secret and len(raw_secret.encode("utf-8")) < _MIN_JWT_SECRET_BYTES:
+                raise RuntimeError("HT_JWT_SECRET must be at least 32 bytes when set.")
+            jwt_secret = raw_secret or _LOCAL_DEV_FALLBACK_JWT_SECRET
+
+        cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(env != "local"))
+        origins = [o for o in _parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)) if o != "*"]
+
         return cls(
             database_url=os.getenv("DATABASE_URL", "").strip(),
-            api_token=os.getenv("HT_API_TOKEN", "").strip(),
-            cors_origins=_parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)),
+            cors_origins=origins,
+            env=env,
+            jwt_secret=jwt_secret,
+            cookie_secure=cookie_secure,
+            jwt_issuer=os.getenv("HT_JWT_ISSUER", "home-theatre-ai").strip() or "home-theatre-ai",
+            jwt_audience=os.getenv("HT_JWT_AUDIENCE", "home-theatre-ai-clients").strip() or "home-theatre-ai-clients",
         )
 
 

@@ -1,30 +1,63 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { getVoiceConfig, withBasePath } from "@/lib/apiClient";
+import { buildVoiceCommandPayload } from "@/lib/voicePayload";
+
+const QUICK_CHIPS = [
+  { label: "Thriller", query: "thriller" },
+  { label: "Comedy", query: "comedy" },
+  { label: "New Telugu", query: "telugu 2026" },
+  { label: "Hidden Gems", query: "hidden gem" },
+];
+
+const SPEECH_LANGS = [
+  { code: "en-IN", label: "English (IN)" },
+  { code: "te-IN", label: "Telugu" },
+  { code: "hi-IN", label: "Hindi" },
+];
+
+interface SpeechRecInstance {
+  lang: string;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 export default function RemotePage() {
   const [code, setCode] = useState("");
   const [text, setText] = useState("");
+  const [speechLang, setSpeechLang] = useState("en-IN");
   const [status, setStatus] = useState("Enter the 4-digit pairing code shown on your TV.");
   const [listening, setListening] = useState(false);
+  const recRef = useRef<SpeechRecInstance | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const qCode = params.get("code") || "";
-    if (/^\d{4}$/.test(qCode)) {
+    const qCode = (params.get("code") || "").trim().toUpperCase();
+    if (/^[A-Z0-9]{4,6}$/.test(qCode)) {
       setCode(qCode);
-      setStatus(`Ready to send voice queries to TV #${qCode}.`);
+      setStatus(`Paired with TV #${qCode}. Tap Speak or choose a quick mood.`);
     }
+    return () => {
+      try {
+        recRef.current?.stop();
+      } catch {
+        // ignore
+      }
+    };
   }, []);
 
   const voiceCfg = getVoiceConfig();
 
   const sendQuery = async (query: string) => {
-    const clean = query.trim();
-    if (!clean) return;
-    if (!/^\d{4}$/.test(code)) {
-      setStatus("Please enter a valid 4-digit TV pairing code first.");
+    const payload = buildVoiceCommandPayload(query, "remote");
+    if (!payload) return;
+    if (!/^[A-Z0-9]{4,6}$/i.test(code)) {
+      setStatus("Enter a valid 4-digit TV pairing code first.");
       return;
     }
 
@@ -42,13 +75,13 @@ export default function RemotePage() {
               {
                 topic: `ht-voice-${code}`,
                 event: "voice_query",
-                payload: { query: clean, ts: Date.now() },
+                payload,
               },
             ],
           }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setStatus(`Sent "${clean}" to TV #${code}.`);
+        setStatus(`Sent "${payload.query}" to TV #${code}.`);
         setText("");
         return;
       } catch (err) {
@@ -57,42 +90,65 @@ export default function RemotePage() {
       }
     }
 
-    // Local preview mode when Supabase Realtime isn't configured
-    setStatus(`Preview mode: captured "${clean}" for TV #${code} (configure NEXT_PUBLIC_SUPABASE_URL to relay live).`);
+    setStatus(
+      `Captured "${payload.query}" for TV #${code} (connect Supabase Realtime to relay across devices).`
+    );
     setText("");
   };
 
   const handleMic = () => {
+    if (listening && recRef.current) {
+      try {
+        recRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+
     const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => SpeechRecInstance;
+          webkitSpeechRecognition?: new () => SpeechRecInstance;
+        }
+      ).SpeechRecognition ||
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => SpeechRecInstance;
+        }
+      ).webkitSpeechRecognition;
+
     if (!SpeechRec) {
       setStatus("Voice recognition unavailable in this browser. Type your search below.");
       return;
     }
+
     try {
-      const rec = new SpeechRec() as {
-        lang: string;
-        onstart: () => void;
-        onend: () => void;
-        onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        start: () => void;
+      const rec = new SpeechRec();
+      rec.lang = speechLang;
+      rec.onstart = () => {
+        setListening(true);
+        setStatus("Listening on your phone mic… speak a movie title or mood.");
       };
-      rec.lang = "en-IN";
-      rec.onstart = () => setListening(true);
-      rec.onend = () => setListening(false);
+      rec.onend = () => {
+        setListening(false);
+        recRef.current = null;
+      };
       rec.onerror = () => {
         setListening(false);
-        setStatus("Could not capture audio. Try again or type below.");
+        recRef.current = null;
+        setStatus("Could not capture audio. Tap Speak again or type below.");
       };
       rec.onresult = (ev) => {
-        const transcript = ev.results?.[0]?.[0]?.transcript || "";
+        const transcript = (ev.results?.[0]?.[0]?.transcript || "").trim();
         if (transcript) {
           setText(transcript);
           void sendQuery(transcript);
         }
       };
+      recRef.current = rec;
       rec.start();
     } catch {
       setListening(false);
@@ -101,7 +157,7 @@ export default function RemotePage() {
   };
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-[#0e0d0b] px-5 py-8 text-[#f0ebe1]">
+    <main className="flex min-h-screen flex-col items-center justify-center bg-[#0e0d0b] px-5 pt-[calc(24px+env(safe-area-inset-top))] pb-[calc(28px+env(safe-area-inset-bottom))] text-[#f0ebe1]">
       <div className="flex w-full max-w-sm flex-col items-center gap-5 text-center">
         <div className="flex items-center gap-2.5">
           <img
@@ -109,7 +165,10 @@ export default function RemotePage() {
             alt="Home Theatre AI"
             className="h-9 w-9 rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] p-1"
           />
-          <h1 className="text-xl font-bold tracking-tight">Phone Mic Remote</h1>
+          <div className="text-left">
+            <h1 className="text-lg font-bold tracking-tight">Phone Mic Remote</h1>
+            <p className="text-[11px] text-[#8f877b]">Voice &amp; quick search for your TV</p>
+          </div>
         </div>
 
         <input
@@ -124,19 +183,61 @@ export default function RemotePage() {
           className="min-h-[52px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#141210] text-center text-2xl font-bold tracking-[0.35em] text-[#c9a461] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#8f877b]"
         />
 
-        {/* >=88x88 Mic CTA per BUTTON_PLACEMENT_MANUAL */}
+        {/* Language selector for Indian voice recognition */}
+        <div className="grid w-full grid-cols-3 gap-1.5">
+          {SPEECH_LANGS.map((l) => (
+            <button
+              key={l.code}
+              type="button"
+              onClick={() => setSpeechLang(l.code)}
+              className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
+                speechLang === l.code
+                  ? "bg-[#25221d] text-[#f0ebe1] ring-1 ring-[#e66c49]"
+                  : "border border-[#f0ebe1]/12 bg-[#141210] text-[#b5ada0]"
+              }`}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+
+        {/* 96x96px primary Speak CTA per BUTTON_PLACEMENT_MANUAL */}
         <button
           id="remote-mic-btn"
           type="button"
           onClick={handleMic}
-          className={`flex h-24 w-24 items-center justify-center rounded-full text-base font-bold transition-colors ${
+          className={`flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-full text-sm font-bold transition-colors ${
             listening
               ? "bg-[#f07e5d] text-[#0e0d0b] ring-4 ring-[#f2d08a]"
               : "bg-[#e66c49] text-[#0e0d0b] hover:bg-[#f07e5d]"
           }`}
         >
-          {listening ? "Listening" : "Speak"}
+          <svg viewBox="0 0 20 20" fill="none" className="h-6 w-6" aria-hidden="true">
+            <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.9" />
+            <path
+              d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.5"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span>{listening ? "Stop" : "Speak"}</span>
         </button>
+
+        {/* 4 one-tap quick-search mood chips */}
+        <div className="grid w-full grid-cols-2 gap-2">
+          {QUICK_CHIPS.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              data-remote-chip={chip.query}
+              onClick={() => void sendQuery(chip.query)}
+              className="min-h-[44px] rounded-xl border border-[#f0ebe1]/15 bg-[#1b1916] px-3 text-xs font-semibold text-[#f0ebe1] hover:border-[#e66c49]"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
 
         <form
           onSubmit={(e) => {
@@ -161,13 +262,13 @@ export default function RemotePage() {
           </button>
         </form>
 
-        <p id="remote-status" className="text-xs text-[#b5ada0]">
+        <p id="remote-status" className="min-h-[32px] text-xs text-[#b5ada0]">
           {status}
         </p>
 
         <a
           href={withBasePath("/")}
-          className="min-h-[44px] inline-flex items-center text-xs font-medium text-[#8f877b] hover:text-[#f0ebe1]"
+          className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#8f877b] hover:text-[#f0ebe1]"
         >
           ← Back to Hub
         </a>

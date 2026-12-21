@@ -1,75 +1,149 @@
 "use client";
 
 import React from "react";
+import { OttLogo } from "@/components/OttLogo";
+import {
+  assessIndianOttAvailability,
+  INDIAN_OTT_UNAVAILABLE_MSG,
+} from "@/lib/outlierDetector";
 import type { Movie } from "@/lib/types";
 
 interface MovieCardProps {
   movie: Movie;
+  preferredPlatform?: string;
   userRating?: number;
   subtitle?: string;
   badge?: string;
   onOpen: (movie: Movie) => void;
   onQuickRate?: (movie: Movie, stars: number) => void;
+  onDismiss?: (movie: Movie) => void;
+  onFocusStart?: (movieId: number) => void;
+  onFocusEnd?: (movieId: number) => void;
 }
 
 export function MovieCard({
   movie,
+  preferredPlatform,
   userRating,
   subtitle,
   badge,
   onOpen,
+  onDismiss,
+  onFocusStart,
+  onFocusEnd,
 }: MovieCardProps) {
   const poster = movie.poster_url || movie.backdrop_url || "";
+  const trendBadge = movie.social?.trend_badge;
+  const ott = assessIndianOttAvailability(movie, preferredPlatform);
 
   return (
-    <button
-      type="button"
-      data-movie-id={movie.id}
-      onClick={() => onOpen(movie)}
-      className="ht-card ht-card-focus group flex w-[148px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#f0ebe1]/10 bg-[#1b1916] text-left transition-transform hover:border-[#e66c49]/70 sm:w-[168px] lg:w-[184px]"
-    >
-      <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#25221d]">
-        {poster ? (
-          <img
-            src={poster}
-            alt={movie.title}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs font-medium text-[#8f877b]">
-            {movie.title}
-          </div>
-        )}
-        {badge && (
-          <span className="absolute left-2 top-2 rounded-md bg-[#0e0d0b]/90 px-2 py-0.5 text-[10px] font-semibold text-[#c9a461]">
-            {badge}
-          </span>
-        )}
-        {userRating && userRating > 0 && (
-          <span className="absolute right-2 top-2 rounded-md bg-[#e66c49] px-1.5 py-0.5 text-[10px] font-bold text-[#0e0d0b]">
-            {userRating}★
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-1 flex-col justify-between p-2.5">
-        <div>
-          <h3 className="line-clamp-1 text-sm font-semibold text-[#f0ebe1]">
-            {movie.title}
-          </h3>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#8f877b]">
-            <span>{movie.year}</span>
-            {movie.score && <span className="text-[#63b58b]">{movie.score.split(" ")[0]}</span>}
-            <span className="uppercase">{movie.lang_code}</span>
-          </div>
+    <div className="group/card relative w-[148px] shrink-0 snap-start sm:w-[168px] lg:w-[184px]">
+      <button
+        type="button"
+        data-movie-id={movie.id}
+        data-focus-group="rail"
+        data-indian-ott={ott.availableInIndia ? ott.primaryShortLabel || "yes" : "unavailable"}
+        onClick={() => onOpen(movie)}
+        onFocus={() => onFocusStart?.(movie.id)}
+        onBlur={() => onFocusEnd?.(movie.id)}
+        onMouseEnter={() => onFocusStart?.(movie.id)}
+        onMouseLeave={() => onFocusEnd?.(movie.id)}
+        className="ht-card ht-card-focus flex h-full w-full flex-col overflow-hidden rounded-xl border border-[#f0ebe1]/10 bg-[#1b1916] text-left transition-transform hover:border-[#e66c49]/70"
+      >
+        <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#25221d]">
+          {poster ? (
+            <img
+              src={poster}
+              alt={movie.title}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs font-medium text-[#8f877b]">
+              {movie.title}
+            </div>
+          )}
+          {badge && (
+            <span className="absolute left-2 top-2 rounded-md bg-[#0e0d0b]/92 px-2 py-0.5 text-[10px] font-semibold text-[#c9a461]">
+              {badge}
+            </span>
+          )}
+          {trendBadge === "rising" && (
+            <span
+              title="Rising this week"
+              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-[10px] font-bold text-[#63b58b]"
+            >
+              ▲ Rising
+            </span>
+          )}
+          {trendBadge === "falling" && (
+            <span
+              title="Cooling down"
+              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-[10px] font-bold text-[#b5ada0]"
+            >
+              ▼ Cooling
+            </span>
+          )}
+          {userRating && userRating > 0 && (
+            <span className="absolute right-2 top-2 rounded-md bg-[#e66c49] px-1.5 py-0.5 text-[10px] font-bold text-[#0e0d0b]">
+              {userRating}★
+            </span>
+          )}
         </div>
-        {subtitle && (
-          <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-[#b5ada0]">
-            {subtitle}
-          </p>
-        )}
-      </div>
-    </button>
+
+        <div className="flex flex-1 flex-col justify-between p-2.5">
+          <div>
+            <h3 className="line-clamp-1 text-sm font-semibold text-[#f0ebe1]">
+              {movie.title}
+            </h3>
+            <div className="mt-1 flex items-center gap-1 text-[11px] text-[#8f877b]">
+              <span>{movie.year}</span>
+              {movie.score && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#63b58b]">{movie.score.split(" ")[0]}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="uppercase">{movie.lang_code}</span>
+            </div>
+
+            {ott.availableInIndia && ott.primaryPlatform ? (
+              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#f0ebe1]/90">
+                <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
+                <span className="truncate">{ott.primaryShortLabel}</span>
+              </div>
+            ) : (
+              <p
+                className="mt-1.5 text-[10px] leading-snug font-medium text-[#f2d08a]"
+                data-ott-unavailable="true"
+              >
+                {INDIAN_OTT_UNAVAILABLE_MSG}
+              </p>
+            )}
+          </div>
+          {subtitle && subtitle !== INDIAN_OTT_UNAVAILABLE_MSG && (
+            <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-[#b5ada0]">
+              {subtitle}
+            </p>
+          )}
+        </div>
+      </button>
+
+      {onDismiss && (
+        <button
+          type="button"
+          aria-label={`Not interested in ${movie.title}`}
+          title="Not interested"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismiss(movie);
+          }}
+          className="absolute right-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b]/85 text-sm font-bold text-[#f0ebe1] opacity-0 transition-opacity hover:border-[#e66c49] hover:text-[#f07e5d] focus:opacity-100 group-hover/card:opacity-100"
+        >
+          ×
+        </button>
+      )}
+    </div>
   );
 }

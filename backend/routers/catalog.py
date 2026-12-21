@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 from fastapi import APIRouter, Depends, Query
 
+from backend.auth_deps import Principal, require_any_principal
 from backend.db import get_conn
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
@@ -17,6 +18,7 @@ def search_catalog(
     q: str = Query(default="", max_length=120),
     lang: str | None = Query(default=None, max_length=12),
     limit: int = Query(default=24, ge=1, le=100),
+    _principal: Principal = Depends(require_any_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     clauses: list[str] = []

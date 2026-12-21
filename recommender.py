@@ -47,6 +47,10 @@ __all__ = [
     "why_text",
     "rank_rail",
     "evaluate_catalog_model",
+    "normalize_canonical_title",
+    "canonical_entity_id",
+    "dedupe_canonical_entities",
+    "rank_surface",
 ]
 
 DEFAULT_HALF_LIFE_DAYS = 30.0
@@ -1471,3 +1475,281 @@ def calibrated_mmr_select(
                 break
             picked.append(int(m["id"]))
     return picked
+
+
+_DUB_QUALIFIER_RE = re.compile(
+    r"\s*[\(\[]\s*(?:hindi|telugu|tamil|malayalam|kannada|english|dubbed|dub|"
+    r"hindi\s+dub(?:bed)?|telugu\s+dub(?:bed)?|tamil\s+dub(?:bed)?|"
+    r"malayalam\s+dub(?:bed)?|kannada\s+dub(?:bed)?|english\s+dub(?:bed)?)\s*[\)\]]",
+    re.IGNORECASE,
+)
+_TRAILING_DUB_RE = re.compile(
+    r"\s*[-–:]\s*(?:hindi|telugu|tamil|malayalam|kannada|english)\s*(?:dub(?:bed)?|version)\s*$",
+    re.IGNORECASE,
+)
+
+
+def normalize_canonical_title(title: str) -> str:
+    """Normalize a movie title by stripping dub/language qualifiers and punctuation."""
+    cleaned = _DUB_QUALIFIER_RE.sub(" ", str(title or ""))
+    cleaned = _TRAILING_DUB_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.lower()).strip()
+    return cleaned
+
+
+def canonical_entity_id(movie: Mapping[str, Any]) -> str:
+    """Compute a remake-safe canonical entity ID (`normalized_title::year`)."""
+    existing = movie.get("entity_id")
+    if isinstance(existing, str) and existing.strip():
+        return existing.strip().lower()
+    base_title = normalize_canonical_title(str(movie.get("title") or movie.get("original_title") or ""))
+    yr = movie_release_year(movie)
+    year_part = str(yr) if yr is not None and yr >= 1900 else "0000"
+    return f"{base_title}::{year_part}"
+
+
+def dedupe_canonical_entities(
+    movies: Sequence[dict[str, Any]],
+    preferred_lang: str | None = None,
+) -> list[dict[str, Any]]:
+    """Deduplicate dubbed vs. original releases while preserving distinct remakes by year."""
+    pref = str(preferred_lang or "").strip().lower()
+    groups: dict[str, list[dict[str, Any]]] = {}
+    order: list[str] = []
+    for mv in movies:
+        if not isinstance(mv, Mapping):
+            continue
+        eid = canonical_entity_id(mv)
+        if eid not in groups:
+            groups[eid] = []
+            order.append(eid)
+        groups[eid].append(dict(mv))
+
+    out: list[dict[str, Any]] = []
+    for eid in order:
+        bucket = groups[eid]
+        langs: set[str] = set()
+        for item in bucket:
+            lc = str(item.get("lang_code") or item.get("original_language") or "").strip().lower()
+            if lc:
+                langs.add(lc)
+            for al in (item.get("audio_langs") or []):
+                if al:
+                    langs.add(str(al).strip().lower())
+
+        def _winner_key(item: dict[str, Any]) -> tuple[int, int, float, int]:
+            is_dub = 1 if item.get("is_dub") else 0
+            lc = str(item.get("lang_code") or item.get("original_language") or "").strip().lower()
+            pref_rank = 0 if (pref and lc == pref) else 1
+            bq = float(item.get("bayesian_quality") or 0.0)
+            mid = int(item.get("id") or item.get("tmdb_id") or 0)
+            return (is_dub, pref_rank, -bq, mid)
+
+        winner = min(bucket, key=_winner_key)
+        winner["entity_id"] = eid
+        winner["audio_langs"] = sorted(langs)
+        out.append(winner)
+    return out
+
+
+def _cap_per_director(movies: Sequence[dict[str, Any]], max_per_director: int = 2, limit: int = 16) -> list[dict[str, Any]]:
+    """Enforce a hard per-director fatigue cap while preserving rank order."""
+    counts: dict[str, int] = {}
+    picked: list[dict[str, Any]] = []
+    for mv in movies:
+        dirs = _split_people(mv.get("director"), 2)
+        if dirs and any(counts.get(d, 0) >= max_per_director for d in dirs):
+            continue
+        picked.append(mv)
+        for d in dirs:
+            counts[d] = counts.get(d, 0) + 1
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def _extract_excluded_ids(context: Mapping[str, Any] | None) -> set[int]:
+    if not context:
+        return set()
+    excluded: set[int] = set()
+    for key in ("excluded_ids", "disliked_ids", "ignored_ids", "dismissed_ids", "watched_ids"):
+        for raw in (context.get(key) or ()):
+            try:
+                excluded.add(int(raw))
+            except (TypeError, ValueError):
+                pass
+    return excluded
+
+
+def _extract_runtime_minutes(movie: Mapping[str, Any]) -> int | None:
+    raw = movie.get("runtime")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = int(raw)
+        return val if val > 0 else None
+    if isinstance(raw, str) and raw.strip():
+        m = re.search(r"(\d+)\s*h(?:\s*(\d+)\s*m)?", raw.lower())
+        if m:
+            hrs = int(m.group(1))
+            mins = int(m.group(2) or 0)
+            return hrs * 60 + mins
+        m2 = re.search(r"(\d+)", raw)
+        if m2:
+            val = int(m2.group(1))
+            return val if val > 0 else None
+    return None
+
+
+def rank_surface(
+    surface: str,
+    catalog: Sequence[dict[str, Any]],
+    context: Mapping[str, Any] | None = None,
+    *,
+    limit: int = 16,
+    today: date | str | None = None,
+    preferred_lang: str | None = None,
+    in_progress_ids: Sequence[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Rank one of the 6 canonical Home Theatre surfaces with strict safety & dedup invariants.
+
+    Supported surfaces (aligned with ``shared/recsys_contract.json``):
+    - ``home``
+    - ``muse``
+    - ``continue_watching``
+    - ``weeknight_sub2h``
+    - ``trending_velocity``
+    - ``because_you_watched``
+    """
+    if not catalog or limit <= 0:
+        return []
+    surf = str(surface or "home").strip().lower()
+    ctx = context or {}
+    excluded_all = _extract_excluded_ids(ctx)
+    disliked_only: set[int] = set()
+    for key in ("disliked_ids", "ignored_ids", "dismissed_ids"):
+        for raw in (ctx.get(key) or ()):
+            try:
+                disliked_only.add(int(raw))
+            except (TypeError, ValueError):
+                pass
+
+    safe_pool = [
+        dict(m)
+        for m in catalog
+        if isinstance(m, Mapping)
+        and int(m.get("id") or m.get("tmdb_id") or 0) > 0
+        and is_recommendable(m, today=today, min_year=MIN_RELEASE_YEAR)
+    ]
+    deduped = dedupe_canonical_entities(safe_pool, preferred_lang=preferred_lang)
+    by_id = {int(m.get("id") or m.get("tmdb_id") or 0): m for m in deduped}
+
+    if surf == "continue_watching":
+        ids_seq = list(in_progress_ids if in_progress_ids is not None else (ctx.get("in_progress_ids") or ()))
+        watched_ids = {int(x) for x in (ctx.get("watched_ids") or ()) if str(x).isdigit()}
+        out: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        for raw_id in ids_seq:
+            try:
+                mid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if mid in seen or mid in disliked_only or mid in watched_ids:
+                continue
+            mv = by_id.get(mid)
+            if mv is not None:
+                seen.add(mid)
+                out.append(mv)
+            if len(out) >= limit:
+                break
+        return out
+
+    eligible = [m for m in deduped if int(m.get("id") or m.get("tmdb_id") or 0) not in excluded_all]
+
+    if surf == "weeknight_sub2h":
+        sub2h = [
+            m
+            for m in eligible
+            if (rt := _extract_runtime_minutes(m)) is not None and 0 < rt <= 120
+        ]
+        sub2h.sort(
+            key=lambda m: (
+                float(m.get("bayesian_quality") or 0.0) + 0.25 * freshness_score(m.get("release_date"), today),
+                -int(_extract_runtime_minutes(m) or 120),
+            ),
+            reverse=True,
+        )
+        return _cap_per_director(sub2h, max_per_director=2, limit=limit)
+
+    if surf == "trending_velocity":
+        def _vel_key(m: dict[str, Any]) -> tuple[float, int, float]:
+            soc = m.get("social") if isinstance(m.get("social"), Mapping) else {}
+            vel = float(soc.get("velocity_score") or 0.0)
+            delta = int(soc.get("rank_delta") or 0)
+            bq = float(m.get("bayesian_quality") or 0.0)
+            return (vel, delta, bq)
+
+        ranked = sorted(eligible, key=_vel_key, reverse=True)
+        return _cap_per_director(ranked, max_per_director=2, limit=limit)
+
+    if surf == "because_you_watched":
+        anchor_movie = ctx.get("anchor_movie")
+        if anchor_movie is None and ctx.get("anchor_id") is not None:
+            try:
+                anchor_movie = by_id.get(int(ctx["anchor_id"]))
+            except (TypeError, ValueError):
+                anchor_movie = None
+        if not isinstance(anchor_movie, Mapping):
+            return []
+        anchor_id = int(anchor_movie.get("id") or anchor_movie.get("tmdb_id") or 0)
+        candidates = [
+            m for m in eligible if int(m.get("id") or m.get("tmdb_id") or 0) != anchor_id
+        ]
+        candidates.sort(
+            key=lambda m: (
+                0.7 * _metadata_similarity(m, anchor_movie)
+                + 0.3 * float(m.get("bayesian_quality") or 0.0)
+            ),
+            reverse=True,
+        )
+        return _cap_per_director(candidates, max_per_director=2, limit=limit)
+
+    if surf == "muse":
+        pref = str(preferred_lang or ctx.get("preferred_lang") or "te").strip().lower()
+        cross_lang = [
+            m
+            for m in eligible
+            if str(m.get("lang_code") or m.get("original_language") or "").strip().lower() != pref
+        ]
+        pool = cross_lang if cross_lang else eligible
+        pool.sort(
+            key=lambda m: (
+                float(m.get("bayesian_quality") or 0.0),
+                freshness_score(m.get("release_date"), today),
+            ),
+            reverse=True,
+        )
+        return _cap_per_director(pool, max_per_director=2, limit=limit)
+
+    # Default: "home"
+    scores_map = ctx.get("scores") if isinstance(ctx.get("scores"), Mapping) else {}
+    score_lookup = {
+        int(m.get("id") or m.get("tmdb_id") or 0): float(
+            scores_map.get(
+                int(m.get("id") or m.get("tmdb_id") or 0),
+                0.65 * float(m.get("bayesian_quality") or 0.0)
+                + 0.25 * freshness_score(m.get("release_date"), today)
+                + 0.10 * float((m.get("social") or {}).get("velocity_score") or 0.0),
+            )
+        )
+        for m in eligible
+    }
+    picked_ids = calibrated_mmr(
+        eligible,
+        score_lookup,
+        k=limit,
+        explore_slots=max(1, limit // 5),
+        today=today,
+        min_year=MIN_RELEASE_YEAR,
+    )
+    picked_movies = [by_id[mid] for mid in picked_ids if mid in by_id]
+    return _cap_per_director(picked_movies, max_per_director=2, limit=limit)
+

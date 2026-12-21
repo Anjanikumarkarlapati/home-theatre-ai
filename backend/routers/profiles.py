@@ -1,4 +1,4 @@
-"""Netflix-style multi-profile API routes (Anjani first + Add Profile + full details)."""
+"""Netflix-style multi-profile API routes scoped strictly by RFC 8725 JWT Principal."""
 
 from __future__ import annotations
 
@@ -7,11 +7,14 @@ import secrets
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from psycopg.types.json import Jsonb
 
-from backend.auth_passwords import PRIMARY_DEFAULT_HASH, hash_password, verify_password
+from backend.auth_deps import Principal, require_principal, require_same_profile
+from backend.auth_passwords import hash_password, verify_and_upgrade_password
 from backend.db import get_conn
+from backend.recsys_runtime import invalidate_profile_recommendations, precomputed_cache
+from backend.routers.recommendations import schedule_profile_retrain
 from backend.schemas import (
     PROFILE_COLORS,
     AddonResponse,
@@ -61,19 +64,23 @@ def _ensure_profile(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> dic
 
 
 @router.get("", response_model=list[ProfileSummaryResponse])
-def list_profiles(conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn)) -> list[dict[str, Any]]:
-    """Return all profiles ordered with Anjani (primary) always first."""
+def list_profiles(
+    principal: Principal = Depends(require_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> list[dict[str, Any]]:
+    """Return the authenticated caller's profile summary (strict tenant scoping)."""
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM public.v_profile_summary")
+        cur.execute("SELECT * FROM public.v_profile_summary WHERE id = %s", (principal.profile_id,))
         return list(cur.fetchall())
 
 
 @router.post("", response_model=ProfileSummaryResponse, status_code=status.HTTP_201_CREATED)
 def create_profile(
     body: ProfileCreate,
+    _principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Create a new user profile (Netflix '+' account creation flow)."""
+    """Create a new household user profile (authenticated)."""
     with conn.cursor() as cur:
         cur.execute("SELECT COALESCE(MAX(sort_order), 0) AS max_order, count(*)::int AS cnt FROM public.profiles")
         meta = cur.fetchone() or {"max_order": 0, "cnt": 1}
@@ -117,8 +124,10 @@ def create_profile(
 @router.get("/{profile_id}", response_model=ProfileSummaryResponse)
 def get_profile(
     profile_id: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         return _ensure_profile(cur, profile_id)
 
@@ -127,14 +136,24 @@ def get_profile(
 def update_profile(
     profile_id: str,
     body: ProfileUpdate,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Update profile info (name, bio, favorite genres, languages, OTTs, notes, custom JSON)."""
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         updates: dict[str, Any] = {}
         data = body.model_dump(exclude_unset=True, by_alias=False)
-        for field in ("display_name", "avatar_color", "bio", "favorite_genres", "preferred_languages", "preferred_platforms", "notes"):
+        for field in (
+            "display_name",
+            "avatar_color",
+            "bio",
+            "favorite_genres",
+            "preferred_languages",
+            "preferred_platforms",
+            "notes",
+        ):
             if field in data and data[field] is not None:
                 updates[field] = data[field]
         if "display_name" in updates:
@@ -142,7 +161,6 @@ def update_profile(
         if "custom_data" in data and data["custom_data"] is not None:
             updates["custom_data"] = Jsonb(data["custom_data"])
         if updates:
-            # Column names are strictly allowlisted above; values are parameterized.
             assignments = ", ".join(f"{col} = %s" for col in updates)
             cur.execute(
                 f"UPDATE public.profiles SET {assignments} WHERE id = %s",
@@ -166,9 +184,11 @@ def update_profile(
 @router.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_profile(
     profile_id: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
-    """Delete a non-primary profile (Anjani/primary is protected)."""
+    """Delete a non-primary profile (primary is protected)."""
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         row = _ensure_profile(cur, profile_id)
         if row["is_primary"]:
@@ -183,9 +203,11 @@ def delete_profile(
 @router.get("/{profile_id}/overview", response_model=ProfileOverviewResponse)
 def get_profile_overview(
     profile_id: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Return full Netflix-style profile view: likes, ratings, recommendations, dislikes, lists & add-ons."""
+    """Return full Netflix-style profile view scoped to the authenticated principal."""
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         profile = _ensure_profile(cur, profile_id)
         cur.execute(
@@ -222,7 +244,6 @@ def get_profile_overview(
         )
         custom_items = list(cur.fetchall())
 
-        # Combine explicit dislikes + 1-2 star low-rated items (deduped by tmdb_id).
         dislikes_by_id: dict[int, dict[str, Any]] = {}
         for item in explicit_dislikes:
             dislikes_by_id[int(item["tmdb_id"])] = {
@@ -261,8 +282,10 @@ def get_profile_overview(
 @router.get("/{profile_id}/addons", response_model=list[AddonResponse])
 def list_addons(
     profile_id: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -276,8 +299,10 @@ def list_addons(
 def upsert_addon(
     profile_id: str,
     body: AddonUpsert,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
+    require_same_profile(profile_id, principal)
     key = _slugify(body.addon_key or body.addon_label, "info")
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
@@ -303,8 +328,10 @@ def upsert_addon(
 def delete_addon(
     profile_id: str,
     addon_key: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -321,8 +348,10 @@ def delete_addon(
 def list_ratings(
     profile_id: str,
     stars: int | None = Query(default=None, ge=1, le=5),
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         if stars is not None:
@@ -343,8 +372,11 @@ def upsert_rating(
     profile_id: str,
     tmdb_id: int,
     body: RatingUpsert,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -377,34 +409,53 @@ def upsert_rating(
                 f"api:rate:{profile_id}:{tmdb_id}:{secrets.token_hex(6)}",
             ),
         )
+        invalidate_profile_recommendations(cur, profile_id)
         conn.commit()
-        return row
+    schedule_profile_retrain(
+        background_tasks,
+        profile_id,
+        new_events=1,
+        has_rating_change=True,
+    )
+    return row
 
 
 @router.delete("/{profile_id}/ratings/{tmdb_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_rating(
     profile_id: str,
     tmdb_id: int,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
             "DELETE FROM public.profile_ratings WHERE profile_id = %s AND tmdb_id = %s",
             (profile_id, tmdb_id),
         )
+        invalidate_profile_recommendations(cur, profile_id)
         conn.commit()
+    schedule_profile_retrain(
+        background_tasks,
+        profile_id,
+        new_events=1,
+        has_rating_change=True,
+    )
 
 
-# --- Movie Lists (likes, dislikes, watchlist, watched, recommendation) ---
+# --- Movie Lists ---
 
 
 @router.get("/{profile_id}/lists/{list_type}", response_model=list[MovieListItemResponse])
 def get_list_items(
     profile_id: str,
     list_type: ListType,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -420,8 +471,11 @@ def upsert_list_item(
     list_type: ListType,
     tmdb_id: int,
     body: MovieListItemUpsert,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
+    require_same_profile(profile_id, principal)
     event_map = {
         "like": "like",
         "dislike": "dislike",
@@ -473,8 +527,16 @@ def upsert_list_item(
                     f"api:{ev_type}:{profile_id}:{tmdb_id}:{secrets.token_hex(6)}",
                 ),
             )
+            invalidate_profile_recommendations(cur, profile_id)
         conn.commit()
-        return row
+    if ev_type:
+        schedule_profile_retrain(
+            background_tasks,
+            profile_id,
+            new_events=1,
+            has_rating_change=(body.rating is not None),
+        )
+    return row
 
 
 @router.delete("/{profile_id}/lists/{list_type}/{tmdb_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -482,15 +544,20 @@ def delete_list_item(
     profile_id: str,
     list_type: ListType,
     tmdb_id: int,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
             "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s AND tmdb_id = %s",
             (profile_id, list_type, tmdb_id),
         )
+        invalidate_profile_recommendations(cur, profile_id)
         conn.commit()
+    schedule_profile_retrain(background_tasks, profile_id, new_events=1, has_rating_change=False)
 
 
 # --- Recommendations ---
@@ -500,8 +567,10 @@ def delete_list_item(
 def get_recommendations(
     profile_id: str,
     limit: int = Query(default=20, ge=1, le=200),
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -515,8 +584,10 @@ def get_recommendations(
 def save_recommendations(
     profile_id: str,
     body: RecommendationBatchUpsert,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         if body.replace_existing:
@@ -551,6 +622,7 @@ def save_recommendations(
                 ),
             )
         conn.commit()
+        precomputed_cache.invalidate_mem(profile_id)
         cur.execute(
             "SELECT * FROM public.profile_recommendations WHERE profile_id = %s ORDER BY score DESC, generated_at DESC",
             (profile_id,),
@@ -564,8 +636,10 @@ def save_recommendations(
 @router.get("/{profile_id}/custom-items", response_model=list[CustomItemResponse])
 def list_custom_items(
     profile_id: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -580,8 +654,10 @@ def upsert_custom_item(
     profile_id: str,
     tmdb_id: int,
     body: CustomItemUpsert,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -604,8 +680,10 @@ def upsert_custom_item(
 def delete_custom_item(
     profile_id: str,
     tmdb_id: int,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         cur.execute(
@@ -619,18 +697,51 @@ def delete_custom_item(
 def set_profile_password(
     profile_id: str,
     body: PasswordSetRequest,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Set or update a profile's salted PBKDF2-SHA256 password hash."""
+    """Set or rotate password (Argon2id), bumping token_version and revoking active sessions."""
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        cur.execute(
+            "SELECT id, password_hash FROM public.profiles WHERE id = %s",
+            (profile_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+
+        existing_hash = row.get("password_hash")
+        if existing_hash:
+            if not body.current_password:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Current password is required to change an existing password.",
+                )
+            matched, _ = verify_and_upgrade_password(body.current_password, existing_hash)
+            if not matched:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Current password is incorrect.",
+                )
+
         try:
             hashed = hash_password(body.password)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
         cur.execute(
-            "UPDATE public.profiles SET password_hash = %s WHERE id = %s",
+            """
+            UPDATE public.profiles
+            SET password_hash = %s,
+                token_version = COALESCE(token_version, 1) + 1
+            WHERE id = %s
+            """,
             (hashed, profile_id),
+        )
+        cur.execute(
+            "UPDATE public.profile_sessions SET revoked_at = now() WHERE profile_id = %s AND revoked_at IS NULL",
+            (profile_id,),
         )
         conn.commit()
         return {"profile_id": profile_id, "has_password": True}
@@ -640,12 +751,14 @@ def set_profile_password(
 def verify_profile_password(
     profile_id: str,
     body: PasswordVerifyRequest,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Verify a password against the profile's stored hash (primary falls back to default hash)."""
+    """Verify a password against the profile's stored hash and upgrade PBKDF2 to Argon2id."""
+    require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, is_primary, password_hash FROM public.profiles WHERE id = %s",
+            "SELECT id, password_hash FROM public.profiles WHERE id = %s",
             (profile_id,),
         )
         row = cur.fetchone()
@@ -653,14 +766,19 @@ def verify_profile_password(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
 
         stored_hash: str | None = row.get("password_hash")
-        if not stored_hash and (row.get("is_primary") or profile_id == "primary"):
-            stored_hash = PRIMARY_DEFAULT_HASH
-
         if not stored_hash:
             return {"profile_id": profile_id, "verified": True, "has_password": False}
 
-        if not verify_password(body.password, stored_hash):
+        matched, upgraded = verify_and_upgrade_password(body.password, stored_hash)
+        if not matched:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
+
+        if upgraded:
+            cur.execute(
+                "UPDATE public.profiles SET password_hash = %s WHERE id = %s",
+                (upgraded, profile_id),
+            )
+            conn.commit()
 
         return {"profile_id": profile_id, "verified": True, "has_password": True}
 
@@ -668,7 +786,8 @@ def verify_profile_password(
 @router.get("/{profile_id}/export", response_model=ProfileOverviewResponse)
 def export_profile(
     profile_id: str,
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
-    """Export complete JSON backup for a profile."""
-    return get_profile_overview(profile_id, conn)
+    """Export complete JSON backup for the authenticated profile."""
+    return get_profile_overview(profile_id, principal, conn)

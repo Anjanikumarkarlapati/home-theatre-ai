@@ -4,7 +4,7 @@
  */
 
 export interface HTAndroidBridge {
-  launchOtt?: (pkg: string, url: string) => boolean | void;
+  launchOtt?: (platform: string, pkg: string, tvUrl: string, webUrl: string) => boolean | void;
   startVoiceSearch?: () => void;
   hasVoiceSearch?: () => boolean;
 }
@@ -18,7 +18,7 @@ declare global {
 }
 
 export const TV_CONFIRM_KEYCODES = new Set([13, 23, 66, 160]);
-export const TV_BACK_KEYCODES = new Set([4, 27, 8, 461]);
+export const TV_BACK_KEYCODES = new Set([4, 27, 8, 461, 10009]);
 
 export function hasAndroidBridge(): boolean {
   return typeof window !== "undefined" && Boolean(window.HTAndroidBridge);
@@ -45,18 +45,38 @@ export function startNativeVoiceSearch(): boolean {
   }
 }
 
-export function launchOttDeepLink(pkg: string | undefined, url: string): boolean {
-  if (!url || !/^https?:\/\//i.test(url)) return false;
-  if (typeof window !== "undefined" && window.HTAndroidBridge?.launchOtt && pkg) {
+export function launchOttDeepLink(
+  platform: string,
+  pkg: string | undefined,
+  tvUrl: string | undefined,
+  webUrl: string
+): boolean {
+  const cleanedWebUrl = (webUrl || "").trim();
+  if (!cleanedWebUrl || !/^https:\/\//i.test(cleanedWebUrl)) return false;
+  const safeTvUrl =
+    typeof tvUrl === "string" && !/^\s*(javascript|data):/i.test(tvUrl) ? tvUrl.trim() : "";
+
+  if (typeof window !== "undefined" && window.HTAndroidBridge?.launchOtt) {
     try {
-      window.HTAndroidBridge.launchOtt(pkg, url);
+      window.HTAndroidBridge.launchOtt(platform || "", pkg || "", safeTvUrl, cleanedWebUrl);
       return true;
     } catch {
       // fall through to browser navigation
     }
   }
-  if (typeof window !== "undefined") {
-    window.open(url, "_blank", "noopener,noreferrer");
+  if (typeof document !== "undefined" && document.body) {
+    const a = document.createElement("a");
+    a.href = cleanedWebUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  }
+  if (typeof window !== "undefined" && typeof window.open === "function") {
+    window.open(cleanedWebUrl, "_blank", "noopener,noreferrer");
     return true;
   }
   return false;
@@ -118,15 +138,16 @@ export function handleSmartBack(handlers: SmartBackHandlers): "modal" | "filters
 }
 
 /**
- * Calibrate CSS zoom factor on Android TV WebViews so 1080p/4K TVs map cleanly
+ * Calibrate CSS zoom factor on Android TV WebViews & Smart TVs so 1080p/4K TVs map cleanly
  * to the 1280px logical TV design grid without overflowing.
  */
-export function calibrateTvZoom(): number {
+export function calibrateTvZoom(isTv?: boolean): number {
   if (typeof window === "undefined") return 1;
+  const tvActive = isTv ?? hasAndroidBridge();
+  if (!tvActive) return 1;
   const w = window.innerWidth;
-  if (!hasAndroidBridge()) return 1;
+  if (w >= 3840) return 1.5;
   if (w >= 1920) return 1.25;
-  if (w >= 1280) return 1;
   return 1;
 }
 

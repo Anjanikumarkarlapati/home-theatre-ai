@@ -30,7 +30,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from generate_feed import _is_publishable_movie, _normalize_legacy_feeds
-from recommender import MIN_RELEASE_YEAR, is_released, movie_release_year
+from recommender import (
+    MIN_RELEASE_YEAR,
+    canonical_entity_id,
+    dedupe_canonical_entities,
+    is_released,
+    movie_release_year,
+)
 from recsys_models._features import extract_static_signals, flatten_catalog_cache
 
 DEFAULT_INDEX_HTML = ROOT / "index.html"
@@ -84,8 +90,21 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     out["platforms"] = list(out.get("platforms") or [])
     out["categories"] = list(out.get("categories") or [])
     out["actions"] = list(out.get("actions") or [])
-    out["social"] = out.get("social") if isinstance(out.get("social"), dict) else {}
+    social = dict(out.get("social")) if isinstance(out.get("social"), dict) else {}
+    if "velocity_score" in social and social["velocity_score"] is not None:
+        social["velocity_score"] = round(float(social["velocity_score"]), 4)
+    if "rank_delta" in social and social["rank_delta"] is not None:
+        social["rank_delta"] = int(social["rank_delta"])
+    if "trend_badge" in social and social["trend_badge"] is not None:
+        social["trend_badge"] = str(social["trend_badge"])
+    out["social"] = social
     out["classifier"] = out.get("classifier") if isinstance(out.get("classifier"), dict) else {}
+    out["entity_id"] = canonical_entity_id(out)
+    audio_langs = {out["lang_code"]}
+    for lang in (out.get("audio_langs") or []):
+        if lang:
+            audio_langs.add(str(lang).strip().lower())
+    out["audio_langs"] = sorted(audio_langs)
     return out
 
 
@@ -172,6 +191,7 @@ def export_web_catalog(
         _ensure_movie_fields(mv, float(qualities[idx]) if qualities is not None and idx < len(qualities) else 0.5, build_day)
         for idx, mv in enumerate(filtered)
     ]
+    enriched = dedupe_canonical_entities(enriched, preferred_lang="te")
 
     # Deterministic sort: newest release date first, then Bayesian quality, then ID
     enriched.sort(

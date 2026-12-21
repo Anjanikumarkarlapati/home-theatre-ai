@@ -9,7 +9,7 @@ import {
   setProfilePassword,
   verifyProfilePassword,
 } from "./api.js";
-import { PRIMARY_DEFAULT_HASH, hashPassword, verifyPassword } from "./passwordHash.js";
+import { hashPassword, verifyPassword } from "./passwordHash.js";
 
 const LANGS = [
   { code: "all", label: "All languages" },
@@ -26,7 +26,7 @@ const SESSION_PROFILE_KEY = "ht_react_active_profile";
 const DEFAULT_PRIMARY_PROFILE = {
   id: "primary",
   name: "Anjani",
-  passwordHash: PRIMARY_DEFAULT_HASH,
+  passwordHash: "",
   isPrimary: true,
 };
 
@@ -51,7 +51,7 @@ function readProfiles() {
     passwordHash:
       storedPrimary && typeof storedPrimary.passwordHash === "string" && storedPrimary.passwordHash.length > 0
         ? storedPrimary.passwordHash
-        : PRIMARY_DEFAULT_HASH,
+        : "",
     isPrimary: true,
   };
 

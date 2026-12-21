@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { hashPassword } from "@/lib/passwordHash";
+import React, { useEffect, useRef, useState } from "react";
+import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import {
   addCustomItem,
   exportProfileJson,
@@ -9,12 +9,16 @@ import {
   parseRatingsCsv,
   updateProfileRating,
 } from "@/lib/profileStore";
+import { trapFocusInContainer } from "@/lib/spatialNav";
+import type { SyncState } from "@/lib/syncStateMachine";
 import type { Movie, Profile } from "@/lib/types";
 
 interface PlusProfileModalProps {
   open: boolean;
   profile: Profile;
   allMovies: Movie[];
+  syncState?: SyncState;
+  onToggleSyncOptIn?: (enabled: boolean) => void;
   onClose: () => void;
   onUpdateProfile: (next: Profile) => void;
   onLockSwitch: () => void;
@@ -24,6 +28,8 @@ export function PlusProfileModal({
   open,
   profile,
   allMovies,
+  syncState,
+  onToggleSyncOptIn,
   onClose,
   onUpdateProfile,
   onLockSwitch,
@@ -33,8 +39,18 @@ export function PlusProfileModal({
   const [customYear, setCustomYear] = useState("2025");
   const [customLang, setCustomLang] = useState("te");
   const [customStars, setCustomStars] = useState(5);
+  const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [status, setStatus] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const cleanup = trapFocusInContainer(panelRef.current);
+    const first = panelRef.current?.querySelector<HTMLElement>("button, input");
+    first?.focus();
+    return cleanup;
+  }, [open]);
 
   if (!open) return null;
 
@@ -105,29 +121,47 @@ export function PlusProfileModal({
       setStatus("Password must be 1–128 characters.");
       return;
     }
+    if (profile.passwordHash && profile.passwordHash.startsWith("pbkdf2_sha256$")) {
+      const ok = await verifyPassword(currentPass, profile.passwordHash);
+      if (!ok) {
+        setStatus("Current password did not match.");
+        return;
+      }
+    }
     const hash = await hashPassword(newPass);
     onUpdateProfile({ ...profile, passwordHash: hash });
+    setCurrentPass("");
     setNewPass("");
-    setStatus("Password updated with salted PBKDF2-SHA256.");
+    setStatus("Password updated.");
   };
+
+  const syncOptIn = Boolean(syncState?.optInEnabled);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-label={`Profile and Data for ${profile.name}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e0d0b]/92 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/92 p-0 sm:items-center sm:p-4"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-5 text-[#f0ebe1]">
+      <div
+        ref={panelRef}
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-[#f0ebe1] sm:rounded-2xl sm:pb-5"
+      >
+        <div className="mb-2 flex justify-center sm:hidden">
+          <span className="h-1 w-10 rounded-full bg-[#f0ebe1]/25" aria-hidden="true" />
+        </div>
+
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold">Profile &amp; Data · {profile.name}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b] text-lg"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b] text-lg"
           >
             ×
           </button>
@@ -142,13 +176,13 @@ export function PlusProfileModal({
                 setTab(t);
                 setStatus(null);
               }}
-              className={`min-h-[40px] rounded-lg text-xs font-semibold ${
+              className={`min-h-[44px] rounded-xl text-xs font-semibold ${
                 tab === t
                   ? "bg-[#e66c49] text-[#0e0d0b]"
                   : "border border-[#f0ebe1]/12 bg-[#141210] text-[#b5ada0]"
               }`}
             >
-              {t === "add" ? "Add Title" : t === "io" ? "Import / Export" : "Security"}
+              {t === "add" ? "Add Title" : t === "io" ? "Import / Export" : "Security & Sync"}
             </button>
           ))}
         </div>
@@ -168,7 +202,7 @@ export function PlusProfileModal({
                 value={customYear}
                 onChange={(e) => setCustomYear(e.target.value)}
                 placeholder="Year"
-                className="min-h-[44px] rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
+                className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
               />
               <select
                 value={customLang}
@@ -193,7 +227,7 @@ export function PlusProfileModal({
             </div>
             <button
               type="submit"
-              className="min-h-[44px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
+              className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
             >
               Save to Profile
             </button>
@@ -205,11 +239,11 @@ export function PlusProfileModal({
             <button
               type="button"
               onClick={handleExport}
-              className="min-h-[44px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
+              className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
             >
               Export JSON Backup
             </button>
-            <label className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-[#f0ebe1]/25 bg-[#141210] text-sm font-medium text-[#f0ebe1]">
+            <label className="flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-[#f0ebe1]/25 bg-[#141210] text-sm font-medium text-[#f0ebe1]">
               Import JSON / IMDb / Letterboxd CSV
               <input
                 type="file"
@@ -223,10 +257,50 @@ export function PlusProfileModal({
 
         {tab === "security" && (
           <div className="space-y-4">
+            {onToggleSyncOptIn && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#f0ebe1]/12 bg-[#141210] p-3">
+                <div>
+                  <div className="text-xs font-semibold text-[#f0ebe1]">Sync to Cloud Server</div>
+                  <div className="mt-0.5 text-[11px] text-[#8f877b]">
+                    {syncState?.mode === "ONLINE_SYNCED"
+                      ? "Connected and syncing ratings across devices"
+                      : syncOptIn
+                        ? "Offline — changes saved locally until connected"
+                        : "Off — stays local on this device"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={syncOptIn}
+                  aria-label="Sync to Cloud Server"
+                  onClick={() => onToggleSyncOptIn(!syncOptIn)}
+                  className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
+                    syncOptIn ? "bg-[#63b58b]" : "bg-[#25221d]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-6 w-6 transform rounded-full bg-[#f0ebe1] transition-transform ${
+                      syncOptIn ? "translate-x-7" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleChangePassword} className="space-y-2.5">
               <label className="block text-xs font-medium text-[#b5ada0]">
-                Change profile password (PBKDF2-SHA256)
+                {profile.passwordHash ? "Change profile password" : "Set profile password"}
               </label>
+              {profile.passwordHash && (
+                <input
+                  type="password"
+                  value={currentPass}
+                  onChange={(e) => setCurrentPass(e.target.value)}
+                  placeholder="Current password"
+                  className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
+                />
+              )}
               <input
                 type="password"
                 value={newPass}
@@ -236,7 +310,7 @@ export function PlusProfileModal({
               />
               <button
                 type="submit"
-                className="min-h-[44px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
+                className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
               >
                 Update Password
               </button>
@@ -246,7 +320,7 @@ export function PlusProfileModal({
               <button
                 type="button"
                 onClick={onLockSwitch}
-                className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] text-sm font-semibold text-[#f0ebe1]"
+                className="min-h-[48px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] text-sm font-semibold text-[#f0ebe1]"
               >
                 Lock &amp; Switch Profile
               </button>

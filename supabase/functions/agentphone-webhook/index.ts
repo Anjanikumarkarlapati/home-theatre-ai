@@ -129,8 +129,8 @@ Deno.serve(async (req: Request) => {
 
   await ch.send({
     type: "broadcast",
-    event: "msg",
-    payload: { type: kind, text: query, ts: Date.now(), source: "agentphone" },
+    event: "voice_query",
+    payload: { type: "voice_query", query, ts: Date.now(), source: "agentphone" },
   });
   await supabase.removeChannel(ch);
 

@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import feedparser
@@ -832,13 +833,84 @@ _FALLBACK_PULSE_COPY: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
+def compute_velocity(
+    curr_24h: int,
+    history_7d: list[int] | tuple[int, ...],
+    *,
+    rank_delta: int | None = None,
+) -> dict[str, Any]:
+    """Compute real 24h vs 7d mention velocity without synthetic spikes or division by zero."""
+    if not history_7d:
+        return {"velocity_score": None, "rank_delta": None, "badge": None}
+
+    curr = max(0, int(curr_24h))
+    clean_hist = [max(0, int(v)) for v in history_7d]
+    avg_daily = sum(clean_hist) / len(clean_hist)
+
+    if avg_daily <= 0.0:
+        if curr >= 3:
+            return {
+                "velocity_score": round(float(curr), 4),
+                "rank_delta": rank_delta,
+                "badge": "rising",
+            }
+        return {"velocity_score": 0.0, "rank_delta": rank_delta, "badge": None}
+
+    ratio = curr / avg_daily
+    if ratio >= 1.35 and curr >= 2:
+        badge = "rising"
+    elif ratio <= 0.65:
+        badge = "falling"
+    else:
+        badge = "steady"
+    return {
+        "velocity_score": round(ratio, 4),
+        "rank_delta": rank_delta,
+        "badge": badge,
+    }
+
+
+def update_mention_snapshot(
+    snapshot_path: Path,
+    today_key: str,
+    counts: dict[str, int],
+    *,
+    keep_days: int = 8,
+) -> dict[str, dict[str, int]]:
+    """Persist rolling daily mention snapshots capped to keep_days chronological keys."""
+    existing: dict[str, dict[str, int]] = {}
+    if snapshot_path.exists():
+        try:
+            loaded = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                for day, day_counts in loaded.items():
+                    if isinstance(day, str) and isinstance(day_counts, dict):
+                        existing[day] = {
+                            str(k): max(0, int(v))
+                            for k, v in day_counts.items()
+                            if isinstance(v, (int, float))
+                        }
+        except (OSError, ValueError, TypeError):
+            existing = {}
+
+    existing[str(today_key)] = {
+        str(k): max(0, int(v)) for k, v in counts.items() if isinstance(v, (int, float))
+    }
+    sorted_days = sorted(existing.keys())[-max(1, int(keep_days)) :]
+    pruned = {day: existing[day] for day in sorted_days}
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text(json.dumps(pruned, indent=2, sort_keys=True), encoding="utf-8")
+    return pruned
+
+
 def compute_social_pulse(
     movie: dict[str, Any],
     live_reddit_hits: dict[str, int] | None = None,
     *,
     today: date | str | None = None,
+    history_7d: list[int] | tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
-    """Compute X, Instagram Reels, and Reddit composite buzz + anti-PR-hype signals for a movie."""
+    """Compute X, Instagram Reels, and Reddit buzz + honest provenance and anti-PR-hype signals."""
     title = str(movie.get("title") or "")
     key = norm_title_key(title)
     lang = str(movie.get("original_language") or "te").lower()
@@ -862,7 +934,17 @@ def compute_social_pulse(
 
     curated = CURATED_SOCIAL_BUZZ.get(key)
     live_mentions = int((live_reddit_hits or {}).get(key, 0))
-    buzz_source = "reddit" if live_mentions > 0 else ("curated" if curated else "none")
+    if live_mentions > 0:
+        buzz_source = "live"
+    elif curated:
+        buzz_source = "curated"
+    else:
+        buzz_source = "unavailable"
+
+    x_buzz: int | None
+    ig_buzz: int | None
+    reddit_wom: int | None
+    composite_social: float | None
 
     if curated:
         x_buzz = min(99, int(curated["x"]) + min(live_mentions * 2, 4))
@@ -870,22 +952,30 @@ def compute_social_pulse(
         reddit_wom = min(99, int(curated["reddit"]) + min(live_mentions * 3, 5))
         badge = str(curated["badge"])
         note = str(curated["note"])
+        composite_social = round((0.32 * x_buzz) + (0.34 * ig_buzz) + (0.34 * reddit_wom), 1)
+    elif live_mentions > 0:
+        reddit_wom = int(min(98, max(68, round(66 + min(live_mentions * 5, 30)))))
+        x_buzz = None
+        ig_buzz = None
+        composite_social = float(reddit_wom)
+        badge = _FALLBACK_PULSE_COPY[lang_bucket]["fresh"][0]
+        note = _FALLBACK_PULSE_COPY[lang_bucket]["fresh"][1]
     else:
-        # Derive realistic signal strengths from release recency, mood rewatchability & vote confidence
+        x_buzz = None
+        ig_buzz = None
+        reddit_wom = None
+        composite_social = None
+
         is_2000s = 2000 <= year <= 2009
         is_fresh = released and year >= 2025
         is_comedy_or_rom = bool(genres & {35, 10749, 10751})
         is_thriller = bool(genres & {53, 80, 9648, 27})
 
-        x_buzz = int(min(96, max(64, round(bayesian * 9.5 + min(popularity * 0.45, 16.0) + (8 if is_fresh else 0)))))
-        ig_buzz = int(min(97, max(65, round(bayesian * 9.4 + (11 if is_comedy_or_rom else 4) + (9 if is_2000s else 0)))))
-        reddit_wom = int(min(97, max(64, round(bayesian * 10.2 + (8 if is_thriller else 3) + min(live_mentions * 4, 10)))))
-
         if is_2000s:
             slot = "classic"
-        elif is_fresh and x_buzz >= 80:
+        elif is_fresh:
             slot = "fresh"
-        elif is_thriller and reddit_wom >= 78:
+        elif is_thriller:
             slot = "thriller"
         elif is_comedy_or_rom:
             slot = "comfort"
@@ -893,9 +983,16 @@ def compute_social_pulse(
             slot = "default"
         badge, note = _FALLBACK_PULSE_COPY[lang_bucket][slot]
 
-    composite_social = round((0.32 * x_buzz) + (0.34 * ig_buzz) + (0.34 * reddit_wom), 1)
-    # Anti-PR-hype match %: blends Bayesian rating + social word-of-mouth while capping raw TMDB popularity spikes
-    match_pct = int(min(99, max(72, round((bayesian * 6.2) + (composite_social * 0.44) + min(popularity * 0.08, 3.5)))))
+    if composite_social is not None:
+        # Anti-PR-hype match %: blends Bayesian rating + real/curated social word-of-mouth
+        match_pct = int(
+            min(99, max(72, round((bayesian * 6.2) + (composite_social * 0.44) + min(popularity * 0.08, 3.5))))
+        )
+    else:
+        # Pure Bayesian quality mapping when buzz is unavailable (raw popularity never inflates match_pct)
+        match_pct = int(min(96, max(60, round(bayesian * 10.5))))
+
+    velocity = compute_velocity(live_mentions, history_7d or [])
 
     return {
         "bayesian": round(bayesian, 2),
@@ -908,6 +1005,9 @@ def compute_social_pulse(
         "note": note,
         "buzz_source": buzz_source,
         "real_buzz_mentions": live_mentions,
+        "velocity_score": velocity["velocity_score"],
+        "rank_delta": velocity["rank_delta"],
+        "trend_badge": velocity["badge"],
     }
 
 

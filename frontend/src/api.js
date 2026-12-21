@@ -5,12 +5,12 @@
  */
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
-const API_TOKEN = (import.meta.env.VITE_API_TOKEN || "").trim();
 
 function buildHeaders() {
-  const headers = { "Content-Type": "application/json" };
-  if (API_TOKEN) headers.Authorization = `Bearer ${API_TOKEN}`;
-  return headers;
+  return {
+    "Content-Type": "application/json",
+    "X-Requested-With": "HomeTheatreAI",
+  };
 }
 
 export function getApiBase() {

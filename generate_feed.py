@@ -3051,13 +3051,14 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             if idx < 9
             else ""
         )
+        pill_icon = entry["icon"].replace('stroke-width="2"', 'stroke-width="1.5"').replace('stroke-width="2.4"', 'stroke-width="1.8"')
         mood_buttons.append(
             f'<button type="button" class="ht-mood-pill{active}" '
             f'style="--pill-color: var(--mood-{html.escape(entry["key"])})" '
             f'data-mood-filter="{html.escape(entry["key"])}" data-mood-color="{html.escape(entry["color"])}" '
             f'data-mood-index="{idx}" data-mood-hotkey="{idx + 1 if idx < 9 else ""}" role="tab" aria-selected="{selected}">'
             f'<span class="ht-pill-glyph" aria-hidden="true">'
-            f'<svg width="18" height="18" viewBox="0 0 24 24" fill="none">{entry["icon"].replace('stroke-width="2"', 'stroke-width="1.5"').replace('stroke-width="2.4"', 'stroke-width="1.8"')}</svg></span>'
+            f'<svg width="18" height="18" viewBox="0 0 24 24" fill="none">{pill_icon}</svg></span>'
             f'<span class="ht-pill-label">{html.escape(entry["label"])}</span>'
             f'<span class="ht-pill-count" aria-hidden="true"></span>'
             f'{key_badge}'
@@ -7996,8 +7997,10 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       // Offline-first SyncAdapter + ImpressionLogger (single profile: "primary").
       const SYNC_QUEUE_KEY = "ht_sync_queue_v1";
+      const SYNC_OPT_IN_KEY = "ht_sync_opt_in_v1";
       const IMPRESSIONS_KEY = "ht_impressions_v1";
       const _seenImpressions = new Set();
+      const _dwellTimers = new Map();
 
       const SyncAdapter = {{
         getQueue: function () {{
@@ -8017,13 +8020,18 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           try {{ localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q)); }} catch (_) {{}}
           return true;
         }},
+        isOptedIn: function () {{
+          try {{
+            return localStorage.getItem(SYNC_OPT_IN_KEY) === "true";
+          }} catch (_) {{ return false; }}
+        }},
         isConfigured: function () {{
           const cfg = window.HT_NEON_CONFIG || {{}};
-          return Boolean(cfg.apiBaseUrl);
+          return Boolean(cfg.apiBaseUrl) && this.isOptedIn();
         }},
         flush: async function (accessToken) {{
           const cfg = window.HT_NEON_CONFIG || {{}};
-          if (!cfg.apiBaseUrl) return {{ status: "offline_unconfigured", sent: 0 }};
+          if (!cfg.apiBaseUrl || !this.isOptedIn()) return {{ status: "offline_unconfigured", sent: 0 }};
           const q = this.getQueue();
           if (!q.length) return {{ status: "empty", sent: 0 }};
           try {{
@@ -8039,23 +8047,36 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
               client_event_id: ev.client_event_id,
               created_at: new Date(Number(ev.ts || Date.now())).toISOString(),
             }}));
-            const headers = {{ "Content-Type": "application/json" }};
-            const token = accessToken || cfg.apiToken || "";
-            if (token) headers["Authorization"] = "Bearer " + token;
+            const headers = {{
+              "Content-Type": "application/json",
+              "X-Requested-With": "HomeTheatreAI",
+            }};
+            if (accessToken) headers["Authorization"] = "Bearer " + accessToken;
             const res = await fetch(base + "/api/v1/events/batch", {{
               method: "POST",
+              credentials: "include",
               headers: headers,
               body: JSON.stringify({{ events: events }}),
             }});
             if (!res.ok) return {{ status: "http_error", code: res.status, sent: 0 }};
-            localStorage.setItem(SYNC_QUEUE_KEY, "[]");
-            return {{ status: "synced", sent: events.length }};
+            const data = await res.json().catch(() => ({{}}));
+            const acked = new Set(Array.isArray(data.acked_ids) ? data.acked_ids : []);
+            const remaining = acked.size > 0
+              ? q.filter((ev) => !acked.has(ev.client_event_id))
+              : [];
+            localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(remaining));
+            return {{ status: "synced", sent: acked.size || events.length }};
           }} catch (_) {{
             return {{ status: "network_error", sent: 0 }};
           }}
         }},
       }};
       window.SyncAdapter = SyncAdapter;
+      document.addEventListener("visibilitychange", function () {{
+        if (document.visibilityState === "hidden" && SyncAdapter.isConfigured()) {{
+          SyncAdapter.flush();
+        }}
+      }});
 
       const ImpressionLogger = {{
         getAll: function () {{
@@ -8064,7 +8085,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             return Array.isArray(raw) ? raw : [];
           }} catch (_) {{ return []; }}
         }},
-        log: function (surface, position, tmdbId, score, modelVersion, isExplore) {{
+        log: function (surface, position, tmdbId, score, modelVersion, isExplore, dwellMs) {{
           const id = Number(tmdbId) || 0;
           const surf = String(surface || "unknown");
           if (!id) return false;
@@ -8072,7 +8093,9 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           if (_seenImpressions.has(dedupeKey)) return false;
           _seenImpressions.add(dedupeKey);
           const all = this.getAll();
+          const cid = "imp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
           all.push({{
+            client_impression_id: cid,
             profile_id: PROFILE_ID,
             surface: surf,
             position: Number(position) || 0,
@@ -8080,11 +8103,29 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
             score: Number(score) || 0,
             model_version: String(modelVersion || "stage0-v1"),
             is_explore: Boolean(isExplore),
+            dwell_ms: Number(dwellMs) || 1500,
             clicked: false,
             shown_at: new Date().toISOString(),
           }});
           try {{ localStorage.setItem(IMPRESSIONS_KEY, JSON.stringify(all)); }} catch (_) {{}}
           return true;
+        }},
+        scheduleDwell: function (surface, position, tmdbId, score, modelVersion, isExplore) {{
+          const key = String(surface || "unknown") + ":" + (Number(tmdbId) || 0);
+          if (_dwellTimers.has(key)) return;
+          const timer = setTimeout(() => {{
+            _dwellTimers.delete(key);
+            this.log(surface, position, tmdbId, score, modelVersion, isExplore, 1500);
+          }}, 1500);
+          _dwellTimers.set(key, timer);
+        }},
+        cancelDwell: function (surface, tmdbId) {{
+          const key = String(surface || "unknown") + ":" + (Number(tmdbId) || 0);
+          const timer = _dwellTimers.get(key);
+          if (timer) {{
+            clearTimeout(timer);
+            _dwellTimers.delete(key);
+          }}
         }},
         markClicked: function (surface, tmdbId) {{
           const id = Number(tmdbId) || 0;

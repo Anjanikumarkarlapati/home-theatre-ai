@@ -1,38 +1,60 @@
 "use client";
 
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
+import { OttLogo } from "@/components/OttLogo";
+import { resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
+import {
+  assessIndianOttAvailability,
+  INDIAN_OTT_UNAVAILABLE_MSG,
+} from "@/lib/outlierDetector";
+import { trapFocusInContainer } from "@/lib/spatialNav";
 import { launchOttDeepLink } from "@/lib/tvBridge";
 import type { Movie } from "@/lib/types";
 
 interface MovieDetailModalProps {
   movie: Movie | null;
   allMovies: Movie[];
+  preferredPlatform?: string;
   excludedIds?: Set<number>;
   userRating: number;
   isWatched: boolean;
+  isWatchlisted: boolean;
   isDisliked: boolean;
   onClose: () => void;
   onRate: (movie: Movie, stars: number) => void;
   onToggleWatched: (movie: Movie) => void;
+  onToggleWatchlist: (movie: Movie) => void;
   onToggleDislike: (movie: Movie) => void;
   onOpenMovie: (movie: Movie) => void;
+  onOttLaunch?: (movie: Movie, platform: string) => void;
 }
 
 export function MovieDetailModal({
   movie,
   allMovies,
+  preferredPlatform,
   excludedIds,
   userRating,
   isWatched,
+  isWatchlisted,
   isDisliked,
   onClose,
   onRate,
   onToggleWatched,
+  onToggleWatchlist,
   onToggleDislike,
   onOpenMovie,
+  onOttLaunch,
 }: MovieDetailModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const primaryCtaRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     if (!movie) return;
+    const cleanupTrap = trapFocusInContainer(dialogRef.current);
+    const frame = window.requestAnimationFrame(() => {
+      primaryCtaRef.current?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -40,7 +62,11 @@ export function MovieDetailModal({
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cleanupTrap();
+      window.removeEventListener("keydown", onKey);
+    };
   }, [movie, onClose]);
 
   const alike = useMemo(() => {
@@ -74,7 +100,15 @@ export function MovieDetailModal({
 
   if (!movie) return null;
 
-  const primaryAction = movie.actions[0];
+  const ott = assessIndianOttAvailability(movie, preferredPlatform);
+  const allOttActions = ott.availableInIndia ? resolveMovieOttActions(movie) : [];
+  const primaryAction = ott.availableInIndia
+    ? allOttActions.find((a) => a.platform === ott.primaryPlatform) || allOttActions[0] || null
+    : null;
+  const secondaryActions = primaryAction
+    ? allOttActions.filter((a) => a.platform !== primaryAction.platform)
+    : [];
+  const trailerUrl = resolveTrailerUrl(movie);
   const buzzPct = Math.min(100, Math.round((Number(movie.social?.buzz_score) || 0) * 100));
   const confPct = Math.min(100, Math.round((Number(movie.classifier?.confidence) || 0) * 100));
 
@@ -87,9 +121,17 @@ export function MovieDetailModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e0d0b]/92 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/92 p-0 sm:items-center sm:p-6"
     >
-      <div className="relative max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1]">
+      <div
+        ref={dialogRef}
+        className="relative max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1] sm:max-h-[92vh] sm:rounded-2xl"
+      >
+        {/* Mobile sheet handle */}
+        <div className="flex justify-center pt-2 sm:hidden">
+          <span className="h-1 w-10 rounded-full bg-[#f0ebe1]/25" aria-hidden="true" />
+        </div>
+
         {/* Close button (Tier 4 dismiss at top-right) */}
         <button
           type="button"
@@ -102,7 +144,7 @@ export function MovieDetailModal({
         </button>
 
         {/* Backdrop header */}
-        <div className="relative h-48 w-full overflow-hidden bg-[#141210] sm:h-60">
+        <div className="relative h-44 w-full overflow-hidden bg-[#141210] sm:h-60">
           {(movie.backdrop_url || movie.poster_url) && (
             <img
               src={movie.backdrop_url || movie.poster_url}
@@ -115,48 +157,127 @@ export function MovieDetailModal({
             <h2 id="ht-modal-title" className="text-2xl font-bold tracking-tight sm:text-3xl">
               {movie.title}
             </h2>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#b5ada0]">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#b5ada0]">
               <span>{movie.year}</span>
-              {movie.score && <span className="text-[#63b58b]">{movie.score}</span>}
-              {movie.runtime && <span>{movie.runtime} min</span>}
+              {movie.score && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#63b58b]">{movie.score}</span>
+                </>
+              )}
+              {movie.runtime && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{movie.runtime} min</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
               <span className="uppercase">{movie.lang_code}</span>
-              {movie.genres.slice(0, 3).map((g) => (
-                <span key={g} className="rounded bg-[#25221d] px-2 py-0.5">
-                  {g}
-                </span>
-              ))}
+              {movie.genres.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#f0ebe1]/85">{movie.genres.slice(0, 3).join(", ")}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="p-5 sm:p-6">
-          {/* Primary CTA row */}
+        <div className="p-5 pb-[calc(24px+env(safe-area-inset-bottom))] sm:p-6">
+          {!ott.availableInIndia && (
+            <div
+              id="ht-modal-ott-unavailable"
+              data-ott-unavailable="true"
+              className="mb-3 rounded-xl border border-[#c9a461]/40 bg-[#141210] px-4 py-3 text-xs font-semibold text-[#f2d08a]"
+            >
+              {INDIAN_OTT_UNAVAILABLE_MSG}
+            </div>
+          )}
+
+          {/* Primary OTT & Watch Actions */}
           <div className="flex flex-wrap items-center gap-2.5">
+            {primaryAction ? (
+              <button
+                ref={primaryCtaRef}
+                type="button"
+                data-ott-launch={primaryAction.platform}
+                onClick={() => {
+                  launchOttDeepLink(
+                    primaryAction.platform,
+                    primaryAction.package,
+                    primaryAction.tv_url,
+                    primaryAction.launch_url
+                  );
+                  onOttLaunch?.(movie, primaryAction.platform);
+                }}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d]"
+              >
+                <OttLogo platform={primaryAction.platform} size={18} />
+                <span>Play on {primaryAction.shortLabel}</span>
+              </button>
+            ) : (
+              <button
+                ref={primaryCtaRef}
+                type="button"
+                data-ott-launch="YouTube"
+                onClick={() => launchOttDeepLink("YouTube", undefined, undefined, trailerUrl)}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d]"
+              >
+                <OttLogo platform="YouTube" size={18} />
+                <span>Watch Trailer</span>
+              </button>
+            )}
+
+            {secondaryActions.map((act) => (
+              <button
+                key={act.key + act.platform}
+                type="button"
+                data-ott-launch={act.platform}
+                onClick={() => {
+                  launchOttDeepLink(act.platform, act.package, act.tv_url, act.launch_url);
+                  onOttLaunch?.(movie, act.platform);
+                }}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-semibold text-[#f0ebe1] hover:border-[#e66c49]"
+              >
+                <OttLogo platform={act.platform} size={18} />
+                <span>{act.shortLabel}</span>
+              </button>
+            ))}
+
             {primaryAction && (
               <button
                 type="button"
-                onClick={() => launchOttDeepLink(primaryAction.package, primaryAction.launch_url)}
-                className="min-h-[46px] rounded-xl bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d]"
+                data-ott-launch="YouTube"
+                onClick={() => launchOttDeepLink("YouTube", undefined, undefined, trailerUrl)}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] hover:border-[#f0ebe1]/50"
               >
-                Play on {primaryAction.platform}
+                <OttLogo platform="YouTube" size={17} />
+                <span>Trailer</span>
               </button>
             )}
-            {movie.trailer_url && (
-              <button
-                type="button"
-                onClick={() => launchOttDeepLink(undefined, movie.trailer_url!)}
-                className="min-h-[46px] rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
-              >
-                Trailer
-              </button>
-            )}
+          </div>
+
+          {/* Secondary library actions: Watchlist, Watched, Dislike */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="ht-watchlist-btn"
+              onClick={() => onToggleWatchlist(movie)}
+              className={`min-h-[44px] rounded-xl border px-4 text-xs font-semibold transition-colors ${
+                isWatchlisted
+                  ? "border-[#c9a461] bg-[#c9a461]/15 text-[#f2d08a]"
+                  : "border-[#f0ebe1]/15 bg-[#141210] text-[#f0ebe1] hover:border-[#c9a461]"
+              }`}
+            >
+              {isWatchlisted ? "In Watchlist ✓" : "+ Watchlist"}
+            </button>
             <button
               type="button"
               onClick={() => onToggleWatched(movie)}
-              className={`min-h-[46px] rounded-xl border px-4 text-sm font-medium ${
+              className={`min-h-[44px] rounded-xl border px-4 text-xs font-semibold transition-colors ${
                 isWatched
                   ? "border-[#63b58b] bg-[#63b58b]/15 text-[#63b58b]"
-                  : "border-[#f0ebe1]/15 bg-[#141210] text-[#b5ada0]"
+                  : "border-[#f0ebe1]/15 bg-[#141210] text-[#b5ada0] hover:text-[#f0ebe1]"
               }`}
             >
               {isWatched ? "Watched ✓" : "Mark Watched"}
@@ -164,10 +285,10 @@ export function MovieDetailModal({
             <button
               type="button"
               onClick={() => onToggleDislike(movie)}
-              className={`min-h-[46px] rounded-xl border px-4 text-sm font-medium ${
+              className={`min-h-[44px] rounded-xl border px-4 text-xs font-semibold transition-colors ${
                 isDisliked
                   ? "border-[#e66c49] bg-[#e66c49]/15 text-[#f07e5d]"
-                  : "border-[#f0ebe1]/15 bg-[#141210] text-[#8f877b]"
+                  : "border-[#f0ebe1]/15 bg-[#141210] text-[#8f877b] hover:text-[#f0ebe1]"
               }`}
             >
               Not for me
@@ -182,7 +303,7 @@ export function MovieDetailModal({
             <div>
               <div className="text-xs font-semibold text-[#f0ebe1]">Rate this movie</div>
               <div className="text-[11px] text-[#8f877b]">
-                Updates Taste Home &amp; Muse Discoveries immediately
+                Updates Taste Home &amp; Your Personal Recommendations immediately
               </div>
             </div>
             <div id="ht-rate-stars" className="flex flex-nowrap items-center gap-1.5">
@@ -239,10 +360,7 @@ export function MovieDetailModal({
                     <span>{confPct}%</span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-[#25221d]">
-                    <div
-                      className="h-full bg-[#63b58b]"
-                      style={{ width: `${confPct}%` }}
-                    />
+                    <div className="h-full bg-[#63b58b]" style={{ width: `${confPct}%` }} />
                   </div>
                 </div>
               )}
@@ -253,10 +371,7 @@ export function MovieDetailModal({
                     <span>{buzzPct}%</span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-[#25221d]">
-                    <div
-                      className="h-full bg-[#c9a461]"
-                      style={{ width: `${buzzPct}%` }}
-                    />
+                    <div className="h-full bg-[#c9a461]" style={{ width: `${buzzPct}%` }} />
                   </div>
                 </div>
               )}

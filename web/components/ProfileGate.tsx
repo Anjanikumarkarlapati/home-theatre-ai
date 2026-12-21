@@ -116,7 +116,7 @@ export function ProfileGate({ profiles, onUnlock, onAddProfile }: ProfileGatePro
           Who&apos;s watching?
         </h1>
         <p className="mt-2 max-w-md text-sm text-[#b5ada0]">
-          Household privacy gate — each profile keeps its own Taste Home, Muse picks, and ratings.
+          Household privacy gate — each profile keeps its own Taste Home, personal recommendations, and ratings.
         </p>
 
         {!selected && !showAdd && (

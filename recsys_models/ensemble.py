@@ -35,6 +35,7 @@ from ._features import (
     seed_everything,
 )
 from .agentic_rag import AgenticRAGRecommender
+from .candidate_retrieval import DEFAULT_CANDIDATE_POOL_SIZE, retrieve_candidates
 from .gan_hard_negatives import AdversarialHardNegativeSampler
 from .gbdt_ranker import (
     MIN_GBDT_EVENTS,
@@ -48,9 +49,11 @@ from .sasrec_transformer import SASRecModel
 from .sequential_rnn import LSTMSequenceModel
 from .two_tower_ncf import TwoTowerNCFModel
 
-__all__ = ["MODEL_VERSION", "PersonalRecSysPipeline", "run_ablation"]
+__all__ = ["DEFAULT_LATENCY_BUDGET_MS", "MODEL_VERSION", "PersonalRecSysPipeline", "run_ablation"]
 
 MODEL_VERSION = "recsys-v2-multi"
+STAGE0_MODEL_VERSION = "stage0-v1"
+DEFAULT_LATENCY_BUDGET_MS = 300.0
 _COLD_THRESHOLD = 3
 
 
@@ -85,6 +88,95 @@ class PersonalRecSysPipeline:
         self.gbdt = GBDTMetaRanker(min_events=min_gbdt_events)
         self.rag = AgenticRAGRecommender()
         self._last_fit: dict[str, Any] | None = None
+        self._hydrated_model_version: str | None = None
+
+    def serialize_model_state(self, *, event_count: int = 0) -> dict[str, Any]:
+        """Serialize online bandit weights and training metadata to safe JSONB payload (zero pickle)."""
+        bandit_state = self.linucb.serialize_state()
+        fit = self._last_fit or {}
+        return {
+            "model_version": self._hydrated_model_version or MODEL_VERSION,
+            "ridge_w": bandit_state["ridge_w"],
+            "linucb_a": bandit_state["linucb_a"],
+            "linucb_b": bandit_state["linucb_b"],
+            "event_count": int(event_count or fit.get("labeled_count") or 0),
+            "state_meta": {
+                "stage": str(fit.get("stage") or "stage0_hybrid"),
+                "labeled_count": int(fit.get("labeled_count") or 0),
+                "catalog_size": int(fit.get("catalog_size") or 0),
+                "active_models": list(fit.get("active_models") or []),
+            },
+        }
+
+    def load_model_state(self, payload: Mapping[str, Any]) -> bool:
+        """Hydrate online bandit state from safe JSONB row (never unpickles arbitrary objects)."""
+        if not isinstance(payload, Mapping):
+            return False
+        loaded = self.linucb.load_state(payload)
+        if loaded:
+            self._hydrated_model_version = str(payload.get("model_version") or MODEL_VERSION)
+        return loaded
+
+    def _stage0_fast_signals(
+        self,
+        state: Mapping[str, Any],
+        catalog: list[dict[str, Any]],
+        id_to_idx: Mapping[int, int],
+        item_matrix: np.ndarray,
+        *,
+        filters: Mapping[str, Any] | None = None,
+        today: date | str | None = None,
+        fallback_reason: str = "latency_budget",
+    ) -> dict[str, Any]:
+        """Ultra-fast (<5ms) Stage 0 hybrid scorer used on budget overrun or champion rollback."""
+        n = len(catalog)
+        static = extract_static_signals(catalog, today=today)
+        ott_match = extract_ott_match(state, catalog, id_to_idx, filters=filters)
+        runtime_fit = extract_runtime_fit(state, catalog, id_to_idx, filters=filters)
+        dir_cast_aff = extract_director_cast_affinity(state, catalog, id_to_idx)
+        zeros = np.full(n, 0.5, dtype=np.float32)
+
+        if int(state.get("labeled_count") or 0) > 0 and n > 0:
+            user_vec = build_profile_vector(state, id_to_idx, item_matrix)
+            dense_sim = np.clip(0.5 * ((item_matrix @ user_vec) + 1.0), 0.0, 1.0).astype(np.float32)
+        else:
+            dense_sim = zeros
+
+        cached_linucb = self.linucb.score_cached(item_matrix)
+        linucb_score = cached_linucb if cached_linucb is not None else zeros
+
+        signals = {
+            "dense_sim": dense_sim,
+            "ncf_score": zeros,
+            "lstm_score": zeros,
+            "sasrec_score": zeros,
+            "gan_margin": zeros,
+            "linucb_score": linucb_score,
+            "bayesian_quality": static["bayesian_quality"],
+            "freshness": static["freshness"],
+            "social_buzz": static["social_buzz"],
+            "director_cast_affinity": dir_cast_aff,
+            "ott_match": ott_match,
+            "runtime_fit": runtime_fit,
+        }
+        scores = np.clip(
+            0.34 * dense_sim
+            + 0.28 * static["bayesian_quality"]
+            + 0.14 * static["freshness"]
+            + 0.10 * dir_cast_aff
+            + 0.08 * ott_match
+            + 0.06 * static["social_buzz"],
+            0.0,
+            1.0,
+        ).astype(np.float32)
+        return {
+            "stage": f"stage0_fallback:{fallback_reason}",
+            "active_models": ["stage0_fast", "dense_sim", "bayesian_quality", "mmr"],
+            "signals": signals,
+            "feature_matrix": build_feature_matrix(signals),
+            "scores": scores,
+            "fit_summary": {"stage": "stage0_fallback", "reason": fallback_reason},
+        }
 
     def _compute_all_signals(
         self,
@@ -168,7 +260,12 @@ class PersonalRecSysPipeline:
         ncf_score = self.ncf.score(item_matrix, user_vec)
         lstm_score = self.lstm.score(item_matrix, state, id_to_idx)
         sasrec_score = self.sasrec.score(item_matrix, state, id_to_idx)
-        linucb_score = self.linucb.fit_and_score(item_matrix, state, id_to_idx)
+        cached_linucb = None if train_models else self.linucb.score_cached(item_matrix)
+        linucb_score = (
+            cached_linucb
+            if cached_linucb is not None
+            else self.linucb.fit_and_score(item_matrix, state, id_to_idx)
+        )
 
         signals = {
             "dense_sim": dense_sim,
@@ -266,50 +363,144 @@ class PersonalRecSysPipeline:
         query: str | None = None,
         use_llm: bool = False,
         *,
+        train_models: bool = False,
         seed: int = 42,
         today: date | str | None = None,
+        candidate_pool_size: int = DEFAULT_CANDIDATE_POOL_SIZE,
+        latency_budget_ms: float = DEFAULT_LATENCY_BUDGET_MS,
+        model_version_override: str | None = None,
         _precomputed_vecs: tuple[list[int], dict[int, int], np.ndarray] | None = None,
     ) -> dict[str, Any]:
-        """Rank recommendable items for ``profile_id`` adhering to the shared API contract."""
+        """Rank recommendable items for ``profile_id`` adhering to the shared API contract.
+
+        Online serving defaults:
+          - ``train_models=False`` (offline worker trains & writes ``profile_model_state``)
+          - Multi-source candidate retrieval caps ranking pool to ``~300`` items
+          - Enforces ``latency_budget_ms=300`` with automatic Stage 0 fallback
+        """
         t0 = time.perf_counter()
         k = max(1, int(top_k))
         safe_catalog = filter_recommendable_catalog(catalog, today=today)
         state = build_user_state(events)
+        active_version = str(model_version_override or self._hydrated_model_version or MODEL_VERSION)
+        force_stage0 = active_version == STAGE0_MODEL_VERSION
 
         if _precomputed_vecs is not None and len(_precomputed_vecs[0]) == len(safe_catalog):
-            ids, id_to_idx, item_matrix = _precomputed_vecs
+            full_ids, full_id_to_idx, full_matrix = _precomputed_vecs
         else:
-            ids, id_to_idx, item_matrix = build_catalog_embeddings(safe_catalog, embeddings, dim=self.emb_dim)
+            full_ids, full_id_to_idx, full_matrix = build_catalog_embeddings(
+                safe_catalog, embeddings, dim=self.emb_dim
+            )
 
         if not safe_catalog:
             return {
                 "profile_id": str(profile_id),
-                "model_version": MODEL_VERSION,
+                "model_version": active_version,
                 "cold_start_stage": "cold",
                 "active_models": ["bayesian_quality", "freshness", "mmr"],
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "fallback_used": False,
+                "candidate_count": 0,
                 "parsed_constraints": None,
                 "critique_trace": None,
                 "items": [],
                 "muse_discoveries": [],
             }
 
-        res = self._compute_all_signals(
-            state,
-            safe_catalog,
-            ids,
-            id_to_idx,
-            item_matrix,
-            filters=filters,
-            today=today,
-            train_models=True,
-            seed=seed,
-        )
+        # Stage 1: Multi-source candidate retrieval (~300 titles) before heavy ranking
+        cand_sources: dict[str, int] = {}
+        rank_catalog = safe_catalog
+        rank_ids = full_ids
+        rank_id_to_idx = full_id_to_idx
+        rank_matrix = full_matrix
+
+        if (
+            not (query and str(query).strip())
+            and candidate_pool_size > 0
+            and len(safe_catalog) > candidate_pool_size
+        ):
+            cand_idxs, cand_sources = retrieve_candidates(
+                state,
+                safe_catalog,
+                full_id_to_idx,
+                full_matrix,
+                filters=filters,
+                today=today,
+                max_candidates=candidate_pool_size,
+                include_muse_cross_lang=True,
+            )
+            # Keep user history rows in the subset so sequential / anchor models can index them
+            hist_idxs: list[int] = []
+            cand_set = set(cand_idxs)
+            for mid in list(state.get("pos_ids") or ()) + list(state.get("neg_ids") or ()):
+                hidx = full_id_to_idx.get(mid)
+                if hidx is not None and hidx not in cand_set:
+                    hist_idxs.append(hidx)
+                    cand_set.add(hidx)
+            subset_idxs = cand_idxs + hist_idxs
+            if subset_idxs:
+                rank_catalog = [safe_catalog[i] for i in subset_idxs]
+                rank_ids = [full_ids[i] for i in subset_idxs]
+                rank_id_to_idx = {mid: pos for pos, mid in enumerate(rank_ids)}
+                rank_matrix = full_matrix[subset_idxs]
+
+        # Stage 2: Score candidates under strict 300ms latency budget with Stage 0 fallback
+        fallback_used = False
+        elapsed_before_rank_ms = (time.perf_counter() - t0) * 1000.0
+        if force_stage0:
+            res = self._stage0_fast_signals(
+                state,
+                rank_catalog,
+                rank_id_to_idx,
+                rank_matrix,
+                filters=filters,
+                today=today,
+                fallback_reason="champion_stage0",
+            )
+            fallback_used = True
+        elif latency_budget_ms > 0 and elapsed_before_rank_ms >= latency_budget_ms * 0.75:
+            res = self._stage0_fast_signals(
+                state,
+                rank_catalog,
+                rank_id_to_idx,
+                rank_matrix,
+                filters=filters,
+                today=today,
+                fallback_reason="latency_budget",
+            )
+            fallback_used = True
+            active_version = STAGE0_MODEL_VERSION
+        else:
+            try:
+                res = self._compute_all_signals(
+                    state,
+                    rank_catalog,
+                    rank_ids,
+                    rank_id_to_idx,
+                    rank_matrix,
+                    filters=filters,
+                    today=today,
+                    train_models=train_models,
+                    seed=seed,
+                )
+            except Exception:
+                res = self._stage0_fast_signals(
+                    state,
+                    rank_catalog,
+                    rank_id_to_idx,
+                    rank_matrix,
+                    filters=filters,
+                    today=today,
+                    fallback_reason="scorer_error",
+                )
+                fallback_used = True
+                active_version = STAGE0_MODEL_VERSION
+
         scores = res["scores"]
         signals = res["signals"]
         active_models = list(res["active_models"])
         excluded_ids = set(state["excluded_ids"])
-        pos_idxs = [id_to_idx[mid] for mid in state["pos_ids"] if mid in id_to_idx]
+        pos_idxs = [rank_id_to_idx[mid] for mid in state["pos_ids"] if mid in rank_id_to_idx]
 
         parsed_constraints: dict[str, Any] | None = None
         critique_trace: dict[str, Any] | None = None
@@ -319,9 +510,9 @@ class PersonalRecSysPipeline:
             active_models.append("agentic_rag")
             rag_out = self.rag.recommend(
                 str(query),
-                safe_catalog,
-                item_matrix,
-                id_to_idx,
+                rank_catalog,
+                rank_matrix,
+                rank_id_to_idx,
                 scores,
                 excluded_ids,
                 filters=filters,
@@ -334,11 +525,11 @@ class PersonalRecSysPipeline:
             explanations = rag_out["explanations"]
             primary_anchor = rag_out["primary_anchor_id"]
             for idx, rag_score, rag_parts in rag_out["accepted"]:
-                m = safe_catalog[idx]
+                m = rank_catalog[idx]
                 mid = item_id(m)
                 ms = {name: round(float(signals[name][idx]), 4) for name in signals}
                 ms.update(rag_parts)
-                anchor_id = primary_anchor or _find_anchor_id(m, pos_idxs, item_matrix, safe_catalog, idx)
+                anchor_id = primary_anchor or _find_anchor_id(m, pos_idxs, rank_matrix, rank_catalog, idx)
                 final_rows.append((idx, rag_score, explanations.get(mid, why_text(m, today)), anchor_id, ms))
         else:
             f = filters or {}
@@ -356,7 +547,7 @@ class PersonalRecSysPipeline:
                     req_rt = 0.0
 
             eligible_indices: list[int] = []
-            for idx, m in enumerate(safe_catalog):
+            for idx, m in enumerate(rank_catalog):
                 mid = item_id(m)
                 if mid in excluded_ids:
                     continue
@@ -375,9 +566,9 @@ class PersonalRecSysPipeline:
             # Fast pre-slice before MMR so reranking stays well under CPU budget
             eligible_indices.sort(key=lambda i: -float(scores[i]))
             cand_indices = eligible_indices[: max(k * 3, 60)]
-            cand_movies = [safe_catalog[i] for i in cand_indices]
-            idx_by_id = {item_id(safe_catalog[i]): i for i in cand_indices}
-            score_by_id = {item_id(safe_catalog[i]): float(scores[i]) for i in cand_indices}
+            cand_movies = [rank_catalog[i] for i in cand_indices]
+            idx_by_id = {item_id(rank_catalog[i]): i for i in cand_indices}
+            score_by_id = {item_id(rank_catalog[i]): float(scores[i]) for i in cand_indices}
 
             reranked = mmr_rerank(
                 cand_movies,
@@ -392,19 +583,19 @@ class PersonalRecSysPipeline:
                 idx = idx_by_id[mid]
                 sc = float(scores[idx])
                 ms = {name: round(float(signals[name][idx]), 4) for name in signals}
-                anchor_id = _find_anchor_id(m, pos_idxs, item_matrix, safe_catalog, idx)
+                anchor_id = _find_anchor_id(m, pos_idxs, rank_matrix, rank_catalog, idx)
                 why = why_text(m, today)
                 if anchor_id is not None and res["stage"] != "cold":
-                    a_idx = id_to_idx.get(anchor_id)
+                    a_idx = rank_id_to_idx.get(anchor_id)
                     if a_idx is not None:
-                        a_title = str(safe_catalog[a_idx].get("title") or "").strip()
+                        a_title = str(rank_catalog[a_idx].get("title") or "").strip()
                         if a_title and len(a_title) <= 28:
                             why = f"Like {a_title} · {why}"
                 final_rows.append((idx, sc, why, anchor_id, ms))
 
         items_out: list[dict[str, Any]] = []
         for idx, sc, why, anchor_id, ms in final_rows:
-            m = safe_catalog[idx]
+            m = rank_catalog[idx]
             mid = item_id(m)
             # Final hard safety check
             if mid <= 0 or not is_modern_release(m) or not is_released(m.get("release_date"), today):
@@ -422,23 +613,29 @@ class PersonalRecSysPipeline:
                 }
             )
 
-        muse_discoveries = compute_muse_discoveries(
-            safe_catalog,
-            events,
-            items_out,
-            top_k=min(6, max(1, k)),
-            user_state=state,
-            embeddings=embeddings,
-            today=today,
-        )
+        # Skip Muse computation only if we already blew the strict latency budget
+        muse_discoveries: list[dict[str, Any]] = []
+        if latency_budget_ms <= 0 or (time.perf_counter() - t0) * 1000.0 < latency_budget_ms:
+            muse_discoveries = compute_muse_discoveries(
+                rank_catalog,
+                events,
+                items_out,
+                top_k=min(6, max(1, k)),
+                user_state=state,
+                embeddings=embeddings,
+                today=today,
+            )
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return {
             "profile_id": str(profile_id),
-            "model_version": MODEL_VERSION,
+            "model_version": active_version,
             "cold_start_stage": res["stage"],
             "active_models": active_models,
             "latency_ms": round(elapsed_ms, 2),
+            "fallback_used": fallback_used,
+            "candidate_count": len(rank_catalog),
+            "candidate_sources": cand_sources,
             "parsed_constraints": parsed_constraints,
             "critique_trace": critique_trace,
             "items": items_out,

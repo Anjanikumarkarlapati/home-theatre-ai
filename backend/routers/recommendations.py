@@ -1,22 +1,38 @@
-"""Recommendation generation and Agentic RAG concierge endpoints."""
+"""Recommendation generation, precomputed serving, offline training, and RAG concierge endpoints."""
 
 from __future__ import annotations
 
 import logging
 import math
+import time
 from datetime import datetime
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, status
 
-from backend.db import get_conn
+from backend.auth_deps import Principal, require_principal, require_same_profile
+from backend.db import get_conn, open_fresh_connection
+from backend.recsys_runtime import (
+    BASELINE_FALLBACK_VERSION,
+    catalog_cache,
+    evaluate_impressions_and_sync_champion,
+    get_active_champion_version,
+    load_precomputed_recommendations,
+    persist_precomputed_surface,
+    retrain_triggers,
+    train_profile_offline,
+)
 from backend.schemas import (
+    PROFILE_ID_PATTERN,
     ConciergeRequest,
     ConciergeResponse,
+    MuseDiscoveryItem,
+    OfflineEvalMetricsResponse,
     RecommendationGenerateRequest,
     RecommendationGenerateResponse,
     RecommendationRankedItem,
+    RetrainTriggerResponse,
 )
 
 logger = logging.getLogger("home_theatre_api.recommendations")
@@ -25,7 +41,7 @@ router = APIRouter(prefix="/profiles", tags=["recommendations"])
 # Exact pgvector scan only while catalog K < 10,000.
 _CATALOG_SCAN_LIMIT = 10000
 _EMBEDDING_DIMS = 768
-_PROFILE_ID_PATTERN = r"^[a-zA-Z0-9_-]+$"
+_MIN_RELEASE_YEAR = 2000
 
 
 def _get_pipeline() -> Any:
@@ -81,6 +97,39 @@ def _load_events(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> list[d
     return events
 
 
+def _load_model_state(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> dict[str, Any] | None:
+    """Load safe JSONB-serialized profile_model_state (zero pickle) with savepoint fallback."""
+    try:
+        cur.execute("SAVEPOINT sp_profile_model_state")
+        cur.execute(
+            """
+            SELECT model_version, ridge_w, linucb_a, linucb_b, updated_at
+            FROM public.profile_model_state
+            WHERE profile_id = %s
+            """,
+            (profile_id,),
+        )
+        row = cur.fetchone()
+        cur.execute("RELEASE SAVEPOINT sp_profile_model_state")
+    except psycopg.Error as exc:
+        logger.warning("Skipping profile_model_state load (%s): %s", exc.sqlstate, type(exc).__name__)
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT sp_profile_model_state")
+            cur.execute("RELEASE SAVEPOINT sp_profile_model_state")
+        except psycopg.Error:
+            pass
+        return None
+
+    if not row:
+        return None
+    return {
+        "model_version": str(row.get("model_version") or BASELINE_FALLBACK_VERSION),
+        "ridge_w": row.get("ridge_w") if isinstance(row.get("ridge_w"), list) else [],
+        "linucb_a": row.get("linucb_a") if isinstance(row.get("linucb_a"), list) else [],
+        "linucb_b": row.get("linucb_b") if isinstance(row.get("linucb_b"), list) else [],
+    }
+
+
 def _row_to_catalog_item(row: dict[str, Any]) -> dict[str, Any]:
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     tmdb_id = int(row.get("tmdb_id") or 0)
@@ -121,37 +170,22 @@ def _row_to_catalog_item(row: dict[str, Any]) -> dict[str, Any]:
 
 def _load_catalog(
     cur: psycopg.Cursor[dict[str, Any]],
-    lang: str | None = None,
-    platform: str | None = None,
-    max_runtime: int | None = None,
 ) -> list[dict[str, Any]]:
-    clauses: list[str] = []
-    params: list[Any] = []
-    if lang and lang.strip() and lang.strip().upper() != "ALL":
-        clauses.append("lang_code = %s")
-        params.append(lang.strip().lower())
-    if platform and platform.strip() and platform.strip().upper() != "ALL":
-        clauses.append("%s = ANY(platforms)")
-        params.append(platform.strip())
-    if max_runtime is not None:
-        clauses.append(
-            "(metadata->>'runtime' IS NULL "
-            "OR NOT ((metadata->>'runtime') ~ '^[0-9]+$') "
-            "OR (metadata->>'runtime')::int <= %s)"
-        )
-        params.append(int(max_runtime))
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-    params.append(_CATALOG_SCAN_LIMIT)
+    """Load full released catalog (year >= 2000, LIMIT 10000) without lang/platform SQL filtering.
+
+    Keeping cross-language candidates intact allows PersonalRecSysPipeline to filter main picks
+    by `filters` while preserving cross-language `muse_discoveries` for MuseAgent.
+    """
     cur.execute(
-        f"""
+        """
         SELECT tmdb_id, title, year, original_language, lang_code, genres, moods,
                platforms, director, vote_average, vote_count, poster_path, metadata
         FROM public.catalog_movies
-        {where}
+        WHERE (year IS NULL OR year >= %s)
         ORDER BY vote_average DESC NULLS LAST, vote_count DESC
         LIMIT %s
         """,
-        params,
+        (_MIN_RELEASE_YEAR, _CATALOG_SCAN_LIMIT),
     )
     return [_row_to_catalog_item(r) for r in cur.fetchall() if int(r.get("tmdb_id") or 0) > 0]
 
@@ -265,88 +299,445 @@ def _normalize_items(raw_items: Any) -> list[RecommendationRankedItem]:
     return items
 
 
-@router.post(
-    "/{profile_id}/recommendations/generate",
-    response_model=RecommendationGenerateResponse,
-)
-def generate_recommendations(
-    body: RecommendationGenerateRequest,
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=_PROFILE_ID_PATTERN),
-    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
-) -> RecommendationGenerateResponse:
-    """Compute personalized recommendations via PersonalRecSysPipeline and persist them."""
-    with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
-        events = _load_events(cur, profile_id)
-        catalog = _load_catalog(cur, lang=body.lang, platform=body.platform, max_runtime=body.max_runtime)
-        embeddings = (
-            _load_embeddings(cur, [int(item["tmdb_id"]) for item in catalog])
-            if body.use_embeddings and catalog
-            else None
+def _normalize_muse_items(raw_muse: Any) -> list[MuseDiscoveryItem]:
+    out: list[MuseDiscoveryItem] = []
+    if not isinstance(raw_muse, list):
+        return out
+    for raw in raw_muse:
+        if not isinstance(raw, dict):
+            continue
+        tmdb_id = int(raw.get("tmdb_id") or raw.get("id") or 0)
+        if tmdb_id <= 0:
+            continue
+        score = float(raw.get("score") or 0.0)
+        novelty = float(raw.get("novelty_score") or 0.0)
+        bridge = float(raw.get("bridge_score") or 0.0)
+        anchor_raw = raw.get("anchor_id") or raw.get("anchor_tmdb_id")
+        anchor_id = int(anchor_raw) if isinstance(anchor_raw, (int, float)) and int(anchor_raw) > 0 else None
+        out.append(
+            MuseDiscoveryItem(
+                tmdb_id=tmdb_id,
+                title=str(raw.get("title") or "")[:200],
+                lang_code=str(raw.get("lang_code") or "")[:12].lower(),
+                score=score if math.isfinite(score) else 0.0,
+                novelty_score=novelty if math.isfinite(novelty) else 0.0,
+                bridge_score=bridge if math.isfinite(bridge) else 0.0,
+                anchor_id=anchor_id,
+                anchor_title=str(raw["anchor_title"])[:200] if raw.get("anchor_title") else None,
+                muse_reason=str(raw.get("muse_reason") or raw.get("reason") or "")[:500],
+            )
         )
-        filters = _build_filters(body.lang, body.platform, body.max_runtime)
+    return out
 
-        pipeline = _get_pipeline()
+
+def _persist_recommendations_bg(
+    profile_id: str,
+    items: list[RecommendationRankedItem],
+    model_version: str,
+    replace_existing: bool,
+    surface: str = "home",
+) -> None:
+    """Persist precomputed recommendations asynchronously using an independent pooled connection."""
+    try:
+        payload_items = [item.model_dump() for item in items]
+        with open_fresh_connection() as bg_conn:
+            with bg_conn.cursor() as cur:
+                persist_precomputed_surface(
+                    cur,
+                    profile_id,
+                    payload_items,
+                    model_version,
+                    surface=surface,
+                    replace_existing=replace_existing,
+                )
+            bg_conn.commit()
+    except Exception as exc:
+        logger.warning("Background recommendation persistence failed: %s", type(exc).__name__)
+
+
+def schedule_profile_retrain(
+    background_tasks: BackgroundTasks,
+    profile_id: str,
+    *,
+    new_events: int = 1,
+    has_rating_change: bool = False,
+    force: bool = False,
+) -> bool:
+    """Schedule debounced offline training for a profile on FastAPI BackgroundTasks."""
+    if not retrain_triggers.should_trigger(
+        profile_id,
+        new_events=new_events,
+        has_rating_change=has_rating_change,
+        force=force,
+    ):
+        return False
+    background_tasks.add_task(
+        train_profile_offline,
+        profile_id,
+        load_events_fn=_load_events,
+        load_catalog_fn=_load_catalog,
+        load_embeddings_fn=_load_embeddings,
+        get_pipeline_fn=_get_pipeline,
+    )
+    return True
+
+
+def _run_online_scoring(
+    *,
+    profile_id: str,
+    events: list[dict[str, Any]],
+    model_state: dict[str, Any] | None,
+    catalog: list[dict[str, Any]],
+    embeddings: dict[int, list[float]] | None,
+    filters: dict[str, Any],
+    top_k: int,
+    query: str | None,
+    use_llm: bool,
+    latency_budget_ms: float,
+    champion_version: str,
+) -> dict[str, Any]:
+    """Run online serving with train_models=False, 300ms budget, and Stage 0 fallback."""
+    t0 = time.perf_counter()
+    pipeline = _get_pipeline()
+    if model_state is not None and hasattr(pipeline, "load_model_state"):
+        try:
+            pipeline.load_model_state(model_state)
+        except Exception as exc:
+            logger.warning("Failed to hydrate profile_model_state: %s", type(exc).__name__)
+
+    try:
         result = pipeline.recommend(
             profile_id=profile_id,
             events=events,
             catalog=catalog,
             embeddings=embeddings,
             filters=filters or None,
-            top_k=body.top_k,
-            query=None,
-            use_llm=False,
+            top_k=top_k,
+            query=query,
+            use_llm=use_llm,
+            train_models=False,
+            latency_budget_ms=latency_budget_ms,
+            model_version_override=champion_version,
+        )
+        return result
+    except Exception as exc:
+        logger.warning(
+            "Online recommendation scoring failed (%s); falling back to %s.",
+            type(exc).__name__,
+            BASELINE_FALLBACK_VERSION,
+        )
+        # Fast Stage 0 emergency fallback so Smart TV clients never hang
+        try:
+            fallback_result = pipeline.recommend(
+                profile_id=profile_id,
+                events=events,
+                catalog=catalog,
+                embeddings=None,
+                filters=filters or None,
+                top_k=top_k,
+                query=query,
+                use_llm=False,
+                train_models=False,
+                latency_budget_ms=latency_budget_ms,
+                model_version_override=BASELINE_FALLBACK_VERSION,
+            )
+            fallback_result["fallback_used"] = True
+            return fallback_result
+        except Exception:
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return {
+                "profile_id": profile_id,
+                "model_version": BASELINE_FALLBACK_VERSION,
+                "cold_start_stage": "cold",
+                "active_models": ["stage0_fallback"],
+                "latency_ms": elapsed_ms,
+                "fallback_used": True,
+                "candidate_count": 0,
+                "items": [],
+                "muse_discoveries": [],
+            }
+
+
+@router.get(
+    "/{profile_id}/recommendations/precomputed",
+    response_model=RecommendationGenerateResponse,
+)
+def get_precomputed_recommendations(
+    background_tasks: BackgroundTasks,
+    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    surface: str = Query(default="home", min_length=1, max_length=60),
+    top_k: int = Query(default=20, ge=1, le=100, alias="topK"),
+    principal: Principal = Depends(require_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> RecommendationGenerateResponse:
+    """Fast precomputed read path for Smart TV & Web home rails (falls back to online scoring on miss)."""
+    require_same_profile(profile_id, principal)
+    t0 = time.perf_counter()
+    with conn.cursor() as cur:
+        _ensure_profile(cur, profile_id)
+        cached = load_precomputed_recommendations(cur, profile_id, surface=surface, top_k=top_k)
+        if cached is not None:
+            cached_items, cached_version = cached
+            items = _normalize_items(cached_items)
+            return RecommendationGenerateResponse(
+                profile_id=profile_id,
+                model_version=cached_version,
+                cold_start_stage="warm",
+                active_models=["precomputed_cache"],
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                persisted_count=len(items),
+                served_from_cache=True,
+                fallback_used=False,
+                candidate_count=len(items),
+                items=items,
+                muse_discoveries=[],
+            )
+
+        events = _load_events(cur, profile_id)
+        model_state = _load_model_state(cur, profile_id)
+        champion_version = get_active_champion_version(cur)
+        catalog, embeddings, _ = catalog_cache.get_or_load(
+            cur,
+            load_catalog_fn=_load_catalog,
+            load_embeddings_fn=_load_embeddings,
+            use_embeddings=True,
         )
 
-        items = _normalize_items(result.get("items"))
-        model_version = str(result.get("model_version") or "recsys-v1")[:40]
+    result = _run_online_scoring(
+        profile_id=profile_id,
+        events=events,
+        model_state=model_state,
+        catalog=catalog,
+        embeddings=embeddings,
+        filters={},
+        top_k=top_k,
+        query=None,
+        use_llm=False,
+        latency_budget_ms=300.0,
+        champion_version=champion_version,
+    )
+    items = _normalize_items(result.get("items"))
+    muse_discoveries = _normalize_muse_items(result.get("muse_discoveries"))
+    model_version = str(result.get("model_version") or champion_version)[:40]
 
-        if body.replace_existing:
-            cur.execute("DELETE FROM public.profile_recommendations WHERE profile_id = %s", (profile_id,))
-
-        persisted_count = 0
-        for item in items:
-            cur.execute(
-                """
-                INSERT INTO public.profile_recommendations (
-                  profile_id, tmdb_id, media_type, title, score, match_pct,
-                  reason, anchor_tmdb_id, model_version
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (profile_id, tmdb_id) DO UPDATE
-                SET media_type = EXCLUDED.media_type,
-                    title = EXCLUDED.title,
-                    score = EXCLUDED.score,
-                    match_pct = EXCLUDED.match_pct,
-                    reason = EXCLUDED.reason,
-                    anchor_tmdb_id = EXCLUDED.anchor_tmdb_id,
-                    model_version = EXCLUDED.model_version,
-                    generated_at = now()
-                """,
-                (
-                    profile_id,
-                    item.tmdb_id,
-                    "movie",
-                    item.title,
-                    item.score,
-                    item.match_pct,
-                    item.why,
-                    item.anchor_tmdb_id,
-                    model_version,
-                ),
-            )
-            persisted_count += 1
-
-        conn.commit()
+    if items:
+        background_tasks.add_task(
+            _persist_recommendations_bg,
+            profile_id,
+            items,
+            model_version,
+            True,
+            surface,
+        )
+    if model_state is None and len(events) >= 3:
+        schedule_profile_retrain(background_tasks, profile_id, new_events=len(events))
 
     return RecommendationGenerateResponse(
         profile_id=str(result.get("profile_id") or profile_id),
         model_version=str(result.get("model_version") or model_version),
         cold_start_stage=str(result.get("cold_start_stage") or "cold"),
         active_models=[str(m) for m in (result.get("active_models") or [])],
-        latency_ms=float(result.get("latency_ms") or 0.0),
-        persisted_count=persisted_count,
+        latency_ms=float(result.get("latency_ms") or round((time.perf_counter() - t0) * 1000.0, 2)),
+        persisted_count=len(items),
+        served_from_cache=False,
+        fallback_used=bool(result.get("fallback_used", False)),
+        candidate_count=int(result.get("candidate_count") or len(items)),
         items=items,
+        muse_discoveries=muse_discoveries,
+    )
+
+
+@router.post(
+    "/{profile_id}/recommendations/generate",
+    response_model=RecommendationGenerateResponse,
+)
+def generate_recommendations(
+    body: RecommendationGenerateRequest,
+    background_tasks: BackgroundTasks,
+    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    principal: Principal = Depends(require_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> RecommendationGenerateResponse:
+    """Serve personalized recommendations using precomputed cache or fast online scoring (train_models=False)."""
+    require_same_profile(profile_id, principal)
+    t0 = time.perf_counter()
+    filters = _build_filters(body.lang, body.platform, body.max_runtime)
+
+    with conn.cursor() as cur:
+        _ensure_profile(cur, profile_id)
+        if not filters and not body.force_refresh:
+            cached = load_precomputed_recommendations(
+                cur,
+                profile_id,
+                surface=body.surface,
+                top_k=body.top_k,
+            )
+            if cached is not None:
+                cached_items, cached_version = cached
+                items = _normalize_items(cached_items)
+                return RecommendationGenerateResponse(
+                    profile_id=profile_id,
+                    model_version=cached_version,
+                    cold_start_stage="warm",
+                    active_models=["precomputed_cache"],
+                    latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    persisted_count=len(items),
+                    served_from_cache=True,
+                    fallback_used=False,
+                    candidate_count=len(items),
+                    items=items,
+                    muse_discoveries=[],
+                )
+
+        events = _load_events(cur, profile_id)
+        model_state = _load_model_state(cur, profile_id)
+        champion_version = get_active_champion_version(cur)
+        catalog, embeddings, _ = catalog_cache.get_or_load(
+            cur,
+            load_catalog_fn=_load_catalog,
+            load_embeddings_fn=_load_embeddings,
+            use_embeddings=body.use_embeddings,
+        )
+
+    result = _run_online_scoring(
+        profile_id=profile_id,
+        events=events,
+        model_state=model_state,
+        catalog=catalog,
+        embeddings=embeddings,
+        filters=filters,
+        top_k=body.top_k,
+        query=None,
+        use_llm=False,
+        latency_budget_ms=body.latency_budget_ms,
+        champion_version=champion_version,
+    )
+
+    items = _normalize_items(result.get("items"))
+    muse_discoveries = _normalize_muse_items(result.get("muse_discoveries"))
+    model_version = str(result.get("model_version") or champion_version)[:40]
+
+    # Persist unfiltered home/surface results without poisoning the home cache with filtered slices
+    persist_surface = body.surface if not filters else f"{body.surface}:filtered"
+    if not filters:
+        background_tasks.add_task(
+            _persist_recommendations_bg,
+            profile_id,
+            items,
+            model_version,
+            body.replace_existing,
+            persist_surface,
+        )
+
+    # Bootstrap offline training asynchronously if profile has history but no cached model weights yet
+    if model_state is None and len(events) >= 3:
+        schedule_profile_retrain(background_tasks, profile_id, new_events=len(events))
+
+    return RecommendationGenerateResponse(
+        profile_id=str(result.get("profile_id") or profile_id),
+        model_version=str(result.get("model_version") or model_version),
+        cold_start_stage=str(result.get("cold_start_stage") or "cold"),
+        active_models=[str(m) for m in (result.get("active_models") or [])],
+        latency_ms=float(result.get("latency_ms") or round((time.perf_counter() - t0) * 1000.0, 2)),
+        persisted_count=len(items),
+        served_from_cache=False,
+        fallback_used=bool(result.get("fallback_used", False)),
+        candidate_count=int(result.get("candidate_count") or len(items)),
+        items=items,
+        muse_discoveries=muse_discoveries,
+    )
+
+
+@router.post(
+    "/{profile_id}/recommendations/retrain",
+    response_model=RetrainTriggerResponse,
+)
+def trigger_profile_retrain(
+    background_tasks: BackgroundTasks,
+    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    force: bool = Query(default=True),
+    principal: Principal = Depends(require_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> RetrainTriggerResponse:
+    """Explicitly schedule offline profile model training & precomputation in the background."""
+    require_same_profile(profile_id, principal)
+    with conn.cursor() as cur:
+        _ensure_profile(cur, profile_id)
+    scheduled = schedule_profile_retrain(
+        background_tasks,
+        profile_id,
+        new_events=0,
+        has_rating_change=False,
+        force=force,
+    )
+    return RetrainTriggerResponse(
+        profile_id=profile_id,
+        scheduled=scheduled,
+        reason="scheduled" if scheduled else "already_in_flight_or_debounced",
+    )
+
+
+@router.get(
+    "/{profile_id}/recommendations/metrics",
+    response_model=OfflineEvalMetricsResponse,
+)
+def get_recommendation_metrics(
+    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    min_impressions: int = Query(default=20, ge=1, le=10000, alias="minImpressions"),
+    principal: Principal = Depends(require_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> OfflineEvalMetricsResponse:
+    """Read-only closed-loop impression evaluation (CTR, dwell rate, NDCG@10) and champion status."""
+    require_same_profile(profile_id, principal)
+    with conn.cursor() as cur:
+        _ensure_profile(cur, profile_id)
+        report = evaluate_impressions_and_sync_champion(
+            cur,
+            profile_id=profile_id,
+            apply_registry_update=False,
+            min_impressions=min_impressions,
+        )
+    return OfflineEvalMetricsResponse(
+        profile_id=profile_id,
+        champion_version=str(report["champion_version"]),
+        decision=dict(report["decision"]),
+        metrics_by_version=dict(report["metrics_by_version"]),
+        total_impressions=int(report["total_impressions"]),
+    )
+
+
+@router.post(
+    "/{profile_id}/recommendations/evaluate",
+    response_model=OfflineEvalMetricsResponse,
+)
+def evaluate_and_sync_champion_route(
+    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    min_impressions: int = Query(default=20, ge=1, le=10000, alias="minImpressions"),
+    principal: Principal = Depends(require_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> OfflineEvalMetricsResponse:
+    """Evaluate closed-loop impressions and promote or roll back the global model champion."""
+    require_same_profile(profile_id, principal)
+    if principal.profile_id != "primary" and not principal.has_scope("recsys:admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the primary profile or recsys:admin scope can update the active model champion.",
+        )
+    with conn.cursor() as cur:
+        _ensure_profile(cur, profile_id)
+        report = evaluate_impressions_and_sync_champion(
+            cur,
+            profile_id=None,
+            apply_registry_update=True,
+            min_impressions=min_impressions,
+        )
+        conn.commit()
+    return OfflineEvalMetricsResponse(
+        profile_id=None,
+        champion_version=str(report["champion_version"]),
+        decision=dict(report["decision"]),
+        metrics_by_version=dict(report["metrics_by_version"]),
+        total_impressions=int(report["total_impressions"]),
     )
 
 
@@ -356,33 +747,50 @@ def generate_recommendations(
 )
 def concierge_recommendations(
     body: ConciergeRequest,
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=_PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    principal: Principal = Depends(require_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> ConciergeResponse:
     """Natural-language Agentic RAG concierge endpoint grounded strictly in catalog items."""
+    require_same_profile(profile_id, principal)
+    if body.use_llm and not principal.has_scope("concierge:llm"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing required scope: concierge:llm.",
+        )
+
+    filters = _build_filters(body.lang, body.platform, body.max_runtime)
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         events = _load_events(cur, profile_id)
-        catalog = _load_catalog(cur, lang=body.lang, platform=body.platform, max_runtime=body.max_runtime)
-        embeddings = _load_embeddings(cur, [int(item["tmdb_id"]) for item in catalog]) if catalog else None
-        filters = _build_filters(body.lang, body.platform, body.max_runtime)
+        model_state = _load_model_state(cur, profile_id)
+        champion_version = get_active_champion_version(cur)
+        catalog, embeddings, _ = catalog_cache.get_or_load(
+            cur,
+            load_catalog_fn=_load_catalog,
+            load_embeddings_fn=_load_embeddings,
+            use_embeddings=True,
+        )
 
-    pipeline = _get_pipeline()
-    result = pipeline.recommend(
+    result = _run_online_scoring(
         profile_id=profile_id,
         events=events,
+        model_state=model_state,
         catalog=catalog,
         embeddings=embeddings,
-        filters=filters or None,
+        filters=filters,
         top_k=body.top_k,
         query=body.query,
         use_llm=body.use_llm,
+        latency_budget_ms=300.0,
+        champion_version=champion_version,
     )
     items = _normalize_items(result.get("items"))
+    muse_discoveries = _normalize_muse_items(result.get("muse_discoveries"))
 
     return ConciergeResponse(
         profile_id=str(result.get("profile_id") or profile_id),
-        model_version=str(result.get("model_version") or "recsys-v1"),
+        model_version=str(result.get("model_version") or champion_version),
         cold_start_stage=str(result.get("cold_start_stage") or "cold"),
         active_models=[str(m) for m in (result.get("active_models") or [])],
         latency_ms=float(result.get("latency_ms") or 0.0),
@@ -393,4 +801,5 @@ def concierge_recommendations(
             result.get("critique_trace") if isinstance(result.get("critique_trace"), dict) else None
         ),
         items=items,
+        muse_discoveries=muse_discoveries,
     )

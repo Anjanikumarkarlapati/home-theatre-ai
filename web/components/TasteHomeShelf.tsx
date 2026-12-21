@@ -8,8 +8,12 @@ interface TasteHomeShelfProps {
   model: TasteModel;
   dailyKey: string;
   picks: Movie[];
+  preferredPlatform?: string;
   ratings: Record<string, number>;
-  onOpenMovie: (movie: Movie) => void;
+  onOpenMovie: (movie: Movie, position?: number) => void;
+  onDismissMovie?: (movie: Movie) => void;
+  onFocusStart?: (movieId: number, position: number) => void;
+  onFocusEnd?: (movieId: number) => void;
   onResetFilters: () => void;
 }
 
@@ -17,29 +21,19 @@ export function TasteHomeShelf({
   model,
   dailyKey,
   picks,
+  preferredPlatform,
   ratings,
   onOpenMovie,
+  onDismissMovie,
+  onFocusStart,
+  onFocusEnd,
   onResetFilters,
 }: TasteHomeShelfProps) {
-  const hasSignals = model.ratedCount > 0 || model.positiveIds.size > 0;
-
-  if (!hasSignals) {
-    return (
-      <section
-        id="ht-taste-onboard"
-        className="mt-7 rounded-2xl border border-[#f0ebe1]/12 bg-[#141210] p-5"
-      >
-        <h2 className="text-lg font-bold text-[#f0ebe1]">Build your Taste Home</h2>
-        <p className="mt-1 text-sm text-[#b5ada0]">
-          Rate any movie 1–5★ to unlock your personalized Daily Edit and Muse Discoveries shelf.
-        </p>
-      </section>
-    );
-  }
+  const hasSignals = model.ratedCount > 0 || model.positiveIds.size > 0 || model.signalCount > 0;
 
   return (
     <section
-      id="section-taste-home"
+      id={hasSignals ? "section-taste-home" : "ht-taste-onboard"}
       data-taste-daily={dailyKey}
       className="mt-7 rounded-2xl border border-[#c9a461]/25 bg-[#141210] p-4 sm:p-5"
     >
@@ -47,7 +41,7 @@ export function TasteHomeShelf({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-bold tracking-tight text-[#f0ebe1] sm:text-xl">
-              Movies for your taste
+              {hasSignals ? "Movies for your taste" : "Top Indian OTT Picks to Start Your Taste"}
             </h2>
             <span
               id="ht-taste-home-count"
@@ -57,8 +51,14 @@ export function TasteHomeShelf({
             </span>
           </div>
           <p className="mt-0.5 text-xs text-[#8f877b]">
-            Refreshes Daily 00:00 IST
-            {model.anchorMovie ? ` · Anchored to ${model.anchorMovie.title}` : ""}
+            {hasSignals ? (
+              <>
+                Refreshes Daily 00:00 IST
+                {model.anchorMovie ? ` · Anchored to ${model.anchorMovie.title}` : ""}
+              </>
+            ) : (
+              "Open, watchlist, or rate any movie 1–5★ to personalize your Daily Edit and Your Personal Recommendations."
+            )}
           </p>
         </div>
 
@@ -86,7 +86,7 @@ export function TasteHomeShelf({
             type="button"
             id="ht-taste-home-reset-filters"
             onClick={onResetFilters}
-            className="mt-3 min-h-[40px] rounded-lg bg-[#e66c49] px-4 text-xs font-semibold text-[#0e0d0b]"
+            className="mt-3 min-h-[44px] rounded-lg bg-[#e66c49] px-4 text-xs font-semibold text-[#0e0d0b]"
           >
             Reset filters
           </button>
@@ -94,15 +94,20 @@ export function TasteHomeShelf({
       ) : (
         <div
           id="rail-taste_home"
-          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2"
+          data-rail-id="rail-taste_home"
+          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2 pointer-coarse:snap-x pointer-coarse:snap-mandatory scroll-pl-1"
         >
-          {picks.map((mv) => (
+          {picks.map((mv, idx) => (
             <MovieCard
               key={mv.id}
               movie={mv}
+              preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
-              badge="Taste"
-              onOpen={onOpenMovie}
+              badge={hasSignals ? "Taste" : "Top Pick"}
+              onOpen={(m) => onOpenMovie(m, idx)}
+              onDismiss={onDismissMovie}
+              onFocusStart={onFocusStart ? (id) => onFocusStart(id, idx) : undefined}
+              onFocusEnd={onFocusEnd}
             />
           ))}
         </div>

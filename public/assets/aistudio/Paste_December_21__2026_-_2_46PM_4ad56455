@@ -1,0 +1,1884 @@
+# Home Theatre AI — Whole-Codebase System Design, JWT Profile Auth & Meta-Grade RecSys Master Plan (v2)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:executing-plans` (Native single-session) or `superpowers:subagent-driven-development` (Subagent-driven) to implement the 5 modular sub-plans in order (`01 -> 02 -> 03 -> 04 -> 05`). **Zero existing tracked source files have been modified during planning.**
+
+**Goal:** Upgrade the entire `home-theatre-ai` codebase to a cohesive Modular Monolith with RFC 8725 JWT + Argon2id profile/password authentication, an explicit offline/online degraded-mode state machine (`LOCAL_ONLY | ONLINE_DEGRADED | ONLINE_SYNCED`), repaired Android TV / Phone Remote bridges, and a verified 6-stage Meta/Instagram + xAI-inspired recommendation funnel.
+
+**Canonical Architecture Spec:** [2026-12-21-system-design-architecture.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/specs/2026-12-21-system-design-architecture.md)
+
+---
+
+## What Changed in v2 (Every v1 Plan Defect Resolved)
+
+> [!IMPORTANT]
+> **8 Live Defects Caught & Fixed Between Plan v1 and Plan v2**
+> 1. **Instant 404 on Event Sync (`web/lib/apiClient.ts:126`):** `apiClient.ts` called `POST /api/v1/profiles/${profileId}/events/batch`, while `backend/routers/events.py:72` exposes `POST /api/v1/events/batch`. Fixed in **Plan 01**.
+> 2. **Broken Android TV OTT Launch Bridge (`web/lib/tvBridge.ts:7,52` vs `MainActivity.java:161`):** `tvBridge.ts` called `launchOtt(pkg, url)` (2 args) while Java expects `launchOtt(platform, pkg, tvUrl, webUrl)` (4 args). Fixed in **Plan 01**.
+> 3. **Android TV HTTPS & Cookie Reality (`AndroidManifest.xml:51`, `MainActivity.java:122,126,152-158`):** The APK does **not** load `file://` — it loads HTTPS GitHub Pages (`setAllowFileAccess(false)`, `usesCleartextTraffic="false"`, `MIXED_CONTENT_NEVER_ALLOW`). Plain LAN `http://` backends are blocked by WebView policy, and `HttpOnly; Secure; SameSite=None` refresh cookies work across **both** Web and Android TV WebView once `CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)` is enabled (eliminating any `X-HT-Transport` header XSS downgrade loophole). Fixed in **Plan 02 & Plan 05**.
+> 4. **Root Backend Requirements (`requirements-backend.txt` & `requirements-ui.txt`):** Confirmed present at repo root (`fastapi`, `uvicorn`, `pydantic`, `psycopg[binary]`, `python-dotenv`, `httpx`). **Plan 02** pins `PyJWT>=2.9.0`, `pwdlib[argon2]>=0.2.1`, and `psycopg_pool>=3.2.0` (avoiding abandoned `python-jose` and `passlib`).
+> 5. **4-File Leaked Default Password Hash & Bundle Secrets:** `PRIMARY_DEFAULT_HASH` was duplicated across `backend/auth_passwords.py:15-18`, `neon/schema.sql:69`, `web/lib/passwordHash.ts:10-11`, and `frontend/src/passwordHash.js:6-7`, alongside `NEXT_PUBLIC_API_TOKEN` and `NEXT_PUBLIC_FIXED_PAIR_CODE` in `web/lib/apiClient.ts`. Purged in **Plan 01 & Plan 02** with transparent PBKDF2-to-Argon2id upgrade-on-verify.
+> 6. **Voice-Relay Payload Mismatch:** `supabase/functions/agentphone-webhook/index.ts:132-133` emitted `{type, text, ts, source}` on `event: "msg"` while `web/app/remote/page.tsx:44-45` emitted `{query, ts}` on `event: "voice_query"`. Unified via `VoiceCommandPayload` in **Plan 01** and secured via single-use 6-char CSPRNG pairing -> `rmt+jwt` (`2h`, `scope=["remote:control"]`) in **Plan 02**.
+> 7. **Offline-vs-Online Degraded-Mode State Machine:** Added explicit `LOCAL_ONLY | ONLINE_DEGRADED | ONLINE_SYNCED` state machine (**Spec + Plan 03**) so GitHub Pages and the TV APK never blank-screen or drop queued `client_event_id`s when FastAPI/Neon is unreachable or opt-in sync is disabled.
+> 8. **Strict `writing-plans` & `writing-skills` Compliance:** Replaced the v1 monolith, `"Step 1–4"` compressed bullets, and unresolved `TBD` defaults with **5 standalone TDD sub-plans** (`0` batched steps, `0` `TBD`s, explicit `Consumes`/`Produces` typed interfaces, 25 total `Review Focus` edge-case tests) + **2 RED->GREEN pressure-tested Tier-1 skills**.
+
+---
+
+## End-to-End Whole-Codebase C4 Container Architecture
+
+```mermaid
+flowchart TB
+    subgraph Users["Household Users & Devices"]
+        TVU["Living-Room TV User (D-Pad)"]
+        WEBU["Browser User (Desktop / Mobile)"]
+        PHU["Phone QR Remote User"]
+    end
+    subgraph Offline["Offline Catalog & Eval Pipeline (GitHub Actions / CLI)"]
+        ENRICH["agent_reach_sources.py + gemini_enrich.py + genre_expansion.py + telugu_classifier.py"]
+        GF["generate_feed.py + social_pulse.py (24h/7d delta) + recommender.py"]
+        EMB["embeddings.py (768d int8 -> halfvec)"]
+        EXP["tools/export_web_catalog.py -> web/public/data/*.json + index.html"]
+    end
+    subgraph Edge["HTTPS Static Edge & Android TV Shell (Zero Secrets in JS)"]
+        GHP["GitHub Pages: web/ (Next.js 15 static export)"]
+        APK["Android TV APK (MainActivity.java)<br/>HTTPS Pages + CookieManager 3P Cookies + 4-arg launchOtt"]
+        RMT["Phone Remote (/remote)"]
+    end
+    subgraph Backend["FastAPI Modular Monolith (HTTPS Only)"]
+        AUTH["routers/auth.py + auth_jwt.py + auth_passwords.py<br/>(PyJWT HS256 at+jwt / rmt+jwt, Argon2id, Rate Limit)"]
+        PROF["routers/profiles.py (Principal sub==profile_id, token_version bump)"]
+        EVT["routers/events.py (Idempotent events & impressions, <=4KB meta)"]
+        REC["routers/recommendations.py (6-stage surface funnel, cached state, Muse source)"]
+        CON["Agentic RAG Concierge (Circuit Breaker + Cache-Aside, optional gemini-3.8-flash)"]
+    end
+    subgraph Data["Persistence & External"]
+        NEON[("Neon Lakebase Postgres 17<br/>profiles(token_version), profile_sessions(family_id), pairing_codes,<br/>user_events, impressions(client_impression_id),<br/>profile_model_state, catalog_embeddings halfvec(768)")]
+        EXT["TMDB / Gemini / Optional Voice Relay"]
+    end
+
+    ENRICH --> GF --> EMB --> EXP --> GHP & APK
+    TVU --> APK
+    WEBU --> GHP
+    PHU --> RMT
+    GHP & APK -->|"Bearer at+jwt (in-memory) + HttpOnly Secure SameSite=None ht_rt cookie"| AUTH & PROF & EVT & REC
+    RMT -->|"Bearer rmt+jwt (2h, remote:control only)"| AUTH & REC
+    AUTH & PROF & EVT & REC & CON --> NEON
+    CON -.->|"Circuit Breaker"| EXT
+```
+
+---
+
+## JWT Profile Creation, Login, Password Change & Refresh Rotation Flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client as "Web / Android TV WebView (HTTPS)"
+    participant API as "FastAPI /api/v1/auth & /profiles"
+    participant DB as "Neon Postgres 17"
+
+    Note over Client,DB: 1. Create Profile or Login (Protected vs Open Household Profile)
+    alt Create Profile (POST /api/v1/auth/profiles)
+        Client->>API: {id, name, password? (optional for Kids/open)}
+        API->>API: Argon2id hash (if password provided)
+        API->>DB: INSERT profiles (token_version=1) + INSERT profile_sessions (SHA256(rt), family_id)
+        API-->>Client: 201 {profile, access_token (15m at+jwt, auth_level), expires_in} + Set-Cookie ht_rt (HttpOnly, Secure, SameSite=None)
+    else Protected Login (POST /api/v1/auth/login)
+        Client->>API: {profile_id, password} (5 fails / 15m lockout)
+        API->>DB: SELECT password_hash, token_version FROM profiles
+        API->>API: Verify Argon2id (or verify legacy PBKDF2 -> re-hash Argon2id)
+        API->>DB: Revoke prior cookie family + INSERT profile_sessions
+        API-->>Client: 200 {access_token (auth_level='password', tv), expires_in} + Set-Cookie ht_rt
+    else Open Profile Switch (POST /api/v1/auth/open-session)
+        Client->>API: {profile_id} (verifies password_hash IS NULL, IP rate-limited)
+        API-->>Client: 200 {access_token (auth_level='open', tv), expires_in} + Set-Cookie ht_rt
+    end
+
+    Note over Client,DB: 2. Scoped API Calls & Password Change Revocation
+    Client->>API: POST /api/v1/events/batch (Authorization: Bearer at+jwt)
+    API->>DB: Verify sig, typ=='at+jwt', iss, aud, exp, tv==profiles.token_version, item.profile_id==sub
+    API-->>Client: 200 {inserted, duplicates}
+
+    Client->>API: PUT /api/v1/profiles/{id}/password {current_password, new_password}
+    API->>DB: Verify auth_level=='password' & current_password -> UPDATE password_hash, token_version=token_version+1; revoke other families
+    API-->>Client: 200 {access_token (tv+1)} + rotated Set-Cookie ht_rt
+
+    Note over Client,DB: 3. CSRF-Hardened Refresh Rotation (POST /api/v1/auth/refresh)
+    Client->>API: Cookie ht_rt + Origin (allowlisted) + X-Requested-With: HomeTheatreAI
+    API->>DB: SELECT ... FOR UPDATE WHERE token_hash = SHA256(ht_rt)
+    alt Replay outside 5s concurrency grace
+        API->>DB: UPDATE profile_sessions SET revoked=TRUE WHERE family_id=%s
+        API-->>Client: 401 Session family revoked
+    else Valid unused (or within 5s multi-tab grace)
+        API->>DB: Mark used + INSERT child token_hash in same family_id
+        API-->>Client: 200 {access_token} + rotated Set-Cookie ht_rt
+    end
+```
+
+---
+
+## Modular Deliverable Index (All Written & Verified)
+
+### 1. System Design & Architecture Specification
+- **[2026-12-21-system-design-architecture.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/specs/2026-12-21-system-design-architecture.md)** (`295` lines) — C4 L1/L2/L3 diagrams, `LOCAL_ONLY | ONLINE_DEGRADED | ONLINE_SYNCED` degraded-mode contract, RFC 8725 JWT & Argon2id security specification, schema DDL overview, CI/CD topology, ADR 001 (GCP/AWS/Azure/Fowler/Microservices.io/Meta/xAI citations), Market-Alternative Failure Matrix, and Karpathy/Ponytail YAGNI cut list.
+
+### 2. Five Standalone `writing-plans` TDD Sub-Plans
+Execute sequentially; each plan leaves all tests and CI gates green on its own:
+
+| Order | Sub-Plan File | Tasks | Core Scope & Key Interfaces |
+|---|---|---|---|
+| **01** | [2026-12-21-01-contracts-and-bridge-fixes.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/plans/2026-12-21-01-contracts-and-bridge-fixes.md) | 6 tasks | `shared/recsys_contract.json` (`primary`, `180d`/`0.55`, `45d`/`0.20`, `0.16`, `400ms`/`1500ms`, `2000`/`5000`, `4096B`, cap `2`) + `"anjani" -> "primary"` migration; 4-arg `tvBridge.launchOtt`; `/api/v1/events/batch` 404 fix & bundle-secret strip; `VoiceCommandPayload` unification; cross-language `muse_discoveries` SQL/schema fix; `train_models=False` default; `social_pulse.py` `buzz_source` provenance. |
+| **02** | [2026-12-21-02-jwt-profile-auth.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/plans/2026-12-21-02-jwt-profile-auth.md) | 6 tasks | `requirements-backend.txt` (`PyJWT>=2.9.0`, `pwdlib[argon2]>=0.2.1`, `psycopg_pool>=3.2.0`); `neon/migrations/002_jwt_auth.sql` (`token_version`, `profile_sessions`, `pairing_codes`, `client_impression_id` index); Argon2id + PBKDF2 upgrade-on-verify + 4-file `PRIMARY_DEFAULT_HASH` purge; `Principal` & `/api/v1/auth/*` (`profiles`, `login`, `open-session`, `refresh`, `logout`, `pairing-code`, `pair`); `PUT /profiles/{id}/password` `token_version` bump; scoped `events.py` + `<=4KB` `meta`; `apiClient.ts` single-flight refresh + `ProfileGate.tsx`/`PlusProfileModal.tsx` + Android `CookieManager`. *(Note: when Task 5 turns on auth for `/recommendations/*`, update Plan 01's unauthenticated rec fixture to pass a test `Principal`/Bearer token.)* |
+| **03** | [2026-12-21-03-feedback-loop-and-tv-ux.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/plans/2026-12-21-03-feedback-loop-and-tv-ux.md) | 5 tasks | `web/lib/syncStateMachine.ts` (`SyncMode`) + explicit opt-in sync consent toggle; unsynced-preserving ring buffer (`2000`/`5000`) + ack-only partial-flush retention + `index.html` `SyncAdapter.flush()` hook; `impressionTracker.ts` (`400ms` preview / `1500ms` dwell); inline undoable Card Dismiss (`5s` undo) + director fatigue cap (`<=2`); `Continue Watching` (`inProgress`) rail in `web/`. |
+| **04** | [2026-12-21-04-surface-recsys-and-velocity.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/plans/2026-12-21-04-surface-recsys-and-velocity.md) | 4 tasks | `canonicalEntityId` / `canonical_entity_id` dubbed-vs-original dedup (with remake year guard); timestamped 24h vs 7d delta velocity (`▲▼`, `None` when baseline empty); 6-stage `rankSurface` / `rank_surface` per-surface objective configs + `"why this?"` evidence chips; reversible Strangler-Fig `frontend/DEPRECATED.md`. |
+| **05** | [2026-12-21-05-gated-ml-and-ci-deploy.md](file:///c:/Users/anjan/Desktop/TV/home-theatre-ai/docs/superpowers/plans/2026-12-21-05-gated-ml-and-ci-deploy.md) | 4 tasks | `profile_model_state` safe JSONB serialization (zero `pickle`) + hot-path load; fresh-connection `BackgroundTasks` side-effect logger (never reusing request `Depends(get_conn)`); offline `CalibratedClassifierCV` binary action heads (`P(finish)`, `P(save)`, `P(dismiss)`) strictly gated behind `stage1_gate_ready` (`>=500` rows, `>=50` negatives); HTTPS-only `.github/workflows/backend-ci-deploy.yml` + keystore rotation runbook. |
+
+### 3. Two RED->GREEN TDD-Verified Antigravity Skills (`writing-skills` Compliant)
+- **[auditing-tv-recsys/SKILL.md](file:///C:/Users/anjan/.agents/skills/auditing-tv-recsys/SKILL.md)** (`71` lines, Tier 1) — Enforces the 7-check evidence table (dead-wire feedback, D-pad poisoning, multilingual dedup, delta velocity vs synthetic buzz, stage order & dropped outputs, hot-path refit, local-first privacy/scoping) + anti-rationalization counters before any media recommender plan or edit.
+- **[designing-household-jwt-auth/SKILL.md](file:///C:/Users/anjan/.agents/skills/designing-household-jwt-auth/SKILL.md)** (`50` lines, Tier 1) — Enforces the 6-slot cross-surface auth contract (Argon2id + PBKDF2 upgrade + zero bundle secrets, RFC 8725 `PyJWT` `at+jwt`/`tv` revocation, open `"Kids"` vs protected `auth_level` bounds, CSRF-hardened `HttpOnly; Secure; SameSite=None` refresh rotation with `family_id` replay detection & zero header-downgrade loopholes, WebView `START_URL`/`usesCleartextTraffic`/`CookieManager` check, and single-use CSPRNG QR pairing -> `rmt+jwt` + degraded modes).
+
+---
+
+## Verification Gate Summary (Across All 5 Plans)
+
+```powershell
+# Python compile, backend/auth/recsys unit tests, and CI catalog/model quality gates
+python -m py_compile generate_feed.py recommender.py social_pulse.py recsys_eval.py embeddings.py
+python -m py_compile recsys_models/*.py backend/*.py backend/routers/*.py
+pytest tests/test_recsys_models.py tests/test_recsys_api.py tests/test_fastapi_backend.py tests/test_profile_passwords.py tests/test_muse_agent.py tests/test_web_catalog_export.py -q
+python -c "import recommender; r = recommender.evaluate_catalog_model(); assert r['pre_2000_count']==0 and r['genre_coverage']>=0.50 and r['diversity_score']>=0.30, r"
+
+# Next.js static web typecheck, Vitest suite, production build, and Playwright 390x844 + 1280x800+ UI checks
+npm --prefix web run typecheck
+npm --prefix web run test
+npm --prefix web run build
+```
+
+---
+
+## Execution Handoff
+Choose how you want to execute starting with **Plan 01 (`2026-12-21-01-contracts-and-bridge-fixes.md`)**:
+- **Native (`superpowers:executing-plans`)** — Implement task-by-task directly in this session with TDD checkpoints and one review gate per plan (fastest, lowest token overhead since interfaces and tests are already pinned).
+- **Subagent-driven (`superpowers:subagent-driven-development`)** — Fresh implementer + fresh reviewer per task across all 25 tasks (most thorough isolation; higher quota cost). # Home Theatre AI — Whole-System Architecture & Security Specification
+
+**Date:** 2026-12-21  
+**Status:** Proposed (Ready for Plan Execution)  
+**Baseline Repo Commit:** `b61da38` (`c:\Users\anjan\Desktop\TV\home-theatre-ai`)  
+**Implementation Sub-Plans:**
+1. [`docs/superpowers/plans/2026-12-21-01-contracts-and-bridge-fixes.md`](../plans/2026-12-21-01-contracts-and-bridge-fixes.md) — Canonical contract, TV bridge, API route mismatch, voice relay, Muse/refit/pulse bugs
+2. [`docs/superpowers/plans/2026-12-21-02-jwt-profile-auth.md`](../plans/2026-12-21-02-jwt-profile-auth.md) — RFC 8725 JWT auth, Argon2id upgrade, `HttpOnly` refresh rotation, pairing codes, endpoint hardening
+3. [`docs/superpowers/plans/2026-12-21-03-feedback-loop-and-tv-ux.md`](../plans/2026-12-21-03-feedback-loop-and-tv-ux.md) — Degraded-mode state machine, opt-in sync flush, dwell-gated TV impressions, inline dismiss, director cap
+4. [`docs/superpowers/plans/2026-12-21-04-surface-recsys-and-velocity.md`](../plans/2026-12-21-04-surface-recsys-and-velocity.md) — Per-surface rankers, canonical entity dedup, 24h vs 7d trending velocity, `frontend/` retirement
+5. [`docs/superpowers/plans/2026-12-21-05-gated-ml-and-ci-deploy.md`](../plans/2026-12-21-05-gated-ml-and-ci-deploy.md) — `profile_model_state` caching, gated CV/calibration, HTTPS backend CI/deploy, keystore rotation runbook
+
+---
+
+## 1. Executive Summary & Architectural Goals
+
+`home-theatre-ai` serves a ~1,302–1,324 title multilingual (Telugu, Hindi, English) movie catalog across a static Next.js 15 web hub (`web/`), an Android TV WebView APK (`android-tv-app/`), a legacy single-file TV hub (`index.html`), and a phone QR voice remote (`web/app/remote/page.tsx`). An optional FastAPI + Neon Lakebase Postgres 17 backend provides multi-profile persistence, event logging, hybrid vector/ML recommendations, and concierge search.
+
+This architecture upgrades the system without premature distributed infrastructure:
+1. **Modular Monolith over Microservices** (Fowler *Monolith First*): one FastAPI backend, one Neon Postgres 17 database with exact `halfvec(768)` scan (`<10k` items), zero Redis/Kafka/separate vector DB.
+2. **Surface-Separated 6-Stage Recommendation Funnel** (Meta/Instagram AI System Cards + `xai-org/x-algorithm` blueprint): `QueryHydrate -> Multi-Source Retrieve -> Candidate Hydrate -> Cheap Pre-Score Filter -> Multi-Action/Value Score -> Selector & Diversity Rerank -> Async SideEffect`.
+3. **Zero-Secret Static Edge + Real Server-Side JWT Auth** (RFC 8725 + OAuth 2.1 BCP + FastAPI `PyJWT` / `pwdlib[argon2]`): eliminate all hardcoded default hashes and `NEXT_PUBLIC_*` / `VITE_*` tokens; separate `open`, `password`, and `remote` scopes.
+4. **Local-First Degraded-Mode Resilience**: static GitHub Pages and the Android TV APK remain fully usable with zero outbound telemetry when offline, unconfigured, or awaiting opt-in sync consent.
+
+---
+
+## 2. Canonical Cross-Plan Contract
+
+Every sub-plan locks to these exact identifiers and values (persisted in `shared/recsys_contract.json`):
+
+| Key | Value | Notes |
+|---|---|---|
+| `primary_profile_id` | `"primary"` | Transparently migrates legacy local `"anjani"` in `web/lib/profileStore.ts` |
+| `recency_half_life_days_long` | `180` | Floor `0.55` (long-term taste profile) |
+| `recency_half_life_days_short` | `45` | Floor `0.20` (short-term session/recent taste window) |
+| `daily_rotation_band_width` | `0.16` | Deterministic daily tie-break band |
+| `preview_debounce_ms` | `400` | D-pad focus preview debounce |
+| `dwell_impression_ms` | `1500` | Minimum TV card focus dwell before emitting an impression |
+| `min_release_year` | `2000` | CI-enforced floor across all languages |
+| `director_fatigue_cap_per_rail` | `2` | Max titles per director/franchise in a single rail |
+| `max_event_meta_bytes` | `4096` | Max serialized UTF-8 byte length of `EventIn.meta` / `CustomItemUpsert.payload` |
+| `local_event_ring_capacity` | `2000` | Soft cap (evict synced oldest first); hard cap `5000` |
+
+**Shared Cross-Layer Types:**
+- `SyncMode = "LOCAL_ONLY" | "ONLINE_DEGRADED" | "ONLINE_SYNCED"`
+- `SurfaceId = "home" | "muse" | "continue_watching" | "weeknight_sub2h" | "trending_velocity" | "because_you_watched"`
+- `VoiceCommandPayload = { type: "voice_query", query: string, ts: number, source: "remote" | "agentphone" }`
+- Ranking functions: `rankSurface` (TypeScript) / `rank_surface` (Python)
+- Entity dedup functions: `canonicalEntityId` (TypeScript) / `canonical_entity_id` (Python)
+- Backend principal: `Principal(profile_id: str, auth_level: Literal["open", "password", "remote"], scopes: frozenset[str], token_version: int)`
+
+---
+
+## 3. C4 Architecture Diagrams
+
+### 3.1 C4 Level 1 — System Context
+
+```mermaid
+flowchart TB
+    TVU["Living-Room TV User<br/>(D-Pad / Voice)"]
+    WEBU["Desktop / Mobile User<br/>(Browser)"]
+    PHU["Phone QR Remote User<br/>(Voice / Control)"]
+    SYS["Home Theatre AI<br/>(Static Hub + Optional Sync API)"]
+    TMDB["TMDB Metadata API"]
+    GEM["Gemini API<br/>(Optional Concierge / Enrichment)"]
+    SUPA["Supabase Edge / Realtime<br/>(Optional Voice Relay)"]
+    OTT["Subscribed OTT Apps<br/>(Deep Links)"]
+
+    TVU -->|"D-pad, voice, OTT launch"| SYS
+    WEBU -->|"Browse, rate, dismiss"| SYS
+    PHU -->|"6-char QR pair -> remote commands"| SYS
+    SYS -->|"Deep link intents"| OTT
+    SYS -.->|"Offline weekly enrich"| TMDB
+    SYS -.->|"Circuit-broken optional calls"| GEM
+    SYS -.->|"Optional voice command relay"| SUPA
+```
+
+### 3.2 C4 Level 2 — Container Diagram
+
+```mermaid
+flowchart TB
+    subgraph Offline["Offline Catalog & Eval Pipeline (GitHub Actions / CLI)"]
+        GF["generate_feed.py + social_pulse.py + recommender.py"]
+        EMB["embeddings.py (768d int8 -> halfvec)"]
+        ENRICH["agent_reach_sources.py / gemini_enrich.py /<br/>genre_expansion.py / telugu_classifier.py"]
+        EXP["tools/export_web_catalog.py<br/>-> web/public/data/*.json + index.html"]
+    end
+
+    subgraph Edge["Static Edge & Native Shell (Zero Secrets in Bundle)"]
+        GHP["GitHub Pages: web/<br/>(Next.js 15 static export)"]
+        APK["Android TV APK (MainActivity.java)<br/>Loads HTTPS GitHub Pages + HTAndroidBridge<br/>(CookieManager 3rd-party cookies, no file://, no cleartext)"]
+        RMT["Phone Remote: web /remote<br/>(in-memory rmt+jwt)"]
+        LEG["Legacy TV Hub: index.html<br/>(Strangler Fig parity -> deprecate frontend/ Vite)"]
+    end
+
+    subgraph Backend["FastAPI Modular Monolith (HTTPS Required in Non-Local)"]
+        AUTH["auth/ (PyJWT, pwdlib Argon2id,<br/>pairing_codes, lockout limiter)"]
+        CAT["catalog/ + recommendations/<br/>(6-stage funnel, train_models=False)"]
+        EVT["events/ (idempotent batch,<br/>fresh-conn BackgroundTasks SideEffects)"]
+        CON["concierge/ (Agentic RAG,<br/>Cache-Aside + Circuit Breaker)"]
+    end
+
+    subgraph Data["Persistence & External"]
+        NEON[("Neon Lakebase Postgres 17<br/>profiles (+token_version), profile_sessions,<br/>pairing_codes, user_events, impressions (+client_impression_id),<br/>catalog_embeddings halfvec(768), profile_model_state")]
+        EXT["TMDB / Gemini / Optional Supabase Voice"]
+    end
+
+    ENRICH --> GF --> EMB --> EXP
+    EXP --> GHP & LEG
+    APK -->|"Loads HTTPS"| GHP
+    GHP & APK -->|"HTTPS Bearer at+jwt + HttpOnly ht_rt cookie<br/>(X-Requested-With: HomeTheatreAI)"| AUTH & CAT & EVT & CON
+    RMT -->|"HTTPS Bearer rmt+jwt (remote:control only)"| AUTH
+    AUTH & CAT & EVT & CON --> NEON
+    CON -.->|"Circuit Breaker"| EXT
+```
+
+### 3.3 C4 Level 3 — Backend & 6-Stage Recommendation Funnel Component View
+
+```mermaid
+flowchart LR
+    REQ["HTTP Request<br/>(surface, filters, Principal)"] --> QH["0. Query Hydration<br/>(long 180d + short 45d taste,<br/>dismissed/seen, session window)"]
+    QH --> SRC["1. Multi-Source Retrieval<br/>(In-pool taste + Cross-lang Muse +<br/>Continue Watching + Trending Velocity)"]
+    SRC --> HYD["2. Candidate Hydration<br/>(metadata, halfvec(768) exact cosine,<br/>canonical_entity_id, velocity delta)"]
+    HYD --> F1["3a. Cheap Universal Filters<br/>(entity dedup, year >= 2000,<br/>released, seen/dismissed)"]
+    F1 --> F2["3b. Surface / User Filters<br/>(OTT sub, runtime cap, family-safe;<br/>Muse bypasses lang filter only)"]
+    F2 --> SC["4. Deterministic Scorer<br/>(Stage 0 / cached profile_model_state;<br/>per-surface weights; gated multi-action)"]
+    SC --> SEL["5. Selector & Diversity Rerank<br/>(MMR + director cap <= 2 +<br/>'why this?' evidence anchor)"]
+    SEL --> RESP["JSON Response<br/>(items + muse_discoveries + badges)"]
+    SEL -.->|"fresh DB conn<br/>(post-teardown safe)"| SE["6. Async SideEffects<br/>(dwell-gated impressions,<br/>idempotent events, eval logs)"]
+```
+
+**FastAPI Lifecycle Constraint:** Per FastAPI `>=0.106.0` semantics, `yield` dependency teardown executes *before* `BackgroundTasks`. Therefore Stage 6 SideEffects receive only serializable primitives (profile ID, item IDs, surface, scores) and open a fresh connection from `psycopg_pool` — never reusing `Depends(get_conn)`.
+
+---
+
+## 4. Degraded-Mode State Machine (Offline vs Online Contract)
+
+```mermaid
+stateDiagram-v2
+    [*] --> LOCAL_ONLY
+    LOCAL_ONLY --> ONLINE_SYNCED: Opt-in sync ON + /health OK + valid JWT
+    LOCAL_ONLY --> ONLINE_DEGRADED: Opt-in sync ON + backend unreachable / refresh fail
+    ONLINE_SYNCED --> ONLINE_DEGRADED: Network error / 5xx / timeout / 401 refresh fail
+    ONLINE_DEGRADED --> ONLINE_SYNCED: Exponential backoff retry succeeds + JWT valid
+    ONLINE_SYNCED --> LOCAL_ONLY: User toggles sync OFF or logs out
+    ONLINE_DEGRADED --> LOCAL_ONLY: User toggles sync OFF or logs out
+```
+
+| Mode | Auth Behavior | Ranking Engine | Event / Impression Storage | Outbound Network |
+|---|---|---|---|---|
+| **`LOCAL_ONLY`** | Local profile switcher UX (**explicitly labeled household privacy screen, NOT cryptographic auth**) | Static `/data/catalog-*.json` + `tasteEngine.ts` (`shared/recsys_contract.json`) | Local ring buffer (`2000` soft / `5000` hard, never drops unsynced first) | **0** `/api/v1/*` requests |
+| **`ONLINE_DEGRADED`** | Retains last valid local view; shows non-blocking "Offline — queued locally" banner on protected writes | Seamless fallback to local `tasteEngine.ts` over cached catalog JSON | Append to local outbox with backoff; never discard unacknowledged `client_event_id`s | Periodic `/health` + refresh retry only |
+| **`ONLINE_SYNCED`** | In-memory `at+jwt` (`15m`) + rotating `HttpOnly` `ht_rt` cookie (`30d`); `Principal.profile_id` strictly scopes all routes | Server 6-stage funnel (`train_models=False`, cached `profile_model_state`) with local fallback on latency budget breach | Batched idempotent `POST /api/v1/events/batch` + `impressions/batch`; prune ONLY server-acked IDs | HTTPS API calls with `credentials: "include"` |
+
+---
+
+## 5. Production JWT Auth & Profile/Password Security Architecture
+
+### 5.1 Library Stack (Pinned in `requirements-backend.txt`)
+- **`PyJWT>=2.9.0`**: Actively maintained JWT library (replaces abandoned `python-jose`).
+- **`pwdlib[argon2]>=0.2.1`**: FastAPI's current recommended password-hashing library using Argon2id (replaces unmaintained `passlib`).
+- **`psycopg_pool>=3.2.0`**: Connection pooling for FastAPI routes and fresh-connection `BackgroundTasks`.
+- **Transparent PBKDF2-to-Argon2id Migration**: Existing `pbkdf2_sha256$<iters>$<salt>$<dk>` hashes remain verifiable via constant-time fallback strictly inside `verify_and_upgrade_password()`. On successful verify, the server immediately returns a fresh Argon2id hash and updates `profiles.password_hash` in Postgres.
+- **Eliminate Hardcoded Defaults & Public Secrets**:
+  - Remove `PRIMARY_DEFAULT_HASH` from all 4 files (`backend/auth_passwords.py`, `neon/schema.sql`, `web/lib/passwordHash.ts`, `frontend/src/passwordHash.js`).
+  - Remove `NEXT_PUBLIC_API_TOKEN`, `VITE_API_TOKEN`, and `NEXT_PUBLIC_FIXED_PAIR_CODE` completely.
+
+### 5.2 RFC 8725 JWT Specification
+- **Signing algorithm**: Fixed server-side allowlist `algorithms=["HS256"]` using a `>=256`-bit CSPRNG secret (`HT_JWT_SECRET`). Reject `alg: "none"`, `jku`, `x5u`, and any dynamic header-driven algorithm selection (prevents algorithm/key confusion).
+- **Explicit header typing (`typ`)**:
+  - Access tokens: `typ: "at+jwt"`, `aud: "home-theatre-ai-web"`, `exp: now + 900s` (`15m`).
+  - Phone remote tokens: `typ: "rmt+jwt"`, `aud: "home-theatre-ai-remote"`, `exp: now + 7200s` (`2h`).
+- **Required validated claims (`leeway=10s`)**: `iss="home-theatre-ai-api"`, `aud`, `sub` (profile ID matching `^[a-zA-Z0-9_-]{1,64}$`), `iat`, `nbf`, `exp`, `tv` (`profiles.token_version` checked via indexed PK read), `auth_level` (`"open" | "password" | "remote"`), `scopes`.
+
+### 5.3 Privilege Matrix (Open vs Password vs Remote)
+
+| `auth_level` | Issued By | `scopes` | Allowed | Denied (`403`) |
+|---|---|---|---|---|
+| **`open`** | `POST /api/v1/auth/open-session` (only when `password_hash IS NULL`, IP rate-limited) | `profile:read`, `profile:write`, `events:write`, `recs:read` | Own profile read/update, ratings, lists, events, impressions, deterministic recs (`use_llm=false`) | Any other `profile_id`, `password:change`, `profile:security`, `profile:delete`, pairing code creation for protected profiles, paid `use_llm=true` concierge |
+| **`password`** | `POST /api/v1/auth/login` (Argon2id verify, `5` fails / `15m` lockout per `(profile_id, ip)`) or `POST /api/v1/auth/profiles` | Adds `profile:security`, `concierge:llm`, `pairing:create` | Full CRUD on **own** `profile_id` only, password change, profile delete, pairing code generation, LLM concierge | Any cross-`profile_id` read/write (`sub != target_profile_id` -> `403`) |
+| **`remote`** | `POST /api/v1/auth/pair` (consumes single-use hashed 6-char CSPRNG code, `ttl=120s`) | `remote:control` | Sending remote navigation/voice commands scoped to `device_id` / `profile_id` | Watch history, events, ratings, profile mutations, refresh token issuance |
+
+### 5.4 Verified Android TV WebView & Cookie Transport (No Spoofable Headers)
+Live inspection of `android-tv-app/src/com/hometheatre/ai/tv/MainActivity.java:122-127,152-158` and `AndroidManifest.xml:51` confirms:
+- The TV APK does **NOT** load `file://` URLs (`setAllowFileAccess(false)`). It loads **HTTPS GitHub Pages** (`PAGES_HOST`), with `MIXED_CONTENT_NEVER_ALLOW` and `usesCleartextTraffic="false"`.
+- Therefore **`WebViewAssetLoader` is NOT needed**.
+- Instead, the FastAPI backend **must run over HTTPS** in non-local deployments, and `MainActivity.java` enables `CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)` so the TV WebView shares the exact same secure transport as Web:
+  - **Access JWT (`15m`)**: held **in JS memory only** (never `localStorage`).
+  - **Refresh Token (`30d`)**: opaque 256-bit CSPRNG token stored **only as SHA-256 hex digest** in `profile_sessions`, delivered exclusively via `ht_rt` cookie (`HttpOnly; Secure; SameSite=None; Path=/api/v1/auth`). *(Never add a client-selectable header like `X-HT-Transport` to return refresh tokens in JSON — any XSS payload could spoof it and exfiltrate the refresh token.)*
+  - **CSRF + CORS Protection**: `CORSMiddleware` uses `allow_credentials=True` with an **exact origin allowlist** (never `*`), and allows `X-Requested-With`. State-changing cookie routes (`/auth/refresh`, `/auth/logout`) require BOTH an exact allowlisted `Origin` header AND `X-Requested-With: HomeTheatreAI`.
+
+### 5.5 Refresh Token Rotation & Auth Sequences
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Web / Android TV WebView
+    participant API as FastAPI /api/v1/auth
+    participant DB as Neon Postgres 17
+    C->>API: POST /login {profile_id, password}
+    API->>DB: Check lockout + SELECT password_hash, token_version
+    API->>API: verify_and_upgrade_password() (Argon2id or PBKDF2->Argon2id)
+    API->>DB: Revoke prior cookie family (if any) + INSERT profile_sessions (family_id, SHA256(rt))
+    API-->>C: 200 {access_token (15m), expires_in, auth_level} + Set-Cookie ht_rt (HttpOnly; Secure; SameSite=None)
+    C->>API: POST /api/v1/events/batch (Authorization: Bearer access_token)
+    API->>API: Verify HS256 sig, iss, aud, typ="at+jwt", exp, tv==DB.tv, ev.profile_id==sub
+    API-->>C: 200 {status, received, inserted, duplicates}
+    Note over C,API: Access JWT expired -> silent refresh (single-flight client mutex)
+    C->>API: POST /api/v1/auth/refresh (Cookie: ht_rt, Origin allowlisted, X-Requested-With: HomeTheatreAI)
+    API->>DB: SELECT ... FOR UPDATE by SHA256(ht_rt)
+    alt is_used == true and outside 5s grace window
+        API->>DB: UPDATE profile_sessions SET revoked = TRUE WHERE family_id = ?
+        API-->>C: 401 Session Revoked (replay detected)
+    else is_used == true and within 5s grace window
+        API-->>C: 200 {access_token} (idempotent concurrent tab retry)
+    else Valid unused token
+        API->>DB: Mark is_used=TRUE, used_at=now(), child_token_hash + INSERT child row (same family_id)
+        API-->>C: 200 {access_token} + Set-Cookie rotated ht_rt
+    end
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant TV as TV Hub (auth_level: open|password)
+    participant API as FastAPI /api/v1/auth
+    participant DB as Neon Postgres 17
+    participant PH as Phone QR Remote (/remote)
+    TV->>API: POST /api/v1/auth/pairing-code {device_id} (Bearer at+jwt)
+    API->>DB: INSERT pairing_codes (SHA256(6-char code), profile_id, device_id, expires_at=+120s)
+    API-->>TV: 200 {code, expires_in: 120} -> render QR
+    PH->>API: POST /api/v1/auth/pair {code, device_id} (rate-limited)
+    API->>DB: SELECT ... FOR UPDATE WHERE code_hash=? AND used=FALSE AND expires_at > now()
+    API->>DB: UPDATE pairing_codes SET used = TRUE
+    API-->>PH: 200 {remote_token (typ=rmt+jwt, aud=remote, scope=[remote:control], 2h)}
+    PH->>API: Voice/control command (Bearer rmt+jwt)
+```
+
+---
+
+## 6. Data Schema Overview & Migration (`neon/migrations/002_jwt_auth.sql`)
+
+Existing 11 tables in `neon/schema.sql` remain intact (`profiles`, `profile_addons`, `profile_movie_lists`, `profile_recommendations`, `user_events`, `impressions`, `profile_model_state`, `catalog_embeddings`, `custom_items`, `profile_ratings`, `catalog_movies`).
+
+**Additive Security Migration:**
+- `profiles`: `ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1;` (remove hardcoded PBKDF2 default hash from seed).
+- `profile_sessions`: `id UUID PK`, `family_id UUID NOT NULL`, `profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE`, `token_hash TEXT NOT NULL UNIQUE`, `is_used BOOLEAN NOT NULL DEFAULT FALSE`, `used_at TIMESTAMPTZ`, `child_token_hash TEXT`, `revoked BOOLEAN NOT NULL DEFAULT FALSE`, `expires_at TIMESTAMPTZ NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+- `pairing_codes`: `id UUID PK`, `code_hash TEXT NOT NULL UNIQUE`, `profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE`, `device_id TEXT NOT NULL`, `used BOOLEAN NOT NULL DEFAULT FALSE`, `expires_at TIMESTAMPTZ NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+- `impressions`: `ADD COLUMN IF NOT EXISTS client_impression_id TEXT;` + partial unique index `uq_impressions_profile_client_id ON public.impressions (profile_id, client_impression_id) WHERE client_impression_id IS NOT NULL`.
+- Cleanup job query (run opportunistically / scheduled): purge `profile_sessions` where `expires_at < now()` or `revoked = TRUE` older than 7 days, and expired `pairing_codes`.
+
+---
+
+## 7. CI/CD & Deployment Architecture
+
+Existing 7 workflows stay focused (`ci.yml`, `_python-tests.yml`, `ui-tests.yml`, weekly catalog update, Pages deploy, APK build, etc.). Key additions handled in Plan 05:
+1. **`backend-ci-deploy.yml`**: Runs `py_compile`, backend/auth `pytest`, builds container image, and deploys FastAPI behind **HTTPS** TLS termination with required env vars (`DATABASE_URL`, `HT_JWT_SECRET`, `HT_ENV=production`, `HT_CORS_ORIGINS`). No fallback to unauthenticated mode when `HT_ENV != "local"`.
+2. **Keystore & Secret Hygiene**: `android-tv-app/tv-release.keystore` is tracked in git — Plan 05 adds a runbook to untrack and rotate safely without breaking existing APK update signatures unexpectedly.
+
+---
+
+## 8. ADR 001 — Architectural Decisions & Verified Reference Sources
+
+| Decision | Choice | Why | Reference Source |
+|---|---|---|---|
+| **Backend topology** | Modular Monolith (`FastAPI` + `Neon Postgres 17`) | Avoids microservice premium at ~1.3k–10k items | Fowler *MonolithFirst* (`martinfowler.com`); `codenamev/ai-software-architect` |
+| **Legacy convergence** | Strangler Fig + ACL (`shared/recsys_contract.json`, retire `frontend/`) | Eliminates 3-way drift without risky big-bang rewrite | Fowler *StranglerFigApplication*; [Azure ACL](https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer); [Microservices.io ACL](https://microservices.io/patterns/anti-corruption-layer.html) |
+| **Vector storage** | Exact `halfvec(768)` scan in Neon Postgres | `1.0` recall faster than HNSW below `10k` rows; co-located SQL+vectors | [GCP AI/ML Architecture](https://cloud.google.com/architecture/ai-ml) (AlloyDB/Cloud SQL co-location) |
+| **Read/write separation & resilience** | CQRS + Cache-Aside + Circuit Breaker | Separates hot ranking from event ingestion; protects optional Gemini/TMDB | [Azure CQRS](https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs), [Cache-Aside](https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside), [Circuit Breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), [Event-Driven](https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/event-driven) |
+| **Offline ML gating** | Versioned `profile_model_state` + `stage1_gate_ready` CV | Blocks hot-path overfitting/refit lag | [Azure MLOps](https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/ai/mlops-mlflow) |
+| **Ranking funnel** | Surface-separated 6-stage funnel + multi-action value model | Matches verified industry separation & async side-effects | Meta Engineering (*Explore 2019/2023*, *Journey to 1000 models*, *HSTU ICML 2024* concept only); Meta Transparency Center AI System Cards; `github.com/xai-org/x-algorithm` (`HomeMixer`/`Thunder`/`Phoenix`/`SideEffect`) |
+| **LLM agents** | Async concierge/explanation only (`agentic_rag.py`, `muse_agent.py`) | Never put multi-agent LLMs on hot ranking path | `github.com/sarwarbeing-ai/Agentic_Design_Patterns`; [AWS Architecture Center](https://aws.amazon.com/architecture/) |
+| **Repo architecture tooling** | Mermaid in `docs/superpowers/` + optional DeepWiki/GitDiagram MCP | Low-drift docs directly beside code | `https://mcp.deepwiki.com/mcp` (`docs.devin.ai`), `https://gitdiagram.com/mcp`, `ai-architect.tools/codebase` |
+| **JWT & password hashing** | `PyJWT` + `pwdlib[argon2]` + `HttpOnly` RT rotation | Official FastAPI security stack; RFC 8725 & OAuth 2.1 compliant | FastAPI security docs; RFC 8725; OAuth 2.1 BCP |
+
+*(Note on proprietary Meta constants: exact weights, creator caps, and freshness half-lives are `[INFERRED/UNAVAILABLE]` publicly and are NOT claimed or copied as Meta numbers.)*
+
+---
+
+## 9. Market Failure Matrix & YAGNI Cut List
+
+| Competitor / Engine | Key Failure Mode Solved by `home-theatre-ai` |
+|---|---|
+| Netflix / Prime / JioHotstar | Filter bubble + placebo thumbs-down + D-pad autoplay poisoning + rent/buy clutter + duplicate dubbed tiles |
+| Plex / Jellyfin / Stremio | Forced cloud telemetry or static rows or brittle multi-addon chains |
+| Trakt / Letterboxd / JustWatch / TMDB | No room/mood context, black-box popularity bias, static cumulative "Popular" instead of 24h vs 7d velocity |
+| Gorse / Recombee / TFRS / LightFM / naive `pgvector` RAG | Multi-store ops overhead, SaaS PII lock-in, Python 3.12+ breakage (LightFM), post-filter starvation & LLM latency |
+
+**Explicitly Deferred / Rejected (YAGNI at 1.3k–10k items):**
+- HNSW / `hnsw.iterative_scan` rebuilds
+- Microservices split, Redis, Kafka, ARQ, Transactional Outbox, separate vector DB
+- HSTU 1.5T-param transducers, Andromeda GPU hierarchical tree indexing, live online GPU training, ad auctions
+- `WebViewAssetLoader` (APK already loads HTTPS GitHub Pages)
+- Client-header refresh-token downgrade (`X-HT-Transport`)
+- LightGBM or `CalibratedClassifierCV` ranking before `stage1_gate_ready` (`>=500` labeled rows, `>=50` negatives) # Plan 01: Contracts, Bridge & Silent Bug Fixes
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Lock a single cross-language recommendation/telemetry contract and eliminate existing silent bugs across the Android TV bridge, voice relay, FastAPI recommendation router, neural refit path, and synthetic social pulse before wiring auth or live telemetry.
+
+**Architecture:** Introduce `shared/recsys_contract.json` as the single source of truth loaded by both Python and TypeScript (Strangler Fig + Anti-Corruption Layer). Fix the `web/` ↔ `MainActivity.java` 4-arg `launchOtt` mismatch, unify `VoiceCommandPayload` across companion surfaces, stop `recommendations.py` from starving/dropping `muse_discoveries`, default `PersonalRecSysPipeline.recommend(..., train_models=False)`, and decouple synthetic fallback buzz from `match_pct`.
+
+**Tech Stack:** JSON Schema-free contract file (`shared/recsys_contract.json`), Python 3.12+ (`pytest`, FastAPI, `pydantic`, `recsys_models`, `social_pulse.py`), Next.js 15 + TypeScript + Vitest (`web/`), Supabase Edge Function TypeScript (`agentphone-webhook`).
+
+**Spec:** `docs/superpowers/specs/2026-12-21-system-design-architecture.md`
+
+## Global Constraints
+
+- `primary_profile_id`: `"primary"` (transparently migrating local `"anjani"` in `web/lib/profileStore.ts`).
+- `recency_half_life_days_long`: `180` (floor `0.55`); `recency_half_life_days_short`: `45` (floor `0.20`).
+- `daily_rotation_band_width`: `0.16`; `preview_debounce_ms`: `400`; `dwell_impression_ms`: `1500`.
+- `min_release_year`: `2000` across all languages (CI year-floor gate enforced on `#ht-catalog-data` and `.catalog_cache.json`).
+- `director_fatigue_cap_per_rail`: `2`; `max_event_meta_bytes`: `4096`; `local_event_ring_capacity`: `2000` (hard cap `5000`).
+- Never embed static secrets in static bundles (`NEXT_PUBLIC_API_TOKEN`, `NEXT_PUBLIC_FIXED_PAIR_CODE`, `VITE_API_TOKEN` removed).
+- Browser API requests to FastAPI use `credentials: "include"` and `X-Requested-With: HomeTheatreAI` (no `X-HT-Transport` header).
+- Preserve dirty workspace baseline (`graphify-out/*`, `working.md`, `scratch/`); do not modify unrelated files.
+- CI model-quality gate must keep `pre_2000_count == 0`, `genre_coverage >= 0.50`, `diversity_score >= 0.30`.
+
+## Review Focus
+
+1. **Corrupted or missing `"anjani"` migration state**: `loadProfiles()` receives legacy `ht_profiles_v2` containing `id: "anjani"` AND/OR an already-migrated `id: "primary"` entry — migration must merge without duplicating primary or losing ratings/events.
+2. **Legacy 2-arg Android WebView bridge absent**: `launchOttDeepLink()` runs on desktop browser or older WebView without `HTAndroidBridge.launchOtt` — must safely fall back to `window.open(url, "_blank", "noopener,noreferrer")` and reject non-HTTPS URLs.
+3. **Cross-language Muse starvation under strict filters**: `POST /api/v1/profiles/primary/recommendations/generate` with `lang: "te"`, `platform: "Netflix"`, `maxRuntime: 120` must still return eligible cross-language `muse_discoveries` (while honoring `year >= 2000`, `is_released`, and excluded IDs).
+4. **Malformed or stale voice-relay payloads**: `parseVoiceCommandPayload()` receives legacy `{ type: "transcript", text }`, new `{ type: "voice_query", query, ts, source }`, empty text, `>120`-char text, or `ts` older than 15 minutes — valid shapes normalize cleanly; empty/stale payloads are dropped.
+5. **Cold-start `train_models=False` with no cached weights**: `PersonalRecSysPipeline.recommend(..., train_models=False)` called with `>= 15` labeled events and zero prior `fit_profile()` must execute zero neural `.fit()` calls and still return finite, non-empty ranked items without crashing.
+
+---
+
+### Task 1: Shared RecSys Contract & Transparent `"anjani" -> "primary"` Migration
+
+**Files:**
+- Create: `shared/recsys_contract.json`
+- Create: `recsys_contract.py`
+- Create: `web/lib/recsysContract.ts`
+- Modify: `web/lib/profileStore.ts:17,111-162`
+- Modify: `web/lib/tasteEngine.ts:36-43`
+- Test: `tests/test_recsys_contract.py`
+- Test: `web/__tests__/libs.test.ts`
+
+**Interfaces:**
+- Consumes: Existing `web/lib/profileStore.ts` (`loadProfiles`, `saveProfiles`, `PRIMARY_PROFILE_ID`) and `web/lib/tasteEngine.ts` (`ratingRecencyWeight`).
+- Produces:
+  - `shared/recsys_contract.json` with exact keys: `primary_profile_id`, `recency_half_life_days_long`, `recency_floor_long`, `recency_half_life_days_short`, `recency_floor_short`, `daily_rotation_band_width`, `preview_debounce_ms`, `dwell_impression_ms`, `min_release_year`, `director_fatigue_cap_per_rail`, `max_event_meta_bytes`, `local_event_ring_capacity`, `local_event_ring_hard_cap`.
+  - Python `recsys_contract.load_contract(path: Path | None = None) -> dict[str, Any]` and `CONTRACT: dict[str, Any]`.
+  - TypeScript `web/lib/recsysContract.ts` exporting `RECSYS_CONTRACT` (typed `RecSysContract`).
+  - Updated `PRIMARY_PROFILE_ID = "primary"` in `web/lib/profileStore.ts` with idempotent `"anjani" -> "primary"` migration (including duplicate-primary merge if both exist).
+  - Updated `ratingRecencyWeight(tsMs: number | undefined, nowMs?: number, kind?: "long" | "short"): number` (default `"long"` -> `180`d half-life, `0.55` floor; `"short"` -> `45`d half-life, `0.20` floor).
+
+- [ ] **Step 1: Write the failing contract tests (Python + Vitest)**
+
+In `tests/test_recsys_contract.py`:
+```python
+from recsys_contract import CONTRACT, load_contract
+
+def test_contract_matches_canonical_values():
+    c = load_contract()
+    assert c == CONTRACT
+    assert c["primary_profile_id"] == "primary"
+    assert c["recency_half_life_days_long"] == 180
+    assert c["recency_floor_long"] == 0.55
+    assert c["recency_half_life_days_short"] == 45
+    assert c["recency_floor_short"] == 0.20
+    assert c["daily_rotation_band_width"] == 0.16
+    assert c["preview_debounce_ms"] == 400
+    assert c["dwell_impression_ms"] == 1500
+    assert c["min_release_year"] == 2000
+    assert c["director_fatigue_cap_per_rail"] == 2
+    assert c["max_event_meta_bytes"] == 4096
+    assert c["local_event_ring_capacity"] == 2000
+    assert c["local_event_ring_hard_cap"] == 5000
+```
+
+In `web/__tests__/libs.test.ts`, add tests asserting:
+- `RECSYS_CONTRACT.primary_profile_id === "primary"` and `PRIMARY_PROFILE_ID === "primary"`.
+- `ratingRecencyWeight(now - 180 * 86400_000, now, "long")` is approximately `0.55` (and `>= 0.55`), and `ratingRecencyWeight(now - 45 * 86400_000, now, "short")` is approximately `0.5`, floored at `0.20` at `365` days.
+- `migrateAnjaniToPrimary(rawProfiles)` merges a legacy `id: "anjani"` profile into `id: "primary"` (preserving ratings/likes/events and `sessionStorage` key if unlocked as `"anjani"`), yielding exactly one primary profile even when both `"anjani"` and `"primary"` exist (Review Focus #1).
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `pytest tests/test_recsys_contract.py -v; npm --prefix web test`
+Expected: FAIL with missing `recsys_contract` module and `PRIMARY_PROFILE_ID` mismatch (`"anjani"` vs `"primary"`).
+
+- [ ] **Step 3: Create `shared/recsys_contract.json`, `recsys_contract.py`, `web/lib/recsysContract.ts`, and update `web/lib/profileStore.ts` + `web/lib/tasteEngine.ts`**
+
+Keep `shared/recsys_contract.json` flat with the exact 13 keys above. Enable JSON import in `web/tsconfig.json` only if not already enabled (`resolveJsonModule`). Export pure helper `migrateAnjaniToPrimary(profiles: Partial<Profile>[]): Profile[]` from `web/lib/profileStore.ts` and invoke it inside `loadProfiles()`, also rewriting `sessionStorage` `ht_unlocked_profile_id` from `"anjani"` to `"primary"`. Update `ratingRecencyWeight` to accept `kind: "long" | "short" = "long"`. Note `web/tsconfig.json` / `web/next.config.ts` imports must work cleanly under `next build` static export.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_recsys_contract.py -v; npm --prefix web run typecheck; npm --prefix web test`
+Expected: PASS for all contract, decay-curve, and duplicate-primary migration assertions.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add shared/recsys_contract.json recsys_contract.py web/lib/recsysContract.ts web/lib/profileStore.ts web/lib/tasteEngine.ts tests/test_recsys_contract.py web/__tests__/libs.test.ts
+git commit -m "feat(contracts): add shared recsys_contract.json and migrate anjani to primary"
+```
+
+---
+
+### Task 2: Android TV `launchOtt` 4-Arg Bridge Fix & `apiClient.ts` Security/Transport Cleanup
+
+**Files:**
+- Modify: `web/lib/tvBridge.ts:6-10,48-63`
+- Modify: `web/lib/apiClient.ts:1-191`
+- Modify: `web/.env.example:1-12`
+- Test: `web/__tests__/libs.test.ts`
+
+**Interfaces:**
+- Consumes: `MainActivity.java:161` native signature `launchOtt(String platform, String pkg, String tvUrl, String webUrl)` and `RECSYS_CONTRACT`.
+- Produces:
+  - `HTAndroidBridge.launchOtt?: (platform: string, pkg: string, tvUrl: string, webUrl: string) => void`
+  - `launchOttDeepLink(platform: string, pkg: string | undefined, tvUrl: string | undefined, webUrl: string): boolean` (strictly `https://` URLs; rejects `http://` and `javascript:`).
+  - `web/lib/apiClient.ts`: removes `NEXT_PUBLIC_API_TOKEN` and `NEXT_PUBLIC_FIXED_PAIR_CODE` reads; sets `credentials: "include"` and `"X-Requested-With": "HomeTheatreAI"` on `/api/v1/*` requests (NO `X-HT-Transport` header); fixes `postEventsBatch(events: Array<Record<string, unknown>>)` to `POST /api/v1/events/batch` and adds `postImpressionsBatch(impressions: Array<Record<string, unknown>>)` targeting `POST /api/v1/impressions/batch` (matching existing `backend/routers/events.py:72,149`).
+
+- [ ] **Step 1: Write the failing Vitest tests**
+
+In `web/__tests__/libs.test.ts`:
+- Mock `window.HTAndroidBridge.launchOtt = vi.fn()` and assert `launchOttDeepLink("Netflix", "com.netflix.ninja", "nflx://title/1", "https://www.netflix.com/title/1")` invokes `launchOtt` with **all 4 arguments** in exact order `("Netflix", "com.netflix.ninja", "nflx://title/1", "https://www.netflix.com/title/1")`.
+- Assert `launchOttDeepLink("Bad", "com.netflix.ninja", "", "http://insecure.example")` returns `false` and never calls `launchOtt` or `window.open`.
+- Assert desktop fallback without `HTAndroidBridge` calls `window.open("https://www.netflix.com/title/1", "_blank", "noopener,noreferrer")` (Review Focus #2).
+- Mock `global.fetch` and assert `postEventsBatch([{ client_event_id: "e1" }])` calls `${apiBase}/api/v1/events/batch` (NOT `/profiles/{id}/events/batch`), sends `credentials: "include"`, header `"X-Requested-With": "HomeTheatreAI"`, and sends **no** `Authorization: Bearer` from `NEXT_PUBLIC_API_TOKEN` and **no** `X-HT-Transport` header. Same route/header assertion for `postImpressionsBatch` -> `/api/v1/impressions/batch`.
+- Check `web/lib/apiClient.ts` callers in `web/components/MovieDetailModal.tsx` (update its `launchOttDeepLink` call site to 4 args).
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test`
+Expected: FAIL — `launchOtt` called with 2 args, `postEventsBatch` calls wrong `/profiles/.../events/batch` path, `postImpressionsBatch` missing.
+
+- [ ] **Step 3: Update `web/lib/tvBridge.ts`, `web/components/MovieDetailModal.tsx`, `web/lib/apiClient.ts`, and `web/.env.example`**
+
+- In `tvBridge.ts`, change `launchOtt` to 4 args and reject non-`https://` `webUrl` (matching `MainActivity.java:156` + `AndroidManifest.xml:51` `usesCleartextTraffic="false"`).
+- In `web/lib/apiClient.ts`, accept optional in-memory `accessToken?: string` parameter in `buildHeaders(accessToken?: string)` instead of reading `NEXT_PUBLIC_API_TOKEN`; remove `fixedCode` / `NEXT_PUBLIC_FIXED_PAIR_CODE` from `getVoiceConfig()` and `web/.env.example`; add `postImpressionsBatch`; fix `postEventsBatch` path to `/api/v1/events/batch`.
+- Update `MovieDetailModal.tsx` `launchOttDeepLink` invocation to pass `(action.platform, action.package, action.tv_url || action.deep_link || "", action.launch_url)`.
+
+- [ ] **Step 4: Run tests and typecheck to verify they pass**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test`
+Expected: PASS with zero TS errors.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/tvBridge.ts web/lib/apiClient.ts web/components/MovieDetailModal.tsx web/.env.example web/__tests__/libs.test.ts
+git commit -m "fix(web): align 4-arg launchOtt bridge and harden apiClient routes/headers"
+```
+
+---
+
+### Task 3: Unify `VoiceCommandPayload` Across Remote, Hub & AgentPhone Webhook
+
+**Files:**
+- Modify: `web/lib/types.ts:166-171`
+- Create: `web/lib/voicePayload.ts`
+- Modify: `web/app/remote/page.tsx:31-58`
+- Modify: `supabase/functions/agentphone-webhook/index.ts:1-141`
+- Test: `web/__tests__/libs.test.ts`
+- Test: `tests/test_agentphone_relay.py`
+
+**Interfaces:**
+- Consumes: `web/lib/types.ts`.
+- Produces:
+  - `export interface VoiceCommandPayload { type: "voice_query"; query: string; ts: number; source: "remote" | "agentphone"; }`
+  - `buildVoiceCommandPayload(query: string, source: "remote" | "agentphone", nowMs?: number): VoiceCommandPayload | null` (trims, rejects empty, truncates to `120` chars).
+  - `parseVoiceCommandPayload(raw: unknown, nowMs?: number, maxAgeMs?: number): VoiceCommandPayload | null` (default `maxAgeMs = 15 * 60 * 1000`; accepts canonical `VoiceCommandPayload` and gracefully normalizes legacy `{ type: "transcript", text, ts }`; drops empty/stale payloads).
+  - `agentphone-webhook/index.ts` broadcasts event `"voice_query"` with `{ type: "voice_query", query, ts, source: "agentphone" }`.
+
+- [ ] **Step 1: Write the failing tests**
+
+In `web/__tests__/libs.test.ts`:
+- Test `buildVoiceCommandPayload("  Athadu thriller  ", "remote", 1000)` returns `{ type: "voice_query", query: "Athadu thriller", ts: 1000, source: "remote" }`.
+- Test `buildVoiceCommandPayload("", "remote")` returns `null` and `>120` chars truncates to `120`.
+- Test `parseVoiceCommandPayload` normalizes legacy `{ type: "transcript", text: "RRR", ts: now }`, drops payloads with `ts = now - 16 * 60_000`, and drops `{ type: "voice_query", query: "   ", ts: now }` (Review Focus #4).
+
+In `tests/test_agentphone_relay.py`:
+- Add assertion that `supabase/functions/agentphone-webhook/index.ts` emits `event: "voice_query"` with `type: "voice_query"`, `query`, `ts`, and `source: "agentphone"`.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `npm --prefix web test; pytest tests/test_agentphone_relay.py -v`
+Expected: FAIL — `voicePayload.ts` missing and `agentphone-webhook` still emits legacy `{ type: "transcript", text }`.
+
+- [ ] **Step 3: Implement `web/lib/voicePayload.ts`, update `web/app/remote/page.tsx` and `supabase/functions/agentphone-webhook/index.ts`**
+
+Use `buildVoiceCommandPayload(clean, "remote")` inside `web/app/remote/page.tsx:sendQuery()`. Update `agentphone-webhook/index.ts` broadcast payload to match `VoiceCommandPayload` verbatim while keeping the existing `?secret=` gate and 120-char/freshness checks.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test; pytest tests/test_agentphone_relay.py -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/types.ts web/lib/voicePayload.ts web/app/remote/page.tsx supabase/functions/agentphone-webhook/index.ts web/__tests__/libs.test.ts tests/test_agentphone_relay.py
+git commit -m "fix(voice): unify VoiceCommandPayload across remote and agentphone webhook"
+```
+
+---
+
+### Task 4: Fix Dropped & SQL-Starved `muse_discoveries` in Recommendations Router
+
+**Files:**
+- Modify: `backend/schemas.py:316-343`
+- Modify: `backend/routers/recommendations.py:122-156,268-396`
+- Test: `tests/test_recsys_api.py`
+
+**Interfaces:**
+- Consumes: `PersonalRecSysPipeline.recommend(...) -> dict` (which already returns `"muse_discoveries"` at `recsys_models/ensemble.py:445`) and `recsys_contract.CONTRACT["min_release_year"]`.
+- Produces:
+  - `MuseDiscoveryItem(_ApiModel)` (`tmdb_id`, `title`, `lang_code`, `genres`, `year`, `score`, `novelty_score`, `bridge_score`, `anchor_tmdb_id`, `anchor_title`, `muse_reason`).
+  - `RecommendationGenerateResponse.muse_discoveries: list[MuseDiscoveryItem] = Field(default_factory=list)`.
+  - `ConciergeResponse.muse_discoveries: list[MuseDiscoveryItem] = Field(default_factory=list)`.
+  - `_load_catalog()` fetches the full eligible catalog (`year >= 2000`, `LIMIT 10000`) **without** SQL `lang` filtering so `pipeline.recommend()` filters main rails per request while Muse preserves cross-language bridges.
+
+- [ ] **Step 1: Write the failing test**
+
+In `tests/test_recsys_api.py`, add `test_generate_returns_cross_language_muse_discoveries`:
+- Seed `_FakeConn.catalog_rows` with Telugu anchors/candidates (`lang="te"`) plus eligible Hindi (`lang="hi"`) and English (`lang="en"`) movies (`year >= 2000`, `is_released=True`) and one pre-2000 Hindi title (`year=1994`).
+- Call `POST /api/v1/profiles/primary/recommendations/generate` with `{"lang": "te", "platform": "Netflix", "maxRuntime": 120, "topK": 5}`.
+- Assert `status_code == 200`, `"muse_discoveries"` key present and non-empty, contains at least one non-`"te"` item, contains zero `year < 2000` items, and SQL query for `catalog_movies` does NOT include `lang_code = %s` (Review Focus #3).
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_recsys_api.py::test_generate_returns_cross_language_muse_discoveries -v`
+Expected: FAIL — `muse_discoveries` missing from response JSON and SQL includes `lang_code = %s`.
+
+- [ ] **Step 3: Add `MuseDiscoveryItem`, expose `muse_discoveries` on both response models, and move `lang`/`platform`/`max_runtime` filtering into `pipeline.recommend()`**
+
+Add `_normalize_muse_items(raw_items: Any) -> list[MuseDiscoveryItem]` in `backend/routers/recommendations.py`, remove SQL `lang`/`platform`/`max_runtime` clauses from `_load_catalog()` (keep static `LIMIT _CATALOG_SCAN_LIMIT` and optional `year >= 2000` floor), pass `filters` to `pipeline.recommend(...)`, and return `muse_discoveries` in both endpoints.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_recsys_api.py -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/schemas.py backend/routers/recommendations.py tests/test_recsys_api.py
+git commit -m "fix(recsys-api): return cross-language muse_discoveries without sql starvation"
+```
+
+---
+
+### Task 5: Stop Hot-Path Neural Refitting (`train_models=False` Default)
+
+**Files:**
+- Modify: `recsys_models/ensemble.py:258-308`
+- Test: `tests/test_recsys_models.py`
+
+**Interfaces:**
+- Consumes: `PersonalRecSysPipeline.fit_profile(...)` and `self._compute_all_signals(..., train_models: bool)`.
+- Produces: `PersonalRecSysPipeline.recommend(..., *, train_models: bool = False, seed: int = 42, today: date | str | None = None, _precomputed_vecs = None) -> dict[str, Any]`.
+
+- [ ] **Step 1: Write the failing test**
+
+In `tests/test_recsys_models.py`, add `test_recommend_does_not_refit_models_by_default`:
+- Create a `PersonalRecSysPipeline()` with `>= 15` labeled events across a synthetic 30-movie catalog (`year >= 2000`).
+- Monkeypatch `pipeline.ncf.fit`, `pipeline.lstm.fit`, `pipeline.sasrec.fit`, `pipeline.gan.fit`, `pipeline.gbdt.fit` to increment a counter.
+- Call `res = pipeline.recommend("primary", events, catalog, top_k=5)` (default `train_models`).
+- Assert counter == `0`, `len(res["items"]) == 5`, and all scores are finite floats in `[0.0, 1.0]` (Review Focus #5).
+- Also assert `pipeline.recommend("primary", events, catalog, top_k=5, train_models=True)` increments counter `> 0`.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_recsys_models.py::test_recommend_does_not_refit_models_by_default -v`
+Expected: FAIL — `recommend()` currently forces `train_models=True` at line 305.
+
+- [ ] **Step 3: Default `train_models: bool = False` in `PersonalRecSysPipeline.recommend()`**
+
+Forward `train_models=train_models` into `self._compute_all_signals(...)`. Verify `LinUCBScorer.fit_and_score` remains lightweight closed-form ridge or falls back to Stage 0 scores cleanly when unfitted. Ensure callers in `tests/test_recsys_models.py` expecting trained models pass `train_models=True` or call `fit_profile()` first.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_recsys_models.py -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add recsys_models/ensemble.py tests/test_recsys_models.py
+git commit -m "perf(recsys): default recommend() to train_models=False on hot path"
+```
+
+---
+
+### Task 6: Decouple Synthetic Fallback Buzz from `match_pct` in `social_pulse.py`
+
+**Files:**
+- Modify: `social_pulse.py:835-911`
+- Test: `tests/test_social_pulse_provenance.py` (new)
+
+**Interfaces:**
+- Consumes: `recommender.bayesian_quality`, `CURATED_SOCIAL_BUZZ`, `live_reddit_hits`.
+- Produces: `compute_social_pulse(...)` returns `buzz_source: Literal["live", "curated", "unavailable"]`, `x_buzz: int | None`, `ig_buzz: int | None`, `reddit_wom: int | None`, `social_score: float | None`, and `match_pct: int | None` (computed **only** from `bayesian` when `buzz_source == "unavailable"`, never from synthesized `x_buzz`/`ig_buzz`/`reddit_wom`).
+
+- [ ] **Step 1: Write the failing test**
+
+In `tests/test_social_pulse_provenance.py`:
+```python
+from social_pulse import compute_social_pulse
+
+def test_unavailable_buzz_never_synthesizes_match_pct():
+    movie = {
+        "id": 999999,
+        "title": "Unknown Uncurated Test Film",
+        "original_language": "te",
+        "vote_average": 7.0,
+        "vote_count": 80,
+        "popularity": 120.0,
+        "release_date": "2025-05-01",
+        "genre_ids": [53],
+    }
+    res = compute_social_pulse(movie, live_reddit_hits={})
+    assert res["buzz_source"] == "unavailable"
+    assert res["x_buzz"] is None
+    assert res["ig_buzz"] is None
+    assert res["reddit_wom"] is None
+    assert res["social_score"] is None
+    # Changing raw popularity spike must not change match_pct when buzz is unavailable
+    movie_spike = {**movie, "popularity": 900.0}
+    res_spike = compute_social_pulse(movie_spike, live_reddit_hits={})
+    assert res_spike["match_pct"] == res["match_pct"]
+```
+Also assert `live_reddit_hits={"unknown uncurated test film": 3}` yields `buzz_source == "live"`.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_social_pulse_provenance.py -v`
+Expected: FAIL — `buzz_source == "none"` and synthetic `x_buzz`/`ig_buzz`/`reddit_wom` integers returned.
+
+- [ ] **Step 3: Update `compute_social_pulse()` in `social_pulse.py`**
+
+Replace the synthetic `else:` formula (`L873-895`) with explicit `None` buzz values and `buzz_source = "unavailable"`, using `"live"` when `live_mentions > 0` and `"curated"` when present in `CURATED_SOCIAL_BUZZ`. Update `match_pct` to compute purely from Bayesian quality (mapped cleanly) when `composite_social is None`, and check existing callers (`generate_feed.py`, `tests/test_generate_feed.py`) tolerate `None` buzz values safely.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_social_pulse_provenance.py tests/test_generate_feed.py -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add social_pulse.py tests/test_social_pulse_provenance.py
+git commit -m "fix(pulse): tag buzz provenance and stop synthetic buzz inflating match_pct"
+```
+
+---
+
+## Final Verification Gate (Plan 01)
+
+Run after Tasks 1–6:
+```powershell
+python -m py_compile recsys_contract.py recommender.py social_pulse.py recsys_models/*.py backend/*.py backend/routers/*.py
+pytest tests/test_recsys_contract.py tests/test_recsys_api.py tests/test_recsys_models.py tests/test_social_pulse_provenance.py tests/test_agentphone_relay.py -q
+npm --prefix web run typecheck; npm --prefix web test; npm --prefix web run build
+``` # JWT Profile & Password Authentication Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Replace optional static `HT_API_TOKEN` and client-side PBKDF2 default hashes with server-side Argon2id password hashing, RFC 8725 JWT access tokens (`at+jwt` / `rmt+jwt`), `HttpOnly` rotating refresh tokens with reuse detection, single-use phone QR pairing codes, and strict per-profile authorization across FastAPI, Neon Postgres 17, `web/`, and the Android TV WebView APK.
+
+**Architecture:** FastAPI enforces stateless `HS256` JWT validation (`PyJWT`) paired with an indexed `profiles.token_version` lookup in Neon Postgres 17 for immediate revocation on password change or logout-all. Refresh tokens are opaque 256-bit CSPRNG strings stored only as SHA-256 digests in `profile_sessions` and delivered strictly via `HttpOnly; Secure; SameSite=None; Path=/api/v1/auth` cookies shared across HTTPS GitHub Pages and the HTTPS-loaded Android TV WebView (`CookieManager.setAcceptThirdPartyCookies(webView, true)`).
+
+**Tech Stack:** Python 3.12+, FastAPI `>=0.115.0`, `PyJWT>=2.9.0`, `pwdlib[argon2]>=0.2.1`, `psycopg[binary]>=3.2.0`, `psycopg_pool>=3.2.0`, Neon Postgres 17, TypeScript / Next.js 15 + Vitest (`web/`), Android Java WebView (`android-tv-app/`).
+
+**Spec:** `docs/superpowers/specs/2026-12-21-system-design-architecture.md`
+
+## Global Constraints
+
+- Pin new backend deps in root `requirements-backend.txt`: `PyJWT>=2.9.0`, `pwdlib[argon2]>=0.2.1`, `psycopg_pool>=3.2.0` (never install abandoned `python-jose` or `passlib`).
+- Signing allowlist is fixed to `algorithms=["HS256"]` using `HT_JWT_SECRET` (`>= 32` UTF-8 bytes / 256-bit entropy); reject `alg: "none"`, `jku`, `x5u`, and dynamic header algorithm switching.
+- `typ` headers: `"at+jwt"` (`aud="home-theatre-ai-web"`, `exp=15m`) and `"rmt+jwt"` (`aud="home-theatre-ai-remote"`, `exp=2h`); `iss="home-theatre-ai-api"`, `leeway=10`.
+- Zero `PRIMARY_DEFAULT_HASH` literals remain in `backend/auth_passwords.py`, `neon/schema.sql`, `web/lib/passwordHash.ts`, or `frontend/src/passwordHash.js`.
+- Zero static auth/pairing secrets in public frontend bundles (`NEXT_PUBLIC_API_TOKEN`, `VITE_API_TOKEN`, `NEXT_PUBLIC_FIXED_PAIR_CODE`).
+- Never add a client-selectable header (such as `X-HT-Transport`) that moves refresh tokens out of `HttpOnly` cookies into JSON bodies.
+- Backend must run over HTTPS in non-local environments (`AndroidManifest.xml:51` enforces `usesCleartextTraffic="false"` and `MainActivity.java:126` enforces `MIXED_CONTENT_NEVER_ALLOW`).
+- Fail closed: when `HT_ENV != "local"` and `HT_JWT_SECRET` is missing or `< 32` bytes, app startup raises `RuntimeError`.
+- Exact `profile_id` regex: `^[a-zA-Z0-9_-]{1,64}$`; max `EventIn.meta` and `CustomItemUpsert.payload` serialized size: `4096` bytes (`max_event_meta_bytes`).
+- Cookie name: `ht_rt`, attributes `HttpOnly; Secure; SameSite=None; Path=/api/v1/auth` (`Secure` may be omitted ONLY when `HT_ENV == "local"` and request scheme is `http`).
+
+## Review Focus
+
+1. **Refresh token replay vs concurrent multi-tab refresh:** Two simultaneous `/auth/refresh` calls with the same cookie inside `5s` succeed without revoking the session; replaying that same token after `5s` revokes the entire `family_id` and returns `401`.
+2. **Open-profile privilege escalation:** A JWT with `auth_level="open"` attempting `PUT /profiles/{id}/password`, `DELETE /profiles/{id}`, `POST /concierge` with `use_llm=True`, or accessing a different `profile_id` receives `403`.
+3. **Cross-JWT & algorithm confusion:** Passing an `"rmt+jwt"` token to `/api/v1/events/batch`, an `"at+jwt"` token to a remote-only check, or a forged `alg="none"` token returns `401`.
+4. **Password change revocation & legacy PBKDF2 upgrade:** Logging in with a legacy `pbkdf2_sha256$100000$...` hash upgrades `profiles.password_hash` to `$argon2id$`; changing the password without `current_password` returns `401/403`, and changing it validly increments `token_version` so pre-change access JWTs immediately return `401`.
+5. **CSRF & cross-profile batch spoofing:** Calling `/auth/refresh` or `/auth/logout` with an untrusted `Origin` or missing `X-Requested-With: HomeTheatreAI` returns `403`; posting `/events/batch` containing any event whose `profile_id != principal.profile_id` returns `403` and inserts `0` rows.
+
+---
+
+## File Structure
+
+- Modify: `requirements-backend.txt` — pin `PyJWT`, `pwdlib[argon2]`, `psycopg_pool`
+- Modify: `backend/config.py` — add `jwt_secret`, `env`, `cookie_secure`, validate fail-closed
+- Modify: `backend/auth_passwords.py` — Argon2id hashing + PBKDF2 upgrade-on-verify; remove `PRIMARY_DEFAULT_HASH`
+- Create: `neon/migrations/002_jwt_auth.sql` — `profiles.token_version`, `profile_sessions`, `pairing_codes`, `impressions.client_impression_id` partial unique index
+- Modify: `neon/schema.sql` — mirror migration cleanly and remove hardcoded PBKDF2 seed hash
+- Create: `backend/auth_tokens.py` — JWT encode/decode (RFC 8725), opaque refresh token + SHA-256 helpers, pairing code helpers
+- Create: `backend/auth_deps.py` — `Principal`, `require_principal`, CSRF/Origin guard, in-memory sliding login lockout
+- Create: `backend/routers/auth.py` — `/auth/profiles`, `/auth/login`, `/auth/open-session`, `/auth/refresh`, `/auth/logout`, `/auth/pairing-code`, `/auth/pair`
+- Modify: `backend/main.py` — enable `allow_credentials=True`, allow `X-Requested-With`, mount `auth.router`, drop optional static `HT_API_TOKEN` bypass
+- Modify: `backend/schemas.py` — add auth DTOs, `profile_id` regex, `4096B` JSONB validators, `client_impression_id`, `current_password`
+- Modify: `backend/routers/profiles.py`, `backend/routers/events.py`, `backend/routers/recommendations.py`, `backend/routers/catalog.py` — enforce `require_principal` & strict profile scoping
+- Create: `web/lib/authClient.ts` — in-memory access JWT store, single-flight refresh mutex, `X-Requested-With` helper
+- Modify: `web/lib/apiClient.ts` — use `credentials: "include"` + Bearer `at+jwt` + auto-refresh retry; remove `NEXT_PUBLIC_API_TOKEN` and `NEXT_PUBLIC_FIXED_PAIR_CODE`
+- Modify: `web/lib/passwordHash.ts` & `frontend/src/passwordHash.js` — remove `PRIMARY_DEFAULT_HASH`
+- Modify: `android-tv-app/src/com/hometheatre/ai/tv/MainActivity.java` — enable `CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)`
+- Test: `tests/test_auth_passwords.py`, `tests/test_jwt_auth.py`, `tests/test_profile_passwords.py`, `tests/test_fastapi_backend.py`, `web/__tests__/authClient.test.ts`
+
+---
+
+### Task 1: Dependencies, Auth Config & Argon2id Upgrade-on-Verify
+
+**Files:**
+- Modify: `requirements-backend.txt`
+- Modify: `backend/config.py:19-44`
+- Modify: `backend/auth_passwords.py:1-62`
+- Test: `tests/test_auth_passwords.py` (new)
+
+**Interfaces:**
+- Consumes: `os.getenv` (`HT_JWT_SECRET`, `HT_ENV`, `HT_CORS_ORIGINS`, `DATABASE_URL`)
+- Produces:
+  - `Settings(database_url: str, cors_origins: list[str], jwt_secret: str, env: str, cookie_secure: bool, ...)`
+  - `hash_password(password: str) -> str` (Argon2id `$argon2id$...`)
+  - `verify_and_upgrade_password(password: str, stored_hash: str | None) -> tuple[bool, str | None]`
+  - `is_legacy_hash(stored_hash: str | None) -> bool`
+
+- [ ] **Step 1: Write the failing test in `tests/test_auth_passwords.py`**
+
+```python
+import hashlib
+import pytest
+from backend.auth_passwords import hash_password, verify_and_upgrade_password
+from backend.config import Settings
+
+def test_hash_password_uses_argon2id_and_verifies():
+    h = hash_password("correct-horse-battery")
+    assert h.startswith("$argon2id$")
+    ok, upgraded = verify_and_upgrade_password("correct-horse-battery", h)
+    assert ok is True and upgraded is None
+    bad, bad_up = verify_and_upgrade_password("wrong", h)
+    assert bad is False and bad_up is None
+
+def test_legacy_pbkdf2_verifies_and_returns_argon2id_upgrade():
+    salt = b"\x01" * 16
+    dk = hashlib.pbkdf2_hmac("sha256", b"legacy-pass", salt, 100_000)
+    legacy = f"pbkdf2_sha256$100000${salt.hex()}${dk.hex()}"
+    ok, upgraded = verify_and_upgrade_password("legacy-pass", legacy)
+    assert ok is True and upgraded is not None and upgraded.startswith("$argon2id$")
+    bad, bad_up = verify_and_upgrade_password("nope", legacy)
+    assert bad is False and bad_up is None
+
+def test_settings_fails_closed_without_strong_jwt_secret_in_prod(monkeypatch):
+    monkeypatch.setenv("HT_ENV", "production")
+    monkeypatch.setenv("HT_JWT_SECRET", "short")
+    with pytest.raises(RuntimeError, match="HT_JWT_SECRET"):
+        Settings.from_env()
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_auth_passwords.py -v`  
+Expected: FAIL with `ImportError` for `verify_and_upgrade_password` / `AssertionError` for Argon2id prefix and missing `RuntimeError`.
+
+- [ ] **Step 3: Update `requirements-backend.txt`, `backend/config.py`, and `backend/auth_passwords.py`**
+
+Add `PyJWT>=2.9.0`, `pwdlib[argon2]>=0.2.1`, and `psycopg_pool>=3.2.0` to `requirements-backend.txt` (and install locally in the active venv). In `backend/config.py`, add `env` (default `"local"`), `jwt_secret` (from `HT_JWT_SECRET`), `cookie_secure` (`env != "local"` unless overridden), and raise `RuntimeError` when `env != "local"` and `len(jwt_secret.encode("utf-8")) < 32`. In `backend/auth_passwords.py`, remove `PRIMARY_DEFAULT_HASH`, hash with `pwdlib.PasswordHash.recommended()`, verify Argon2id directly (returning `(True, None)`), and keep constant-time `pbkdf2_sha256` verification strictly to return `(True, hash_password(password))` for transparent upgrade-on-verify. Keep password length bounds `1..128`.
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `pytest tests/test_auth_passwords.py -v`  
+Expected: PASS (3 passed).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add requirements-backend.txt backend/config.py backend/auth_passwords.py tests/test_auth_passwords.py
+git commit -m "feat(auth): add Argon2id hashing with PBKDF2 upgrade-on-verify and fail-closed config"
+```
+
+---
+
+### Task 2: Neon Schema Migration (`002_jwt_auth.sql`) & Seed Cleanup
+
+**Files:**
+- Create: `neon/migrations/002_jwt_auth.sql`
+- Modify: `neon/schema.sql:19-80,144-156`
+- Test: `tests/test_jwt_auth_schema.py` (new)
+
+**Interfaces:**
+- Consumes: Existing 11 tables in `neon/schema.sql`
+- Produces:
+  - Column `public.profiles.token_version INT NOT NULL DEFAULT 1`
+  - Table `public.profile_sessions` (`id`, `family_id`, `profile_id`, `token_hash UNIQUE`, `is_used`, `used_at`, `child_token_hash`, `revoked`, `expires_at`, `created_at`)
+  - Table `public.pairing_codes` (`id`, `code_hash UNIQUE`, `profile_id`, `device_id`, `used`, `expires_at`, `created_at`)
+  - Column `public.impressions.client_impression_id TEXT` + partial unique index `uq_impressions_profile_client_id` on `(profile_id, client_impression_id) WHERE client_impression_id IS NOT NULL`
+
+- [ ] **Step 1: Write the failing test in `tests/test_jwt_auth_schema.py`**
+
+```python
+from pathlib import Path
+
+def test_migration_and_schema_define_auth_tables_and_drop_default_hash():
+    mig = Path("neon/migrations/002_jwt_auth.sql").read_text(encoding="utf-8")
+    schema = Path("neon/schema.sql").read_text(encoding="utf-8")
+    for text in (mig, schema):
+        assert "token_version" in text
+        assert "CREATE TABLE IF NOT EXISTS public.profile_sessions" in text
+        assert "family_id" in text and "child_token_hash" in text
+        assert "CREATE TABLE IF NOT EXISTS public.pairing_codes" in text
+        assert "client_impression_id" in text
+        assert "uq_impressions_profile_client_id" in text
+    assert "pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$" not in schema
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_jwt_auth_schema.py -v`  
+Expected: FAIL with `FileNotFoundError` for `neon/migrations/002_jwt_auth.sql`.
+
+- [ ] **Step 3: Create `neon/migrations/002_jwt_auth.sql` and update `neon/schema.sql`**
+
+Write idempotent DDL (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` on `token_hash`, `family_id`, `code_hash`, and `CREATE UNIQUE INDEX IF NOT EXISTS uq_impressions_profile_client_id`). In `neon/schema.sql`, set the seeded `'primary'` profile `password_hash` to `NULL` (initial password is set via CLI/first-run setup, never committed in SQL).
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `pytest tests/test_jwt_auth_schema.py -v`  
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add neon/migrations/002_jwt_auth.sql neon/schema.sql tests/test_jwt_auth_schema.py
+git commit -m "feat(db): add jwt session, pairing code, and idempotent impression schema"
+```
+
+---
+
+### Task 3: JWT Token Service, Refresh Hashing & `require_principal` Dependency
+
+**Files:**
+- Create: `backend/auth_tokens.py`
+- Create: `backend/auth_deps.py`
+- Test: `tests/test_jwt_auth.py` (new — unit tests for tokens, CSRF, scopes, lockout)
+
+**Interfaces:**
+- Consumes: `backend.config.get_settings`, `backend.db.get_conn`
+- Produces:
+  - `JWT_ISSUER = "home-theatre-ai-api"`, `AUD_WEB = "home-theatre-ai-web"`, `AUD_REMOTE = "home-theatre-ai-remote"`, `ACCESS_TTL_SECONDS = 900`, `REMOTE_TTL_SECONDS = 7200`, `REFRESH_TTL_DAYS = 30`, `PAIRING_TTL_SECONDS = 120`, `REFRESH_GRACE_SECONDS = 5`
+  - `create_access_token(profile_id: str, auth_level: Literal["open", "password"], token_version: int, scopes: frozenset[str], secret: str) -> str`
+  - `create_remote_token(profile_id: str, device_id: str, secret: str) -> str`
+  - `decode_token(token: str, secret: str, *, expected_typ: str, expected_aud: str) -> dict[str, Any]`
+  - `generate_refresh_token() -> tuple[str, str]` (`raw_token, sha256_hex`)
+  - `hash_token(raw: str) -> str`
+  - `generate_pairing_code() -> tuple[str, str]` (`6-char uppercase CSPRNG alphanumeric, sha256_hex`)
+  - `Principal(profile_id: str, auth_level: Literal["open", "password", "remote"], scopes: frozenset[str], token_version: int, device_id: str | None = None)`
+  - `require_principal(*required_scopes: str, require_password_level: bool = False, allowed_typ: str = "at+jwt") -> Callable`
+  - `require_csrf(request: Request) -> None`
+  - `LoginRateLimiter` (`max_failures=5`, `window_seconds=900`)
+
+- [ ] **Step 1: Write the failing tests in `tests/test_jwt_auth.py`**
+
+```python
+import pytest
+import jwt
+from fastapi import HTTPException
+from backend.auth_tokens import (
+    AUD_REMOTE, AUD_WEB, create_access_token, create_remote_token,
+    decode_token, generate_pairing_code, generate_refresh_token,
+)
+from backend.auth_deps import LoginRateLimiter
+
+SECRET = "s" * 40
+
+def test_access_and_remote_tokens_reject_cross_typ_and_alg_none():
+    at = create_access_token("primary", "password", 1, frozenset({"profile:read"}), SECRET)
+    rmt = create_remote_token("primary", "tv-1", SECRET)
+    assert decode_token(at, SECRET, expected_typ="at+jwt", expected_aud=AUD_WEB)["sub"] == "primary"
+    with pytest.raises(jwt.InvalidTokenError):
+        decode_token(rmt, SECRET, expected_typ="at+jwt", expected_aud=AUD_WEB)
+    with pytest.raises(jwt.InvalidTokenError):
+        decode_token(at, SECRET, expected_typ="rmt+jwt", expected_aud=AUD_REMOTE)
+    none_tok = jwt.encode({"sub": "primary", "iss": "home-theatre-ai-api", "aud": AUD_WEB}, "", algorithm="none")
+    with pytest.raises(jwt.InvalidTokenError):
+        decode_token(none_tok, SECRET, expected_typ="at+jwt", expected_aud=AUD_WEB)
+
+def test_refresh_token_and_pairing_code_helpers():
+    raw_rt, h_rt = generate_refresh_token()
+    assert len(raw_rt) >= 40 and len(h_rt) == 64 and raw_rt != h_rt
+    code, h_code = generate_pairing_code()
+    assert len(code) == 6 and code.isalnum() and len(h_code) == 64
+
+def test_login_rate_limiter_locks_after_5_failures():
+    lim = LoginRateLimiter(max_failures=5, window_seconds=900)
+    for _ in range(5):
+        lim.check(("primary", "1.2.3.4"))
+        lim.record_failure(("primary", "1.2.3.4"))
+    with pytest.raises(HTTPException) as exc:
+        lim.check(("primary", "1.2.3.4"))
+    assert exc.value.status_code == 429
+    lim.reset(("primary", "1.2.3.4"))
+    lim.check(("primary", "1.2.3.4"))
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_jwt_auth.py -v`  
+Expected: FAIL with `ModuleNotFoundError: No module named 'backend.auth_tokens'`.
+
+- [ ] **Step 3: Implement `backend/auth_tokens.py` and `backend/auth_deps.py`**
+
+In `auth_tokens.py`, pass `headers={"typ": expected_typ}` on encode, enforce `algorithms=["HS256"]`, `issuer=JWT_ISSUER`, `audience=expected_aud`, `leeway=10`, and `options={"require": ["exp", "iat", "nbf", "sub", "iss", "aud"]}` on decode, then verify `jwt.get_unverified_header(token).get("typ") == expected_typ` (raising `jwt.InvalidTokenError` otherwise). In `auth_deps.py`, `require_principal` verifies Bearer token, checks `SELECT token_version FROM public.profiles WHERE id = %s` (rejecting mismatched `tv` or deleted profile with `401`), enforces `required_scopes` and `require_password_level` (`403`). `require_csrf` verifies exact `Origin` in `settings.cors_origins` and `X-Requested-With == "HomeTheatreAI"` (`403` otherwise).
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `pytest tests/test_jwt_auth.py -v`  
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/auth_tokens.py backend/auth_deps.py tests/test_jwt_auth.py
+git commit -m "feat(auth): implement RFC 8725 JWT tokens, principal dependency, CSRF guard, and lockout"
+```
+
+---
+
+### Task 4: Auth Router, Refresh Rotation & FastAPI CORS Wiring
+
+**Files:**
+- Create: `backend/routers/auth.py`
+- Modify: `backend/main.py:1-77`
+- Modify: `backend/schemas.py` (add `AuthProfileCreateRequest`, `AuthLoginRequest`, `AuthOpenSessionRequest`, `AuthTokenResponse`, `PairingCodeRequest`, `PairingCodeResponse`, `PairRequest`, `RemoteTokenResponse`)
+- Test: `tests/test_jwt_auth.py` (append integration tests using mocked/test `psycopg` connection)
+
+**Interfaces:**
+- Consumes: `hash_password`, `verify_and_upgrade_password` (Task 1), `profile_sessions` / `pairing_codes` (Task 2), `auth_tokens` + `auth_deps` (Task 3)
+- Produces:
+  - `POST /api/v1/auth/profiles` -> `201 {profile, access_token, expires_in, auth_level}` + `Set-Cookie: ht_rt`
+  - `POST /api/v1/auth/login` -> `200 {access_token, expires_in, auth_level: "password"}` + `Set-Cookie: ht_rt` (revokes prior cookie family)
+  - `POST /api/v1/auth/open-session` -> `200 {access_token, expires_in, auth_level: "open"}` + `Set-Cookie: ht_rt` (requires `password_hash IS NULL`, IP rate-limited)
+  - `POST /api/v1/auth/refresh` (CSRF guarded) -> `200 {access_token, expires_in, auth_level}` + rotated `ht_rt` cookie (`5s` grace window; replay outside grace revokes entire `family_id`)
+  - `POST /api/v1/auth/logout` (CSRF guarded) -> `204`, revokes cookie `family_id`, clears `ht_rt`
+  - `POST /api/v1/auth/pairing-code` (`require_principal("pairing:create")`) -> `200 {code, expires_in: 120}`
+  - `POST /api/v1/auth/pair` (IP rate-limited) -> `200 {remote_token, expires_in: 7200}` (`typ="rmt+jwt"`, `scopes=["remote:control"]`, no cookie)
+
+- [ ] **Step 1: Write the failing tests in `tests/test_jwt_auth.py` (pins Review Focus #1, #3, #5)**
+
+Add tests asserting:
+1. `test_refresh_grace_window_and_replay_revokes_family`: calling `/api/v1/auth/refresh` twice within `5s` with the same `ht_rt` returns `200` both times; replaying that rotated token after `6s` returns `401` and marks every row in `family_id` `revoked=True`.
+2. `test_refresh_and_logout_reject_bad_origin_or_missing_csrf_header`: missing `X-Requested-With: HomeTheatreAI` or `Origin: https://evil.example` returns `403`.
+3. `test_login_upgrades_legacy_pbkdf2_hash_in_db`: successful `/auth/login` against legacy PBKDF2 triggers `UPDATE public.profiles SET password_hash = %s` with `$argon2id$`.
+4. `test_pairing_code_is_single_use_and_issues_scoped_remote_jwt`: first `/auth/pair` returns `200` with `typ="rmt+jwt"` and no `Set-Cookie: ht_rt`; second call with same code returns `401`.
+5. `test_open_session_rejects_password_protected_profile`: calling `/auth/open-session` on a profile with `password_hash IS NOT NULL` returns `403`.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `pytest tests/test_jwt_auth.py -v`  
+Expected: FAIL (404 / missing `backend.routers.auth`).
+
+- [ ] **Step 3: Implement `backend/routers/auth.py`, auth DTOs in `backend/schemas.py`, and wire `backend/main.py`**
+
+In `backend/main.py`, replace `allow_credentials=False` with `allow_credentials=True`, add `"X-Requested-With"` to `allow_headers`, mount `auth.router` under `/api/v1`, and remove the global optional static `HT_API_TOKEN` dependency (individual routes enforce `require_principal` in Task 5). Never inspect or honor any header that asks to return `ht_rt` in JSON.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_jwt_auth.py -v`  
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/routers/auth.py backend/main.py backend/schemas.py tests/test_jwt_auth.py
+git commit -m "feat(auth): add auth router, rotating HttpOnly refresh cookies, and pairing codes"
+```
+
+---
+
+### Task 5: Enforce `require_principal`, Profile Scoping & Input Hardening
+
+**Files:**
+- Modify: `backend/schemas.py:222-292,326-343`
+- Modify: `backend/routers/profiles.py:13,63-125,618-674` (and all profile sub-routes)
+- Modify: `backend/routers/events.py:72-173`
+- Modify: `backend/routers/recommendations.py` (apply `require_principal`)
+- Modify: `backend/routers/catalog.py` (apply `require_principal("recs:read")`)
+- Test: `tests/test_profile_passwords.py`, `tests/test_fastapi_backend.py`
+
+**Interfaces:**
+- Consumes: `Principal`, `require_principal` (Task 3), `hash_password`, `verify_and_upgrade_password` (Task 1)
+- Produces:
+  - `EventIn.profile_id` and `ImpressionIn.profile_id` validated with regex `^[a-zA-Z0-9_-]{1,64}$`
+  - `ImpressionIn.client_impression_id: str | None = Field(default=None, max_length=160)`
+  - `EventIn.meta` and `CustomItemUpsert.payload` reject serialized JSON `> 4096` bytes (`422`)
+  - `PasswordSetRequest` includes `current_password: str | None = Field(default=None, max_length=128)`
+  - `PUT /api/v1/profiles/{profile_id}/password` requires `require_principal("profile:security", require_password_level=True)`, verifies `current_password` when hash exists, increments `token_version`, revokes all other `profile_sessions`, rotates caller cookie
+  - `GET /api/v1/events` requires `profile_id` and asserts `profile_id == principal.profile_id`
+  - `POST /api/v1/events/batch` & `/impressions/batch` assert every item's `profile_id == principal.profile_id` (else `403`, atomic zero-row insert) and use `ON CONFLICT (profile_id, client_impression_id) WHERE client_impression_id IS NOT NULL DO NOTHING`
+  - `POST /api/v1/profiles/{profile_id}/concierge` rejects `use_llm=True` unless `"concierge:llm" in principal.scopes` (`403`)
+
+- [ ] **Step 1: Write the failing tests in `tests/test_profile_passwords.py` and `tests/test_fastapi_backend.py` (pins Review Focus #2, #3, #4, #5)**
+
+Assert:
+1. Open-profile JWT calling `PUT /profiles/p1/password`, `DELETE /profiles/p1`, or `POST /profiles/p1/concierge` (`use_llm=True`) -> `403`.
+2. Password change without `current_password` when hash exists -> `401`; valid change bumps `token_version` and pre-change access JWT immediately returns `401`.
+3. `POST /api/v1/events/batch` with any item having `profile_id != principal.profile_id` -> `403` and `0` rows inserted; `EventIn.meta` > 4096 bytes -> `422`; invalid `profile_id` chars (`"a/../b"`) -> `422`.
+4. `GET /api/v1/events` omitting `profile_id` -> `422`; passing another profile's `profile_id` -> `403`.
+5. Re-posting `POST /api/v1/impressions/batch` with the same `client_impression_id` inserts `0` duplicate rows.
+6. Passing an `"rmt+jwt"` token to `/api/v1/events/batch` -> `401`.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `pytest tests/test_profile_passwords.py tests/test_fastapi_backend.py -v`  
+Expected: FAIL on missing auth/scope checks, missing `client_impression_id`, and unbounded JSONB.
+
+- [ ] **Step 3: Apply `require_principal`, validators, and idempotency across schemas and routers**
+
+Remove `PRIMARY_DEFAULT_HASH` import from `backend/routers/profiles.py`. Enforce `principal.profile_id == profile_id` on every profile-scoped route (keeping `GET /api/v1/profiles` as a non-sensitive summary list or scoped appropriately — never returning `password_hash`). Wrap batch profile mismatch check *before* the insert loop so partial spoofed writes never commit.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_profile_passwords.py tests/test_fastapi_backend.py -v`  
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/schemas.py backend/routers/profiles.py backend/routers/events.py backend/routers/recommendations.py backend/routers/catalog.py tests/test_profile_passwords.py tests/test_fastapi_backend.py
+git commit -m "fix(security): enforce JWT principal scoping, password revocation, JSONB caps, and impression idempotency"
+```
+
+---
+
+### Task 6: Client Auth Manager, Secret Removal & Android TV `CookieManager`
+
+**Files:**
+- Create: `web/lib/authClient.ts`
+- Modify: `web/lib/apiClient.ts:14-174`
+- Modify: `web/lib/passwordHash.ts:1-15`
+- Modify: `frontend/src/passwordHash.js:1-10`
+- Modify: `android-tv-app/src/com/hometheatre/ai/tv/MainActivity.java:113-146`
+- Test: `web/__tests__/authClient.test.ts` (new)
+
+**Interfaces:**
+- Consumes: `/api/v1/auth/*` routes (Task 4), `apiClient` base URL
+- Produces:
+  - `getAccessToken(): string | null`, `setAccessToken(token: string | null): void` (memory only — never `localStorage`)
+  - `refreshAccessToken(): Promise<string | null>` (single-flight promise dedup across concurrent callers; sends `credentials: "include"` + `X-Requested-With: HomeTheatreAI`)
+  - `authFetch(input: string, init?: RequestInit): Promise<Response>` (injects `Authorization: Bearer`, retries once on `401` after `refreshAccessToken()`)
+  - Zero `PRIMARY_DEFAULT_HASH`, zero `NEXT_PUBLIC_API_TOKEN`, zero `NEXT_PUBLIC_FIXED_PAIR_CODE`
+
+- [ ] **Step 1: Write the failing test in `web/__tests__/authClient.test.ts`**
+
+```ts
+import { describe, expect, it, vi } from "vitest";
+import { authFetch, getAccessToken, refreshAccessToken, setAccessToken } from "../lib/authClient";
+
+describe("authClient", () => {
+  it("deduplicates concurrent refresh calls into one network request", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ access_token: "tok-1", expires_in: 900, auth_level: "password" }), { status: 200 })
+    );
+    const [a, b] = await Promise.all([refreshAccessToken(), refreshAccessToken()]);
+    expect(a).toBe("tok-1");
+    expect(b).toBe("tok-1");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, opts] = fetchSpy.mock.calls[0];
+    expect(opts?.credentials).toBe("include");
+    expect((opts?.headers as Record<string, string>)["X-Requested-With"]).toBe("HomeTheatreAI");
+    fetchSpy.mockRestore();
+  });
+
+  it("retries once on 401 after refreshing token and keeps token in memory only", async () => {
+    setAccessToken("expired");
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "fresh" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const res = await authFetch("https://api.example/api/v1/events/batch", { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(getAccessToken()).toBe("fresh");
+    fetchSpy.mockRestore();
+  });
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test -- authClient.test.ts`  
+Expected: FAIL (`Cannot find module '../lib/authClient'`).
+
+- [ ] **Step 3: Implement `web/lib/authClient.ts`, update `apiClient.ts`, remove default hashes, and enable WebView cookies**
+
+Remove `NEXT_PUBLIC_API_TOKEN` and `NEXT_PUBLIC_FIXED_PAIR_CODE` from `web/lib/apiClient.ts` and switch requests to `authFetch` (`credentials: "include"`). Remove `PRIMARY_DEFAULT_HASH` from `web/lib/passwordHash.ts` and `frontend/src/passwordHash.js` (keep pure local-only PBKDF2 helper strictly for offline household lock UX labeled non-cryptographic). In `MainActivity.java` right after creating `webView`, call `CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);` (API 21+).
+
+- [ ] **Step 4: Run verification suite**
+
+Run: `npm --prefix web run typecheck && npm --prefix web test && npm --prefix web run build`  
+Expected: All PASS with zero TS errors and clean static export.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/authClient.ts web/lib/apiClient.ts web/lib/passwordHash.ts frontend/src/passwordHash.js android-tv-app/src/com/hometheatre/ai/tv/MainActivity.java web/__tests__/authClient.test.ts
+git commit -m "feat(web,tv): add in-memory JWT client with single-flight refresh and WebView third-party cookies"
+```
+
+---
+
+## Self-Review (5-Point `writing-plans` Check)
+
+1. **Spec coverage:** Every JWT/auth/schema/CSRF/pairing/WebView requirement in `docs/superpowers/specs/2026-12-21-system-design-architecture.md` Sections 5–6 maps cleanly to Tasks 1–6.
+2. **Step scan:** Every step is one concrete action with exact signatures, assertions, commands, and zero `"Step 1-4"` shortcuts or `"TBD"`s.
+3. **Type consistency:** `Principal`, `require_principal`, `verify_and_upgrade_password`, `ht_rt`, `X-Requested-With: HomeTheatreAI`, `at+jwt`/`rmt+jwt`, and `client_impression_id` match the spec and Cross-Plan Contract verbatim.
+4. **Review Focus:** All 5 failure modes map directly to named tests in Tasks 4, 5, and 6.
+5. **Proportion:** Concise signatures + targeted test assertions only (no bloated file transcripts). # Plan 03: Feedback Loop, Sync State Machine & TV UX
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Replace dead-wired telemetry and accidental D-pad feedback poisoning with an opt-in offline-first sync state machine, unsynced-preserving ring buffer, dwell-gated impression tracking, inline undoable card dismissal, Continue Watching parity in `web/`, and a director/franchise fatigue cap.
+
+**Architecture:** All client state defaults to `LOCAL_ONLY` with explicit opt-in consent before any behavioral telemetry leaves the device. Failed HTTP flushes retain only unacknowledged `client_event_id` / `client_impression_id` entries so zero events are lost. Rapid TV D-pad navigation is debounced (`400ms` preview / `1500ms` dwell) before firing an impression, and `calibratedMmr` enforces `<= 2` titles per director per rail.
+
+**Tech Stack:** Next.js 15 + React 19 + TypeScript + Vitest (`web/`), legacy `generate_feed.py` / `index.html` parity hook, Playwright UI suite (`tests/`).
+
+**Spec:** `docs/superpowers/specs/2026-12-21-system-design-architecture.md`
+
+## Global Constraints
+
+- Depends on Plan 01 (`shared/recsys_contract.json`, `RECSYS_CONTRACT`, updated `web/lib/apiClient.ts` with `credentials: "include"` + `X-Requested-With: HomeTheatreAI` + `postImpressionsBatch`) and Plan 02 (`/api/v1/auth/*` access token + `impressions.client_impression_id` uniqueness).
+- `local_event_ring_capacity`: `2000` (soft target; evict oldest synced first), hard cap `5000`.
+- `dwell_impression_ms`: `1500`; `preview_debounce_ms`: `400`.
+- `director_fatigue_cap_per_rail`: `2`.
+- Default sync mode: `LOCAL_ONLY` (0 outbound `/api/v1/events*` or `/api/v1/impressions*` calls until user opts in).
+- No GPU-heavy `backdrop-filter: blur` on TV cards; touch/TV controls `>= 44px`.
+- Respect `prefers-reduced-motion: reduce`.
+
+## Review Focus
+
+1. **D-pad pass-through poisoning**: Rapidly focusing 15 TV cards for `<= 300ms` each emits `0` impressions; focusing 1 card for `>= 1500ms` emits exactly `1` impression with a stable `client_impression_id`.
+2. **Partial flush failure & retry safety**: When `POST /api/v1/events/batch` fails (`500` / network error) or only acknowledges a subset of IDs, unacknowledged events stay queued in `localStorage` and are retried with identical `client_event_id`.
+3. **Ring-buffer pressure past 2000 events**: With `1800` synced + `300` unsynced events, eviction drops oldest **synced** entries first so all `300` unsynced events survive; at hard cap `5000` (all unsynced), oldest entries are pruned cleanly and a warning counter increments.
+4. **Undo within 5s after inline Dismiss**: Clicking "Not Interested" hides the card immediately and logs `dismiss`; clicking "Undo" within `5000ms` restores the card, removes it from `ignored`/`dislikes`, and records an `unignore` event without losing scroll/focus.
+5. **Director cap exhaustion**: When a rail of 6 movies has 4 films by the same director (plus 2 others), `calibratedMmr` returns at most `2` films by that director (relaxing only if the remaining pool has zero other directors).
+
+---
+
+### Task 1: Sync State Machine & Opt-In Cloud Sync Toggle
+
+**Files:**
+- Create: `web/lib/syncStateMachine.ts`
+- Modify: `web/components/PlusProfileModal.tsx:31,136-255`
+- Test: `web/__tests__/syncAndImpressions.test.ts` (new)
+
+**Interfaces:**
+- Consumes: `RECSYS_CONTRACT` (`web/lib/recsysContract.ts`), `postEventsBatch` / `postImpressionsBatch` (`web/lib/apiClient.ts`).
+- Produces:
+  - `export type SyncMode = "LOCAL_ONLY" | "ONLINE_DEGRADED" | "ONLINE_SYNCED";`
+  - `export interface SyncState { mode: SyncMode; optInEnabled: boolean; lastSyncedAt: number | null; lastError: string | null; pendingCount: number; }`
+  - `transitionSyncMode(state: SyncState, event: { type: "OPT_IN" | "OPT_OUT" | "API_OK" | "API_FAIL" | "AUTH_EXPIRED" | "QUEUE_CHANGED"; pendingCount?: number; error?: string; nowMs?: number }): SyncState`
+  - Opt-in "Sync to Neon" toggle in `PlusProfileModal.tsx` Security tab (default `false` -> `LOCAL_ONLY`), persisted per profile in `localStorage`.
+
+- [ ] **Step 1: Write the failing Vitest tests**
+
+In `web/__tests__/syncAndImpressions.test.ts`:
+- Assert initial state is `{ mode: "LOCAL_ONLY", optInEnabled: false, pendingCount: 0 }`.
+- Assert `OPT_IN` with `API_OK` transitions `LOCAL_ONLY -> ONLINE_SYNCED`.
+- Assert `API_FAIL` or `AUTH_EXPIRED` while opted in transitions `ONLINE_SYNCED -> ONLINE_DEGRADED` without clearing `optInEnabled`.
+- Assert `OPT_OUT` from any state immediately returns `LOCAL_ONLY` with `optInEnabled: false`.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test -- syncAndImpressions`
+Expected: FAIL — `syncStateMachine.ts` does not exist.
+
+- [ ] **Step 3: Implement `web/lib/syncStateMachine.ts` and add opt-in toggle in `PlusProfileModal.tsx`**
+
+Implement pure reducer `transitionSyncMode` plus `loadSyncOptIn(profileId: string): boolean` and `saveSyncOptIn(profileId: string, enabled: boolean): void`. Render a `>= 44px` accessible toggle (`role="switch"`, `aria-checked`) in `PlusProfileModal.tsx` displaying current `SyncMode` badge and clear copy: "Off by default — ratings stay on this device."
+
+- [ ] **Step 4: Run tests and typecheck to verify they pass**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test -- syncAndImpressions`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/syncStateMachine.ts web/components/PlusProfileModal.tsx web/__tests__/syncAndImpressions.test.ts
+git commit -m "feat(web): add SyncMode state machine and opt-in Neon sync toggle"
+```
+
+---
+
+### Task 2: Unsynced-Preserving Ring Buffer & Partial-Flush Sync Queue
+
+**Files:**
+- Modify: `web/lib/types.ts:89-94,107-118`
+- Modify: `web/lib/profileStore.ts:239-297`
+- Create: `web/lib/syncQueue.ts`
+- Modify: `generate_feed.py` (wire `SyncAdapter.flush()` caller on explicit opt-in & online recovery; rebuild `index.html` only during execution phase)
+- Test: `web/__tests__/syncAndImpressions.test.ts`
+
+**Interfaces:**
+- Consumes: `RECSYS_CONTRACT.local_event_ring_capacity` (`2000`), `RECSYS_CONTRACT.local_event_ring_hard_cap` (`5000`), `postEventsBatch` / `postImpressionsBatch` (`web/lib/apiClient.ts`), `SyncMode` (`web/lib/syncStateMachine.ts`).
+- Produces:
+  - Updated `RatingEvent` with `client_event_id: string`, `synced?: boolean`, `type` including `"dismiss" | "ott_launch" | "search" | "skip"`.
+  - `appendEventWithRingCap(events: RatingEvent[], next: RatingEvent, softCap?: number, hardCap?: number): { events: RatingEvent[]; droppedUnsynced: number }` (replaces `.slice(-499)`!).
+  - `flushSyncQueue(opts: { profileId: string; optInEnabled: boolean; accessToken?: string; events: RatingEvent[]; impressions: QueuedImpression[] }): Promise<{ status: "skipped_local_only" | "empty" | "synced" | "partial" | "error"; ackedEventIds: string[]; ackedImpressionIds: string[] }>`.
+  - `index.html` template hook in `generate_feed.py` wiring `window.SyncAdapter.flush()` when `window.HT_NEON_CONFIG.optInSync === true` and `navigator.onLine`.
+
+- [ ] **Step 1: Write the failing Vitest tests**
+
+In `web/__tests__/syncAndImpressions.test.ts`:
+- Push `1800` synced + `300` unsynced events through `appendEventWithRingCap(..., 2000, 5000)` -> assert total length `=== 2000`, all `300` unsynced preserved, `droppedUnsynced === 0`.
+- Push `5050` unsynced events -> assert total length `=== 5000` and `droppedUnsynced === 50` (Review Focus #3).
+- Mock `fetch` returning `500` -> `flushSyncQueue` returns `status: "error"`, `ackedEventIds: []` (nothing cleared).
+- Mock `fetch` returning `200` with `{ acked_ids: ["e1"] }` for `["e1", "e2"]` -> `ackedEventIds: ["e1"]`, `"e2"` stays pending (Review Focus #2).
+- Call `flushSyncQueue` with `optInEnabled: false` -> returns `status: "skipped_local_only"` and `fetch` is called `0` times.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test -- syncAndImpressions`
+Expected: FAIL — `appendEventWithRingCap` and `syncQueue.ts` missing; `profileStore.ts` still uses `.slice(-499)`.
+
+- [ ] **Step 3: Implement `appendEventWithRingCap` in `profileStore.ts`, create `web/lib/syncQueue.ts`, and wire opt-in `SyncAdapter.flush()` in `generate_feed.py`**
+
+Generate `client_event_id` using `globalThis.crypto.randomUUID()` (fallback CSPRNG hex via `getRandomValues`). In `appendEventWithRingCap`, while `length > softCap`, remove oldest `synced === true` first; only if `length > hardCap` drop oldest unsynced and increment `droppedUnsynced`. In `syncQueue.ts`, never call `fetch` when `!optInEnabled`, and treat HTTP `200` without `acked_ids` as acknowledging the entire posted batch (matching current `backend/routers/events.py` response shape until `acked_ids` is returned).
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test -- syncAndImpressions`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/types.ts web/lib/profileStore.ts web/lib/syncQueue.ts generate_feed.py web/__tests__/syncAndImpressions.test.ts
+git commit -m "feat(sync): preserve unsynced events in ring buffer and add partial-flush sync queue"
+```
+
+---
+
+### Task 3: Dwell-Gated Impression Tracker & Preview Debounce (Anti-D-Pad Poisoning)
+
+**Files:**
+- Create: `web/lib/impressionTracker.ts`
+- Modify: `web/components/MovieCard.tsx:15-75`
+- Modify: `web/app/page.tsx:241-255,330-355`
+- Modify: `generate_feed.py` (wire `ImpressionLogger.log()`/`markClicked()` to dwell timer in legacy `index.html`)
+- Test: `web/__tests__/syncAndImpressions.test.ts`
+
+**Interfaces:**
+- Consumes: `RECSYS_CONTRACT.dwell_impression_ms` (`1500`), `RECSYS_CONTRACT.preview_debounce_ms` (`400`), `SurfaceId` string.
+- Produces:
+  - `export interface QueuedImpression { client_impression_id: string; profile_id: string; surface: string; position: number; tmdb_id: number; score: number; model_version: string; is_explore: boolean; clicked: boolean; shown_at: string; synced?: boolean; }`
+  - `createImpressionTracker(opts: { profileId: string; dwellMs?: number; debounceMs?: number; onEmit: (imp: QueuedImpression) => void; onPreview?: (tmdbId: number) => void })` returning `{ onFocusStart(tmdbId, surface, position, score, isExplore), onFocusEnd(tmdbId), onClick(tmdbId, surface), dispose() }`.
+  - Session-level deduplication per `(surface, tmdb_id)` so re-focusing the same card does not spam duplicate impressions.
+
+- [ ] **Step 1: Write the failing Vitest tests (fake timers)**
+
+In `web/__tests__/syncAndImpressions.test.ts`:
+- Use `vi.useFakeTimers()`. Call `onFocusStart` + `advanceTimersByTime(250)` + `onFocusEnd` across **15 distinct cards** -> assert `onEmit` called `0` times and `onPreview` called `0` times (Review Focus #1).
+- Focus card #42 for `450ms` -> assert `onPreview(42)` called once, `onEmit` still `0`.
+- Advance timer to `1500ms` -> assert `onEmit` called exactly once with `tmdb_id: 42`, `clicked: false`, and non-empty `client_impression_id`.
+- Focus out and back onto card #42 for `2000ms` -> assert `onEmit` still called once (deduped).
+- Call `onClick(42, "home")` -> assert emitted/queued impression marks `clicked: true`.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test -- syncAndImpressions`
+Expected: FAIL — `impressionTracker.ts` missing.
+
+- [ ] **Step 3: Implement `web/lib/impressionTracker.ts` and wire into `MovieCard.tsx`, `web/app/page.tsx`, and `generate_feed.py`**
+
+Wire `onFocus`/`onBlur` (and optional `onMouseEnter`/`onMouseLeave` on pointer devices) on `MovieCard.tsx` to the tracker passed from `web/app/page.tsx`. Cancel pending timers on `onFocusEnd` and `dispose()` so unmounts leak zero timers.
+
+- [ ] **Step 4: Run tests and typecheck to verify they pass**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test -- syncAndImpressions`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/impressionTracker.ts web/components/MovieCard.tsx web/app/page.tsx generate_feed.py web/__tests__/syncAndImpressions.test.ts
+git commit -m "feat(telemetry): add dwell-gated impression tracker blocking TV D-pad pass-through noise"
+```
+
+---
+
+### Task 4: Inline Undoable "Not Interested" Dismiss & Director Fatigue Cap
+
+**Files:**
+- Modify: `web/lib/tasteEngine.ts:194-231`
+- Modify: `web/components/MovieCard.tsx:6-75`
+- Modify: `web/components/TasteHomeShelf.tsx:16-112`
+- Modify: `web/app/page.tsx:186-193,481-549`
+- Test: `web/__tests__/libs.test.ts`
+
+**Interfaces:**
+- Consumes: `RECSYS_CONTRACT.director_fatigue_cap_per_rail` (`2`), `toggleProfileListId` (`web/lib/profileStore.ts`).
+- Produces:
+  - `calibratedMmr(candidates: Array<{ movie: Movie; score: number }>, limit?: number, opts?: { maxPerDirector?: number }): Movie[]` (enforces `<= maxPerDirector` per rail, relaxing only if remaining pool is exhausted — Review Focus #5).
+  - `MovieCardProps.onDismiss?: (movie: Movie) => void` rendering a `>= 44px` accessible dismiss button (`aria-label="Not interested in <title>"`) without bubbling card click.
+  - 5-second undo toast inside `web/app/page.tsx` restoring card and recording `unignore` on undo (Review Focus #4).
+
+- [ ] **Step 1: Write the failing Vitest tests**
+
+In `web/__tests__/libs.test.ts`:
+- Construct 6 candidate movies: 4 by `"Dir A"` (scores `0.95..0.92`) and 2 by `"Dir B"` / `"Dir C"` (scores `0.80, 0.79`). Assert `calibratedMmr(cands, 4, { maxPerDirector: 2 })` returns **at most 2** `"Dir A"` movies and includes both `"Dir B"` and `"Dir C"`.
+- Construct 4 candidate movies ALL by `"Dir A"` -> assert `calibratedMmr(cands, 4, { maxPerDirector: 2 })` relaxes cleanly and returns all 4 rather than dropping items.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test -- libs`
+Expected: FAIL — `calibratedMmr` has no `maxPerDirector` option and returns 4 `"Dir A"` items.
+
+- [ ] **Step 3: Implement director fatigue cap in `calibratedMmr`, inline dismiss button in `MovieCard.tsx`, and 5s undo toast in `web/app/page.tsx`**
+
+Use `e.stopPropagation()` on the dismiss button so pressing dismiss does not open the detail modal. Store `{ movieId, timerId }` in React state for the 5s undo toast; clicking Undo cancels the timer and dispatches `toggleProfileListId(activeProfile, "ignored", movieId)` to restore the card cleanly.
+
+- [ ] **Step 4: Run tests and typecheck to verify they pass**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/tasteEngine.ts web/components/MovieCard.tsx web/components/TasteHomeShelf.tsx web/app/page.tsx web/__tests__/libs.test.ts
+git commit -m "feat(recsys-ux): add inline undoable dismiss and director fatigue cap in calibratedMmr"
+```
+
+---
+
+### Task 5: Continue Watching (`inProgress`) Shelf Parity in `web/`
+
+**Files:**
+- Modify: `web/lib/types.ts:107-118`
+- Modify: `web/lib/profileStore.ts:19-32,125-136,208-297`
+- Modify: `web/app/page.tsx:340-355,479-521`
+- Test: `web/__tests__/libs.test.ts`
+
+**Interfaces:**
+- Consumes: `MovieRail` (`web/components/MovieRail.tsx`), `ProfileData`, `launchOttDeepLink` (`web/lib/tvBridge.ts`).
+- Produces:
+  - `export interface InProgressEntry { id: number; platform: string; ts: number; }`
+  - `ProfileData.inProgress: InProgressEntry[]` (optional fallback `[]` for backwards compatibility).
+  - `recordInProgress(profile: Profile, movieId: number, platform: string, nowMs?: number): Profile` (dedupes newest-first, appends `ott_launch` event, clears on `watch` / `ignore` / `dislike`).
+  - `Continue Watching` `MovieRail` (`id="section-continue_watching"`, `railId="rail-continue_watching"`) rendered above `Just Added` only when non-empty, with honest subtitle `"Launched externally · not marked watched"`.
+
+- [ ] **Step 1: Write the failing Vitest tests**
+
+In `web/__tests__/libs.test.ts`:
+- Assert `recordInProgress(profile, 10, "Netflix", 1000)` adds `{ id: 10, platform: "Netflix", ts: 1000 }` and emits event `type: "ott_launch"`.
+- Assert re-launching movie `10` at `ts: 2000` moves it to index `0` without duplicating.
+- Assert `toggleProfileListId(profile, "watched", 10)` and `toggleProfileListId(profile, "dislikes", 10)` remove `10` from `inProgress`.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm --prefix web test -- libs`
+Expected: FAIL — `recordInProgress` not exported.
+
+- [ ] **Step 3: Implement `recordInProgress` in `profileStore.ts`, wire OTT launches in `MovieDetailModal` / `page.tsx`, and render the `Continue Watching` rail**
+
+Filter out watched/ignored/disliked IDs from `inProgress` before rendering the rail so dismissed titles never linger.
+
+- [ ] **Step 4: Run tests, typecheck, and build**
+
+Run: `npm --prefix web run typecheck; npm --prefix web test; npm --prefix web run build`
+Expected: PASS and static export builds cleanly to `web/out`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/lib/types.ts web/lib/profileStore.ts web/app/page.tsx web/components/MovieDetailModal.tsx web/__tests__/libs.test.ts
+git commit -m "feat(web): add honest Continue Watching shelf backed by OTT launch history"
+```
+
+---
+
+## Final Verification Gate (Plan 03)
+
+Run after Tasks 1–5:
+```powershell
+npm --prefix web run typecheck
+npm --prefix web test
+npm --prefix web run build
+```
+Plus Playwright visual verification at `390x844` and `1280x800+`: zero console errors, `0` outbound `/api/v1/events*` requests while sync toggle is OFF, visible D-pad focus rings, inline dismiss + 5s undo toast, and Continue Watching rail rendering after launch. # Plan 04: Surface-Separated Rankers, Canonical Dedup & Trending Velocity
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Replace the single global scorer with Meta/Instagram-inspired surface-separated rankers (`rankSurface` / `rank_surface`), collapse duplicate dubbed/original catalog entries under a canonical entity ID, compute real 24h vs 7d delta trending velocity (`▲▼`) with zero fake spikes, and retire the undeployed `frontend/` Vite client cleanly via Strangler Fig.
+
+**Architecture:** One shared 6-stage funnel (`Source -> Hydrate -> Cheap Filter -> Surface Filter -> Score -> Select/Rerank`) parameterized by per-surface objective configs from `shared/recsys_contract.json`. Canonical dedup collapses language-variant tiles preferring the viewer's preferred/original audio track. Real trending velocity compares timestamped mention snapshots persisted outside volatile memory and returns `null` when history is absent.
+
+**Tech Stack:** TypeScript + Vitest (`web/`), Python 3.12+ (`recommender.py`, `social_pulse.py`, `tools/export_web_catalog.py`, `pytest`), existing CI year-floor & `evaluate_catalog_model` gates.
+
+**Spec:** `docs/superpowers/specs/2026-12-21-system-design-architecture.md`
+
+## Global Constraints
+
+- Depends on Plan 01 (`shared/recsys_contract.json`, `RECSYS_CONTRACT`, `buzz_source` provenance in `social_pulse.py`) and Plan 03 (`director_fatigue_cap_per_rail=2` in `calibratedMmr`).
+- Canonical `SurfaceId`: `"home" | "muse" | "continue_watching" | "weeknight_sub2h" | "trending_velocity" | "because_you_watched"`.
+- Canonical functions: `rankSurface` (TS) / `rank_surface` (Py); `canonicalEntityId` (TS) / `canonical_entity_id` (Py).
+- `min_release_year`: `2000` across all languages.
+- Zero fake trending spikes: when no baseline snapshot exists, velocity returns `None` / `null` (no synthetic badge).
+- CI model-quality gate must keep `pre_2000_count == 0`, `genre_coverage >= 0.50`, `diversity_score >= 0.30`.
+- `web/` (Next.js 15) is the canonical deployed web app; `frontend/` (Vite) is archived/deprecated (not deleted blindly until user confirms final cutover).
+
+## Review Focus
+
+1. **Same film listed as Telugu original + Hindi dubbed**: `canonicalEntityId` collapses both tiles into exactly one card preferring original/viewer-preferred language and exposing audio-language badges (`["te", "hi"]`).
+2. **Remakes with identical title but different years**: Films sharing a title (`"Don"` 2006 vs `"Don"` 2022) must NOT collapse under the same `canonicalEntityId` (year window guard `abs(y1 - y2) <= 1`).
+3. **`weeknight_sub2h` with missing runtime**: Items lacking `runtime` must not crash or sneak past `maxRuntime = 120` silently — exclude `runtime == null` when strict `weeknight_sub2h` cap is requested.
+4. **Zero-baseline trending velocity**: A brand-new title with `curr_24h = 5` and `avg_daily_7d = 0` or missing snapshot history must not divide by zero or fabricate an infinite `%` spike; returns `velocity_score=None, badge=None` if baseline missing, or bounded `"new_spike"` when snapshot history exists.
+5. **Anchor-free `"because_you_watched"` surface**: When a user has zero positive anchor movies, `rankSurface("because_you_watched", ...)` returns `[]` cleanly instead of hallucinating `"Because you watched undefined"`.
+
+---
+
+### Task 1: Canonical Entity Deduplication Across Dubbed & Original Entries
+
+**Files:**
+- Modify: `recommender.py` (add `canonical_entity_id` + `dedupe_canonical_entities`)
+- Create: `web/lib/canonicalEntity.ts`
+- Modify: `tools/export_web_catalog.py:72-90` (attach `entity_id` + `audio_langs`)
+- Test: `tests/test_canonical_dedup.py` (new)
+- Test: `web/__tests__/surfaceRecsys.test.ts` (new)
+
+**Interfaces:**
+- Consumes: `movie` dict / `Movie` type (`id`, `title`, `original_title`, `year`, `lang_code`, `is_dub`).
+- Produces:
+  - Python `canonical_entity_id(movie: Mapping[str, Any]) -> str` (uses normalized `original_title` or article-stripped `title` + `year`, stripping `(Hindi Dub)` / `(Telugu)` suffixes) and `dedupe_canonical_entities(movies: Sequence[dict[str, Any]], preferred_lang: str = "te") -> list[dict[str, Any]]`.
+  - TS `canonicalEntityId(movie: Pick<Movie, "title" | "original_title" | "year" | "is_dub">): string` and `dedupeCanonicalEntities(movies: Movie[], preferredLang?: string): Array<Movie & { audio_langs: string[] }>`.
+
+- [ ] **Step 1: Write the failing tests (Python + Vitest)**
+
+In `tests/test_canonical_dedup.py`:
+- Pass Telugu original `{ id: 1, title: "Pushpa 2", year: 2024, lang_code: "te", is_dub: False }` and Hindi dubbed `{ id: 2, title: "Pushpa 2 (Hindi Dubbed)", year: 2024, lang_code: "hi", is_dub: True }` -> assert same `canonical_entity_id` and `dedupe_canonical_entities(..., preferred_lang="te")` returns length `1`, choosing `id=1` with `audio_langs == ["te", "hi"]`.
+- Pass two different films `"Don"` (2006) and `"Don"` (2022) -> assert distinct `canonical_entity_id`s and `dedupe_canonical_entities` returns length `2` (Review Focus #2).
+
+Mirror both assertions in `web/__tests__/surfaceRecsys.test.ts`.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `pytest tests/test_canonical_dedup.py -v; npm --prefix web test -- surfaceRecsys`
+Expected: FAIL — `canonical_entity_id` / `canonicalEntity.ts` missing.
+
+- [ ] **Step 3: Implement `canonical_entity_id` / `dedupe_canonical_entities` in `recommender.py`, `web/lib/canonicalEntity.ts`, and attach metadata in `tools/export_web_catalog.py`**
+
+Strip trailing parenthetical/bracketed dub markers (`dub`, `dubbed`, `hindi`, `telugu`, `tamil`, `malayalam`, `kannada`, `4k`), lowercase alphanumeric key + exact 4-digit year. Prefer non-dub original or `preferred_lang` match, breaking ties by `bayesian_quality`.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pytest tests/test_canonical_dedup.py -v; npm --prefix web run typecheck; npm --prefix web test -- surfaceRecsys`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add recommender.py web/lib/canonicalEntity.ts tools/export_web_catalog.py tests/test_canonical_dedup.py web/__tests__/surfaceRecsys.test.ts
+git commit -m "feat(dedup): add canonicalEntityId deduplication across dubbed and original variants"
+```
+
+---
+
+### Task 2: Real 24h vs 7d Trending Velocity Snapshots (`▲▼`)
+
+**Files:**
+- Modify: `social_pulse.py` (add `compute_velocity`, snapshot loader/saver `data/mention_snapshots.json`)
+- Modify: `tools/export_web_catalog.py:72-90` (export `velocity_score`, `rank_delta`, `trend_badge` into `social`)
+- Modify: `web/components/MovieCard.tsx:44-53` (render compact `▲` / `▼` badge only when `trend_badge` is non-null)
+- Test: `tests/test_trending_velocity.py` (new)
+
+**Interfaces:**
+- Consumes: `live_reddit_hits` / `real_buzz_mentions` from `social_pulse.py` (Plan 01 Task 6 `buzz_source` provenance).
+- Produces:
+  - `compute_velocity(curr_24h: int, history_7d: Sequence[int]) -> dict[str, Any]` returning `{"velocity_score": float | None, "rank_delta": int | None, "badge": Literal["rising", "steady", "falling"] | None}` (returns all `None` when `history_7d` is empty; handles `avg_daily_7d == 0` with no `ZeroDivisionError` — Review Focus #4).
+  - `update_mention_snapshot(snapshot_path: Path, today_key: str, counts: Mapping[str, int], keep_days: int = 8) -> dict[str, dict[str, int]]`.
+
+- [ ] **Step 1: Write the failing test**
+
+In `tests/test_trending_velocity.py`:
+- `compute_velocity(12, [2, 2, 2, 2, 2, 2, 2])` -> `velocity_score == 6.0` (or exact `curr / avg`), `badge == "rising"`.
+- `compute_velocity(2, [2, 2, 2, 2, 2, 2, 2])` -> `badge == "steady"`.
+- `compute_velocity(5, [])` -> `{"velocity_score": None, "rank_delta": None, "badge": None}` (no fake spike without history — Review Focus #4).
+- `compute_velocity(5, [0, 0, 0, 0, 0, 0, 0])` -> finite `velocity_score` (no `ZeroDivisionError` / `inf`).
+- `update_mention_snapshot` retains at most `8` daily keys sorted chronologically.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_trending_velocity.py -v`
+Expected: FAIL — `compute_velocity` missing.
+
+- [ ] **Step 3: Implement `compute_velocity` + `update_mention_snapshot` in `social_pulse.py`, wire into `tools/export_web_catalog.py`, and render optional badge in `MovieCard.tsx`**
+
+Use `avg_daily = sum(history_7d) / len(history_7d)`. If `avg_daily == 0` and `curr_24h >= 3`, cap `velocity_score` at `float(curr_24h)` and tag `"rising"`; else `None`. Hide the badge completely in `MovieCard.tsx` when absent/null.
+
+- [ ] **Step 4: Run tests and web typecheck**
+
+Run: `pytest tests/test_trending_velocity.py tests/test_social_pulse_provenance.py -v; npm --prefix web run typecheck`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add social_pulse.py tools/export_web_catalog.py web/components/MovieCard.tsx tests/test_trending_velocity.py
+git commit -m "feat(pulse): add 24h vs 7d mention delta trending velocity with zero fake spikes"
+```
+
+---
+
+### Task 3: Per-Surface 6-Stage Rankers (`rankSurface` / `rank_surface`)
+
+**Files:**
+- Modify: `shared/recsys_contract.json` (add `surface_configs` for all 6 `SurfaceId`s)
+- Modify: `web/lib/recsysContract.ts`
+- Modify: `web/lib/tasteEngine.ts` (add `rankSurface`, `SurfaceId`, `RankedCard`)
+- Modify: `recommender.py` (add `rank_surface` matching the exact 6-stage funnel)
+- Modify: `web/app/page.tsx` (render `Weeknight Under 2h`, `Trending Now`, and `Because You Watched` rails via `rankSurface`)
+- Test: `tests/test_surface_rankers.py` (new)
+- Test: `web/__tests__/surfaceRecsys.test.ts`
+
+**Interfaces:**
+- Consumes: `RECSYS_CONTRACT`, `dedupeCanonicalEntities` / `dedupe_canonical_entities`, `calibratedMmr`, `compute_velocity` outputs.
+- Produces:
+  - `export type SurfaceId = "home" | "muse" | "continue_watching" | "weeknight_sub2h" | "trending_velocity" | "because_you_watched";`
+  - `export interface RankedCard { movie: Movie; surface: SurfaceId; score: number; reason: string; anchorId: number | null; audioLangs: string[]; }`
+  - TS `rankSurface(surface: SurfaceId, catalog: Movie[], model: TasteModel, opts?: { dailyKey?: string; preferredLang?: string; limit?: number; inProgress?: InProgressEntry[] }): RankedCard[]`
+  - Python `rank_surface(surface: str, catalog: list[dict[str, Any]], user_state: Mapping[str, Any], *, limit: int = 20, preferred_lang: str = "te") -> list[dict[str, Any]]`
+
+- [ ] **Step 1: Write the failing tests (Vitest + Python)**
+
+In `web/__tests__/surfaceRecsys.test.ts`:
+- `weeknight_sub2h`: given movies with `runtime: 105`, `runtime: 165`, and `runtime: null`, returns **only** the `105`-min movie (Review Focus #3).
+- `because_you_watched`: with empty `model.anchorMovie === null`, returns `[]` (never `"Because you watched undefined"` — Review Focus #5).
+- `trending_velocity`: ranks `"rising"` higher-velocity title above higher-`bayesian_quality` `"steady"` title.
+- `home` vs `muse`: assert distinct top-1/ordering when user has strong Telugu Thriller history and a high-craft Hindi Mystery bridge exists.
+- `reason` length is concise (`<= 88` chars) and grounded in an actual anchor title / runtime / velocity cue.
+
+Mirror `weeknight_sub2h`, `because_you_watched`, and `trending_velocity` assertions in `tests/test_surface_rankers.py`.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `pytest tests/test_surface_rankers.py -v; npm --prefix web test -- surfaceRecsys`
+Expected: FAIL — `rank_surface` / `rankSurface` not defined.
+
+- [ ] **Step 3: Add `surface_configs` to `shared/recsys_contract.json` and implement `rankSurface` (TS) + `rank_surface` (Py) + wire rails in `web/app/page.tsx`**
+
+Execute the strict 6-stage pipeline once inside `rankSurface`/`rank_surface`: (1) Source -> (2) Hydrate -> (3) Universal cheap filters (`dedupe`, `year >= 2000`, `is_released`, excluded) -> (4) Surface filters (`max_runtime <= 120` strict on `weeknight_sub2h`, `badge == "rising"` preference on `trending_velocity`) -> (5) Surface-weighted deterministic score -> (6) `calibratedMmr` selector (`maxPerDirector = 2`) + grounded `reason`.
+
+- [ ] **Step 4: Run tests, model-quality CI gate, and web build**
+
+Run: `pytest tests/test_surface_rankers.py -v; python -c "import recommender; r = recommender.evaluate_catalog_model(); assert r['pre_2000_count']==0 and r['genre_coverage']>=0.50 and r['diversity_score']>=0.30, r"; npm --prefix web run typecheck; npm --prefix web test; npm --prefix web run build`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add shared/recsys_contract.json web/lib/recsysContract.ts web/lib/tasteEngine.ts recommender.py web/app/page.tsx tests/test_surface_rankers.py web/__tests__/surfaceRecsys.test.ts
+git commit -m "feat(recsys): implement 6-stage surface-separated rankSurface / rank_surface"
+```
+
+---
+
+### Task 4: Strangler-Fig Deprecation Notice for Undeployed `frontend/` Vite Client
+
+**Files:**
+- Create: `frontend/DEPRECATED.md`
+- Modify: `README.md` (clarify `web/` is the sole deployed GitHub Pages app, `index.html` is legacy TV hub, `frontend/` is deprecated/pending removal)
+- Test: `tests/test_docs_canonical_frontend.py` (new, static contract check)
+
+**Interfaces:**
+- Consumes: Confirmed CI reality (`deploy-pages.yml` builds `web/out`, nothing deploys `frontend/`).
+- Produces: Explicit deprecation banner documenting feature migration status (`frontend/` API calls migrated into `web/` in Plans 01–03) and removal checklist.
+
+- [ ] **Step 1: Write the failing doc contract test**
+
+In `tests/test_docs_canonical_frontend.py`:
+- Assert `frontend/DEPRECATED.md` exists and mentions `web/` as canonical replacement and `deploy-pages.yml`.
+- Assert `README.md` contains no stale instructions telling users to deploy `frontend/`.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pytest tests/test_docs_canonical_frontend.py -v`
+Expected: FAIL — `frontend/DEPRECATED.md` does not exist.
+
+- [ ] **Step 3: Write `frontend/DEPRECATED.md` and update `README.md` architecture section**
+
+Do **not** delete `frontend/` source files in this task (Strangler Fig — keep reversible until user approves final removal).
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `pytest tests/test_docs_canonical_frontend.py -v`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/DEPRECATED.md README.md tests/test_docs_canonical_frontend.py
+git commit -m "docs(architecture): deprecate undeployed frontend/ Vite client in favor of web/"
+``` ---
+name: auditing-tv-recsys
+description: "Use when auditing, evaluating, or planning upgrades to an existing movie, TV, or streaming recommendation system before editing code."
+metadata:
+  category: data-ai
+  triggers: recsys-audit, tv-recommender, streaming-discovery, feedback-loop-poisoning, multilingual-ott
+---
+
+# Auditing TV Recommendation Systems
+
+## Core Principle
+
+Fix broken feedback loops, dropped outputs, and data-contract drift **before** adding new models or infrastructure. Never propose HNSW, Redis, Kafka, or retraining on a catalog under 10k items without first proving the real event pipeline works and offline gates pass.
+
+## Required Output Contract
+
+Before proposing architecture edits, new infrastructure, or ML upgrades, emit a grounded **7-Check Evidence Table** (`Check | file:line | Status | Concrete Fix | Gate/Test`) using exact source lines (never trust stale docs or comments).
+
+| # | Mandatory Check | What to Inspect | Required Fix Direction |
+|---|---|---|---|
+| 1 | **Dead-wire feedback loops** | Trace every caller of `flush()`, `log()`, `markClicked()`; check event caps (`.slice()`), retry idempotency (`client_impression_id`), and partial-flush queue clearing | Wire missing callers; preserve unacknowledged items on HTTP failure; deduplicate retries with a unique `(profile_id, client_impression_id)` key |
+| 2 | **TV D-pad & autoplay poisoning** | Focus/preview handlers and impression emitters during rapid arrow-key scrolling | Separate preview debounce (e.g., `400ms`) from impression dwell threshold (e.g., `>=1500ms`); add undoable inline Dismiss / "Not Interested" |
+| 3 | **Multilingual / dubbed entity dedup** | Separate tiles for regional dubbed vs original versions (e.g., Telugu, Hindi, Tamil) | Collapse variants under a canonical `entity_id` with preferred/original language and audio badges |
+| 4 | **Velocity vs cumulative / synthetic buzz** | All-time "Popular" labeled "Trending"; synthetic fallback scores fed into `match_pct` | Tag missing live data explicitly (`buzz_source="unavailable"`, `None` — never synthesize); compute real timestamped 24h vs 7d delta velocity snapshots |
+| 5 | **Pipeline stage order & dropped outputs** | Pre-score SQL `lang`/`runtime` filters starving cross-language discovery; scorer fields omitted from response schemas; multi-client constant drift | Keep universal cheap filters pre-score; isolate cross-language discovery as a separate candidate source; trace every scorer field to the UI; unify constants in one shared contract file |
+| 6 | **Hot-path refitting & cache state** | `train_models=True` or `.fit()` inside request handlers; unused model-state persistence tables | Default `train_models=False`; serve Stage 0 / cached model state on the hot path; gate ML upgrades behind offline temporal CV (`stage1_gate_ready`) |
+| 7 | **Local-first privacy & profile scoping** | Implicit cloud sync on page load/hide; client-supplied `profile_id` trusted by API; unbounded `dict[str, Any]` JSONB | Default to local-only with explicit opt-in sync toggle; derive `profile_id` server-side from verified token; validate ID regex and cap JSONB byte size |
+
+## Task Ordering Rule
+
+Sequence proposed work in this exact order:
+1. **Contracts & dead/dropped bug fixes** (shared contract constants, stage ordering, `train_models=False`, decoupling synthetic buzz)
+2. **Safe feedback & auth scoping** (opt-in sync, idempotent writes, dwell gating, inline dismiss, server-derived `profile_id`)
+3. **Surface separation, canonical dedup & real delta velocity**
+4. **Offline-gated ML upgrades** (only after real labeled row counts clear the gate)
+
+Every task must specify exact `Consumes` / `Produces` signatures, a failing test assertion, and a checkable verification command.
+
+## Common Rationalizations & Red Flags
+
+| Excuse / Shortcut | Why It Fails | Required Correction |
+|---|---|---|
+| "Filter `lang`/`runtime` post-rank so cross-lang discovery isn't starved" | Wastes scoring budget, breaks Top-K fill, and violates filter-before-score stage separation | Keep cheap universal filters pre-score; run cross-language discovery as its own candidate source before user-specific `lang` filtering |
+| "Average `45d` and `180d` into `90d` to align both clients" | Invents a third undocumented constant that matches neither live behavior | Pin one existing canonical value (or explicit `long` vs `short` keys) in a single shared contract file |
+| "Flush impressions automatically on timer / `pagehide`" | Silently exfiltrates local TV history, drops unacked items on failure, and duplicates retries | Gate sync behind an explicit opt-in toggle, clear only server-acked IDs, and enforce unique retry IDs |
+| "Leave the broken scraper at weight 0 and skip velocity" | Leaves Trending permanently static or stale | Tag `buzz_source="unavailable"` AND specify timestamped 24h vs 7d delta-velocity snapshots |
+| "Add HNSW / Redis / Kafka / LightGBM for Meta-grade quality" | Unnecessary overhead below 10k catalog items and zero proof on real labeled events | Check catalog size (exact scan wins `<10k`), existing repo models, and `stage1_gate_ready` before adding infra/deps |
+
+**Red flags — stop and re-check if your plan:**
+- Mentions `post-rank` language filtering
+- Invents a compromised constant not present in either client
+- Schedules automatic cloud sync without opt-in consent
+- Proposes ML training on the hot request path or before offline CV gates pass
+- Leaves `client_impression_id` / partial-flush failure behavior unspecified
+
+## Quick Reference: Good vs Bad Audit Finding
+
+```text
+BAD:  "Wire SyncAdapter.flush() on pagehide and filter lang post-rank."
+GOOD: "| 1 | index.html:6535 SyncAdapter.flush() (0 callers) | FAIL | Add opt-in toggle; flush with client_event_id; clear only server-acked IDs | Vitest: failed HTTP keeps queue; retry inserts 0 dupes |"
+```
+
+## Common Mistakes
+
+- Treating `recsys_models/` existence as proof the model is cached or offline-evaluated
+- Ignoring a second/legacy client (`index.html`, Vite app) that silently drifts in profile ID or decay constants
+- Citing `requirements.txt` alone without checking `requirements-backend.txt` or `requirements-ui.txt`
+
+## Companion Skill
+
+Use `recsys-pipeline-architect` **after** this audit when scaffolding a greenfield 6-stage `Source -> Hydrator -> Filter -> Scorer -> Selector -> SideEffect` pipeline. ---
+name: designing-household-jwt-auth
+description: "Use when designing auth, JWTs, or profile switching for apps mixing a static HTTPS SPA, an Android/TV WebView, a QR phone remote, and open-vs-password household profiles."
+metadata:
+  category: security
+  triggers: household-profiles, tv-webview-jwt, qr-pairing-auth, open-vs-protected-profile, dual-transport-auth
+---
+
+# Designing Household Multi-Profile JWT Auth
+
+## Core Principle
+
+Never drop `HttpOnly` cookie protection just because a client includes a WebView, never trust a client-controlled header to return refresh tokens in JSON, and never ship static API secrets or default password hashes inside public SPA bundles.
+
+## Required 6-Slot Architecture Contract
+
+Fill all **6 slots** explicitly before writing auth endpoints or client code:
+
+| # | Slot | Required Design |
+|---|---|---|
+| 1 | **Password Hashing & Public Bundle Hygiene** | Hash passwords server-side with Argon2id (`pwdlib[argon2]` / `argon2-cffi`). Support legacy PBKDF2 hashes **only** via transparent upgrade-on-verify (verify once, immediately re-hash to Argon2id on login success). Remove all hardcoded default password hashes and static API tokens (`NEXT_PUBLIC_*`, `VITE_*`, `NEXT_PUBLIC_FIXED_PAIR_CODE`) from public client bundles and seed SQL. |
+| 2 | **JWT Claims & Revocation** | Issue short-lived Access JWTs (`15m`, `PyJWT` — not abandoned `python-jose`) containing `iss`, `aud`, `typ="at+jwt"`, `sub=profile_id`, `tv=token_version`, `auth_level: "open" \| "password" \| "remote"`, `scope`, `iat`, `exp`. Check `tv == profiles.token_version` on protected routes. On password change or delete, increment `token_version` and revoke all other refresh families. |
+| 3 | **Open ("Kids") vs Protected Profiles** | Issue profile-scoped JWTs with `auth_level="open"` for passwordless profiles (IP + profile rate-limited `/auth/open-session`). Strictly forbid `"open"` tokens from password changes, profile security settings, cross-profile `/events`, deleting/exporting other profiles, and paid LLM endpoints. Require `current_password` when overwriting an existing password on `PUT /profiles/{id}/password`, and rate-limit/lock out `POST /auth/login` and password checks (e.g., `5` attempts / `15m` per `(profile_id, ip)`). |
+| 4 | **Refresh Rotation & WebView Cookie Transport** | Store opaque 256-bit refresh tokens SHA-256 hashed in `profile_sessions` with `family_id`, `is_used`, `used_at`, `revoked`, `expires_at` (`30d`). Rotate atomically with `SELECT ... FOR UPDATE`; revoke the entire `family_id` on replay (allow a narrow `~5s` concurrency grace or client `navigator.locks` mutex). Deliver refresh tokens via **`HttpOnly; Secure; SameSite=None; Path=/api/v1/auth` cookie** with exact CORS `allow_origins` allowlist (`allow_credentials=True`, never `*`), strict `Origin` check, and required custom header (e.g., `X-Requested-With`) on `/auth/refresh` and `/auth/logout`. Keep Access JWT in memory only. **Never** accept a client JS request header (such as `X-HT-Transport`) to return a refresh token in a JSON body. |
+| 5 | **Android / TV WebView Origin & TLS Check** | Inspect the real WebView config **before** choosing transport: check `START_URL`, `AndroidManifest.xml` (`usesCleartextTraffic`), `setAllowFileAccess`, and `MIXED_CONTENT_NEVER_ALLOW`. When the WebView loads an **HTTPS** web origin with `usesCleartextTraffic="false"` and `MIXED_CONTENT_NEVER_ALLOW`, plain `http://<LAN_IP>:8000` backends are **blocked** — require an HTTPS backend (reverse proxy or cloud TLS), share the exact same `HttpOnly; Secure; SameSite=None` refresh cookie flow, and enable `CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)` if cross-site. Do **not** propose `WebViewAssetLoader` for `file://` unless the app actually loads `file://`. |
+| 6 | **QR Phone Remote Pairing & Degraded Mode** | Replace bare 4-digit unauthenticated broadcast/Realtime codes with a single-use, short-TTL (`60–120s`) hashed 6-char CSPRNG pairing code exchanged via the backend (`POST /auth/pair`, rate-limited) for a device-bound `typ="rmt+jwt"` (`aud="...-remote"`, `scope=["remote:control"]`, `2h` TTL, zero refresh token). Explicitly define degraded modes: `LOCAL_ONLY` (household privacy UX, zero API calls), `ONLINE_DEGRADED` (local fallback + non-blocking outbox), and `ONLINE_SYNCED` (verified JWT + scoped API). |
+
+## Common Rationalizations & Red Flags
+
+| Excuse / Shortcut | Why It Fails | Required Correction |
+|---|---|---|
+| "Skip refresh rotation; use 24h Bearer JWTs everywhere" | Widens XSS theft window and leaves stolen tokens valid after password changes | Use `15m` in-memory Access JWT + rotating `HttpOnly` refresh cookie + `token_version` revocation |
+| "Cookies break on LAN HTTP WebView, so use Bearer JWTs in JS on Web too" | Weakens Web XSS defense and overlooks that `usesCleartextTraffic="false"` blocks LAN HTTP anyway | Check real WebView origin/TLS first; require HTTPS backend and keep `HttpOnly; Secure; SameSite=None` cookies on both HTTPS Web and HTTPS-loaded WebView (`CookieManager.setAcceptThirdPartyCookies`) |
+| "Let the client pass `X-HT-Transport: bearer_device` to get the refresh token in JSON" | **Critical XSS downgrade:** any injected JS can send that header and exfiltrate the refresh token | Never let a spoofable client JS header downgrade an `HttpOnly` cookie into a JSON response body |
+| "Just verify existing PBKDF2 hashes server-side as-is" | Leaves legacy weak iteration hashes permanently in Postgres | Verify PBKDF2 once on login, then immediately re-hash to Argon2id and persist |
+| "Use a 4-digit QR code straight to a Realtime channel" | Allows trivial brute-force query injection and bypasses API auth/payload validation | Exchange a single-use hashed 6-char CSPRNG code (`<=120s`) for a scoped `rmt+jwt` with no refresh token |
+| "Suggest `WebViewAssetLoader` because WebViews use `file://`" | Speculative bloat when the APK actually loads HTTPS pages | Verify `START_URL` and `setAllowFileAccess` before recommending `WebViewAssetLoader` |
+
+**Red flags — stop and fix if your design:**
+- Returns a refresh token in JSON based on a request header
+- Omits `current_password` verification on password update or rate limiting on login/verify
+- Sets `allow_credentials=True` with `allow_origins=["*"]` or omits `Origin`/CSRF header checks on `/auth/refresh`
+- Gives passwordless `"open"` profiles unrestricted scope equal to `"password"` profiles
+- Leaves `LOCAL_ONLY` / offline failure behavior undefined
+
+## Common Mistakes
+
+- Leaving `credentials: "omit"` in the client fetch wrapper or `allow_credentials=False` in FastAPI CORS when adopting cookie refresh
+- Putting `NEXT_PUBLIC_API_TOKEN` or a default password hash inside static GitHub Pages output
+- Reusing the exact same `aud` / `typ` for Phone Remote tokens and full Profile Access tokens @prompt-library @ponytail @verification-before-completion  IMPLEMENT THE PLAN

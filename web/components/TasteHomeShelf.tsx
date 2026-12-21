@@ -35,30 +35,28 @@ export function TasteHomeShelf({
     <section
       id={hasSignals ? "section-taste-home" : "ht-taste-onboard"}
       data-taste-daily={dailyKey}
-      className="mt-7 rounded-2xl border border-[#c9a461]/25 bg-[#141210] p-4 sm:p-5"
+      className="mt-9 border-t border-[#c9a461]/40 pt-5 sm:mt-11 lg:mt-14"
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-bold tracking-tight text-[#f0ebe1] sm:text-xl">
-              {hasSignals ? "Movies for your taste" : "Top Indian OTT Picks to Start Your Taste"}
-            </h2>
-            <span
-              id="ht-taste-home-count"
-              className="rounded-full border border-[#c9a461]/35 bg-[#1b1916] px-2.5 py-0.5 text-[11px] font-semibold text-[#c9a461]"
-            >
-              Daily edit · {picks.length} picks
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs text-[#8f877b]">
-            {hasSignals ? (
+          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-medium text-[#c9a461] tabular-nums">
+            <span id="ht-taste-home-count">Daily edit · {picks.length} picks</span>
+            {hasSignals && model.anchorMovie && (
               <>
-                Refreshes Daily 00:00 IST
-                {model.anchorMovie ? ` · Anchored to ${model.anchorMovie.title}` : ""}
+                <span aria-hidden="true" className="text-[#8f877b]">·</span>
+                <span className="text-[#b5ada0]">
+                  Anchored to {model.anchorMovie.title}
+                </span>
               </>
-            ) : (
-              "Open, watchlist, or rate any movie 1–5★ to personalize your Daily Edit and Your Personal Recommendations."
             )}
+          </div>
+          <h2 className="text-lg font-semibold tracking-[-0.015em] text-[#f0ebe1] sm:text-2xl">
+            {hasSignals ? "Movies for your taste" : "Top Indian OTT picks to start your taste"}
+          </h2>
+          <p className="mt-1 text-xs tabular-nums text-[#8f877b]">
+            {hasSignals
+              ? "Refreshes daily 00:00 IST"
+              : "Open, watchlist, or rate any movie 1–5 to personalize your Daily edit and personal picks"}
           </p>
         </div>
 
@@ -67,7 +65,7 @@ export function TasteHomeShelf({
             {model.dnaTags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-full bg-[#25221d] px-2.5 py-1 text-[11px] font-medium text-[#f0ebe1]"
+                className="rounded-full border border-[#f0ebe1]/10 bg-[#1b1916] px-2.5 py-1 text-[11px] font-medium text-[#b5ada0]"
               >
                 {tag}
               </span>

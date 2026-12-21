@@ -43,24 +43,27 @@ export function HeroSpotlight({
   return (
     <section
       id="ht-hero"
-      className="ht-hero-container relative overflow-hidden rounded-2xl border border-[#f0ebe1]/10 bg-[#141210]"
+      className="ht-hero-container relative overflow-hidden rounded-2xl border border-[#f0ebe1]/12 bg-[#141210]"
     >
       {backdrop && (
         <img
           src={backdrop}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 h-full w-full object-cover opacity-45"
+          fetchPriority="high"
+          decoding="async"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-65"
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-r from-[#0e0d0b] via-[#0e0d0b]/84 to-[#0e0d0b]/25" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#0e0d0b] via-[#0e0d0b]/78 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#0e0d0b]/95 via-[#0e0d0b]/25 to-transparent" />
       <div
-        className="relative z-10 flex max-w-2xl flex-col justify-end p-5 sm:p-8"
+        className="relative z-10 flex max-w-2xl flex-col justify-end p-5 sm:p-8 lg:p-10"
         style={{ minHeight: "var(--hero-min-height)" }}
       >
         {/* Clean unboxed editorial metadata line */}
-        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[#b5ada0]">
-          <span className="uppercase tracking-[0.14em] text-[#c9a461]">Featured</span>
+        <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold tabular-nums text-[#b5ada0]">
+          <span className="font-medium text-[#c9a461]">Featured</span>
           <span aria-hidden="true" className="text-[#8f877b]">
             ·
           </span>
@@ -86,7 +89,7 @@ export function HeroSpotlight({
           )}
         </div>
 
-        <h1 className="ht-hero-title font-bold tracking-tight text-[#f0ebe1]">
+        <h1 className="ht-hero-title font-semibold tracking-tight text-[#f0ebe1]">
           {movie.title}
         </h1>
         <p className="mt-2 line-clamp-2 text-sm text-[#b5ada0] sm:text-base">
@@ -100,7 +103,7 @@ export function HeroSpotlight({
         )}
 
         {/* Exactly 2 Hero CTAs per BUTTON_PLACEMENT_MANUAL */}
-        <div className="mt-5 flex flex-wrap items-center gap-3">
+        <div className="mt-6 flex flex-wrap items-center gap-3">
           <button
             type="button"
             id="ht-hero-play-btn"
@@ -115,7 +118,7 @@ export function HeroSpotlight({
                 onOttLaunch?.(movie, primaryAction.platform);
               }
             }}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d]"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-[#e66c49] px-6 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d]"
           >
             <OttLogo platform={playPlatform} size={18} />
             <span>{playLabel}</span>
@@ -124,7 +127,7 @@ export function HeroSpotlight({
             type="button"
             id="ht-hero-details-btn"
             onClick={() => onOpenDetails(movie)}
-            className="min-h-[48px] rounded-xl border border-[#f0ebe1]/25 bg-[#1b1916] px-5 text-sm font-semibold text-[#f0ebe1] transition-colors hover:border-[#f0ebe1]/60 hover:bg-[#25221d]"
+            className="inline-flex min-h-[48px] items-center justify-center rounded-lg border border-[#f0ebe1]/22 bg-[#1b1916] px-6 text-sm font-medium text-[#f0ebe1] transition-colors hover:border-[#f0ebe1]/55 hover:bg-[#25221d]"
           >
             Details
           </button>

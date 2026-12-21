@@ -34,20 +34,18 @@ export function MuseDiscoveries({
   return (
     <section
       id="section-muse-discoveries"
-      className="mt-7 rounded-2xl border border-[#63b58b]/30 bg-[#141210] p-4 sm:p-5"
+      className="mt-9 border-t border-[#63b58b]/40 pt-5 sm:mt-11 lg:mt-14"
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-bold tracking-tight text-[#f0ebe1] sm:text-xl">
-              Your Personal Recommendations
-            </h2>
-            <span className="rounded-full border border-[#63b58b]/40 bg-[#1b1916] px-2.5 py-0.5 text-[11px] font-semibold text-[#63b58b]">
-              For You
-            </span>
+          <div className="mb-1 text-xs font-medium text-[#63b58b]">
+            For you · credibility-checked
           </div>
-          <p className="mt-0.5 text-xs text-[#8f877b]">
-            Tailored movie &amp; Indian OTT picks calibrated for your taste and credibility-checked against outliers.
+          <h2 className="text-lg font-semibold tracking-[-0.015em] text-[#f0ebe1] sm:text-2xl">
+            Your Personal Recommendations
+          </h2>
+          <p className="mt-1 text-xs text-[#8f877b]">
+            Tailored movie and Indian OTT picks calibrated for your taste and filtered against outliers
           </p>
         </div>
       </div>
@@ -55,8 +53,8 @@ export function MuseDiscoveries({
       {/* Recommended Indian OTT Platforms for the viewer's taste */}
       {recommendedOtts.length > 0 && onSelectPlatform && (
         <div className="mb-4">
-          <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
-            Recommended Indian OTT Platforms for You
+          <div className="mb-2 text-xs font-medium text-[#8f877b]">
+            Recommended Indian OTT platforms for you
           </div>
           <div className="ht-rail-scroll flex items-center gap-2 overflow-x-auto pb-1">
             {recommendedOtts.map((ott) => {

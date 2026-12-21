@@ -1136,8 +1136,28 @@ export default function HomePage() {
           </div>
 
           {loading ? (
-            <div className="rounded-2xl border border-[#f0ebe1]/10 bg-[#141210] p-10 text-center text-sm text-[#b5ada0]">
-              Loading catalog...
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Loading movie catalog"
+              className="space-y-9 sm:space-y-11"
+            >
+              <div
+                className="animate-pulse rounded-2xl border border-[#f0ebe1]/8 bg-[#141210]"
+                style={{ minHeight: "var(--hero-min-height)" }}
+              />
+              <div>
+                <div className="mb-3 h-5 w-48 animate-pulse rounded bg-[#25221d]" />
+                <div className="flex gap-3 overflow-hidden">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="aspect-[2/3] w-[148px] shrink-0 animate-pulse rounded-xl bg-[#1b1916] sm:w-[168px] lg:w-[184px]"
+                    />
+                  ))}
+                </div>
+              </div>
+              <span className="sr-only">Loading catalog...</span>
             </div>
           ) : loadError ? (
             <div className="rounded-2xl border border-[#e66c49]/40 bg-[#1b1916] p-8 text-center">

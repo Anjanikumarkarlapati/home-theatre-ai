@@ -20,7 +20,8 @@
   --color-accent-match: #63b58b;
   --color-focus-ring: #f2d08a;
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root {
@@ -133,6 +134,11 @@ body {
 /* Container query scope for responsive hero and card rails */
 .ht-hero-container {
   container-type: inline-size;
+}
+
+.ht-hero-title {
+  letter-spacing: -0.025em;
+  text-wrap: balance;
 }
 
 @container (max-width: 520px) {

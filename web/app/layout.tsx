@@ -35,7 +35,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#0e0d0b] text-[#f0ebe1] antialiased selection:bg-[#e66c49]/30 selection:text-[#f0ebe1]">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
+        />
+      </head>
+      <body className="min-h-screen bg-[#0e0d0b] font-sans text-[#f0ebe1] antialiased selection:bg-[#e66c49]/30 selection:text-[#f0ebe1]">
         {children}
       </body>
     </html>

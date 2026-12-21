@@ -48,16 +48,23 @@ export function MovieCard({
         onBlur={() => onFocusEnd?.(movie.id)}
         onMouseEnter={() => onFocusStart?.(movie.id)}
         onMouseLeave={() => onFocusEnd?.(movie.id)}
-        className="ht-card ht-card-focus flex h-full w-full flex-col overflow-hidden rounded-xl border border-[#f0ebe1]/10 bg-[#1b1916] text-left transition-transform hover:border-[#e66c49]/70"
+        className="ht-card ht-card-focus flex h-full w-full flex-col overflow-hidden rounded-xl border border-[#f0ebe1]/8 bg-[#1b1916] text-left transition-[transform,border-color] duration-150 hover:border-[#e66c49]/65"
       >
         <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#25221d]">
           {poster ? (
-            <img
-              src={poster}
-              alt={movie.title}
-              loading="lazy"
-              className="h-full w-full object-cover"
-            />
+            <>
+              <img
+                src={poster}
+                alt={movie.title}
+                loading="lazy"
+                decoding="async"
+                className="h-full w-full object-cover"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#0e0d0b]/75 to-transparent"
+              />
+            </>
           ) : (
             <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs font-medium text-[#8f877b]">
               {movie.title}
@@ -139,7 +146,7 @@ export function MovieCard({
             e.stopPropagation();
             onDismiss(movie);
           }}
-          className="absolute right-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b]/85 text-sm font-bold text-[#f0ebe1] opacity-0 transition-opacity hover:border-[#e66c49] hover:text-[#f07e5d] focus:opacity-100 group-hover/card:opacity-100"
+          className="absolute right-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b]/85 text-sm font-bold text-[#f0ebe1] opacity-0 transition-opacity hover:border-[#e66c49] hover:text-[#f07e5d] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-80"
         >
           ×
         </button>

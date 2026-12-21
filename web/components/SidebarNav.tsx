@@ -189,29 +189,29 @@ export function SidebarNav({
       >
         <div className="flex-1 overflow-y-auto px-3 py-3 ht-rail-scroll">
           {/* Find */}
-          <section className="mb-4">
+          <section className="mb-6">
             <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
+              <span className="text-xs font-medium text-[#8f877b]">
                 Find
               </span>
-              <kbd className="hidden rounded border border-[#f0ebe1]/15 bg-[#0e0d0b] px-1.5 py-0.5 text-[10px] font-medium text-[#8f877b] pointer-fine:inline-flex">
+              <kbd className="hidden rounded border border-[#f0ebe1]/15 bg-[#0e0d0b] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#8f877b] pointer-fine:inline-flex">
                 /
               </kbd>
             </div>
             <SmartSearchBox
               id="ht-sidebar-search"
               value={searchQuery}
-              placeholder="Title, actor, mood, year..."
+              placeholder="Search title, actor, mood"
               searchResult={searchResult}
               onChange={onSearchChange}
               onSelectMovie={onSelectSearchMovie}
             />
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
+            <div className="mt-2 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 id="ht-sidebar-voice-btn"
                 onClick={onVoiceSearch}
-                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition-colors ${
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors ${
                   isListeningVoice
                     ? "border-[#e66c49] bg-[#e66c49] text-[#0e0d0b]"
                     : "border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1] hover:border-[#e66c49]"
@@ -222,30 +222,31 @@ export function SidebarNav({
                   <path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
                 </svg>
                 <span className="truncate">
-                  {isListeningVoice ? "Listening…" : isTv ? "Phone Mic" : "Voice Mic"}
+                  {isListeningVoice ? "Listening" : isTv ? "Phone mic" : "Voice mic"}
                 </span>
               </button>
               <button
                 type="button"
                 id="ht-dice-btn"
                 onClick={onDiceRoll}
-                className="min-h-[44px] rounded-xl border border-[#f0ebe1]/15 bg-[#1b1916] px-2 text-xs font-semibold text-[#c9a461] hover:border-[#c9a461]"
+                className="min-h-[44px] rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-2 text-xs font-medium text-[#c9a461] transition-colors hover:border-[#c9a461]"
               >
-                Roll Tonight
+                Roll tonight
               </button>
             </div>
           </section>
 
           {/* Languages */}
-          <section className="mb-4">
-            <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
+          <section className="mb-6">
+            <div className="mb-2 px-1 text-xs font-medium text-[#8f877b]">
               Language
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               {LANGS.map((l) => (
                 <button
                   key={l.key}
                   type="button"
+                  aria-pressed={activeLang === l.key}
                   onClick={() => onLangChange(l.key)}
                   className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold transition-colors ${
                     activeLang === l.key
@@ -261,7 +262,7 @@ export function SidebarNav({
 
           {/* Moods */}
           <section className="mb-4">
-            <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 px-1 text-xs font-medium text-[#8f877b]">
               Moods
             </div>
             <div className="flex flex-col gap-1">
@@ -270,6 +271,7 @@ export function SidebarNav({
                   key={item.key}
                   type="button"
                   data-mood-btn={item.key}
+                  aria-pressed={activeMood === item.key}
                   onClick={() => onMoodChange(item.key)}
                   className={`flex min-h-[40px] items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium transition-colors ${
                     activeMood === item.key
@@ -294,7 +296,7 @@ export function SidebarNav({
 
           {/* OTT Platforms with crisp SVG Brand Logos */}
           <section className="mb-4">
-            <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 px-1 text-xs font-medium text-[#8f877b]">
               Streaming Apps
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -305,6 +307,7 @@ export function SidebarNav({
                     key={plat}
                     type="button"
                     data-filter-plat={plat}
+                    aria-pressed={active}
                     onClick={() => onPlatformChange(plat)}
                     className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
                       active

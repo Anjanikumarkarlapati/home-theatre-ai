@@ -15,7 +15,10 @@ from datetime import date, datetime
 from typing import Any, Iterable, Mapping
 
 import numpy as np
-import torch
+try:
+    import torch
+except ImportError:  # optional; only used for seeding
+    torch = None
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 import sys
@@ -73,7 +76,8 @@ def seed_everything(seed: int = 42) -> None:
     s = int(seed) % (2**31 - 1)
     random.seed(s)
     np.random.seed(s)
-    torch.manual_seed(s)
+    if torch is not None:
+        torch.manual_seed(s)
 
 
 def item_id(movie: Mapping[str, Any]) -> int:

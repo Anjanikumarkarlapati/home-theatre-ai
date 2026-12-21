@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from recsys_contract import CONTRACT
 
@@ -116,6 +116,21 @@ class ProfileBase(_ApiModel):
 
 class ProfileCreate(ProfileBase):
     id: str | None = Field(default=None, min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
+    password: str | None = Field(default=None, min_length=1, max_length=128)
+    confirm_password: str | None = Field(default=None, min_length=1, max_length=128, alias="confirmPassword")
+
+    @field_validator("password", "confirm_password", mode="before")
+    @classmethod
+    def _preserve_password_whitespace(cls, value: Any) -> Any:
+        return value
+
+    @model_validator(mode="after")
+    def _check_password_confirmation(self) -> "ProfileCreate":
+        if self.confirm_password is not None and self.password is None:
+            raise ValueError("Password is required when confirm_password is provided.")
+        if self.password is not None and self.confirm_password is not None and self.password != self.confirm_password:
+            raise ValueError("Passwords do not match.")
+        return self
 
 
 class ProfileUpdate(_ApiModel):
@@ -157,16 +172,25 @@ class ProfileSummaryResponse(_ApiModel):
     watched_count: int = 0
     addons_count: int = 0
     has_password: bool = False
+    password_updated_at: datetime | None = None
 
 
 class PasswordSetRequest(_PasswordModel):
     password: str = Field(..., min_length=1, max_length=128)
-    current_password: str | None = Field(default=None, min_length=1, max_length=128)
+    confirm_password: str | None = Field(default=None, min_length=1, max_length=128, alias="confirmPassword")
+    current_password: str | None = Field(default=None, min_length=1, max_length=128, alias="currentPassword")
+
+    @model_validator(mode="after")
+    def _check_confirm_password(self) -> "PasswordSetRequest":
+        if self.confirm_password is not None and self.password != self.confirm_password:
+            raise ValueError("Passwords do not match.")
+        return self
 
 
 class PasswordSetResponse(_ApiModel):
     profile_id: str
     has_password: bool = True
+    password_updated_at: datetime | None = None
 
 
 class PasswordVerifyRequest(_PasswordModel):

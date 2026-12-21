@@ -2,12 +2,14 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
+import { validateNewPasswordPair } from "@/lib/passwordValidation";
+import { loginProfile } from "@/lib/authClient";
 import {
   createProfile,
   toggleProfileListId,
   updateProfileRating,
 } from "@/lib/profileStore";
-import { withBasePath } from "@/lib/apiClient";
+import { setProfilePasswordRemote, withBasePath } from "@/lib/apiClient";
 import type { Movie, Profile } from "@/lib/types";
 
 interface ProfileGateProps {
@@ -35,12 +37,16 @@ export function ProfileGate({
 }: ProfileGateProps) {
   const [selected, setSelected] = useState<Profile | null>(null);
   const [password, setPassword] = useState("");
+  const [showUnlockPw, setShowUnlockPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Set password for an open existing profile (e.g., Anjani)
   const [settingPwFor, setSettingPwFor] = useState<Profile | null>(null);
   const [existingNewPw, setExistingNewPw] = useState("");
+  const [existingConfirmPw, setExistingConfirmPw] = useState("");
+  const [showExistingPw, setShowExistingPw] = useState(false);
+  const [showExistingConfirmPw, setShowExistingConfirmPw] = useState(false);
   const [setPwError, setSetPwError] = useState<string | null>(null);
 
   // 2-step Add Profile + Taste Onboarding wizard
@@ -48,6 +54,9 @@ export function ProfileGate({
   const [addStep, setAddStep] = useState<1 | 2>(1);
   const [newName, setNewName] = useState("");
   const [newPass, setNewPass] = useState("");
+  const [newConfirmPass, setNewConfirmPass] = useState("");
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showNewConfirmPw, setShowNewConfirmPw] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [selectedLangs, setSelectedLangs] = useState<Array<"te" | "hi" | "en">>(["te", "hi", "en"]);
   const [favQuery, setFavQuery] = useState("");
@@ -115,6 +124,22 @@ export function ProfileGate({
     setBusy(true);
     setError(null);
     try {
+      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+      if (apiBase) {
+        try {
+          await loginProfile(selected.id, password);
+          onUnlock(selected);
+          return;
+        } catch (err) {
+          if (err instanceof Error && err.message.includes("(401)")) {
+            setError("Incorrect password, try again");
+            setPassword("");
+            pwInputRef.current?.focus();
+            return;
+          }
+          // Network/offline: fall back cleanly to local PBKDF2 check
+        }
+      }
       const ok = await verifyPassword(password, selected.passwordHash);
       if (!ok) {
         setError("Incorrect password, try again");
@@ -128,20 +153,34 @@ export function ProfileGate({
     }
   };
 
+  const existingPwCheck = validateNewPasswordPair(existingNewPw, existingConfirmPw, { optional: false });
+  const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass, { optional: true });
+
   const handleSetExistingPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settingPwFor || !onUpdateProfile) return;
-    if (!existingNewPw || existingNewPw.length > 128) {
-      setSetPwError("Enter a password between 1 and 128 characters");
+    if (!existingPwCheck.valid) {
+      setSetPwError(existingPwCheck.confirmError || existingPwCheck.error || "Check your password entries");
       return;
     }
     setBusy(true);
     setSetPwError(null);
     try {
+      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+      if (apiBase) {
+        try {
+          await setProfilePasswordRemote(settingPwFor.id, existingNewPw, undefined, existingConfirmPw);
+        } catch {
+          // Offline/unauthenticated: persist locally so household UX still completes
+        }
+      }
       const hash = await hashPassword(existingNewPw);
       const updated = { ...settingPwFor, passwordHash: hash };
       onUpdateProfile(updated);
       setExistingNewPw("");
+      setExistingConfirmPw("");
+      setShowExistingPw(false);
+      setShowExistingConfirmPw(false);
       setSettingPwFor(null);
       onUnlock(updated);
     } catch (err) {
@@ -156,6 +195,10 @@ export function ProfileGate({
     const clean = newName.trim();
     if (!clean) {
       setAddError("Profile name is required");
+      return;
+    }
+    if (!newPwCheck.valid) {
+      setAddError(newPwCheck.confirmError || newPwCheck.error || "Check your password entries");
       return;
     }
     setAddError(null);
@@ -193,6 +236,9 @@ export function ProfileGate({
       }
       setNewName("");
       setNewPass("");
+      setNewConfirmPass("");
+      setShowNewPw(false);
+      setShowNewConfirmPw(false);
       setFavQuery("");
       setFavMovieIds([]);
       setAddStep(1);
@@ -278,6 +324,9 @@ export function ProfileGate({
                     onClick={() => {
                       setSettingPwFor(p);
                       setExistingNewPw("");
+                      setExistingConfirmPw("");
+                      setShowExistingPw(false);
+                      setShowExistingConfirmPw(false);
                       setSetPwError(null);
                     }}
                     className="min-h-[32px] rounded-lg px-2.5 text-xs font-medium text-[#8f877b] transition-colors hover:text-[#c9a461]"
@@ -318,21 +367,98 @@ export function ProfileGate({
               Set password for {settingPwFor.name}
             </h2>
             <p className="mt-1 text-xs text-[#8f877b]">
-              Stored locally with salted PBKDF2-SHA256
+              Protected with Argon2id on server · PBKDF2-SHA256 locally
             </p>
             <label htmlFor="ht-existing-pw-input" className="mt-4 block text-xs font-medium text-[#b5ada0]">
               New password
             </label>
-            <input
-              id="ht-existing-pw-input"
-              type="password"
-              value={existingNewPw}
-              onChange={(e) => setExistingNewPw(e.target.value)}
-              placeholder="Choose a password"
-              maxLength={128}
-              autoFocus
-              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
-            />
+            <div className="relative mt-1.5">
+              <input
+                id="ht-existing-pw-input"
+                type={showExistingPw ? "text" : "password"}
+                value={existingNewPw}
+                onChange={(e) => {
+                  setExistingNewPw(e.target.value);
+                  setSetPwError(null);
+                }}
+                placeholder="Choose a password"
+                autoComplete="new-password"
+                maxLength={128}
+                autoFocus
+                aria-invalid={Boolean(existingNewPw.length > 0 && existingPwCheck.error)}
+                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+              />
+              <button
+                type="button"
+                aria-label={showExistingPw ? "Hide new password" : "Show new password"}
+                onClick={() => setShowExistingPw((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+              >
+                {showExistingPw ? "Hide" : "Show"}
+              </button>
+            </div>
+            {existingPwCheck.strength && (
+              <div className="mt-2 flex items-center justify-between text-[11px]">
+                <span
+                  className={
+                    existingPwCheck.strength.level === "strong"
+                      ? "font-medium text-[#63b58b]"
+                      : existingPwCheck.strength.level === "fair"
+                        ? "font-medium text-[#c9a461]"
+                        : "font-medium text-[#f07e5d]"
+                  }
+                >
+                  Strength: {existingPwCheck.strength.label}
+                </span>
+                <span className="text-[#8f877b]">{existingPwCheck.strength.hint}</span>
+              </div>
+            )}
+            <label htmlFor="ht-existing-pw-confirm-input" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+              Confirm password
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                id="ht-existing-pw-confirm-input"
+                type={showExistingConfirmPw ? "text" : "password"}
+                value={existingConfirmPw}
+                onChange={(e) => {
+                  setExistingConfirmPw(e.target.value);
+                  setSetPwError(null);
+                }}
+                placeholder="Re-enter your password"
+                autoComplete="new-password"
+                maxLength={128}
+                aria-invalid={Boolean(existingConfirmPw.length > 0 && !existingPwCheck.matches)}
+                aria-describedby="ht-existing-pw-match"
+                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+              />
+              <button
+                type="button"
+                aria-label={showExistingConfirmPw ? "Hide confirm password" : "Show confirm password"}
+                onClick={() => setShowExistingConfirmPw((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+              >
+                {showExistingConfirmPw ? "Hide" : "Show"}
+              </button>
+            </div>
+            {(existingConfirmPw.length > 0 || existingNewPw.length > 0) && (
+              <p
+                id="ht-existing-pw-match"
+                className={`mt-1.5 text-xs ${
+                  existingPwCheck.matches
+                    ? "text-[#63b58b]"
+                    : existingConfirmPw.length > 0
+                      ? "text-[#f07e5d]"
+                      : "text-[#8f877b]"
+                }`}
+              >
+                {existingPwCheck.matches
+                  ? "Passwords match."
+                  : existingConfirmPw.length > 0
+                    ? "Passwords do not match."
+                    : "Re-enter the same password to confirm."}
+              </p>
+            )}
             {setPwError && (
               <p role="alert" className="mt-2 text-sm font-medium text-[#f07e5d]">
                 {setPwError}
@@ -341,8 +467,8 @@ export function ProfileGate({
             <div className="mt-5 flex items-center gap-3">
               <button
                 type="submit"
-                disabled={busy}
-                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+                disabled={busy || !existingPwCheck.valid}
+                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-50"
               >
                 {busy ? "Saving" : "Save and enter"}
               </button>
@@ -351,6 +477,9 @@ export function ProfileGate({
                 onClick={() => {
                   setSettingPwFor(null);
                   setExistingNewPw("");
+                  setExistingConfirmPw("");
+                  setShowExistingPw(false);
+                  setShowExistingConfirmPw(false);
                   setSetPwError(null);
                 }}
                 className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
@@ -380,16 +509,26 @@ export function ProfileGate({
             <label htmlFor="ht-gate-pw-input" className="block text-xs font-medium text-[#b5ada0]">
               Password
             </label>
-            <input
-              ref={pwInputRef}
-              id="ht-gate-pw-input"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password"
-              autoComplete="current-password"
-              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
-            />
+            <div className="relative mt-1.5">
+              <input
+                ref={pwInputRef}
+                id="ht-gate-pw-input"
+                type={showUnlockPw ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                autoComplete="current-password"
+                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+              />
+              <button
+                type="button"
+                aria-label={showUnlockPw ? "Hide password" : "Show password"}
+                onClick={() => setShowUnlockPw((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+              >
+                {showUnlockPw ? "Hide" : "Show"}
+              </button>
+            </div>
 
             {error && (
               <p
@@ -451,15 +590,98 @@ export function ProfileGate({
             <label htmlFor="ht-new-profile-pw" className="mt-4 block text-xs font-medium text-[#b5ada0]">
               Password (optional)
             </label>
-            <input
-              id="ht-new-profile-pw"
-              type="password"
-              value={newPass}
-              onChange={(e) => setNewPass(e.target.value)}
-              placeholder="Leave blank for open profile"
-              maxLength={128}
-              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
-            />
+            <div className="relative mt-1.5">
+              <input
+                id="ht-new-profile-pw"
+                type={showNewPw ? "text" : "password"}
+                value={newPass}
+                onChange={(e) => {
+                  setNewPass(e.target.value);
+                  setAddError(null);
+                  if (e.target.value.length === 0) setNewConfirmPass("");
+                }}
+                placeholder="Leave blank for open profile"
+                autoComplete="new-password"
+                maxLength={128}
+                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+              />
+              {newPass.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={showNewPw ? "Hide new password" : "Show new password"}
+                  onClick={() => setShowNewPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+                >
+                  {showNewPw ? "Hide" : "Show"}
+                </button>
+              )}
+            </div>
+
+            {newPass.length > 0 && (
+              <>
+                {newPwCheck.strength && (
+                  <div className="mt-2 flex items-center justify-between text-[11px]">
+                    <span
+                      className={
+                        newPwCheck.strength.level === "strong"
+                          ? "font-medium text-[#63b58b]"
+                          : newPwCheck.strength.level === "fair"
+                            ? "font-medium text-[#c9a461]"
+                            : "font-medium text-[#f07e5d]"
+                      }
+                    >
+                      Strength: {newPwCheck.strength.label}
+                    </span>
+                    <span className="text-[#8f877b]">{newPwCheck.strength.hint}</span>
+                  </div>
+                )}
+
+                <label htmlFor="ht-new-profile-pw-confirm" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+                  Confirm password
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    id="ht-new-profile-pw-confirm"
+                    type={showNewConfirmPw ? "text" : "password"}
+                    value={newConfirmPass}
+                    onChange={(e) => {
+                      setNewConfirmPass(e.target.value);
+                      setAddError(null);
+                    }}
+                    placeholder="Re-enter password"
+                    autoComplete="new-password"
+                    maxLength={128}
+                    aria-invalid={Boolean(newConfirmPass.length > 0 && !newPwCheck.matches)}
+                    aria-describedby="ht-new-pw-match"
+                    className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showNewConfirmPw ? "Hide confirm password" : "Show confirm password"}
+                    onClick={() => setShowNewConfirmPw((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+                  >
+                    {showNewConfirmPw ? "Hide" : "Show"}
+                  </button>
+                </div>
+                <p
+                  id="ht-new-pw-match"
+                  className={`mt-1.5 text-xs ${
+                    newPwCheck.matches
+                      ? "text-[#63b58b]"
+                      : newConfirmPass.length > 0
+                        ? "text-[#f07e5d]"
+                        : "text-[#8f877b]"
+                  }`}
+                >
+                  {newPwCheck.matches
+                    ? "Passwords match."
+                    : newConfirmPass.length > 0
+                      ? "Passwords do not match."
+                      : "Re-enter the same password to confirm."}
+                </p>
+              </>
+            )}
 
             {addError && (
               <p role="alert" className="mt-2.5 text-sm font-medium text-[#f07e5d]">
@@ -470,8 +692,8 @@ export function ProfileGate({
             <div className="mt-5 flex items-center gap-3">
               <button
                 type="submit"
-                disabled={busy}
-                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+                disabled={busy || !newPwCheck.valid}
+                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-50"
               >
                 {catalogMovies.length > 0 ? "Next: Taste setup" : busy ? "Creating" : "Create and enter"}
               </button>
@@ -480,6 +702,10 @@ export function ProfileGate({
                 onClick={() => {
                   setShowAdd(false);
                   setAddStep(1);
+                  setNewPass("");
+                  setNewConfirmPass("");
+                  setShowNewPw(false);
+                  setShowNewConfirmPw(false);
                   setAddError(null);
                 }}
                 className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"

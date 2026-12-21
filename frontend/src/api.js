@@ -103,15 +103,17 @@ export async function verifyProfilePassword(profileId, password) {
   return res.json();
 }
 
-export async function setProfilePassword(profileId, password) {
+export async function setProfilePassword(profileId, password, confirmPassword = password, currentPassword = "") {
+  const payload = { password, confirm_password: confirmPassword };
+  if (currentPassword) payload.current_password = currentPassword;
   const res = await fetch(
     `${API_BASE}/api/v1/profiles/${encodeURIComponent(profileId)}/password`,
     {
       method: "PUT",
       mode: "cors",
-      credentials: "omit",
+      credentials: "include",
       headers: buildHeaders(),
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(payload),
     }
   );
   if (!res.ok) {

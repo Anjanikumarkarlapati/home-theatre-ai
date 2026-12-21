@@ -87,15 +87,25 @@ def create_profile(
         profile_id = body.id or f"prof_{_slugify(body.display_name, 'user')[:20]}_{secrets.token_hex(2)}"
         color = body.avatar_color or PROFILE_COLORS[int(meta["cnt"]) % len(PROFILE_COLORS)]
         sort_order = max(1, int(meta["max_order"]) + 1)
+        pw_hash: str | None = None
+        if body.password is not None:
+            try:
+                pw_hash = hash_password(body.password)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
         try:
             cur.execute(
                 """
                 INSERT INTO public.profiles (
                   id, display_name, avatar_initials, avatar_color,
                   bio, favorite_genres, preferred_languages, preferred_platforms,
-                  notes, custom_data, is_primary, sort_order
+                  notes, custom_data, password_hash, password_updated_at, is_primary, sort_order
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, %s)
+                VALUES (
+                  %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                  CASE WHEN %s IS NOT NULL THEN now() ELSE NULL END,
+                  FALSE, %s
+                )
                 """,
                 (
                     profile_id,
@@ -108,6 +118,8 @@ def create_profile(
                     body.preferred_platforms,
                     body.notes,
                     Jsonb(body.custom_data),
+                    pw_hash,
+                    pw_hash,
                     sort_order,
                 ),
             )
@@ -734,17 +746,24 @@ def set_profile_password(
             """
             UPDATE public.profiles
             SET password_hash = %s,
+                password_updated_at = now(),
                 token_version = COALESCE(token_version, 1) + 1
             WHERE id = %s
+            RETURNING password_updated_at
             """,
             (hashed, profile_id),
         )
+        updated_row = cur.fetchone()
         cur.execute(
             "UPDATE public.profile_sessions SET revoked_at = now() WHERE profile_id = %s AND revoked_at IS NULL",
             (profile_id,),
         )
         conn.commit()
-        return {"profile_id": profile_id, "has_password": True}
+        return {
+            "profile_id": profile_id,
+            "has_password": True,
+            "password_updated_at": updated_row.get("password_updated_at") if updated_row else None,
+        }
 
 
 @router.post("/{profile_id}/verify-password", response_model=PasswordVerifyResponse)

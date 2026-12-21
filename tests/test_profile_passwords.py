@@ -45,8 +45,57 @@ class _FakeCursor:
                 self._last_row["has_password"] = row.get("password_hash") is not None
         elif q.startswith("UPDATE PUBLIC.PROFILES SET PASSWORD_HASH = %S"):
             pw_hash, profile_id = params[0], str(params[1])
+            now = datetime.now(timezone.utc)
             if profile_id in self._store:
                 self._store[profile_id]["password_hash"] = pw_hash
+                self._store[profile_id]["password_updated_at"] = now
+                self._store[profile_id]["token_version"] = int(self._store[profile_id].get("token_version", 1)) + 1
+            self._last_row = {"password_updated_at": now}
+        elif q.startswith("SELECT COALESCE(MAX(SORT_ORDER), 0)"):
+            self._last_row = {"max_order": len(self._store), "cnt": len(self._store)}
+        elif q.startswith("INSERT INTO PUBLIC.PROFILES"):
+            (
+                profile_id,
+                display_name,
+                avatar_initials,
+                avatar_color,
+                bio,
+                favorite_genres,
+                preferred_languages,
+                preferred_platforms,
+                notes,
+                custom_data,
+                pw_hash,
+                _pw_check,
+                sort_order,
+            ) = params
+            now = datetime.now(timezone.utc)
+            self._store[str(profile_id)] = {
+                "id": str(profile_id),
+                "display_name": display_name,
+                "avatar_initials": avatar_initials,
+                "avatar_color": avatar_color,
+                "bio": bio,
+                "favorite_genres": favorite_genres,
+                "preferred_languages": preferred_languages,
+                "preferred_platforms": preferred_platforms,
+                "notes": notes,
+                "custom_data": custom_data.obj if hasattr(custom_data, "obj") else dict(custom_data),
+                "is_primary": False,
+                "sort_order": sort_order,
+                "created_at": now,
+                "updated_at": now,
+                "ratings_count": 0,
+                "likes_count": 0,
+                "dislikes_count": 0,
+                "recommendations_count": 0,
+                "watchlist_count": 0,
+                "watched_count": 0,
+                "addons_count": 0,
+                "password_hash": pw_hash,
+                "password_updated_at": now if pw_hash is not None else None,
+                "token_version": 1,
+            }
             self._last_row = None
         elif "FROM PUBLIC.PROFILES WHERE ID = %S" in q:
             profile_id = str(params[0])
@@ -59,7 +108,11 @@ class _FakeCursor:
                     "is_primary": row["is_primary"],
                     "password_hash": row.get("password_hash"),
                 }
-        elif "DELETE FROM PUBLIC.REFRESH_TOKENS" in q or "UPDATE PUBLIC.REFRESH_TOKENS" in q:
+        elif (
+            "DELETE FROM PUBLIC.REFRESH_TOKENS" in q
+            or "UPDATE PUBLIC.REFRESH_TOKENS" in q
+            or "UPDATE PUBLIC.PROFILE_SESSIONS" in q
+        ):
             self._last_row = None
         else:
             raise AssertionError(f"Unexpected SQL in fake cursor: {sql}")
@@ -124,6 +177,7 @@ def _client_with_fake_db(
             token_type="at+jwt",
             token_version=1,
             scopes=frozenset({"profile:read", "profile:write", "concierge:llm"}),
+            jti="test-jti",
         )
 
     app.dependency_overrides[get_conn] = _override_conn
@@ -182,9 +236,15 @@ def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
 
     # Set arbitrary short/symbol password on guest (with whitespace preserved)
     chosen = " 1!β "
-    res_set = client.put("/api/v1/profiles/guest/password", json={"password": chosen})
+    res_set = client.put(
+        "/api/v1/profiles/guest/password",
+        json={"password": chosen, "confirm_password": chosen},
+    )
     assert res_set.status_code == 200
-    assert res_set.json() == {"profile_id": "guest", "has_password": True}
+    body = res_set.json()
+    assert body["profile_id"] == "guest"
+    assert body["has_password"] is True
+    assert body["password_updated_at"] is not None
     assert fake_conn.committed is True
     assert store["guest"]["password_hash"] is not None
     assert chosen not in store["guest"]["password_hash"]
@@ -204,4 +264,70 @@ def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
     res_bad = client.post("/api/v1/profiles/guest/verify-password", json={"password": "wrong"})
     assert res_bad.status_code == 401
     assert "password_hash" not in res_bad.text
+
+
+def test_confirm_password_mismatch_and_profile_create_password() -> None:
+    store = {
+        "primary": _make_profile_row("primary", "Anjani", is_primary=True, password_hash=None),
+        "guest": _make_profile_row("guest", "Guest", is_primary=False, password_hash=None),
+    }
+    client, _ = _client_with_fake_db(store, principal_id="guest")
+
+    # Mismatched confirm_password on PUT /password -> 422
+    res_mismatch = client.put(
+        "/api/v1/profiles/guest/password",
+        json={"password": "StrongPassword!1", "confirm_password": "DifferentPassword!1"},
+    )
+    assert res_mismatch.status_code == 422
+    assert store["guest"]["password_hash"] is None
+
+    # Matching confirm_password on PUT /password -> 200 + token_version bump
+    res_match = client.put(
+        "/api/v1/profiles/guest/password",
+        json={"password": "StrongPassword!1", "confirmPassword": "StrongPassword!1"},
+    )
+    assert res_match.status_code == 200
+    assert store["guest"]["token_version"] == 2
+    assert store["guest"]["password_updated_at"] is not None
+
+    # Changing existing password requires current_password
+    res_no_cur = client.put(
+        "/api/v1/profiles/guest/password",
+        json={"password": "NextPassword!2", "confirm_password": "NextPassword!2"},
+    )
+    assert res_no_cur.status_code == 400
+
+    # Profile creation rejects mismatched confirm_password -> 422
+    res_create_bad = client.post(
+        "/api/v1/profiles",
+        json={"displayName": "Family", "password": "FamilyPass!1", "confirmPassword": "Nope"},
+    )
+    assert res_create_bad.status_code == 422
+
+    # Profile creation rejects confirm_password without password -> 422
+    res_create_orphan = client.post(
+        "/api/v1/profiles",
+        json={"displayName": "Family", "confirm_password": "FamilyPass!1"},
+    )
+    assert res_create_orphan.status_code == 422
+
+    # Profile creation with matching password + confirm_password -> 201, hashed, no leak
+    res_create_ok = client.post(
+        "/api/v1/profiles",
+        json={
+            "id": "family",
+            "displayName": "Family",
+            "password": "FamilyPass!1",
+            "confirm_password": "FamilyPass!1",
+        },
+    )
+    assert res_create_ok.status_code == 201
+    created = res_create_ok.json()
+    assert created["id"] == "family"
+    assert created["has_password"] is True
+    assert created["password_updated_at"] is not None
+    assert "password_hash" not in res_create_ok.text
+    assert store["family"]["password_hash"] != "FamilyPass!1"
+    assert verify_password("FamilyPass!1", store["family"]["password_hash"]) is True
+
 

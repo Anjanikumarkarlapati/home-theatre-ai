@@ -248,7 +248,9 @@ export default function App() {
 
   // Change password inline state inside main app
   const [pwFormOpen, setPwFormOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [pwFeedback, setPwFeedback] = useState("");
   const [pwBusy, setPwBusy] = useState(false);
 
@@ -317,10 +319,13 @@ export default function App() {
     setPwFeedback("");
   }
 
-  async function handleCreateProfile(name, password) {
+  async function handleCreateProfile(name, password, confirmPass = "") {
     const trimmed = name.trim();
     if (!trimmed) throw new Error("Please enter a profile name.");
     if (password.length > 128) throw new Error("Password must be 128 characters or fewer.");
+    if (password.length > 0 && password !== confirmPass) {
+      throw new Error("Passwords do not match.");
+    }
 
     const slug = trimmed
       .toLowerCase()
@@ -340,6 +345,14 @@ export default function App() {
       setPwFeedback("Enter 1 to 128 characters.");
       return;
     }
+    if (newPassword !== confirmPassword) {
+      setPwFeedback("Passwords do not match.");
+      return;
+    }
+    if (activeProfile.passwordHash && !currentPassword) {
+      setPwFeedback("Enter your current password.");
+      return;
+    }
     setPwBusy(true);
     setPwFeedback("");
     try {
@@ -350,13 +363,15 @@ export default function App() {
       let apiSynced = false;
       if (apiOnline) {
         try {
-          await setProfilePassword(activeProfile.id, newPassword);
+          await setProfilePassword(activeProfile.id, newPassword, confirmPassword, currentPassword);
           apiSynced = true;
         } catch {
           setStatusNote("Password updated locally (API sync pending)");
         }
       }
+      setCurrentPassword("");
       setNewPassword("");
+      setConfirmPassword("");
       setPwFormOpen(false);
       setPwFeedback(apiSynced ? "Password updated & synced." : "Password updated locally.");
     } catch {
@@ -471,6 +486,17 @@ export default function App() {
           </div>
           {pwFormOpen && (
             <form className="inline-pw-form" onSubmit={handleChangePassword}>
+              {activeProfile.passwordHash && (
+                <input
+                  className="search-input"
+                  type="password"
+                  placeholder="Current password"
+                  maxLength={128}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  aria-label="Current password"
+                />
+              )}
               <input
                 className="search-input"
                 type="password"
@@ -480,11 +506,20 @@ export default function App() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 aria-label="New password"
               />
+              <input
+                className="search-input"
+                type="password"
+                placeholder="Confirm new password"
+                maxLength={128}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                aria-label="Confirm new password"
+              />
               <div className="inline-pw-actions">
-                <button type="submit" className="btn btn-primary" disabled={pwBusy}>
+                <button type="submit" className="btn btn-primary" disabled={pwBusy || newPassword !== confirmPassword || !newPassword}>
                   {pwBusy ? "Saving..." : "Save"}
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => { setPwFormOpen(false); setNewPassword(""); }}>
+                <button type="button" className="btn btn-ghost" onClick={() => { setPwFormOpen(false); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); }}>
                   Cancel
                 </button>
               </div>
@@ -563,6 +598,17 @@ export default function App() {
           </div>
           {pwFormOpen && (
             <form className="inline-pw-form mobile-pw-form" onSubmit={handleChangePassword}>
+              {activeProfile.passwordHash && (
+                <input
+                  className="search-input"
+                  type="password"
+                  placeholder="Current password"
+                  maxLength={128}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  aria-label="Current password"
+                />
+              )}
               <input
                 className="search-input"
                 type="password"
@@ -572,11 +618,20 @@ export default function App() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 aria-label="New password"
               />
+              <input
+                className="search-input"
+                type="password"
+                placeholder="Confirm new password"
+                maxLength={128}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                aria-label="Confirm new password"
+              />
               <div className="inline-pw-actions">
-                <button type="submit" className="btn btn-primary" disabled={pwBusy}>
+                <button type="submit" className="btn btn-primary" disabled={pwBusy || newPassword !== confirmPassword || !newPassword}>
                   {pwBusy ? "Saving..." : "Save"}
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => { setPwFormOpen(false); setNewPassword(""); }}>
+                <button type="button" className="btn btn-ghost" onClick={() => { setPwFormOpen(false); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); }}>
                   Cancel
                 </button>
               </div>
@@ -695,6 +750,7 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPass, setNewPass] = useState("");
+  const [newConfirmPass, setNewConfirmPass] = useState("");
   const [addError, setAddError] = useState("");
   const [creating, setCreating] = useState(false);
 
@@ -752,11 +808,16 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
   async function handleAddSubmit(e) {
     e.preventDefault();
     setAddError("");
+    if (newPass.length > 0 && newPass !== newConfirmPass) {
+      setAddError("Passwords do not match.");
+      return;
+    }
     setCreating(true);
     try {
-      await onCreateProfile(newName, newPass);
+      await onCreateProfile(newName, newPass, newConfirmPass);
       setNewName("");
       setNewPass("");
+      setNewConfirmPass("");
       setAdding(false);
     } catch (err) {
       setAddError(err?.message || "Could not create profile.");
@@ -880,11 +941,25 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
                 placeholder="Optional password (any characters)"
                 maxLength={128}
                 value={newPass}
-                onChange={(e) => setNewPass(e.target.value)}
+                onChange={(e) => {
+                  setNewPass(e.target.value);
+                  if (!e.target.value) setNewConfirmPass("");
+                }}
                 aria-label="Optional profile password"
               />
+              {newPass.length > 0 && (
+                <input
+                  className="search-input"
+                  type="password"
+                  placeholder="Confirm password"
+                  maxLength={128}
+                  value={newConfirmPass}
+                  onChange={(e) => setNewConfirmPass(e.target.value)}
+                  aria-label="Confirm profile password"
+                />
+              )}
               <div className="gate-form-row">
-                <button type="submit" className="btn btn-primary" disabled={creating}>
+                <button type="submit" className="btn btn-primary" disabled={creating || (newPass.length > 0 && newPass !== newConfirmPass)}>
                   {creating ? "Creating..." : "Create Profile"}
                 </button>
                 <button
@@ -894,6 +969,7 @@ function ProfileGate({ profiles, apiOnline, statusNote, onUnlock, onCreateProfil
                     setAdding(false);
                     setNewName("");
                     setNewPass("");
+                    setNewConfirmPass("");
                     setAddError("");
                   }}
                 >

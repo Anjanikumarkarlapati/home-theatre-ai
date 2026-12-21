@@ -149,9 +149,13 @@ export async function verifyProfilePasswordRemote(
 export async function setProfilePasswordRemote(
   profileId: string,
   password: string,
-  currentPassword?: string
+  currentPassword?: string,
+  confirmPassword?: string
 ): Promise<unknown> {
-  const body: Record<string, string> = { password };
+  const body: Record<string, string> = {
+    password,
+    confirm_password: confirmPassword ?? password,
+  };
   if (currentPassword) body.current_password = currentPassword;
   const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/password`,

@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   notes TEXT NOT NULL DEFAULT '',
   custom_data JSONB NOT NULL DEFAULT '{}'::jsonb,
   password_hash TEXT,
+  password_updated_at TIMESTAMPTZ,
   token_version INT NOT NULL DEFAULT 1,
   is_primary BOOLEAN NOT NULL DEFAULT FALSE,
   sort_order INT NOT NULL DEFAULT 100,
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 -- Ensure existing databases gain password_hash and token_version without destructive changes
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMPTZ;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1;
 
 -- Guardrail: enforce unique primary profile at the database level
@@ -360,7 +362,8 @@ SELECT
   (SELECT count(*) FROM public.profile_recommendations rec WHERE rec.profile_id = p.id) AS recommendations_count,
   (SELECT count(*) FROM public.profile_movie_lists l WHERE l.profile_id = p.id AND l.list_type = 'watchlist') AS watchlist_count,
   (SELECT count(*) FROM public.profile_movie_lists l WHERE l.profile_id = p.id AND l.list_type = 'watched') AS watched_count,
-  (SELECT count(*) FROM public.profile_addons a WHERE a.profile_id = p.id) AS addons_count
+  (SELECT count(*) FROM public.profile_addons a WHERE a.profile_id = p.id) AS addons_count,
+  p.password_updated_at
 FROM public.profiles p
 ORDER BY p.is_primary DESC, p.sort_order ASC, p.created_at ASC;
 

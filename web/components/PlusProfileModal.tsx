@@ -2,6 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
+import { validateNewPasswordPair } from "@/lib/passwordValidation";
+import { setProfilePasswordRemote } from "@/lib/apiClient";
 import {
   addCustomItem,
   exportProfileJson,
@@ -41,7 +43,11 @@ export function PlusProfileModal({
   const [customStars, setCustomStars] = useState(5);
   const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
+  const [confirmPass, setConfirmPass] = useState("");
+  const [showCurrentPass, setShowCurrentPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+  const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,7 +72,7 @@ export function PlusProfileModal({
     });
     onUpdateProfile(next);
     setCustomTitle("");
-    setStatus("Saved custom title to profile.");
+    setStatus({ kind: "ok", text: "Saved custom title to profile." });
   };
 
   const handleExport = () => {
@@ -78,7 +84,7 @@ export function PlusProfileModal({
     a.download = `home-theatre-${profile.id}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatus("Exported profile JSON backup (password hash omitted).");
+    setStatus({ kind: "ok", text: "Exported profile JSON backup (password hash omitted)." });
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -99,40 +105,75 @@ export function PlusProfileModal({
         }
       }
       onUpdateProfile(updated);
-      setStatus(`Imported ${matched} matched ratings from CSV.`);
+      setStatus({ kind: "ok", text: `Imported ${matched} matched ratings from CSV.` });
       return;
     }
 
     const imported = importProfileJson(text);
     if (!imported) {
-      setStatus("Could not parse JSON backup.");
+      setStatus({ kind: "error", text: "Could not parse JSON backup." });
       return;
     }
     onUpdateProfile({
       ...profile,
       data: { ...profile.data, ...imported },
     });
-    setStatus("Imported profile backup JSON.");
+    setStatus({ kind: "ok", text: "Imported profile backup JSON." });
   };
+
+  const pwCheck = validateNewPasswordPair(newPass, confirmPass, { optional: false });
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPass || newPass.length > 128) {
-      setStatus("Password must be 1–128 characters.");
+    if (!pwCheck.valid) {
+      setStatus({
+        kind: "error",
+        text: pwCheck.confirmError || pwCheck.error || "Check your password entries.",
+      });
+      return;
+    }
+    if (profile.passwordHash && !currentPass) {
+      setStatus({ kind: "error", text: "Enter your current password first." });
       return;
     }
     if (profile.passwordHash && profile.passwordHash.startsWith("pbkdf2_sha256$")) {
       const ok = await verifyPassword(currentPass, profile.passwordHash);
       if (!ok) {
-        setStatus("Current password did not match.");
+        setStatus({ kind: "error", text: "Current password did not match." });
         return;
+      }
+    }
+    let syncedRemote = false;
+    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+    if (apiBase && syncState?.optInEnabled) {
+      try {
+        await setProfilePasswordRemote(
+          profile.id,
+          newPass,
+          currentPass || undefined,
+          confirmPass
+        );
+        syncedRemote = true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Server update failed";
+        if (msg.includes("(401)") || msg.includes("(400)") || msg.includes("(422)")) {
+          setStatus({ kind: "error", text: "Current password was rejected or passwords did not match." });
+          return;
+        }
       }
     }
     const hash = await hashPassword(newPass);
     onUpdateProfile({ ...profile, passwordHash: hash });
     setCurrentPass("");
     setNewPass("");
-    setStatus("Password updated.");
+    setConfirmPass("");
+    setShowCurrentPass(false);
+    setShowNewPass(false);
+    setShowConfirmPass(false);
+    setStatus({
+      kind: "ok",
+      text: syncedRemote ? "Password updated and synced to cloud." : "Password updated locally.",
+    });
   };
 
   const syncOptIn = Boolean(syncState?.optInEnabled);
@@ -293,24 +334,115 @@ export function PlusProfileModal({
                 {profile.passwordHash ? "Change profile password" : "Set profile password"}
               </label>
               {profile.passwordHash && (
-                <input
-                  type="password"
-                  value={currentPass}
-                  onChange={(e) => setCurrentPass(e.target.value)}
-                  placeholder="Current password"
-                  className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    id="ht-modal-current-pw"
+                    type={showCurrentPass ? "text" : "password"}
+                    value={currentPass}
+                    onChange={(e) => {
+                      setCurrentPass(e.target.value);
+                      setStatus(null);
+                    }}
+                    autoComplete="current-password"
+                    placeholder="Current password"
+                    className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showCurrentPass ? "Hide current password" : "Show current password"}
+                    onClick={() => setShowCurrentPass((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+                  >
+                    {showCurrentPass ? "Hide" : "Show"}
+                  </button>
+                </div>
               )}
-              <input
-                type="password"
-                value={newPass}
-                onChange={(e) => setNewPass(e.target.value)}
-                placeholder="New password (1–128 chars)"
-                className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
-              />
+              <div className="relative">
+                <input
+                  id="ht-modal-new-pw"
+                  type={showNewPass ? "text" : "password"}
+                  value={newPass}
+                  onChange={(e) => {
+                    setNewPass(e.target.value);
+                    setStatus(null);
+                  }}
+                  autoComplete="new-password"
+                  maxLength={128}
+                  placeholder="New password (1–128 chars)"
+                  className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                />
+                <button
+                  type="button"
+                  aria-label={showNewPass ? "Hide new password" : "Show new password"}
+                  onClick={() => setShowNewPass((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+                >
+                  {showNewPass ? "Hide" : "Show"}
+                </button>
+              </div>
+              {pwCheck.strength && (
+                <div className="flex items-center justify-between text-[11px]">
+                  <span
+                    className={
+                      pwCheck.strength.level === "strong"
+                        ? "font-medium text-[#63b58b]"
+                        : pwCheck.strength.level === "fair"
+                          ? "font-medium text-[#c9a461]"
+                          : "font-medium text-[#f07e5d]"
+                    }
+                  >
+                    Strength: {pwCheck.strength.label}
+                  </span>
+                  <span className="text-[#8f877b]">{pwCheck.strength.hint}</span>
+                </div>
+              )}
+              <div className="relative">
+                <input
+                  id="ht-modal-confirm-pw"
+                  type={showConfirmPass ? "text" : "password"}
+                  value={confirmPass}
+                  onChange={(e) => {
+                    setConfirmPass(e.target.value);
+                    setStatus(null);
+                  }}
+                  autoComplete="new-password"
+                  maxLength={128}
+                  placeholder="Confirm new password"
+                  aria-invalid={Boolean(confirmPass.length > 0 && !pwCheck.matches)}
+                  aria-describedby="ht-modal-pw-match"
+                  className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                />
+                <button
+                  type="button"
+                  aria-label={showConfirmPass ? "Hide confirm password" : "Show confirm password"}
+                  onClick={() => setShowConfirmPass((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+                >
+                  {showConfirmPass ? "Hide" : "Show"}
+                </button>
+              </div>
+              {(newPass.length > 0 || confirmPass.length > 0) && (
+                <p
+                  id="ht-modal-pw-match"
+                  className={`text-xs ${
+                    pwCheck.matches
+                      ? "text-[#63b58b]"
+                      : confirmPass.length > 0
+                        ? "text-[#f07e5d]"
+                        : "text-[#8f877b]"
+                  }`}
+                >
+                  {pwCheck.matches
+                    ? "Passwords match."
+                    : confirmPass.length > 0
+                      ? "Passwords do not match."
+                      : "Re-enter the new password to confirm."}
+                </p>
+              )}
               <button
                 type="submit"
-                className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
+                disabled={!pwCheck.valid || (Boolean(profile.passwordHash) && !currentPass)}
+                className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b] disabled:opacity-50"
               >
                 Update Password
               </button>
@@ -329,8 +461,13 @@ export function PlusProfileModal({
         )}
 
         {status && (
-          <p className="mt-3 rounded-lg bg-[#141210] px-3 py-2 text-xs text-[#63b58b]">
-            {status}
+          <p
+            role={status.kind === "error" ? "alert" : "status"}
+            className={`mt-3 rounded-lg bg-[#141210] px-3 py-2 text-xs ${
+              status.kind === "error" ? "text-[#f07e5d]" : "text-[#63b58b]"
+            }`}
+          >
+            {status.text}
           </p>
         )}
       </div>

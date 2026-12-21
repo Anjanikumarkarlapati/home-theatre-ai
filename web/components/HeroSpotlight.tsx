@@ -2,7 +2,7 @@
 
 import React from "react";
 import { OttLogo } from "@/components/OttLogo";
-import { resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
+import { normalizeOttKey, resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -32,7 +32,13 @@ export function HeroSpotlight({
   const ott = assessIndianOttAvailability(movie, preferredPlatform);
   const actions = resolveMovieOttActions(movie);
   const primaryAction = ott.availableInIndia
-    ? actions.find((a) => a.platform === ott.primaryPlatform) || actions[0] || null
+    ? actions.find(
+        (a) =>
+          a.platform === ott.primaryPlatform ||
+          (ott.primaryPlatform && normalizeOttKey(a.platform) === normalizeOttKey(ott.primaryPlatform))
+      ) ||
+      actions[0] ||
+      null
     : null;
   const trailerUrl = resolveTrailerUrl(movie);
   const playLabel = primaryAction ? `Play on ${primaryAction.shortLabel}` : "Watch Trailer";

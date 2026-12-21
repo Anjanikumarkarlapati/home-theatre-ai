@@ -45,6 +45,15 @@ export function startNativeVoiceSearch(): boolean {
   }
 }
 
+const SAFE_TV_SCHEME_RE =
+  /^(https|netflix|primevideo|hotstar|aha|zee5|sonyliv|sunnxt|intent|vnd\.youtube):/i;
+
+export function isSafeTvDeepLink(url: string | undefined | null): boolean {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  return Boolean(trimmed) && SAFE_TV_SCHEME_RE.test(trimmed);
+}
+
 export function launchOttDeepLink(
   platform: string,
   pkg: string | undefined,
@@ -53,8 +62,7 @@ export function launchOttDeepLink(
 ): boolean {
   const cleanedWebUrl = (webUrl || "").trim();
   if (!cleanedWebUrl || !/^https:\/\//i.test(cleanedWebUrl)) return false;
-  const safeTvUrl =
-    typeof tvUrl === "string" && !/^\s*(javascript|data):/i.test(tvUrl) ? tvUrl.trim() : "";
+  const safeTvUrl = isSafeTvDeepLink(tvUrl) ? tvUrl!.trim() : "";
 
   if (typeof window !== "undefined" && window.HTAndroidBridge?.launchOtt) {
     try {
@@ -62,6 +70,14 @@ export function launchOttDeepLink(
       return true;
     } catch {
       // fall through to browser navigation
+    }
+  }
+  if (typeof window !== "undefined" && typeof window.open === "function") {
+    try {
+      const opened = window.open(cleanedWebUrl, "_blank", "noopener,noreferrer");
+      if (opened !== null) return true;
+    } catch {
+      // fall through to anchor click fallback
     }
   }
   if (typeof document !== "undefined" && document.body) {
@@ -73,10 +89,6 @@ export function launchOttDeepLink(
     document.body.appendChild(a);
     a.click();
     a.remove();
-    return true;
-  }
-  if (typeof window !== "undefined" && typeof window.open === "function") {
-    window.open(cleanedWebUrl, "_blank", "noopener,noreferrer");
     return true;
   }
   return false;

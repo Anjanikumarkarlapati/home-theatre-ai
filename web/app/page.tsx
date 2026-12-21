@@ -16,12 +16,15 @@ import { SearchResultsStage } from "@/components/SearchResultsStage";
 import { SidebarNav } from "@/components/SidebarNav";
 import { SmartSearchBox } from "@/components/SmartSearchBox";
 import { TasteHomeShelf } from "@/components/TasteHomeShelf";
+import { VoiceAssistantModal } from "@/components/VoiceAssistantModal";
 import {
   fetchCatalogLanguage,
   fetchCatalogMeta,
   postEventsBatch,
   postImpressionsBatch,
+  smartSearchCatalog,
   withBasePath,
+  type SmartSearchApiResponse,
 } from "@/lib/apiClient";
 import { logoutSession } from "@/lib/authClient";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
@@ -123,6 +126,9 @@ export default function HomePage() {
   const [undoDismiss, setUndoDismiss] = useState<{ movie: Movie } | null>(null);
   const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [remoteSearch, setRemoteSearch] = useState<SmartSearchApiResponse | null>(null);
+  const [remoteSearchLoading, setRemoteSearchLoading] = useState(false);
 
   const lastFocusedCardRef = useRef<number | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -479,74 +485,8 @@ export default function HomePage() {
       setPairOpen(true);
       return;
     }
-
-    if (isListeningVoice && speechRecRef.current) {
-      try {
-        speechRecRef.current.stop();
-      } catch {
-        // ignore
-      }
-      setIsListeningVoice(false);
-      return;
-    }
-
-    const SpeechRec =
-      (
-        window as unknown as {
-          SpeechRecognition?: new () => SpeechRecInstance;
-          webkitSpeechRecognition?: new () => SpeechRecInstance;
-        }
-      ).SpeechRecognition ||
-      (
-        window as unknown as {
-          webkitSpeechRecognition?: new () => SpeechRecInstance;
-        }
-      ).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      showVoiceToast("Voice mic is not supported in this browser — type in the search bar instead.");
-      const input =
-        document.getElementById("ht-mobile-search") || document.getElementById("ht-sidebar-search");
-      input?.focus();
-      return;
-    }
-
-    try {
-      const rec = new SpeechRec();
-      rec.lang = "en-IN";
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onstart = () => {
-        setIsListeningVoice(true);
-        showVoiceToast("Listening on your device mic… speak a movie, cast, or mood.", 6000);
-      };
-      rec.onend = () => {
-        setIsListeningVoice(false);
-        speechRecRef.current = null;
-      };
-      rec.onerror = (ev) => {
-        setIsListeningVoice(false);
-        speechRecRef.current = null;
-        if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
-          showVoiceToast("Microphone access was blocked. Allow mic permission in your browser settings.");
-        } else {
-          showVoiceToast("Could not hear speech. Tap the mic to try again or type your search.");
-        }
-      };
-      rec.onresult = (ev) => {
-        const text = (ev.results?.[0]?.[0]?.transcript || "").trim();
-        if (text) {
-          setSearchQuery(text);
-          showVoiceToast(`Searching for "${text}"`, 2500);
-        }
-      };
-      speechRecRef.current = rec;
-      rec.start();
-    } catch {
-      setIsListeningVoice(false);
-      showVoiceToast("Could not start your device microphone. Try typing in search.");
-    }
-  }, [deviceProfile.voiceMode, isListeningVoice, showVoiceToast]);
+    setAssistantOpen(true);
+  }, [deviceProfile.voiceMode]);
 
   // Register Android TV WebView callbacks
   useEffect(() => {
@@ -756,6 +696,49 @@ export default function HomePage() {
       }),
     [activeCatalog, searchQuery, activeLang, activePlatform, activeMood, activeProfile]
   );
+
+  // Debounced full-DB + Gemini LLM + TMDB internet fallback search when local hits are weak or missing
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setRemoteSearch(null);
+      setRemoteSearchLoading(false);
+      return;
+    }
+    const topLocal = smartSearchResult.directMatches[0];
+    if (topLocal && topLocal.score >= 85) {
+      setRemoteSearch(null);
+      setRemoteSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setRemoteSearchLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await smartSearchCatalog(q, {
+          lang: activeLang,
+          limit: 16,
+          useLlm: true,
+          useInternet: true,
+        });
+        if (!cancelled) {
+          setRemoteSearch(res);
+        }
+      } catch {
+        if (!cancelled) {
+          setRemoteSearch(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setRemoteSearchLoading(false);
+        }
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, activeLang, smartSearchResult.directMatches]);
 
   const filteredMovies = useMemo(() => {
     const q = searchQuery.trim();
@@ -1173,11 +1156,14 @@ export default function HomePage() {
               {searchQuery.trim().length >= 2 && (
                 <SearchResultsStage
                   result={smartSearchResult}
+                  remoteSearch={remoteSearch}
+                  remoteLoading={remoteSearchLoading}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
                   onApplyQuery={setSearchQuery}
                   onClearSearch={() => setSearchQuery("")}
                   onOpenMovie={(m, surface, pos) => openMovie(m, surface, pos)}
+                  onOpenAssistant={() => setAssistantOpen(true)}
                   onDismissMovie={handleDismissMovie}
                   onFocusStart={(surface, id, pos) =>
                     trackerRef.current?.onFocusStart(surface, id, pos)
@@ -1482,6 +1468,27 @@ export default function HomePage() {
         isTv={deviceProfile.isTv}
         onClose={() => setPairOpen(false)}
       />
+
+      <VoiceAssistantModal
+        open={assistantOpen}
+        catalog={activeCatalog}
+        activeLang={activeLang}
+        activePlatform={activePlatform}
+        onClose={() => setAssistantOpen(false)}
+        onOpenMovie={(m) => openMovie(m, "assistant", 0)}
+        onApplySearch={(q) => setSearchQuery(q)}
+      />
+
+      <button
+        type="button"
+        id="ht-assistant-fab"
+        aria-label="Open Gemini Voice Assistant"
+        onClick={() => setAssistantOpen(true)}
+        className="fixed bottom-24 right-4 z-40 hidden items-center gap-2 rounded-full border border-[#e66c49]/60 bg-[#1b1916] px-4 py-2.5 text-xs font-semibold text-[#f0ebe1] shadow-lg hover:border-[#e66c49] hover:bg-[#25221d] md:bottom-6 md:right-6 md:inline-flex"
+      >
+        <span aria-hidden="true">🎙</span>
+        <span>Voice Assistant</span>
+      </button>
     </div>
   );
 }

@@ -17,6 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError
 
 from backend.auth_tokens import ACCESS_TOKEN_TYP, REMOTE_TOKEN_TYP, decode_access_token
+from backend.cache import app_cache
 from backend.config import get_settings
 from backend.db import get_conn
 
@@ -119,7 +120,13 @@ class SlidingWindowRateLimiter:
             bucket.append(ts)
 
     def hit(self, client_ip: str, scope_key: str, now: float | None = None) -> None:
-        """Check and immediately count a request (for non-failure endpoints like /open-session)."""
+        """Check and immediately count a request (Redis atomic window first, then memory fallback)."""
+        redis_key = self._db_bucket_key(client_ip, scope_key)
+        count = app_cache.incr_window(redis_key, self.window_seconds)
+        if count is not None:
+            if count > self.max_attempts:
+                self._raise_429(self.window_seconds)
+            return
         self.check(client_ip, scope_key, now=now)
         self.record_failure(client_ip, scope_key, now=now)
 
@@ -222,6 +229,8 @@ login_rate_limiter = SlidingWindowRateLimiter(max_attempts=5, window_seconds=900
 open_session_rate_limiter = SlidingWindowRateLimiter(max_attempts=15, window_seconds=300, namespace="open_session")
 pair_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=900, namespace="pair")
 refresh_rate_limiter = SlidingWindowRateLimiter(max_attempts=30, window_seconds=300, namespace="refresh")
+smart_search_rate_limiter = SlidingWindowRateLimiter(max_attempts=30, window_seconds=60, namespace="smart_search")
+assistant_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=60, namespace="assistant")
 
 
 def _extract_origin(request: Request) -> str | None:

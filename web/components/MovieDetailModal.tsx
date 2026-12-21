@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef } from "react";
 import { OttLogo } from "@/components/OttLogo";
-import { resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
+import { normalizeOttKey, resolveMovieOttActions, resolveTrailerUrl } from "@/lib/ottPlatforms";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -103,7 +103,13 @@ export function MovieDetailModal({
   const ott = assessIndianOttAvailability(movie, preferredPlatform);
   const allOttActions = ott.availableInIndia ? resolveMovieOttActions(movie) : [];
   const primaryAction = ott.availableInIndia
-    ? allOttActions.find((a) => a.platform === ott.primaryPlatform) || allOttActions[0] || null
+    ? allOttActions.find(
+        (a) =>
+          a.platform === ott.primaryPlatform ||
+          (ott.primaryPlatform && normalizeOttKey(a.platform) === normalizeOttKey(ott.primaryPlatform))
+      ) ||
+      allOttActions[0] ||
+      null
     : null;
   const secondaryActions = primaryAction
     ? allOttActions.filter((a) => a.platform !== primaryAction.platform)

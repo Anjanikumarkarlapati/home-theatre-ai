@@ -43,6 +43,9 @@ class Settings:
     refresh_token_ttl_days: int = 30
     refresh_grace_seconds: int = 5
     pairing_code_ttl_seconds: int = 300
+    redis_url: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    tmdb_api_key: str = ""
     app_title: str = "Home Theatre AI API"
     app_version: str = "2.0.0"
 
@@ -71,6 +74,7 @@ class Settings:
 
         cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(env != "local"))
         origins = [o for o in _parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)) if o != "*"]
+        gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 
         return cls(
             database_url=os.getenv("DATABASE_URL", "").strip(),
@@ -80,6 +84,9 @@ class Settings:
             cookie_secure=cookie_secure,
             jwt_issuer=os.getenv("HT_JWT_ISSUER", "home-theatre-ai").strip() or "home-theatre-ai",
             jwt_audience=os.getenv("HT_JWT_AUDIENCE", "home-theatre-ai-clients").strip() or "home-theatre-ai-clients",
+            redis_url=os.getenv("REDIS_URL", "").strip(),
+            gemini_model=gemini_model,
+            tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),
         )
 
 

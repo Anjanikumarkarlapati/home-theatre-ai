@@ -15,7 +15,6 @@
 //
 // Required environment (set with: supabase secrets set ...):
 //   AGENTPHONE_WEBHOOK_SECRET  shared secret; send via x-webhook-secret header
-//                              (preferred) or ?secret=<value> query param
 //   HT_PAIRING_CODE            the 4-digit pairing code (4 digits). For the
 //                              hotline, the TV side must use the SAME fixed
 //                              code: set voiceConfig.fixedCode in
@@ -25,7 +24,8 @@
 // Deploy:
 //   supabase functions deploy agentphone-webhook --no-verify-jwt
 // Then set the AgentPhone project webhook URL to:
-//   https://<project-ref>.supabase.co/functions/v1/agentphone-webhook?secret=<AGENTPHONE_WEBHOOK_SECRET>
+//   https://<project-ref>.supabase.co/functions/v1/agentphone-webhook
+// Configure AgentPhone to send AGENTPHONE_WEBHOOK_SECRET in x-webhook-secret.
 //
 // Notes:
 // - Voice webhooks MUST return a JSON object with a "text" field (AgentPhone
@@ -112,9 +112,8 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // --- Gate 1: constant-time shared-secret check (header preferred, ?secret= supported) ---
-  const url = new URL(req.url);
-  const got = (req.headers.get("x-webhook-secret") ?? url.searchParams.get("secret") ?? "").trim();
+  // --- Gate 1: constant-time shared-secret check (header only; URLs are commonly logged) ---
+  const got = (req.headers.get("x-webhook-secret") ?? "").trim();
   const expected = (Deno.env.get("AGENTPHONE_WEBHOOK_SECRET") ?? "").trim();
   if (!(await constantTimeSecretEqual(got, expected))) {
     return new Response(JSON.stringify({ error: "unauthorized" }), {

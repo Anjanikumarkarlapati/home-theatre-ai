@@ -20,6 +20,40 @@ logger = logging.getLogger("home_theatre_api")
 _MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB (covers max 500-event batch at 4 KiB/event)
 
 
+class _RequestBodyTooLarge(Exception):
+    pass
+
+
+class RequestBodyLimitMiddleware:
+    """Enforce the request body limit while receiving, including chunked requests."""
+
+    def __init__(self, app, max_bytes: int = _MAX_REQUEST_BODY_BYTES):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        received = 0
+
+        async def bounded_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise _RequestBodyTooLarge
+            return message
+
+        try:
+            await self.app(scope, bounded_receive, send)
+        except _RequestBodyTooLarge:
+            response = JSONResponse(status_code=413, content={"detail": "Request payload is too large."})
+            await response(scope, receive, send)
+
+
 def _sanitize_json(value: object) -> object:
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
@@ -49,6 +83,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
     )
+    app.add_middleware(RequestBodyLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,

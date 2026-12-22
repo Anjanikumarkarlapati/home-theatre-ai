@@ -15,6 +15,8 @@ After each role change, run `python tools/audit_neon_security.py` with the inten
 
 Owner decisions required before enabling: private bucket/account, encryption method and key custody, retention policy, alert destination, production project URL, and whether provider-side snapshots are affordable. Keep secrets in the hosting secret manager, outside the repository and backup bucket.
 
+The prepared runner is `tools/backup_postgres_s3.sh`. It requires `pg_dump`, `age`, and AWS CLI v2 plus `DATABASE_URL`, `AGE_RECIPIENT`, `S3_BACKUP_URI`, and `S3_KMS_KEY_ID`. Configure AWS credentials using the approved workload identity mechanism in the scheduler; do not place long-lived access keys in the script. The script pipes the dump directly into `age`, uploads only ciphertext and a metadata manifest, and uses S3 SSE-KMS as an additional storage layer. It does not configure lifecycle retention or alerts. `tools/restore_postgres_s3.sh` verifies the encrypted object against its manifest and restores by stream into an explicitly acknowledged isolated, blank target; it never uses `--clean` or `--create`. Neither script has been run.
+
 Suggested job contract:
 
 - Run daily, with one encrypted custom-format `pg_dump` per database.
@@ -35,4 +37,4 @@ Run quarterly and before the first production household migration. Neon PITR rec
 
 ## Current limitations
 
-The current schema has profile ownership only. It has no authenticated household/member identity to map existing profiles. Adding tenant columns and enforcing RLS before an explicit identity claim/import flow would either deny existing access or guess ownership. No tenant migration is included or safe to run yet. The current DB URL also cannot establish separate production credentials from this checkout. These account and identity prerequisites remain blocking.
+The owner has confirmed that all existing profiles belong to one household. `tools/report_household_backfill.py` is a read-only aggregate preflight for that mapping; run it against an isolated Neon branch and review the counts before migration design approval. It never prints profile IDs or personal row values. The current schema still has no authenticated household/member identity or device/invite lifecycle. Adding tenant columns and enforcing RLS before the API resolves a verified household for each signed-in member would either deny existing access or leave RLS context unset. No tenant migration is included or safe to run yet. The current DB URL also cannot establish separate production credentials from this checkout. These account and identity prerequisites remain blocking.

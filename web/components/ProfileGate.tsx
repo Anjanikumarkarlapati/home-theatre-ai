@@ -373,9 +373,14 @@ export function ProfileGate({
                         Primary
                       </span>
                     )}
+                    {p.id.startsWith("google-") && (
+                      <span className="text-xs font-medium text-[#63b58b]">
+                        Google account
+                      </span>
+                    )}
                   </div>
                 </button>
-                {!p.passwordHash && onUpdateProfile && (
+                {!p.passwordHash && !p.id.startsWith("google-") && onUpdateProfile && (
                   <button
                     type="button"
                     data-set-pw-profile={p.id}

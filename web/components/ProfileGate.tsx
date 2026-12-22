@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
-import { AuthError, loginProfile, openUnpasswordedSession } from "@/lib/authClient";
+import { AuthError, loginProfile } from "@/lib/authClient";
 import { isNeonAuthConfigured, signInWithGoogle } from "@/lib/neonAuth";
 import {
   createProfile,
@@ -113,10 +113,6 @@ export function ProfileGate({
     setShowAdd(false);
     setSettingPwFor(null);
     if (!p.passwordHash) {
-      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-      if (apiBase) {
-        void openUnpasswordedSession(p.id).catch(() => undefined);
-      }
       onUnlock(p);
       return;
     }

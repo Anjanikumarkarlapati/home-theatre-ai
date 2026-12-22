@@ -224,24 +224,6 @@ export async function loginProfile(
   return parseTokenResponse(data, "Login");
 }
 
-export async function openUnpasswordedSession(profileId: string): Promise<AuthTokenResponse> {
-  const cleanId = profileId.trim();
-  if (!cleanId) throw new AuthError("Profile ID is required", 400);
-  const res = await fetch(`${getAuthApiBase()}/api/v1/auth/open-session`, {
-    method: "POST",
-    mode: "cors",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...CSRF_HEADER,
-    },
-    body: JSON.stringify({ profile_id: cleanId }),
-  });
-  if (!res.ok) throw new AuthError(`Open session failed (${res.status})`, res.status);
-  const data = (await res.json()) as Partial<AuthTokenResponse>;
-  return parseTokenResponse(data, "Open session");
-}
-
 export async function logoutSession(): Promise<void> {
   try {
     await fetch(`${getAuthApiBase()}/api/v1/auth/logout`, {

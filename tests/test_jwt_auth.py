@@ -13,7 +13,6 @@ from backend.auth_deps import (
     Principal,
     SlidingWindowRateLimiter,
     login_rate_limiter,
-    open_session_rate_limiter,
     pair_rate_limiter,
     require_principal,
 )
@@ -113,11 +112,10 @@ def test_bounded_rate_limiter_enforces_429_and_evicts_old_keys() -> None:
     assert len(limiter._attempts) <= 4
 
 
-def test_open_session_and_pair_rate_limiting_and_event_scoping(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_open_session_removed_and_pair_rate_limiting_and_event_scoping(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HT_ENV", "test")
     monkeypatch.setenv("HT_JWT_SECRET", "test-secret-key-at-least-32-bytes-long-0003")
     login_rate_limiter.clear_all()
-    open_session_rate_limiter.clear_all()
     pair_rate_limiter.clear_all()
 
     class _DummyCursor:
@@ -148,16 +146,12 @@ def test_open_session_and_pair_rate_limiting_and_event_scoping(monkeypatch: pyte
     app.dependency_overrides[get_conn] = lambda: _DummyConn()
     client = TestClient(app)
 
-    # /open-session enforces rate limit (15 / 300s)
-    statuses = []
-    for _ in range(16):
-        r = client.post(
-            "/api/v1/auth/open-session",
-            json={"profile_id": "kids"},
-            headers={"X-Requested-With": "HomeTheatreAI"},
-        )
-        statuses.append(r.status_code)
-    assert 429 in statuses
+    # Credential-free session creation must not remain routable.
+    assert client.post(
+        "/api/v1/auth/open-session",
+        json={"profile_id": "kids"},
+        headers={"X-Requested-With": "HomeTheatreAI"},
+    ).status_code == 404
 
     # /pair enforces rate limit on repeated invalid pairing codes (10 / 900s)
     pair_statuses = []
@@ -194,7 +188,6 @@ def test_open_session_and_pair_rate_limiting_and_event_scoping(monkeypatch: pyte
     )
     assert spoof.status_code == 403
     login_rate_limiter.clear_all()
-    open_session_rate_limiter.clear_all()
     pair_rate_limiter.clear_all()
 
 

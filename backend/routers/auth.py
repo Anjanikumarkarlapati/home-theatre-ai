@@ -16,7 +16,6 @@ from backend.auth_deps import (
     login_ip_rate_limiter,
     login_rate_limiter,
     logout_rate_limiter,
-    open_session_rate_limiter,
     pair_global_rate_limiter,
     pair_rate_limiter,
     pairing_code_rate_limiter,
@@ -39,7 +38,6 @@ from backend.schemas import (
     AuthProfileSummary,
     AuthTokenResponse,
     LoginRequest,
-    OpenSessionRequest,
     PairExchangeRequest,
     PairingCodeResponse,
 )
@@ -203,45 +201,6 @@ def login_profile(
         conn.commit()
     login_rate_limiter.reset_db(conn, ip, body.profile_id)
     return payload
-
-
-@router.post("/open-session", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])
-def open_unpassworded_session(
-    body: OpenSessionRequest,
-    request: Request,
-    response: Response,
-    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
-) -> dict[str, Any]:
-    """Issue a scoped `auth_level=open` session ONLY for profiles without a password."""
-    cfg = get_settings()
-    ip = _client_ip(request)
-    open_session_rate_limiter.hit_db(conn, ip, body.profile_id)
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, password_hash, COALESCE(token_version, 1) AS token_version FROM public.profiles WHERE id = %s",
-            (body.profile_id,),
-        )
-        row = cur.fetchone()
-        if not row:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found.")
-        if row.get("password_hash"):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Password is required for this profile.",
-            )
-
-        payload = _issue_session(
-            cur,
-            response,
-            body.profile_id,
-            int(row.get("token_version") or 1),
-            body.device_label,
-            cfg,
-            scopes=OPEN_PROFILE_SCOPES,
-            auth_level="open",
-        )
-        conn.commit()
-        return payload
 
 
 @router.post("/refresh", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])

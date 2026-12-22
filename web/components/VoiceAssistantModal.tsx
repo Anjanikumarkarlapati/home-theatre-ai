@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { askVoiceAssistant, type SmartSearchApiItem } from "@/lib/apiClient";
+import {
+  askVoiceAssistant,
+  parseConversationalIntent,
+  streamConversationalReply,
+  synthesizeConversationalReply,
+  transcribeConversationalAudio,
+  type SmartSearchApiItem,
+} from "@/lib/apiClient";
 import { buildFallbackOttUrl, resolveMovieOttActions } from "@/lib/ottPlatforms";
 import { searchMoviesWithNearby } from "@/lib/smartSearch";
 import { launchOttDeepLink } from "@/lib/tvBridge";
@@ -88,7 +95,66 @@ export function VoiceAssistantModal({
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const recRef = useRef<SpeechRecInstance | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordStartRef = useRef<number>(0);
+  const recordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const constraintsRef = useRef<Record<string, unknown>>({});
   const endRef = useRef<HTMLDivElement>(null);
+
+  const stopAudioPlayback = useCallback(() => {
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.src = "";
+      } catch {
+        // ignore
+      }
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(audioUrlRef.current);
+      } catch {
+        // ignore
+      }
+      audioUrlRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const stopMediaRecording = useCallback(() => {
+    if (recordTimerRef.current) {
+      clearTimeout(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+      try {
+        mediaRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      mediaStreamRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -97,6 +163,10 @@ export function VoiceAssistantModal({
       } catch {
         // ignore
       }
+      stopMediaRecording();
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+      stopAudioPlayback();
       setListening(false);
       setInterimText("");
       return;
@@ -109,7 +179,7 @@ export function VoiceAssistantModal({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, stopAudioPlayback, stopMediaRecording]);
 
   useEffect(() => {
     return () => {
@@ -118,34 +188,55 @@ export function VoiceAssistantModal({
       } catch {
         // ignore
       }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // ignore
-        }
-      }
+      stopMediaRecording();
+      streamAbortRef.current?.abort();
+      stopAudioPlayback();
     };
-  }, []);
+  }, [stopAudioPlayback, stopMediaRecording]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
+  const speakBrowserFallback = useCallback((text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "en-IN";
+      utter.rate = 1.02;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore synthesis failures
+    }
+  }, []);
+
   const speak = useCallback(
-    (text: string) => {
-      if (!speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = "en-IN";
-        utter.rate = 1.02;
-        window.speechSynthesis.speak(utter);
-      } catch {
-        // ignore synthesis failures
+    async (text: string) => {
+      if (!speakReplies || typeof window === "undefined" || !text.trim()) return;
+      stopAudioPlayback();
+      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+      if (apiBase) {
+        try {
+          const blob = await synthesizeConversationalReply(text.slice(0, 600));
+          const url = URL.createObjectURL(blob);
+          audioUrlRef.current = url;
+          const audio = new Audio(url);
+          audioRef.current = audio;
+          audio.onended = () => stopAudioPlayback();
+          audio.onerror = () => {
+            stopAudioPlayback();
+            speakBrowserFallback(text);
+          };
+          await audio.play();
+          return;
+        } catch {
+          stopAudioPlayback();
+        }
       }
+      speakBrowserFallback(text);
     },
-    [speakReplies]
+    [speakReplies, stopAudioPlayback, speakBrowserFallback]
   );
 
   const sendMessage = useCallback(
@@ -174,6 +265,109 @@ export function VoiceAssistantModal({
         if (!apiBase) {
           throw new Error("API URL not configured");
         }
+
+        // Build compact multi-turn context for NLU follow-up merging
+        const recentTurns: Array<{ query: string; reply: string }> = [];
+        const priorMessages = messages.filter((m) => m.id !== "welcome").slice(-6);
+        for (let i = 0; i < priorMessages.length; i++) {
+          if (priorMessages[i].role === "user") {
+            const replyMsg = priorMessages[i + 1]?.role === "assistant" ? priorMessages[i + 1].content : "";
+            recentTurns.push({
+              query: priorMessages[i].content.slice(0, 200),
+              reply: replyMsg.slice(0, 200),
+            });
+          }
+        }
+
+        // 1) Try server NLU + local/server search + streaming NLG reply
+        let constraints: Record<string, unknown> = { ...constraintsRef.current };
+        let nluUsed = false;
+        try {
+          const parsed = await parseConversationalIntent({
+            query: text,
+            previous: constraintsRef.current,
+            turns: recentTurns.slice(-3),
+          });
+          if (parsed && typeof parsed === "object") {
+            constraints = parsed;
+            constraintsRef.current = parsed;
+            nluUsed = true;
+          }
+        } catch {
+          // Proceed to assistant chat endpoint or local fallback if NLU is unavailable
+        }
+
+        if (nluUsed) {
+          const localForNlg = searchMoviesWithNearby(catalog, text, {
+            activeLang,
+            activePlatform,
+            directLimit: 8,
+            nearbyLimit: 0,
+          });
+          const mappedItems = localForNlg.directMatches.map((d) =>
+            toApiItemFromMovie(d.movie, d.matchReason)
+          );
+          const streamId = `a-${Date.now()}`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: streamId,
+              role: "assistant",
+              content: "",
+              items: mappedItems,
+              llmUsed: true,
+              notFound: mappedItems.length === 0,
+            },
+          ]);
+
+          const controller = new AbortController();
+          streamAbortRef.current?.abort();
+          streamAbortRef.current = controller;
+
+          let streamed = "";
+          try {
+            await streamConversationalReply(
+              {
+                query: text,
+                constraints,
+                results: mappedItems.slice(0, 12).map((it) => ({
+                  title: it.title,
+                  year: it.year,
+                  lang: it.lang_code,
+                  genres: it.genres,
+                  platforms: it.platforms,
+                  reason: it.match_reason,
+                })),
+              },
+              (chunk) => {
+                streamed += chunk;
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === streamId ? { ...m, content: streamed } : m))
+                );
+              },
+              controller.signal
+            );
+            if (!streamed.trim()) {
+              streamed =
+                mappedItems.length > 0
+                  ? `Here are the closest matches I found for "${text}".`
+                  : `No movie matching "${text}" was found in your catalog right now.`;
+              setMessages((prev) =>
+                prev.map((m) => (m.id === streamId ? { ...m, content: streamed } : m))
+              );
+            }
+            void speak(streamed);
+            return;
+          } catch {
+            // Fall through to non-streaming assistant chat if SSE stream fails
+            setMessages((prev) => prev.filter((m) => m.id !== streamId));
+          } finally {
+            if (streamAbortRef.current === controller) {
+              streamAbortRef.current = null;
+            }
+          }
+        }
+
         const res = await askVoiceAssistant({
           message: text,
           history,
@@ -190,7 +384,7 @@ export function VoiceAssistantModal({
           notFound: !res.found,
         };
         setMessages((prev) => [...prev, assistantTurn]);
-        speak(res.reply);
+        void speak(res.reply);
       } catch {
         // Offline / unauthenticated fallback: full local catalog search
         const local = searchMoviesWithNearby(catalog, text, {
@@ -235,91 +429,179 @@ export function VoiceAssistantModal({
   );
 
   const toggleMic = useCallback(() => {
-    if (listening && recRef.current) {
-      try {
-        recRef.current.stop();
-      } catch {
-        // ignore
+    if (listening) {
+      if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+        stopMediaRecording();
+        setListening(false);
+        return;
+      }
+      if (recRef.current) {
+        try {
+          recRef.current.stop();
+        } catch {
+          // ignore
+        }
       }
       setListening(false);
       return;
     }
 
-    const SpeechRec =
-      (
-        window as unknown as {
-          SpeechRecognition?: new () => SpeechRecInstance;
-          webkitSpeechRecognition?: new () => SpeechRecInstance;
-        }
-      ).SpeechRecognition ||
-      (
-        window as unknown as {
-          webkitSpeechRecognition?: new () => SpeechRecInstance;
-        }
-      ).webkitSpeechRecognition;
+    const startBrowserSpeech = () => {
+      const SpeechRec =
+        (
+          window as unknown as {
+            SpeechRecognition?: new () => SpeechRecInstance;
+            webkitSpeechRecognition?: new () => SpeechRecInstance;
+          }
+        ).SpeechRecognition ||
+        (
+          window as unknown as {
+            webkitSpeechRecognition?: new () => SpeechRecInstance;
+          }
+        ).webkitSpeechRecognition;
 
-    if (!SpeechRec) {
-      setStatusNote("Browser mic is not supported here. Type your movie question below.");
+      if (!SpeechRec) {
+        setStatusNote("Browser mic is not supported here. Type your movie question below.");
+        return;
+      }
+
+      try {
+        const rec = new SpeechRec();
+        rec.lang = "en-IN";
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        let latestTranscript = "";
+        let finalSent = false;
+        rec.onstart = () => {
+          setListening(true);
+          setInterimText("");
+          setStatusNote("Listening… speak a movie title, partial name, or mood.");
+        };
+        rec.onresult = (ev) => {
+          let transcript = "";
+          let isFinal = false;
+          for (let i = 0; i < ev.results.length; i++) {
+            const res = ev.results[i];
+            const chunk = res?.[0]?.transcript || "";
+            transcript += chunk;
+            if (res?.isFinal) isFinal = true;
+          }
+          latestTranscript = transcript.trim().slice(0, 300);
+          setInterimText(latestTranscript);
+          if (isFinal && latestTranscript && !finalSent) {
+            finalSent = true;
+            setListening(false);
+            try {
+              rec.stop();
+            } catch {
+              // ignore
+            }
+            void sendMessage(latestTranscript);
+          }
+        };
+        rec.onerror = (ev) => {
+          setListening(false);
+          recRef.current = null;
+          if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+            setStatusNote("Microphone permission was blocked. Enable it in browser settings or type below.");
+          } else {
+            setStatusNote("Could not hear speech clearly. Tap the mic to retry.");
+          }
+        };
+        rec.onend = () => {
+          setListening(false);
+          recRef.current = null;
+          if (latestTranscript && !finalSent && !loading) {
+            setInput(latestTranscript);
+          }
+        };
+        recRef.current = rec;
+        rec.start();
+      } catch {
+        setListening(false);
+        setStatusNote("Unable to start microphone. Please type your request.");
+      }
+    };
+
+    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+    const canRecord =
+      Boolean(apiBase) &&
+      typeof window !== "undefined" &&
+      typeof MediaRecorder !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia);
+
+    if (!canRecord) {
+      startBrowserSpeech();
       return;
     }
 
-    try {
-      const rec = new SpeechRec();
-      rec.lang = "en-IN";
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      let latestTranscript = "";
-      let finalSent = false;
-      rec.onstart = () => {
+    void (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        const preferred = ["audio/webm", "audio/mp4", "audio/ogg"].find((m) =>
+          MediaRecorder.isTypeSupported(m)
+        );
+        const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
+        const chunks: Blob[] = [];
+        mediaRecRef.current = recorder;
+        recordStartRef.current = Date.now();
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        recorder.onstop = () => {
+          const durationMs = Math.max(1, Math.min(15000, Date.now() - recordStartRef.current));
+          const mimeType = (recorder.mimeType || preferred || "audio/webm").split(";")[0].trim().toLowerCase();
+          const blob = new Blob(chunks, { type: mimeType });
+          mediaRecRef.current = null;
+          if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+            mediaStreamRef.current = null;
+          }
+          if (blob.size === 0 || blob.size > 3 * 1024 * 1024) {
+            setStatusNote("Recording was empty or too long. Please try again.");
+            return;
+          }
+          setStatusNote("Transcribing audio…");
+          const reader = new FileReader();
+          reader.onloadend = async () => {
+            try {
+              const dataUrl = typeof reader.result === "string" ? reader.result : "";
+              const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : "";
+              if (!base64) throw new Error("Empty audio");
+              const res = await transcribeConversationalAudio({
+                mime_type: mimeType,
+                audio_base64: base64,
+                language: activeLang === "all" ? "auto" : activeLang,
+                duration_ms: durationMs,
+              });
+              setStatusNote(null);
+              if (res.transcript) {
+                void sendMessage(res.transcript);
+              }
+            } catch {
+              setStatusNote("Server transcription unavailable. Trying browser mic…");
+              startBrowserSpeech();
+            }
+          };
+          reader.readAsDataURL(blob);
+        };
+
         setListening(true);
         setInterimText("");
-        setStatusNote("Listening… speak a movie title, partial name, or mood.");
-      };
-      rec.onresult = (ev) => {
-        let transcript = "";
-        let isFinal = false;
-        for (let i = 0; i < ev.results.length; i++) {
-          const res = ev.results[i];
-          const chunk = res?.[0]?.transcript || "";
-          transcript += chunk;
-          if (res?.isFinal) isFinal = true;
-        }
-        latestTranscript = transcript.trim().slice(0, 300);
-        setInterimText(latestTranscript);
-        if (isFinal && latestTranscript && !finalSent) {
-          finalSent = true;
+        setStatusNote("Recording… tap mic again when done (max 15s).");
+        recorder.start();
+        recordTimerRef.current = setTimeout(() => {
+          stopMediaRecording();
           setListening(false);
-          try {
-            rec.stop();
-          } catch {
-            // ignore
-          }
-          void sendMessage(latestTranscript);
-        }
-      };
-      rec.onerror = (ev) => {
+        }, 15000);
+      } catch {
         setListening(false);
-        recRef.current = null;
-        if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
-          setStatusNote("Microphone permission was blocked. Enable it in browser settings or type below.");
-        } else {
-          setStatusNote("Could not hear speech clearly. Tap the mic to retry.");
-        }
-      };
-      rec.onend = () => {
-        setListening(false);
-        recRef.current = null;
-        if (latestTranscript && !finalSent && !loading) {
-          setInput(latestTranscript);
-        }
-      };
-      recRef.current = rec;
-      rec.start();
-    } catch {
-      setListening(false);
-      setStatusNote("Unable to start microphone. Please type your request.");
-    }
-  }, [listening, sendMessage, loading]);
+        startBrowserSpeech();
+      }
+    })();
+  }, [listening, sendMessage, loading, activeLang, stopMediaRecording]);
 
   const handleOpenItem = (item: SmartSearchApiItem) => {
     const match = catalog.find((m) => m.id === item.tmdb_id);

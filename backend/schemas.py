@@ -94,11 +94,6 @@ class LoginRequest(_PasswordModel):
     device_label: str = Field(default="web", max_length=64)
 
 
-class OpenSessionRequest(_ApiModel):
-    profile_id: str = Field(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
-    device_label: str = Field(default="web", max_length=64)
-
-
 class AuthTokenResponse(_ApiModel):
     access_token: str
     token_type: Literal["Bearer"] = "Bearer"

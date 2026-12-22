@@ -15,7 +15,6 @@ android-tv-app/build/
 *.keystore
 # The release signing key is committed on purpose: a fresh random key per CI
 # run would invalidate every sideloaded update (INSTALL_FAILED_UPDATE_INCOMPATIBLE).
-!android-tv-app/tv-release.keystore
 *.jks
 *.idsig
 *.pem

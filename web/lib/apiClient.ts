@@ -20,6 +20,79 @@ export function getVoiceConfig(): VoiceConfig {
   };
 }
 
+export async function parseConversationalIntent(payload: {
+  query: string;
+  previous?: Record<string, unknown>;
+  turns?: Array<{ query: string; reply: string }>;
+}): Promise<Record<string, unknown>> {
+  const res = await authFetch(`${getApiBase()}/api/v1/nlp/nlu`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new ApiError(`Search understanding failed (${res.status})`, res.status);
+  return res.json() as Promise<Record<string, unknown>>;
+}
+
+export async function streamConversationalReply(
+  payload: { query: string; constraints: Record<string, unknown>; results: Array<Record<string, unknown>> },
+  onText: (text: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await authFetch(`${getApiBase()}/api/v1/nlp/nlg`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new ApiError(`Search reply failed (${res.status})`, res.status);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    const events = buffer.split("\n\n");
+    buffer = events.pop() || "";
+    for (const event of events) {
+      const data = event.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+      if (!data || data === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(data) as { text?: string };
+        if (parsed.text) onText(parsed.text);
+      } catch {
+        // Ignore malformed SSE frames and keep the connection alive.
+      }
+    }
+    if (done) break;
+  }
+}
+
+export async function transcribeConversationalAudio(payload: {
+  mime_type: string;
+  audio_base64: string;
+  language?: string;
+  duration_ms: number;
+}): Promise<{ transcript: string }> {
+  const res = await authFetch(`${getApiBase()}/api/v1/nlp/transcribe`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new ApiError(`Audio transcription failed (${res.status})`, res.status);
+  return res.json() as Promise<{ transcript: string }>;
+}
+
+export async function synthesizeConversationalReply(text: string): Promise<Blob> {
+  const res = await authFetch(`${getApiBase()}/api/v1/nlp/tts`, {
+    method: "POST",
+    headers: buildJsonHeaders(),
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new ApiError(`Speech synthesis failed (${res.status})`, res.status);
+  return res.blob();
+}
+
 function buildJsonHeaders(): HeadersInit {
   return {
     "Content-Type": "application/json",

@@ -344,7 +344,6 @@ LoginRateLimiter = SlidingWindowRateLimiter
 
 login_rate_limiter = SlidingWindowRateLimiter(max_attempts=5, window_seconds=900, namespace="login")
 login_ip_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=900, namespace="login_ip")
-open_session_rate_limiter = SlidingWindowRateLimiter(max_attempts=15, window_seconds=300, namespace="open_session")
 pair_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=900, namespace="pair")
 pair_global_rate_limiter = SlidingWindowRateLimiter(max_attempts=60, window_seconds=300, namespace="pair_global")
 pairing_code_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=300, namespace="pairing_code")

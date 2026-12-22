@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.config import get_settings
-from backend.routers import assistant, auth, catalog, events, health, profiles, recommendations
+from backend.routers import assistant, auth, catalog, events, health, nlp, profiles, recommendations
 
 logger = logging.getLogger("home_theatre_api")
 
@@ -143,6 +143,7 @@ def create_app() -> FastAPI:
     app.include_router(events.router, prefix="/api/v1")
     app.include_router(catalog.router, prefix="/api/v1")
     app.include_router(assistant.router, prefix="/api/v1")
+    app.include_router(nlp.router, prefix="/api/v1")
     return app
 
 

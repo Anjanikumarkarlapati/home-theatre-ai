@@ -14,7 +14,7 @@ Last reviewed: 2026-12-21 (multi-component security hardening pass)
 | AgentPhone webhook secret | Supabase secret `AGENTPHONE_WEBHOOK_SECRET` (constant-time SHA-256 comparison) | Secret |
 | Supabase service role key | Auto-injected into Edge Function runtime only (never in `voice-config.js`, `remote.html`, or client bundles) | Secret |
 | Supabase anon key / URL | Public client config (`voice-config.js` / `NEXT_PUBLIC_SUPABASE_*`) for ephemeral Realtime broadcast | Public |
-| TV release keystore | GitHub secret `SIGNING_KEYSTORE_B64` (copy remains tracked in repo history; useless without passwords) | Restricted / accepted risk |
+| TV release keystore | Replacement must be stored outside Git and supplied through GitHub secret `SIGNING_KEYSTORE_B64` | Secret; any historical key is compromised |
 | Keystore passwords | GitHub secrets `SIGNING_STORE_PASS` / `SIGNING_KEY_PASS` | Secret |
 | Movie catalog / social scores | Public metadata exported to `index.html` and `web/public/data/*.json` (no PII) | Public |
 
@@ -55,7 +55,7 @@ Last reviewed: 2026-12-21 (multi-component security hardening pass)
 
 ## Accepted risks & known follow-ups
 
-1. **Release keystore tracked in repository history** (no password): `android-tv-app/tv-release.keystore` remains tracked for stable sideload update signatures (`adb install -r`). It cannot sign APKs without `SIGNING_STORE_PASS` and `SIGNING_KEY_PASS`. See `docs/KEYSTORE_ROTATION_RUNBOOK.md` if migrating exclusively to `SIGNING_KEYSTORE_B64` and purging history.
+1. **Historical release keystore is compromised.** The tracked key must be removed from the working tree and Git index, and treated as compromised even after any history purge. Create a replacement key outside Git and update `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASS`, and `SIGNING_KEY_PASS` in GitHub Actions secrets before producing a replacement-signed APK. Existing sideload installs signed by the old key may reject updates signed by a replacement key; document the reinstall path for affected devices. Do not purge Git history without separate explicit approval.
 2. **Commit author email metadata**: public Git history includes personal commit email metadata; configure a GitHub `noreply` email for future commits to reduce exposure.
 3. **Unpinned CDN scripts without SRI**: `remote.html` and the legacy `generate_feed.py` template load `@supabase/supabase-js@2` (and `qrcode@1.5.4` in `generate_feed.py`) from jsDelivr without Subresource Integrity hashes; pin exact versions and add verified `integrity` hashes when next updating those assets.
 4. **Legacy hub vs Next.js voice event name**: `agentphone-webhook` broadcasts `voice_query` (matching `web/app/remote/page.tsx` and `web/lib/voicePayload.ts`), whereas the legacy `generate_feed.py` / `remote.html` hub listens on `event: "msg"`.

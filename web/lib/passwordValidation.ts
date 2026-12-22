@@ -15,7 +15,7 @@ export interface PasswordPairValidation {
   strength: PasswordStrength | null;
 }
 
-export const MIN_PASSWORD_LEN = 1;
+export const MIN_PASSWORD_LEN = 8;
 export const MAX_PASSWORD_LEN = 128;
 
 export function getPasswordStrength(password: string): PasswordStrength | null {
@@ -94,6 +94,16 @@ export function validateNewPasswordPair(
     return {
       valid: false,
       error: `Password must be ${MAX_PASSWORD_LEN} characters or fewer.`,
+      confirmError: null,
+      matches: false,
+      strength,
+    };
+  }
+
+  if (password.length < MIN_PASSWORD_LEN) {
+    return {
+      valid: false,
+      error: `Password must be at least ${MIN_PASSWORD_LEN} characters.`,
       confirmError: null,
       matches: false,
       strength,

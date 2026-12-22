@@ -91,3 +91,14 @@ def test_profile_gate_no_plaintext_default_password_in_source() -> None:
         p = ROOT / rel
         if p.exists():
             assert needle not in p.read_text(encoding="utf-8"), f"Plaintext default password leaked in {rel}"
+
+
+def test_new_guest_requires_password_confirmation_and_google_transfer_is_explicit() -> None:
+    source = (ROOT / "web/components/ProfileGate.tsx").read_text(encoding="utf-8")
+    assert 'validateNewPasswordPair(newPass, newConfirmPass)' in source
+    assert 'placeholder="Choose any password (8–128 characters)"' in source
+    assert 'id="ht-new-profile-pw-confirm"' in source
+    assert "required" in source
+    assert 'id="ht-google-transfer-dialog"' in source
+    assert "Continue with Google and transfer" in source
+    assert "Continue without transferring" in source

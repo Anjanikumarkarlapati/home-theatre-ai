@@ -141,7 +141,7 @@ class ProfileBase(_ApiModel):
 
 class ProfileCreate(ProfileBase):
     id: str | None = Field(default=None, min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
-    password: str | None = Field(default=None, min_length=1, max_length=128)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
     confirm_password: str | None = Field(default=None, min_length=1, max_length=128, alias="confirmPassword")
 
     @field_validator("password", "confirm_password", mode="before")
@@ -206,7 +206,7 @@ class ProfileSummaryResponse(_ApiModel):
 
 
 class PasswordSetRequest(_PasswordModel):
-    password: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str | None = Field(default=None, min_length=1, max_length=128, alias="confirmPassword")
     current_password: str | None = Field(default=None, min_length=1, max_length=128, alias="currentPassword")
 

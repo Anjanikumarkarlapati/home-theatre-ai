@@ -4,7 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
 import { AuthError, loginProfile } from "@/lib/authClient";
-import { isNeonAuthConfigured, signInWithGoogle } from "@/lib/neonAuth";
+import {
+  isNeonAuthConfigured,
+  PENDING_GUEST_TRANSFER_KEY,
+  signInWithGoogle,
+} from "@/lib/neonAuth";
 import {
   createProfile,
   toggleProfileListId,
@@ -43,6 +47,8 @@ export function ProfileGate({
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
+  const [showGoogleTransfer, setShowGoogleTransfer] = useState(false);
+  const [transferSourceId, setTransferSourceId] = useState(profiles[0]?.id || "");
   const neonGoogleEnabled = isNeonAuthConfigured();
 
   // Set password for an open existing profile (e.g., Anjani)
@@ -166,7 +172,28 @@ export function ProfileGate({
   };
 
   const existingPwCheck = validateNewPasswordPair(existingNewPw, existingConfirmPw, { optional: false });
-  const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass, { optional: true });
+  const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass);
+
+  const startGoogleSignIn = async (transferProfileId: string | null) => {
+    setGoogleError(null);
+    setGoogleBusy(true);
+    try {
+      if (transferProfileId) {
+        window.sessionStorage.setItem(PENDING_GUEST_TRANSFER_KEY, transferProfileId);
+      } else {
+        window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
+      }
+      await signInWithGoogle();
+    } catch (err) {
+      try {
+        window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
+      } catch {
+        // Session storage is optional when Google sign-in itself is unavailable.
+      }
+      setGoogleError(err instanceof Error ? err.message : "Could not start Google sign-in.");
+      setGoogleBusy(false);
+    }
+  };
 
   const handleSetExistingPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,7 +277,7 @@ export function ProfileGate({
     setBusy(true);
     setAddError(null);
     try {
-      const pwHash = newPass.length > 0 ? await hashPassword(newPass) : null;
+      const pwHash = await hashPassword(newPass);
       let profile = createProfile(clean, pwHash);
       const nowMs = Date.now();
       for (const id of pickedIds) {
@@ -400,16 +427,12 @@ export function ProfileGate({
               id="ht-gate-google-btn"
               disabled={googleBusy}
               onClick={async () => {
-                setGoogleError(null);
-                setGoogleBusy(true);
-                try {
-                  await signInWithGoogle();
-                } catch (err) {
-                  setGoogleError(
-                    err instanceof Error ? err.message : "Could not start Google sign-in."
-                  );
-                  setGoogleBusy(false);
+                if (profiles.length > 0) {
+                  setTransferSourceId(profiles.find((profile) => !profile.id.startsWith("google-"))?.id || "");
+                  setShowGoogleTransfer(true);
+                  return;
                 }
+                await startGoogleSignIn(null);
               }}
               className="flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl border border-[#f0ebe1]/20 bg-[#1b1916] px-4 text-sm font-medium text-[#f0ebe1] transition-colors hover:border-[#e66c49] hover:bg-[#25221d] disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -438,6 +461,67 @@ export function ProfileGate({
                 {googleError}
               </p>
             )}
+          </div>
+        )}
+
+        {showGoogleTransfer && (
+          <div
+            id="ht-google-transfer-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ht-google-transfer-title"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 px-4 py-8"
+          >
+            <section className="w-full max-w-md rounded-2xl border border-[#f0ebe1]/20 bg-[#181613] p-6 text-left">
+              <h2 id="ht-google-transfer-title" className="text-xl font-semibold text-[#f0ebe1]">
+                Keep your guest data?
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-[#b5ada0]">
+                You can move one local profile’s ratings, lists, and history into the profile linked to your Google sign-in. This stays in this browser and is not uploaded or synced by this action.
+              </p>
+              {profiles.some((profile) => !profile.id.startsWith("google-")) && (
+                <label htmlFor="ht-google-transfer-source" className="mt-5 block text-sm font-medium text-[#f0ebe1]">
+                  Profile to transfer
+                  <select
+                    id="ht-google-transfer-source"
+                    value={transferSourceId}
+                    onChange={(event) => setTransferSourceId(event.target.value)}
+                    className="mt-2 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-3 text-base text-[#f0ebe1]"
+                  >
+                    {profiles.filter((profile) => !profile.id.startsWith("google-")).map((profile) => (
+                      <option key={profile.id} value={profile.id}>{profile.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <div className="mt-6 grid gap-2">
+                <button
+                  type="button"
+                  disabled={googleBusy || !transferSourceId}
+                  onClick={() => void startGoogleSignIn(transferSourceId || null)}
+                  className="min-h-[48px] rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] disabled:opacity-60"
+                >
+                  {googleBusy ? "Connecting to Google..." : "Continue with Google and transfer"}
+                </button>
+                <button
+                  type="button"
+                  disabled={googleBusy}
+                  onClick={() => void startGoogleSignIn(null)}
+                  className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] disabled:opacity-60"
+                >
+                  Continue without transferring
+                </button>
+                <button
+                  type="button"
+                  disabled={googleBusy}
+                  onClick={() => setShowGoogleTransfer(false)}
+                  className="min-h-[44px] rounded-lg px-4 text-sm text-[#b5ada0] hover:text-[#f0ebe1]"
+                >
+                  Cancel
+                </button>
+              </div>
+              {googleError && <p role="alert" className="mt-3 text-sm text-[#e66c49]">{googleError}</p>}
+            </section>
           </div>
         )}
 
@@ -679,7 +763,7 @@ export function ProfileGate({
             />
 
             <label htmlFor="ht-new-profile-pw" className="mt-4 block text-xs font-medium text-[#b5ada0]">
-              Password (optional)
+              Password
             </label>
             <div className="relative mt-1.5">
               <input
@@ -691,8 +775,10 @@ export function ProfileGate({
                   setAddError(null);
                   if (e.target.value.length === 0) setNewConfirmPass("");
                 }}
-                placeholder="Leave blank for open profile"
+                placeholder="Choose any password (8–128 characters)"
+                minLength={8}
                 autoComplete="new-password"
+                required
                 maxLength={128}
                 className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
               />
@@ -707,9 +793,11 @@ export function ProfileGate({
                 </button>
               )}
             </div>
+            <p className="mt-2 text-xs leading-5 text-[#8f877b]">
+              Use 8–128 characters. Any symbols, spaces, or Unicode are accepted. This password unlocks this browser’s guest profile; it is not your Google password.
+            </p>
 
-            {newPass.length > 0 && (
-              <>
+            <>
                 {newPwCheck.strength && (
                   <div className="mt-2 flex items-center justify-between text-[11px]">
                     <span
@@ -741,6 +829,7 @@ export function ProfileGate({
                     }}
                     placeholder="Re-enter password"
                     autoComplete="new-password"
+                    required
                     maxLength={128}
                     aria-invalid={Boolean(newConfirmPass.length > 0 && !newPwCheck.matches)}
                     aria-describedby="ht-new-pw-match"
@@ -771,8 +860,7 @@ export function ProfileGate({
                       ? "Passwords do not match."
                       : "Re-enter the same password to confirm."}
                 </p>
-              </>
-            )}
+            </>
 
             {addError && (
               <p role="alert" className="mt-2.5 text-sm font-medium text-[#f07e5d]">

@@ -14,7 +14,7 @@
 import { createAuthClient } from "@neon/auth";
 import { BetterAuthReactAdapter } from "@neon/auth/react/adapters";
 import { normalizeSafeServiceUrl } from "./authClient";
-import { createEmptyProfileData } from "./profileStore";
+import { createEmptyProfileData, mergeProfileData } from "./profileStore";
 import type { Profile } from "./types";
 
 export interface NeonAuthUser {
@@ -162,4 +162,53 @@ export function findOrCreateGoogleProfile(
     },
     isNew: true,
   };
+}
+
+export const PENDING_GUEST_TRANSFER_KEY = "ht_pending_guest_google_transfer";
+
+export interface GoogleGuestLinkResult {
+  profiles: Profile[];
+  profile: Profile;
+  isNew: boolean;
+  transferred: boolean;
+}
+
+/**
+ * Move one explicitly selected local profile into the signed-in Google profile.
+ * This only moves data in this browser; it is not a server sync or Google upload.
+ */
+export function linkGuestProfileToGoogle(
+  profiles: Profile[],
+  user: NeonAuthUser,
+  guestProfileId: string | null
+): GoogleGuestLinkResult {
+  const guest = guestProfileId
+    ? profiles.find((profile) => profile.id === guestProfileId && !profile.id.startsWith("google-"))
+    : undefined;
+  const google = findOrCreateGoogleProfile(profiles, user);
+
+  if (!guest || guest.id === google.profile.id) {
+    return {
+      profiles: google.isNew ? [...profiles, google.profile] : profiles,
+      profile: google.profile,
+      isNew: google.isNew,
+      transferred: false,
+    };
+  }
+
+  const linked: Profile = {
+    ...google.profile,
+    name: google.isNew ? guest.name : google.profile.name,
+    data: mergeProfileData(google.profile.data, guest.data),
+    passwordHash: null,
+  };
+  const oldGoogleIndex = profiles.findIndex((profile) => profile.id === linked.id);
+  const withoutSourceOrDuplicate = profiles.filter(
+    (profile) => profile.id !== guest.id && profile.id !== linked.id
+  );
+  const insertAt = oldGoogleIndex < 0 ? withoutSourceOrDuplicate.length : Math.min(oldGoogleIndex, withoutSourceOrDuplicate.length);
+  const nextProfiles = [...withoutSourceOrDuplicate];
+  nextProfiles.splice(insertAt, 0, linked);
+
+  return { profiles: nextProfiles, profile: linked, isNew: google.isNew, transferred: true };
 }

@@ -4,6 +4,7 @@ import {
   findOrCreateGoogleProfile,
   getNeonAuthUrl,
   isNeonAuthConfigured,
+  linkGuestProfileToGoogle,
   resolveGoogleCallbackUrl,
 } from "@/lib/neonAuth";
 import { createDefaultPrimaryProfile } from "@/lib/profileStore";
@@ -83,5 +84,74 @@ describe("neonAuth helpers", () => {
     expect(resolveGoogleCallbackUrl("https://home-theatre-ai.vercel.app/")).toBe(
       "https://home-theatre-ai.vercel.app/"
     );
+  });
+
+  it("transfers a selected guest profile's data once and never keeps its password hash", () => {
+    const guest = {
+      ...createDefaultPrimaryProfile(),
+      name: "Anjani",
+      passwordHash: "local-secret-hash",
+      data: {
+        ...createDefaultPrimaryProfile().data,
+        ratings: { "123": 5 },
+        ratingTs: { "123": 1700000000000 },
+        likes: [123],
+      },
+    };
+    const result = linkGuestProfileToGoogle([guest], {
+      id: "user-123",
+      email: "anjani@example.com",
+      name: "Anjani Kumar",
+    }, guest.id);
+
+    expect(result.transferred).toBe(true);
+    expect(result.profile.id).toBe("google-user-123");
+    expect(result.profile.name).toBe("Anjani");
+    expect(result.profile.passwordHash).toBeNull();
+    expect(result.profile.data.ratings["123"]).toBe(5);
+    expect(result.profile.data.likes).toContain(123);
+    expect(result.profiles.some((profile) => profile.id === guest.id)).toBe(false);
+    expect(result.profiles.filter((profile) => profile.id === result.profile.id)).toHaveLength(1);
+  });
+
+  it("keeps local profiles unchanged when the user declines transfer", () => {
+    const guest = createDefaultPrimaryProfile();
+    const result = linkGuestProfileToGoogle([guest], {
+      id: "user-456",
+      email: "viewer@example.com",
+      name: "Viewer",
+    }, null);
+
+    expect(result.transferred).toBe(false);
+    expect(result.profiles).toEqual([guest, result.profile]);
+  });
+
+  it("merges into an existing Google profile without duplicating the target", () => {
+    const guest = {
+      ...createDefaultPrimaryProfile(),
+      id: "guest-existing",
+      name: "Anjani",
+      data: {
+        ...createDefaultPrimaryProfile().data,
+        ratings: { "456": 4 },
+        ratingTs: { "456": 1700000000000 },
+        likes: [456],
+      },
+    };
+    const existing = findOrCreateGoogleProfile([], {
+      id: "user-789",
+      email: "anjani@example.com",
+      name: "Google Name",
+    }).profile;
+    const result = linkGuestProfileToGoogle([guest, existing], {
+      id: "user-789",
+      email: "anjani@example.com",
+      name: "Updated Name",
+    }, guest.id);
+
+    expect(result.profile.name).toBe("Google Name");
+    expect(result.profile.data.ratings["456"]).toBe(4);
+    expect(result.profiles.filter((profile) => profile.id === existing.id)).toHaveLength(1);
+    expect(result.profiles.some((profile) => profile.id === guest.id)).toBe(false);
   });
 });

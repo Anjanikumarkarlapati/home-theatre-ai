@@ -7,7 +7,7 @@
  * enforces server-side Argon2id + JWT authentication when sync is connected.
  */
 
-const ITERATIONS = 100000;
+const ITERATIONS = 600000;
 const HASH_SCHEME = "pbkdf2_sha256";
 const SALT_BYTES = 16;
 const KEY_BITS = 256;
@@ -72,11 +72,11 @@ async function deriveKeyBytes(
 }
 
 /**
- * Hash a password (length 1..128) using PBKDF2-SHA256 with a random 16-byte salt.
+ * Hash a password (length 8..128) using PBKDF2-SHA256 with a random 16-byte salt.
  */
 export async function hashPassword(password: string): Promise<string> {
-  if (typeof password !== "string" || password.length < 1 || password.length > 128) {
-    throw new Error("Password must be between 1 and 128 characters.");
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    throw new Error("Password must be between 8 and 128 characters.");
   }
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const dk = await deriveKeyBytes(password, salt, ITERATIONS);

@@ -6,7 +6,7 @@ describe("passwordValidation", () => {
     expect(validateNewPasswordPair("", "", { optional: true }).valid).toBe(true);
     const req = validateNewPasswordPair("", "", { optional: false });
     expect(req.valid).toBe(false);
-    expect(req.error).toContain("1 and 128");
+    expect(req.error).toContain("8 and 128");
   });
 
   it("requires confirmation and rejects mismatches preserving whitespace", () => {
@@ -34,6 +34,12 @@ describe("passwordValidation", () => {
     const res = validateNewPasswordPair(tooLong, tooLong);
     expect(res.valid).toBe(false);
     expect(res.error).toContain("128");
+  });
+
+  it("accepts arbitrary characters without composition rules but requires eight characters", () => {
+    expect(validateNewPasswordPair("short7!", "short7!").valid).toBe(false);
+    const arbitrary = "  密碼🌙!  ";
+    expect(validateNewPasswordPair(arbitrary, arbitrary).valid).toBe(true);
   });
 
   it("computes weak, fair, and strong indicators", () => {

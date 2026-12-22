@@ -44,7 +44,7 @@ describe("passwordHash", () => {
   it("hashes and verifies arbitrary passwords with salted PBKDF2-SHA256", async () => {
     const h1 = await hashPassword("my-secret-pass");
     const h2 = await hashPassword("my-secret-pass");
-    expect(h1.startsWith("pbkdf2_sha256$100000$")).toBe(true);
+    expect(h1.startsWith("pbkdf2_sha256$600000$")).toBe(true);
     expect(h1).not.toBe(h2);
     expect(await verifyPassword("my-secret-pass", h1)).toBe(true);
     expect(await verifyPassword("wrong-pass", h1)).toBe(false);
@@ -53,6 +53,7 @@ describe("passwordHash", () => {
 
   it("rejects empty or overlong passwords", async () => {
     await expect(hashPassword("")).rejects.toThrow();
+    await expect(hashPassword("short7!")).rejects.toThrow();
     await expect(hashPassword("a".repeat(129))).rejects.toThrow();
   });
 });

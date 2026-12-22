@@ -28,9 +28,10 @@ import {
 } from "@/lib/apiClient";
 import { logoutSession } from "@/lib/authClient";
 import {
-  findOrCreateGoogleProfile,
   getNeonAuthSession,
   isNeonAuthConfigured,
+  linkGuestProfileToGoogle,
+  PENDING_GUEST_TRANSFER_KEY,
   signOutNeonAuth,
 } from "@/lib/neonAuth";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
@@ -169,11 +170,18 @@ export default function HomePage() {
       void getNeonAuthSession().then((session) => {
         if (cancelled || !session?.user) return;
         const current = loadProfiles();
-        const { profile, isNew } = findOrCreateGoogleProfile(current, session.user);
-        if (isNew) {
-          const next = [...current, profile];
-          saveProfiles(next);
-          setProfiles(next);
+        let pendingTransferId: string | null = null;
+        try {
+          pendingTransferId = window.sessionStorage.getItem(PENDING_GUEST_TRANSFER_KEY);
+          window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
+        } catch {
+          pendingTransferId = null;
+        }
+        const linked = linkGuestProfileToGoogle(current, session.user, pendingTransferId);
+        const { profile } = linked;
+        if (linked.isNew || linked.transferred) {
+          saveProfiles(linked.profiles);
+          setProfiles(linked.profiles);
         }
         setUnlockedProfileId(profile.id);
         setActiveProfileId(profile.id);

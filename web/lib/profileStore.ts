@@ -255,7 +255,7 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
   };
 }
 
-function mergeProfileData(base: ProfileData, incoming: ProfileData): ProfileData {
+export function mergeProfileData(base: ProfileData, incoming: ProfileData): ProfileData {
   const ratings = { ...base.ratings };
   const ratingTs = { ...base.ratingTs };
   for (const [k, stars] of Object.entries(incoming.ratings || {})) {

@@ -4,6 +4,7 @@ import React from "react";
 import { OttLogo } from "@/components/OttLogo";
 import {
   isSafeHttpsUrl,
+  getOttActionLabel,
   normalizeOttKey,
   resolveMovieOttActions,
   resolveTrailerUrl,
@@ -46,7 +47,7 @@ export function HeroSpotlight({
       null
     : null;
   const trailerUrl = resolveTrailerUrl(movie);
-  const playLabel = primaryAction ? `Play on ${primaryAction.shortLabel}` : "Watch Trailer";
+  const playLabel = primaryAction ? getOttActionLabel(primaryAction) : "Watch Trailer";
   const playPlatform = primaryAction ? primaryAction.platform : "YouTube";
   const playUrl = primaryAction ? primaryAction.launch_url : trailerUrl;
   const rawBackdrop = movie.backdrop_url || movie.poster_url || "";
@@ -55,7 +56,7 @@ export function HeroSpotlight({
   return (
     <section
       id="ht-hero"
-      className="ht-hero-container relative overflow-hidden rounded-2xl border border-[#f0ebe1]/12 bg-[#141210]"
+      className="ht-hero-container ht-hero relative isolate overflow-hidden rounded-2xl border border-[#f0ebe1]/12 bg-[#141210]"
     >
       {backdrop && (
         <img
@@ -64,18 +65,18 @@ export function HeroSpotlight({
           aria-hidden="true"
           fetchPriority="high"
           decoding="async"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-65"
+          className="ht-hero-art absolute inset-0 h-full w-full object-cover object-[center_38%] opacity-70"
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-r from-[#0e0d0b] via-[#0e0d0b]/78 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#0e0d0b]/95 via-[#0e0d0b]/25 to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0e0d0b]/95 via-[#0e0d0b]/76 to-[#0e0d0b]/10" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0e0d0b]/95 via-[#0e0d0b]/25 to-transparent" />
       <div
-        className="relative z-10 flex max-w-2xl flex-col justify-end p-5 sm:p-8 lg:p-10"
+        className="ht-hero-content relative z-10 flex max-w-2xl flex-col justify-end p-5 sm:p-8 lg:p-10"
         style={{ minHeight: "var(--hero-min-height)" }}
       >
         {/* Clean unboxed editorial metadata line */}
         <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold tabular-nums text-[#b5ada0]">
-          <span className="font-medium text-[#c9a461]">Featured</span>
+          <span className="font-semibold text-[#c9a461]">Featured</span>
           <span aria-hidden="true" className="text-[#8f877b]">
             ·
           </span>
@@ -85,7 +86,13 @@ export function HeroSpotlight({
               <span aria-hidden="true" className="text-[#8f877b]">
                 ·
               </span>
-              <span className="text-[#63b58b]">{movie.score}</span>
+              <span
+                className="inline-flex items-center gap-1 text-[#63b58b]"
+                aria-label={`Rating ${movie.score}`}
+              >
+                <span aria-hidden="true">★</span>
+                {movie.score}
+              </span>
             </>
           )}
           {ott.availableInIndia && ott.primaryPlatform && (
@@ -104,7 +111,7 @@ export function HeroSpotlight({
         <h1 className="ht-hero-title font-semibold tracking-tight text-[#f0ebe1]">
           {movie.title}
         </h1>
-        <p className="mt-2 line-clamp-2 text-sm text-[#b5ada0] sm:text-base">
+        <p className="mt-2 line-clamp-2 text-[15px] text-[#b5ada0] sm:text-base">
           {movie.why || movie.overview}
         </p>
 
@@ -126,7 +133,7 @@ export function HeroSpotlight({
                 primaryAction?.tv_url,
                 playUrl
               );
-              if (primaryAction) {
+              if (primaryAction?.is_direct) {
                 onOttLaunch?.(movie, primaryAction.platform);
               }
             }}

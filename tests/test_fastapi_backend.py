@@ -57,10 +57,7 @@ def test_health_and_primary_anjani(client: TestClient) -> None:
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["status"] == "ok"
-    assert body["database"] == "neon"
-    assert body["primary_profile"] == "Anjani"
-    assert body["table_count"] >= 11
-    assert "db_name" not in body
+    assert set(body) == {"status"}
 
     profs = client.get("/api/v1/profiles")
     assert profs.status_code == 200

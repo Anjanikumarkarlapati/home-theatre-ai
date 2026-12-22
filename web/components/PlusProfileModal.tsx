@@ -51,13 +51,31 @@ export function PlusProfileModal({
   const [showConfirmPass, setShowConfirmPass] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const cleanup = trapFocusInContainer(panelRef.current);
     const first = panelRef.current?.querySelector<HTMLElement>("button, input");
     first?.focus();
-    return cleanup;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      cleanup();
+      window.removeEventListener("keydown", onKeyDown);
+      restoreFocusRef.current?.focus();
+    };
   }, [open]);
 
   if (!open) return null;
@@ -330,7 +348,7 @@ export function PlusProfileModal({
               <div className="flex items-center justify-between gap-3 rounded-xl border border-[#f0ebe1]/12 bg-[#141210] p-3">
                 <div>
                   <div className="text-xs font-semibold text-[#f0ebe1]">Sync to Cloud Server</div>
-                  <div className="mt-0.5 text-[11px] text-[#8f877b]">
+                  <div className="mt-0.5 text-xs text-[#8f877b]">
                     {syncState?.mode === "ONLINE_SYNCED"
                       ? "Connected and syncing ratings across devices"
                       : syncOptIn
@@ -410,7 +428,7 @@ export function PlusProfileModal({
                 </button>
               </div>
               {pwCheck.strength && (
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between text-xs">
                   <span
                     className={
                       pwCheck.strength.level === "strong"

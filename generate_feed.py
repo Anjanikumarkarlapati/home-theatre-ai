@@ -573,13 +573,18 @@ def _score_justwatch_offer(
     web_url: str,
     deeplink_url: str,
     lang: str = "te",
+    dub_lang: str = "",
 ) -> int:
-    """Rank offers per platform so originals beat dubbed versions."""
+    """Rank offers per platform so originals (and explicit Telugu dubs) beat wrong-language dubs."""
     combined_url = f"{web_url} {deeplink_url}".lower()
     raw_tokens = set(re.findall(r"[a-z0-9]+", combined_url))
     url_tokens = raw_tokens - _SLUG_STOP_WORDS
     lang_code = (lang or "te").strip().lower()
-    if lang_code == "hi":
+    target_dub = (dub_lang or "").strip().lower()
+    if target_dub == "te" and lang_code in ("ml", "ta"):
+        target_tag = "telugu"
+        dub_tags = _NON_TELUGU_DUB_TAGS - {"malayalam", "tamil"}
+    elif lang_code == "hi":
         target_tag = "hindi"
         dub_tags = (_NON_TELUGU_DUB_TAGS - {"hindi"}) | {"telugu"}
     elif lang_code == "en":
@@ -625,9 +630,18 @@ def build_platform_fallback_deeplink(platform: str, title: str) -> dict[str, Any
     }
 
 
+_BLOCKED_AGGREGATOR_HOSTS = (
+    "justdial.",
+    "justwatch.",
+    "imdb.",
+    "bookmyshow.",
+    "wikipedia.",
+)
+
+
 def ensure_movie_deeplinks(movie: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Ensure every listed platform on a movie has valid web + TV launch URLs."""
-    title = str(movie.get("title") or "Telugu movie")
+    """Ensure every listed platform on a movie has valid, host-allowlisted web + TV OTT launch URLs."""
+    title = str(movie.get("dub_title") or movie.get("title") or "Telugu movie")
     platforms = list(movie.get("platforms") or [])
     existing = dict(movie.get("deeplinks") or {})
     completed: dict[str, dict[str, Any]] = {}
@@ -638,10 +652,15 @@ def ensure_movie_deeplinks(movie: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raw_tv = str(info.get("tv_url") or raw_launch)
             raw_web = str(info.get("web_url") or "")
             tv_url, safe_web = _build_urls_for_offer(p, title, raw_web, raw_tv)
+            host_low = (urlparse(safe_web).hostname or "").lower()
+            is_blocked = any(tok in host_low for tok in _BLOCKED_AGGREGATOR_HOSTS)
+            if is_blocked or (p in PLATFORM_ALLOWED_HOSTS and not _is_host_allowed_for_platform(p, safe_web)):
+                completed[p] = build_platform_fallback_deeplink(p, title)
+                continue
             completed[p] = {
                 "platform": p,
                 "package": str(info.get("package") or OTT_PLATFORMS.get(p, {}).get("package", "")),
-                "launch_url": raw_launch if raw_launch.startswith("https://") else safe_web,
+                "launch_url": raw_launch if (raw_launch.startswith("https://") and _is_host_allowed_for_platform(p, raw_launch)) else safe_web,
                 "tv_url": tv_url,
                 "web_url": safe_web,
                 "is_direct": bool(info.get("is_direct", True)),
@@ -658,6 +677,7 @@ def resolve_deeplinks(
     release_year: int | None,
     original_title: str = "",
     lang: str = "te",
+    dub_lang: str = "",
 ) -> dict[str, dict[str, Any]]:
     jw_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -723,7 +743,7 @@ def resolve_deeplinks(
         tv_url, safe_web = _build_urls_for_offer(canon, title, web_url, raw_dl)
         if not safe_web or not _is_host_allowed_for_platform(canon, safe_web):
             continue
-        score = _score_justwatch_offer(title, original_title, canon, web_url, raw_dl, lang=lang)
+        score = _score_justwatch_offer(title, original_title, canon, web_url, raw_dl, lang=lang, dub_lang=dub_lang)
         candidates_by_platform.setdefault(canon, []).append(
             (
                 score,
@@ -2606,6 +2626,10 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "lang_code": lang_code,
         "is_lang_verified": is_lang_verified,
         "is_dub": bool(m.get("is_dub")),
+        "dub_lang": str(m.get("dub_lang") or ""),
+        "dub_title": str(m.get("dub_title") or ""),
+        "is_gem": bool(m.get("is_gem")),
+        "personas": list(m.get("personas") or []),
         "real_buzz_mentions": int(social.get("real_buzz_mentions") or 0),
         "buzz_source": str(social.get("buzz_source") or "none"),
         "trailer_url": f"https://www.youtube.com/results?search_query={yt_query}",
@@ -2691,7 +2715,20 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
     telugu_conf = int(m.get("telugu_conf") or 90)
     is_dub = bool(m.get("is_dub"))
     lang_badge = f'<span class="ht-edge-chip{" is-hot" if edge_score >= 80 else ""}">{edge_score} edge</span>' if edge_score >= 78 else ""
-    if lang_code not in ("en", "hi") and (is_dub or telugu_conf < 50):
+    dub_lang_attr = str(m.get("dub_lang") or "").lower()
+    is_gem_flag = "1" if m.get("is_gem") else "0"
+    personas_attr = ",".join(str(p) for p in (m.get("personas") or []))
+    dub_title_str = str(m.get("dub_title") or "").strip()
+    display_title = (
+        f"{dub_title_str} ({title})"
+        if (is_dub and dub_lang_attr == "te" and dub_title_str and dub_title_str.lower() != title.lower())
+        else title
+    )
+    if lang_code == "ml" and is_dub and dub_lang_attr == "te":
+        lang_badge += '<span class="ht-dub-chip">Malayalam · Telugu Dub</span>'
+    elif lang_code == "ta" and is_dub and dub_lang_attr == "te":
+        lang_badge += '<span class="ht-dub-chip">Tamil · Telugu Dub</span>'
+    elif lang_code not in ("en", "hi") and (is_dub or telugu_conf < 50):
         lang_badge += '<span class="ht-dub-chip">Dub / Non-Telugu</span>'
 
     if ordered_platforms:
@@ -2747,13 +2784,16 @@ def _render_card(m: dict[str, Any], section_key: str) -> str:
         f'data-movie-id="{mid}" data-section="{html.escape(section_key)}" '
         f'data-platforms="{html.escape(plats_attr)}" data-moods="{html.escape(moods_attr)}" '
         f'data-lang="{html.escape(lang_code)}" '
+        f'data-dub-lang="{html.escape(dub_lang_attr)}" '
+        f'data-is-gem="{is_gem_flag}" '
+        f'data-personas="{html.escape(personas_attr)}" '
         f'data-edge="{edge_score}" data-telugu="{telugu_conf}" '
         f'data-is-new="{is_new_flag}" '
         f'data-ott="{html.escape(best_platform)}" '
-        f'data-family-safe="{is_family_safe}" data-title-search="{html.escape(_fold_search_text(title))}">'
+        f'data-family-safe="{is_family_safe}" data-title-search="{html.escape(_fold_search_text(display_title))}">'
         f"{poster_html}"
         f'<div class="ht-card-body">'
-        f'<h3 class="ht-movie-title">{html.escape(title)}</h3>'
+        f'<h3 class="ht-movie-title">{html.escape(display_title)}</h3>'
         f'<div class="ht-meta-row">'
         f'<span class="ht-meta-score">{html.escape(score_txt)}</span>'
         f"<span>{html.escape(year)}</span>"
@@ -2858,6 +2898,9 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     _register_list(catalog.get("social_trending") or [], "social_trending")
     _register_list(catalog.get("classics_2000s") or [], "classics_2000s")
     _register_list(catalog.get("genre_expansion") or [], "genre_expansion")
+    _register_list(catalog.get("telugu_dubbed_ml") or [], "telugu_dubbed")
+    _register_list(catalog.get("telugu_dubbed_ta") or [], "telugu_dubbed")
+    _register_list(catalog.get("underrated_gems_te_ml_ta") or [], "underrated_gems")
     for mk_key, m_items in (catalog.get("mood_rails") or {}).items():
         _register_list(m_items, f"mood_{mk_key}")
     for m_key, m_items in (catalog.get("monthly") or {}).items():
@@ -3193,6 +3236,83 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
                 mood_tag="ALL",
             )
         )
+
+    # Special Section 1: Malayalam & Tamil Movies Dubbed in Telugu (persona & taste ranked)
+    dub_ml = list(catalog.get("telugu_dubbed_ml") or [])
+    dub_ta = list(catalog.get("telugu_dubbed_ta") or [])
+    dub_interleaved: list[dict[str, Any]] = []
+    dub_seen: set[int] = set()
+    for i in range(max(len(dub_ml), len(dub_ta), 0)):
+        for bucket in (dub_ml, dub_ta):
+            if i < len(bucket):
+                cand = bucket[i]
+                cid = int(cand.get("id") or 0)
+                if cid and cid not in dub_seen:
+                    dub_seen.add(cid)
+                    dub_interleaved.append(cand)
+    if dub_interleaved:
+        dub_cards = "\n".join(_render_card(m, "telugu_dubbed") for m in dub_interleaved)
+        rails_parts.append(f"""
+    <section class="ht-rail-section" id="section-telugu_dubbed" data-mood-section="ALL" data-special-rail="telugu_dubbed">
+      <div class="ht-rail-header">
+        <div>
+          <h2>Telugu-Dubbed Hits · Malayalam &amp; Tamil</h2>
+          <p class="ht-rail-sub">Reddit-loved Malayalam &amp; Tamil films dubbed in Telugu — ranked for your taste profile</p>
+        </div>
+        <div class="ht-rail-paddles" aria-hidden="true">
+          <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-telugu_dubbed" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-telugu_dubbed" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
+      <div class="ht-subfilter-bar" role="group" aria-label="Filter Telugu-dubbed movies by original language">
+        <button type="button" class="ht-subfilter-chip is-active" data-subfilter-rail="rail-telugu_dubbed" data-subfilter-lang="ALL">All Dubs ({len(dub_interleaved)})</button>
+        <button type="button" class="ht-subfilter-chip" data-subfilter-rail="rail-telugu_dubbed" data-subfilter-lang="ml">Malayalam → Telugu ({len(dub_ml)})</button>
+        <button type="button" class="ht-subfilter-chip" data-subfilter-rail="rail-telugu_dubbed" data-subfilter-lang="ta">Tamil → Telugu ({len(dub_ta)})</button>
+      </div>
+      <div class="ht-rail" id="rail-telugu_dubbed" data-tv-row="rail">
+        {dub_cards}
+        <button type="button" class="ht-viewall-card" data-viewall-rail="telugu_dubbed" data-viewall-title="Telugu-Dubbed Hits · Malayalam &amp; Tamil" aria-label="View all {len(dub_interleaved)} Telugu-dubbed titles">
+          <span class="ht-viewall-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg></span>
+          <span class="ht-viewall-label">View All</span>
+          <span class="ht-viewall-count">{len(dub_interleaved)} titles</span>
+        </button>
+      </div>
+    </section>""")
+
+    # Special Section 2: Underrated Gems across Telugu, Malayalam & Tamil
+    ug_items = list(catalog.get("underrated_gems_te_ml_ta") or [])
+    if ug_items:
+        ug_te = sum(1 for m in ug_items if str(m.get("original_language") or "").lower() == "te")
+        ug_ml = sum(1 for m in ug_items if str(m.get("original_language") or "").lower() == "ml")
+        ug_ta = sum(1 for m in ug_items if str(m.get("original_language") or "").lower() == "ta")
+        ug_cards = "\n".join(_render_card(m, "underrated_gems") for m in ug_items)
+        rails_parts.append(f"""
+    <section class="ht-rail-section" id="section-underrated_gems" data-mood-section="ALL" data-special-rail="underrated_gems">
+      <div class="ht-rail-header">
+        <div>
+          <h2>Underrated Gems · Telugu, Malayalam &amp; Tamil</h2>
+          <p class="ht-rail-sub">Sleeper hits from r/tollywood, r/MalayalamMovies &amp; r/kollywood with verified OTT links</p>
+        </div>
+        <div class="ht-rail-paddles" aria-hidden="true">
+          <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-underrated_gems" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-underrated_gems" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
+      <div class="ht-subfilter-bar" role="group" aria-label="Filter underrated gems by language">
+        <button type="button" class="ht-subfilter-chip is-active" data-subfilter-rail="rail-underrated_gems" data-subfilter-lang="ALL">All 3 Languages ({len(ug_items)})</button>
+        <button type="button" class="ht-subfilter-chip" data-subfilter-rail="rail-underrated_gems" data-subfilter-lang="te">Telugu ({ug_te})</button>
+        <button type="button" class="ht-subfilter-chip" data-subfilter-rail="rail-underrated_gems" data-subfilter-lang="ml">Malayalam ({ug_ml})</button>
+        <button type="button" class="ht-subfilter-chip" data-subfilter-rail="rail-underrated_gems" data-subfilter-lang="ta">Tamil ({ug_ta})</button>
+      </div>
+      <div class="ht-rail" id="rail-underrated_gems" data-tv-row="rail">
+        {ug_cards}
+        <button type="button" class="ht-viewall-card" data-viewall-rail="underrated_gems" data-viewall-title="Underrated Gems · Telugu, Malayalam &amp; Tamil" aria-label="View all {len(ug_items)} underrated gems">
+          <span class="ht-viewall-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg></span>
+          <span class="ht-viewall-label">View All</span>
+          <span class="ht-viewall-count">{len(ug_items)} titles</span>
+        </button>
+      </div>
+    </section>""")
 
     rails_parts.append(
         _render_rail_section(
@@ -4742,6 +4862,11 @@ html.ht-tv .ht-pair-panel {{
 }}
 .ht-edge-chip.is-hot {{ background: var(--gold-a14); color: var(--accent-cinema); border-color: var(--gold-a35); }}
 .ht-dub-chip {{ font-size: 0.7rem; font-weight: 500; padding: 2px 8px; border-radius: var(--radius-sm); background: var(--paper-a06); color: var(--ink-secondary); border: 1px solid var(--line-subtle); }}
+.ht-subfilter-bar {{ display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 12px; }}
+.ht-subfilter-chip {{ appearance: none; cursor: pointer; font: inherit; font-size: 0.82rem; font-weight: 500; min-height: 36px; padding: 4px 12px; border-radius: var(--radius-md); border: 1px solid var(--line-subtle); background: var(--bg-elevated); color: var(--ink-secondary); touch-action: manipulation; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; }}
+.ht-subfilter-chip:hover, .ht-subfilter-chip:focus-visible {{ outline: 2px solid var(--focus-ring, var(--key-gold)); outline-offset: 2px; color: var(--ink-primary); border-color: var(--key-gold); }}
+.ht-subfilter-chip.is-active {{ background: var(--accent-cinema); border-color: var(--accent-cinema); color: #120d0b; font-weight: 600; }}
+@media (max-width: 640px) {{ .ht-subfilter-chip {{ min-height: 44px; padding: 8px 12px; }} }}
 
 /* Monthly stats strip + live month tab */
 .ht-month-stats {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
@@ -7092,7 +7217,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       /* Stamp brand logos onto every statically rendered launch chip/button. */
       document.querySelectorAll("[data-platform]").forEach(injectOttIcon);
 
-      const LANG_LABELS = {{ te: "Telugu", hi: "Hindi", en: "English", ALL: "All" }};
+      const LANG_LABELS = {{ te: "Telugu", hi: "Hindi", en: "English", ml: "Malayalam", ta: "Tamil", ALL: "All" }};
       let activeMood = "ALL";
       let activeGenre = "ALL";
       let showcaseRenderToken = 0;
@@ -9142,11 +9267,19 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
           const cardLang = (card.getAttribute("data-lang") || "te").toLowerCase();
           const titleStr = card.getAttribute("data-title-search") || "";
           const inMonthly = Boolean(card.closest("[data-month-panel]"));
+          const inSpecialSec = card.closest("[data-special-rail]");
+          const specialKey = inSpecialSec ? inSpecialSec.getAttribute("data-special-rail") : "";
 
           const platOk = activePlatform === "ALL" || plats.includes(activePlatform);
           const famOk = activeProfile !== "family_telugu" || (famSafe && !moods.includes("horror"));
-          const langOk = CATALOG_LANGS.has(cardLang)
-            && (activeMovieLang === "ALL" || cardLang === activeMovieLang);
+          let langOk;
+          if (specialKey) {{
+            const subLang = (window.__htSubfilterLang && window.__htSubfilterLang[specialKey]) || "ALL";
+            langOk = subLang === "ALL" || cardLang === subLang;
+          }} else {{
+            langOk = CATALOG_LANGS.has(cardLang)
+              && (activeMovieLang === "ALL" || cardLang === activeMovieLang);
+          }}
           const queryMood = searchQuery ? moodForQuery(searchQuery) : null;
           const titleOk = !searchQuery || titleStr.includes(foldText(searchQuery));
           const moodQueryOk = Boolean(queryMood && moods.indexOf(queryMood) !== -1);
@@ -15203,6 +15336,78 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       ensureLockButton();
       if (!unlocked) openGate();
       setTimeout(renderMuseStrip, 450);
+    }})();
+
+    // Special rails: Telugu-Dubbed (Malayalam & Tamil) + Underrated Gems (te/ml/ta)
+    (function initSpecialRails() {{
+      window.__htSubfilterLang = window.__htSubfilterLang || {{}};
+      function rankSpecialRail(railId) {{
+        const rail = document.getElementById(railId);
+        if (!rail) return;
+        const viewAll = rail.querySelector(".ht-viewall-card");
+        const cards = Array.from(rail.querySelectorAll(".ht-card"));
+        if (!cards.length) return;
+        let model = null;
+        try {{
+          if (typeof buildTasteModel === "function") model = buildTasteModel();
+        }} catch (_) {{ model = null; }}
+        const hasSignals = Boolean(model && model.totalSignals > 0);
+        if (!hasSignals) return;
+        cards.sort((a, b) => {{
+          const idA = Number(a.getAttribute("data-movie-id") || 0);
+          const idB = Number(b.getAttribute("data-movie-id") || 0);
+          let sA = 0, sB = 0;
+          try {{
+            if (typeof tasteHomeScore === "function" && typeof CATALOG !== "undefined") {{
+              const cA = CATALOG[idA];
+              const cB = CATALOG[idB];
+              if (cA) sA = tasteHomeScore(cA, model).score || 0;
+              if (cB) sB = tasteHomeScore(cB, model).score || 0;
+            }}
+          }} catch (_) {{}}
+          return sB - sA;
+        }});
+        cards.forEach((c) => rail.insertBefore(c, viewAll || null));
+      }}
+      function applySpecialSubfilters() {{
+        document.querySelectorAll(".ht-subfilter-chip[data-subfilter-rail]").forEach((btn) => {{
+          const railId = btn.getAttribute("data-subfilter-rail") || "";
+          const key = railId.replace(/^rail-/, "");
+          const active = (window.__htSubfilterLang[key] || "ALL") === btn.getAttribute("data-subfilter-lang");
+          btn.classList.toggle("is-active", active);
+        }});
+        ["telugu_dubbed", "underrated_gems"].forEach((key) => {{
+          const rail = document.getElementById("rail-" + key);
+          if (!rail) return;
+          const subLang = window.__htSubfilterLang[key] || "ALL";
+          rail.querySelectorAll(".ht-card").forEach((card) => {{
+            const cl = (card.getAttribute("data-lang") || "").toLowerCase();
+            if (subLang !== "ALL" && cl !== subLang) {{
+              card.hidden = true;
+            }} else if (typeof applyFilters === "function") {{
+              // Let applyFilters enforce family/platform/hidden filters consistently
+            }}
+          }});
+          rankSpecialRail("rail-" + key);
+        }});
+      }}
+      document.addEventListener("click", (e) => {{
+        const chip = e.target && e.target.closest ? e.target.closest(".ht-subfilter-chip[data-subfilter-rail]") : null;
+        if (!chip) return;
+        const railId = chip.getAttribute("data-subfilter-rail") || "";
+        const key = railId.replace(/^rail-/, "");
+        const lang = chip.getAttribute("data-subfilter-lang") || "ALL";
+        window.__htSubfilterLang[key] = lang;
+        if (typeof applyFilters === "function") applyFilters();
+        applySpecialSubfilters();
+        const rail = document.getElementById(railId);
+        if (rail) rail.scrollLeft = 0;
+      }});
+      setTimeout(() => {{
+        rankSpecialRail("rail-telugu_dubbed");
+        rankSpecialRail("rail-underrated_gems");
+      }}, 500);
+      window.applySpecialSubfilters = applySpecialSubfilters;
     }})();
   </script>
 </body>

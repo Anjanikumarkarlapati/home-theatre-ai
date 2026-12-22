@@ -86,7 +86,7 @@ describe("neonAuth helpers", () => {
     );
   });
 
-  it("transfers a selected guest profile's data once and never keeps its password hash", () => {
+  it("copies selected guest data while keeping the source profile as a recovery copy", () => {
     const guest = {
       ...createDefaultPrimaryProfile(),
       name: "Anjani",
@@ -104,17 +104,17 @@ describe("neonAuth helpers", () => {
       name: "Anjani Kumar",
     }, guest.id);
 
-    expect(result.transferred).toBe(true);
+    expect(result.copied).toBe(true);
     expect(result.profile.id).toBe("google-user-123");
     expect(result.profile.name).toBe("Anjani");
     expect(result.profile.passwordHash).toBeNull();
     expect(result.profile.data.ratings["123"]).toBe(5);
     expect(result.profile.data.likes).toContain(123);
-    expect(result.profiles.some((profile) => profile.id === guest.id)).toBe(false);
+    expect(result.profiles.find((profile) => profile.id === guest.id)).toEqual(guest);
     expect(result.profiles.filter((profile) => profile.id === result.profile.id)).toHaveLength(1);
   });
 
-  it("keeps local profiles unchanged when the user declines transfer", () => {
+  it("keeps local profiles unchanged when the user declines copying", () => {
     const guest = createDefaultPrimaryProfile();
     const result = linkGuestProfileToGoogle([guest], {
       id: "user-456",
@@ -122,7 +122,7 @@ describe("neonAuth helpers", () => {
       name: "Viewer",
     }, null);
 
-    expect(result.transferred).toBe(false);
+    expect(result.copied).toBe(false);
     expect(result.profiles).toEqual([guest, result.profile]);
   });
 
@@ -152,6 +152,6 @@ describe("neonAuth helpers", () => {
     expect(result.profile.name).toBe("Google Name");
     expect(result.profile.data.ratings["456"]).toBe(4);
     expect(result.profiles.filter((profile) => profile.id === existing.id)).toHaveLength(1);
-    expect(result.profiles.some((profile) => profile.id === guest.id)).toBe(false);
+    expect(result.profiles.find((profile) => profile.id === guest.id)).toEqual(guest);
   });
 });

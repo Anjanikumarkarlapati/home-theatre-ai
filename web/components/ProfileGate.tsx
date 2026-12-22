@@ -172,7 +172,7 @@ export function ProfileGate({
   };
 
   const existingPwCheck = validateNewPasswordPair(existingNewPw, existingConfirmPw, { optional: false });
-  const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass);
+  const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass, { optional: true });
 
   const startGoogleSignIn = async (transferProfileId: string | null) => {
     setGoogleError(null);
@@ -277,7 +277,7 @@ export function ProfileGate({
     setBusy(true);
     setAddError(null);
     try {
-      const pwHash = await hashPassword(newPass);
+      const pwHash = newPass ? await hashPassword(newPass) : null;
       let profile = createProfile(clean, pwHash);
       const nowMs = Date.now();
       for (const id of pickedIds) {
@@ -477,11 +477,11 @@ export function ProfileGate({
                 Keep your guest data?
               </h2>
               <p className="mt-2 text-sm leading-6 text-[#b5ada0]">
-                You can move one local profile’s ratings, lists, and history into the profile linked to your Google sign-in. This stays in this browser and is not uploaded or synced by this action.
+                You can copy one local profile’s ratings, lists, and history into the profile linked to your Google sign-in. Your guest profile stays here as a recovery copy. This copy stays in this browser and is not uploaded or synced by this action.
               </p>
               {profiles.some((profile) => !profile.id.startsWith("google-")) && (
                 <label htmlFor="ht-google-transfer-source" className="mt-5 block text-sm font-medium text-[#f0ebe1]">
-                  Profile to transfer
+                  Profile to copy
                   <select
                     id="ht-google-transfer-source"
                     value={transferSourceId}
@@ -501,7 +501,7 @@ export function ProfileGate({
                   onClick={() => void startGoogleSignIn(transferSourceId || null)}
                   className="min-h-[48px] rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] disabled:opacity-60"
                 >
-                  {googleBusy ? "Connecting to Google..." : "Continue with Google and transfer"}
+                  {googleBusy ? "Connecting to Google..." : "Continue with Google and copy data"}
                 </button>
                 <button
                   type="button"
@@ -509,7 +509,7 @@ export function ProfileGate({
                   onClick={() => void startGoogleSignIn(null)}
                   className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] disabled:opacity-60"
                 >
-                  Continue without transferring
+                  Continue without copying
                 </button>
                 <button
                   type="button"
@@ -566,7 +566,7 @@ export function ProfileGate({
               </button>
             </div>
             {existingPwCheck.strength && (
-              <div className="mt-2 flex items-center justify-between text-[11px]">
+              <div className="mt-2 flex items-center justify-between text-xs">
                 <span
                   className={
                     existingPwCheck.strength.level === "strong"
@@ -775,10 +775,10 @@ export function ProfileGate({
                   setAddError(null);
                   if (e.target.value.length === 0) setNewConfirmPass("");
                 }}
-                placeholder="Choose any password (8–128 characters)"
-                minLength={8}
+                placeholder="Optional · 8–128 characters if set"
+                minLength={newPass.length > 0 ? 8 : undefined}
                 autoComplete="new-password"
-                required
+                required={newPass.length > 0}
                 maxLength={128}
                 className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
               />
@@ -794,12 +794,14 @@ export function ProfileGate({
               )}
             </div>
             <p className="mt-2 text-xs leading-5 text-[#8f877b]">
-              Use 8–128 characters. Any symbols, spaces, or Unicode are accepted. This password unlocks this browser’s guest profile; it is not your Google password.
+              {newPass
+                ? "Use 8–128 characters. This password locks this browser’s guest profile; it is not your Google password."
+                : "Optional. Leave blank to keep this guest profile unlocked on this device."}
             </p>
 
             <>
                 {newPwCheck.strength && (
-                  <div className="mt-2 flex items-center justify-between text-[11px]">
+                  <div className="mt-2 flex items-center justify-between text-xs">
                     <span
                       className={
                         newPwCheck.strength.level === "strong"
@@ -829,7 +831,7 @@ export function ProfileGate({
                     }}
                     placeholder="Re-enter password"
                     autoComplete="new-password"
-                    required
+                    required={newPass.length > 0}
                     maxLength={128}
                     aria-invalid={Boolean(newConfirmPass.length > 0 && !newPwCheck.matches)}
                     aria-describedby="ht-new-pw-match"
@@ -976,7 +978,7 @@ export function ProfileGate({
                       }`}
                     >
                       <span className="line-clamp-1 text-xs font-semibold">{mv.title}</span>
-                      <span className="mt-0.5 text-[11px] tabular-nums text-[#8f877b]">
+                      <span className="mt-0.5 text-xs tabular-nums text-[#8f877b]">
                         {mv.year} · {mv.lang_code.toUpperCase()}
                         {picked ? " · Selected" : ""}
                       </span>

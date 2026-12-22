@@ -2,21 +2,19 @@
 
 import React from "react";
 
-export type MobileNavTab = "home" | "taste" | "filters" | "search" | "profile";
+export type MobileNavTab = "home" | "search" | "list" | "profile";
 
 interface MobileBottomNavProps {
   activeTab: MobileNavTab;
-  activeFilterCount?: number;
   onSelect: (tab: MobileNavTab) => void;
 }
 
 /**
- * Strictly 5 equal tabs inside #ht-bottom-nav, each >=52px height touch target.
+ * Four primary destinations matching the cross-device design thesis.
  * Crisp 20px SVG icons, active filter count badge, zero backdrop-filter: blur.
  */
 export function MobileBottomNav({
   activeTab,
-  activeFilterCount = 0,
   onSelect,
 }: MobileBottomNavProps) {
   const tabs: Array<{ key: MobileNavTab; label: string; icon: React.ReactNode }> = [
@@ -35,40 +33,21 @@ export function MobileBottomNav({
       ),
     },
     {
-      key: "taste",
-      label: "Taste",
-      icon: (
-        <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
-          <path
-            d="m10 3.2 2.1 4.4 4.8.7-3.5 3.3.8 4.8L10 14.1l-4.2 2.3.8-4.8-3.5-3.3 4.8-.7L10 3.2Z"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinejoin="round"
-          />
-        </svg>
-      ),
-    },
-    {
-      key: "filters",
-      label: "Filters",
-      icon: (
-        <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
-          <path
-            d="M3.5 5.5h13M6 10h8M8.5 14.5h3"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
-        </svg>
-      ),
-    },
-    {
       key: "search",
       label: "Search",
       icon: (
         <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
           <circle cx="9" cy="9" r="5.3" stroke="currentColor" strokeWidth="1.7" />
           <path d="m13.2 13.2 3.3 3.3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      key: "list",
+      label: "My List",
+      icon: (
+        <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
+          <path d="M5 3.5h10v13l-5-3-5 3v-13Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
         </svg>
       ),
     },
@@ -93,7 +72,7 @@ export function MobileBottomNav({
     <nav
       id="ht-bottom-nav"
       aria-label="Mobile Navigation"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[#f0ebe1]/12 bg-[#141210] pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-[#f0ebe1]/12 bg-[#141210] pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {tabs.map((tab) => {
         const active = activeTab === tab.key;
@@ -104,17 +83,12 @@ export function MobileBottomNav({
             data-mobile-tab={tab.key}
             aria-current={active ? "page" : undefined}
             onClick={() => onSelect(tab.key)}
-            className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition-colors ${
+            className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 text-xs font-semibold transition-colors ${
               active ? "text-[#e66c49]" : "text-[#b5ada0]"
             }`}
           >
             <span className="relative flex items-center justify-center">
               {tab.icon}
-              {tab.key === "filters" && activeFilterCount > 0 && (
-                <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#e66c49] px-1 text-[10px] font-bold text-[#0e0d0b]">
-                  {activeFilterCount}
-                </span>
-              )}
             </span>
             <span>{tab.label}</span>
           </button>

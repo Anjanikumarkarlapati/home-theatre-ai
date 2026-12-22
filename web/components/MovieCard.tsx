@@ -1,8 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
-import { isSafeHttpsUrl } from "@/lib/ottPlatforms";
+import {
+  formatAccessType,
+  isSafeHttpsUrl,
+  normalizeOttKey,
+  resolveMovieOttActions,
+} from "@/lib/ottPlatforms";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -33,10 +38,17 @@ export function MovieCard({
   onFocusStart,
   onFocusEnd,
 }: MovieCardProps) {
+  const [posterFailed, setPosterFailed] = useState(false);
   const rawPoster = movie.poster_url || movie.backdrop_url || "";
   const poster = isSafeHttpsUrl(rawPoster) ? rawPoster.trim() : "";
   const trendBadge = movie.social?.trend_badge;
   const ott = assessIndianOttAvailability(movie, preferredPlatform);
+  const primaryAction = ott.availableInIndia
+    ? resolveMovieOttActions(movie).find(
+        (action) => normalizeOttKey(action.platform) === normalizeOttKey(ott.primaryPlatform || "")
+      )
+    : null;
+  const accessType = formatAccessType(primaryAction?.access);
 
   return (
     <div className="group/card relative w-[148px] shrink-0 snap-start sm:w-[168px] lg:w-[184px]">
@@ -53,13 +65,14 @@ export function MovieCard({
         className="ht-card ht-card-focus flex h-full w-full flex-col overflow-hidden rounded-xl border border-[#f0ebe1]/8 bg-[#1b1916] text-left transition-[transform,border-color] duration-150 hover:border-[#e66c49]/65"
       >
         <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#25221d]">
-          {poster ? (
+          {poster && !posterFailed ? (
             <>
               <img
                 src={poster}
-                alt={movie.title}
+                alt=""
                 loading="lazy"
                 decoding="async"
+                onError={() => setPosterFailed(true)}
                 className="h-full w-full object-cover"
               />
               <div
@@ -68,19 +81,19 @@ export function MovieCard({
               />
             </>
           ) : (
-            <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs font-medium text-[#8f877b]">
+            <div className="flex h-full w-full items-center justify-center p-3 text-center text-sm font-medium text-[#b5ada0]">
               {movie.title}
             </div>
           )}
           {badge && (
-            <span className="absolute left-2 top-2 rounded-md bg-[#0e0d0b]/92 px-2 py-0.5 text-[10px] font-semibold text-[#c9a461]">
+            <span className="absolute left-2 top-2 rounded-md bg-[#0e0d0b]/92 px-2 py-0.5 text-xs font-semibold text-[#f2d08a]">
               {badge}
             </span>
           )}
           {trendBadge === "rising" && (
             <span
               title="Rising this week"
-              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-[10px] font-bold text-[#63b58b]"
+              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-xs font-bold text-[#63b58b]"
             >
               ▲ Rising
             </span>
@@ -88,13 +101,13 @@ export function MovieCard({
           {trendBadge === "falling" && (
             <span
               title="Cooling down"
-              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-[10px] font-bold text-[#b5ada0]"
+              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-xs font-bold text-[#b5ada0]"
             >
               ▼ Cooling
             </span>
           )}
           {userRating && userRating > 0 && (
-            <span className="absolute right-2 top-2 rounded-md bg-[#e66c49] px-1.5 py-0.5 text-[10px] font-bold text-[#0e0d0b]">
+            <span className="absolute right-2 top-2 rounded-md bg-[#e66c49] px-1.5 py-0.5 text-xs font-bold text-[#0e0d0b]">
               {userRating}★
             </span>
           )}
@@ -105,7 +118,7 @@ export function MovieCard({
             <h3 className="line-clamp-1 text-sm font-semibold text-[#f0ebe1]">
               {movie.title}
             </h3>
-            <div className="mt-1 flex items-center gap-1 text-[11px] text-[#8f877b]">
+            <div className="mt-1 flex items-center gap-1 text-xs text-[#b5ada0]">
               <span>{movie.year}</span>
               {movie.score && (
                 <>
@@ -118,13 +131,18 @@ export function MovieCard({
             </div>
 
             {ott.availableInIndia && ott.primaryPlatform ? (
-              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#f0ebe1]/90">
-                <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
-                <span className="truncate">{ott.primaryShortLabel}</span>
-              </div>
+              <>
+                <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#f0ebe1]/90">
+                  <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
+                  <span className="min-w-0 truncate">{ott.primaryShortLabel}</span>
+                </div>
+                <p className="mt-0.5 text-xs leading-snug text-[#8f877b]">
+                  {accessType ? `Offer: ${accessType}` : "Offer type not confirmed"}
+                </p>
+              </>
             ) : (
               <p
-                className="mt-1.5 text-[10px] leading-snug font-medium text-[#f2d08a]"
+                className="mt-1.5 text-xs leading-snug font-medium text-[#f2d08a]"
                 data-ott-unavailable="true"
               >
                 {INDIAN_OTT_UNAVAILABLE_MSG}
@@ -132,7 +150,7 @@ export function MovieCard({
             )}
           </div>
           {subtitle && subtitle !== INDIAN_OTT_UNAVAILABLE_MSG && (
-            <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-[#b5ada0]">
+            <p className="mt-1.5 line-clamp-2 text-xs leading-snug text-[#b5ada0]">
               {subtitle}
             </p>
           )}

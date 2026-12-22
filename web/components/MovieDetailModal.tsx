@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import {
+  formatAccessType,
+  getOttActionLabel,
   isSafeHttpsUrl,
   normalizeOttKey,
   resolveMovieOttActions,
@@ -120,6 +122,7 @@ export function MovieDetailModal({
     ? allOttActions.filter((a) => a.platform !== primaryAction.platform)
     : [];
   const trailerUrl = resolveTrailerUrl(movie);
+  const primaryAccessType = formatAccessType(primaryAction?.access);
   const buzzPct = Math.min(100, Math.round((Number(movie.social?.buzz_score) || 0) * 100));
   const confPct = Math.min(100, Math.round((Number(movie.classifier?.confidence) || 0) * 100));
 
@@ -132,14 +135,14 @@ export function MovieDetailModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/92 p-0 sm:items-center sm:p-6"
+      className="ht-detail-backdrop fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/92 p-0 sm:items-center sm:p-6"
     >
       <div
         ref={dialogRef}
-        className="relative max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1] sm:max-h-[92vh] sm:rounded-2xl"
+        className="ht-detail-panel relative max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1] sm:max-h-[92vh] sm:rounded-2xl"
       >
         {/* Mobile sheet handle */}
-        <div className="flex justify-center pt-2 sm:hidden">
+        <div className="ht-detail-handle flex justify-center pt-2 sm:hidden">
           <span className="h-1 w-10 rounded-full bg-[#f0ebe1]/25" aria-hidden="true" />
         </div>
 
@@ -155,7 +158,7 @@ export function MovieDetailModal({
         </button>
 
         {/* Backdrop header */}
-        <div className="relative h-44 w-full overflow-hidden bg-[#141210] sm:h-60">
+        <div className="ht-detail-art relative h-44 w-full overflow-hidden bg-[#141210] sm:h-60">
           {isSafeHttpsUrl(movie.backdrop_url || movie.poster_url) && (
             <img
               src={(movie.backdrop_url || movie.poster_url || "").trim()}
@@ -194,7 +197,7 @@ export function MovieDetailModal({
           </div>
         </div>
 
-        <div className="p-5 pb-[calc(24px+env(safe-area-inset-bottom))] sm:p-6">
+        <div className="ht-detail-content p-5 pb-[calc(24px+env(safe-area-inset-bottom))] sm:p-6">
           {!ott.availableInIndia && (
             <div
               id="ht-modal-ott-unavailable"
@@ -203,6 +206,17 @@ export function MovieDetailModal({
             >
               {INDIAN_OTT_UNAVAILABLE_MSG}
             </div>
+          )}
+
+          {ott.availableInIndia && (
+            <p
+              className="mb-3 rounded-xl border border-[#f0ebe1]/10 bg-[#141210] px-4 py-2.5 text-xs leading-relaxed text-[#b5ada0]"
+              data-offer-confidence={primaryAccessType ? "catalogued" : "unconfirmed"}
+            >
+              {primaryAccessType
+                ? `Listed offer type: ${primaryAccessType}. Check your provider plan before watching.`
+                : "Provider destination found. Offer type and plan entitlement are not confirmed."}
+            </p>
           )}
 
           {/* Primary OTT & Watch Actions */}
@@ -219,12 +233,12 @@ export function MovieDetailModal({
                     primaryAction.tv_url,
                     primaryAction.launch_url
                   );
-                  onOttLaunch?.(movie, primaryAction.platform);
+                  if (primaryAction.is_direct) onOttLaunch?.(movie, primaryAction.platform);
                 }}
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d]"
               >
                 <OttLogo platform={primaryAction.platform} size={18} />
-                <span>Play on {primaryAction.shortLabel}</span>
+                <span>{getOttActionLabel(primaryAction)}</span>
               </button>
             ) : (
               <button
@@ -246,12 +260,12 @@ export function MovieDetailModal({
                 data-ott-launch={act.platform}
                 onClick={() => {
                   launchOttDeepLink(act.platform, act.package, act.tv_url, act.launch_url);
-                  onOttLaunch?.(movie, act.platform);
+                  if (act.is_direct) onOttLaunch?.(movie, act.platform);
                 }}
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-semibold text-[#f0ebe1] hover:border-[#e66c49]"
               >
                 <OttLogo platform={act.platform} size={18} />
-                <span>{act.shortLabel}</span>
+                <span>{getOttActionLabel(act)}</span>
               </button>
             ))}
 
@@ -313,7 +327,7 @@ export function MovieDetailModal({
           >
             <div>
               <div className="text-xs font-semibold text-[#f0ebe1]">Rate this movie</div>
-              <div className="text-[11px] text-[#8f877b]">
+              <div className="text-xs text-[#8f877b]">
                 Updates Taste Home &amp; Your Personal Recommendations immediately
               </div>
             </div>
@@ -366,7 +380,7 @@ export function MovieDetailModal({
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               {confPct > 0 && (
                 <div className="rounded-xl bg-[#141210] p-3">
-                  <div className="mb-1 flex justify-between text-[11px] text-[#b5ada0]">
+                  <div className="mb-1 flex justify-between text-xs text-[#b5ada0]">
                     <span>Mood match confidence</span>
                     <span>{confPct}%</span>
                   </div>
@@ -377,7 +391,7 @@ export function MovieDetailModal({
               )}
               {buzzPct > 0 && (
                 <div className="rounded-xl bg-[#141210] p-3">
-                  <div className="mb-1 flex justify-between text-[11px] text-[#b5ada0]">
+                  <div className="mb-1 flex justify-between text-xs text-[#b5ada0]">
                     <span>Community buzz</span>
                     <span>{buzzPct}%</span>
                   </div>
@@ -404,7 +418,7 @@ export function MovieDetailModal({
                     <span className="line-clamp-1 text-xs font-semibold text-[#f0ebe1]">
                       {item.title}
                     </span>
-                    <span className="mt-0.5 text-[11px] text-[#8f877b]">
+                    <span className="mt-0.5 text-xs text-[#8f877b]">
                       {item.year} · {item.lang_code.toUpperCase()}
                     </span>
                   </button>

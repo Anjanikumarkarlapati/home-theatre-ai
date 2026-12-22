@@ -30,6 +30,15 @@ def test_jwt_secret_fails_closed_in_production(monkeypatch: pytest.MonkeyPatch) 
         get_settings()
 
 
+def test_production_database_rejects_non_tls_connection_strings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HT_ENV", "production")
+    monkeypatch.setenv("HT_JWT_SECRET", "prod-secret-key-at-least-32-bytes-long-database")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@db.example.test/app?sslmode=disable")
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL must require TLS"):
+        get_settings()
+
+
 def test_jwt_mint_and_verify_access_and_remote_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("jwt")
     from backend.auth_tokens import (
@@ -118,6 +127,7 @@ def test_open_session_removed_and_pair_rate_limiting_and_event_scoping(monkeypat
     login_rate_limiter.clear_all()
     pair_rate_limiter.clear_all()
 
+
     class _DummyCursor:
         def __enter__(self):
             return self
@@ -189,6 +199,46 @@ def test_open_session_removed_and_pair_rate_limiting_and_event_scoping(monkeypat
     assert spoof.status_code == 403
     login_rate_limiter.clear_all()
     pair_rate_limiter.clear_all()
+
+
+def test_public_auth_profile_enumeration_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HT_ENV", "test")
+    monkeypatch.setenv("HT_JWT_SECRET", "test-secret-key-at-least-32-bytes-long-enum")
+    client = TestClient(create_app())
+
+    response = client.get("/api/v1/auth/profiles")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Not Found"
+
+
+def test_public_health_response_contains_no_database_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HT_ENV", "test")
+    monkeypatch.setenv("HT_JWT_SECRET", "test-secret-key-at-least-32-bytes-long-health")
+
+    class _Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def execute(self, sql: str) -> None:
+            assert sql.strip().upper() == "SELECT 1"
+
+        def fetchone(self):
+            return (1,)
+
+    class _Conn:
+        def cursor(self):
+            return _Cursor()
+
+    app = create_app()
+    app.dependency_overrides[get_conn] = lambda: _Conn()
+    response = TestClient(app).get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
 
 
 def test_db_rate_limiter_rolls_back_on_error_and_enforces_db_limit() -> None:

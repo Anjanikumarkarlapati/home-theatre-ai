@@ -42,7 +42,25 @@ export interface ResolvedOttAction {
   tv_url?: string;
   launch_url: string;
   is_direct: boolean;
+  access?: string;
   brandColor: string;
+}
+
+export function formatAccessType(access?: string): string | null {
+  const value = (access || "").trim().toLowerCase().replace(/[\s_-]+/g, " ");
+  if (!value) return null;
+  const labels: string[] = [];
+  if (/free.*ads|ads.*free|ad supported/.test(value)) labels.push("Free with ads");
+  else if (/free/.test(value)) labels.push("Free");
+  if (/included|subscription|stream/.test(value)) labels.push("Subscription");
+  if (/rent/.test(value)) labels.push("Rent");
+  if (/buy|purchase/.test(value)) labels.push("Buy");
+  if (/live/.test(value)) labels.push("Live");
+  return labels.length ? labels.join(" · ") : null;
+}
+
+export function getOttActionLabel(action: Pick<ResolvedOttAction, "is_direct" | "shortLabel">): string {
+  return action.is_direct ? `Open ${action.shortLabel}` : `Search ${action.shortLabel}`;
 }
 
 const enc = (q: string) => encodeURIComponent(q.trim());
@@ -339,6 +357,7 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
       tv_url: safeTvUrl,
       launch_url: safeUrl,
       is_direct: Boolean(raw.is_direct && isSafeHttpsUrl(rawUrl)),
+      access: raw.access,
       brandColor: meta?.brandColor || "#e66c49",
     });
   };

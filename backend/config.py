@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from psycopg.conninfo import conninfo_to_dict
+
 try:
     from dotenv import load_dotenv
 except ImportError:
@@ -19,6 +21,7 @@ load_dotenv(ROOT_DIR / ".env", override=False)
 _LOCAL_DEV_FALLBACK_JWT_SECRET = "local-dev-only-insecure-ephemeral-secret-32b!"
 _MIN_JWT_SECRET_BYTES = 32
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_TLS_DATABASE_MODES = frozenset({"require", "verify-ca", "verify-full"})
 
 
 def _parse_csv(raw: str) -> list[str]:
@@ -29,6 +32,20 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
     if raw is None or not raw.strip():
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _validate_database_tls(database_url: str, env: str) -> None:
+    if not database_url or env == "local":
+        return
+    try:
+        parameters = conninfo_to_dict(database_url)
+    except Exception as exc:
+        raise RuntimeError("DATABASE_URL is invalid; refusing to start outside local development.") from exc
+    sslmode = str(parameters.get("sslmode") or "prefer").strip().lower()
+    if sslmode not in _TLS_DATABASE_MODES:
+        raise RuntimeError(
+            "DATABASE_URL must require TLS with sslmode=require, verify-ca, or verify-full outside local development."
+        )
 
 
 @dataclass(frozen=True)
@@ -79,6 +96,8 @@ class Settings:
             jwt_secret = raw_secret or _LOCAL_DEV_FALLBACK_JWT_SECRET
 
         cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(env != "local"))
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        _validate_database_tls(database_url, env)
         origins: list[str] = []
         for raw_origin in _parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)):
             normalized = raw_origin.rstrip("/")
@@ -89,7 +108,7 @@ class Settings:
         gemini_model = raw_gemini_model if _GEMINI_MODEL_RE.fullmatch(raw_gemini_model) else "gemini-3.8-flash"
 
         return cls(
-            database_url=os.getenv("DATABASE_URL", "").strip(),
+            database_url=database_url,
             cors_origins=origins,
             env=env,
             jwt_secret=jwt_secret,

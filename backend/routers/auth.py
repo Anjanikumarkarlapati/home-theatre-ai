@@ -35,7 +35,6 @@ from backend.auth_tokens import (
 from backend.config import Settings, get_settings
 from backend.db import get_conn
 from backend.schemas import (
-    AuthProfileSummary,
     AuthTokenResponse,
     LoginRequest,
     PairExchangeRequest,
@@ -125,23 +124,6 @@ def _issue_session(
         "profile_id": profile_id,
         "scopes": list(scopes),
     }
-
-
-@router.get("/profiles", response_model=list[AuthProfileSummary])
-def list_auth_profiles(
-    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
-) -> list[dict[str, Any]]:
-    """Public profile picker metadata (zero secrets or personal movie data)."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id AS profile_id, display_name, is_primary,
-                   (password_hash IS NOT NULL AND password_hash <> '') AS has_password
-            FROM public.profiles
-            ORDER BY is_primary DESC, sort_order ASC, created_at ASC
-            """
-        )
-        return list(cur.fetchall())
 
 
 @router.post("/login", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])

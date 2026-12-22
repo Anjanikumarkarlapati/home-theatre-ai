@@ -16,13 +16,6 @@ export interface AuthTokenResponse {
   scopes: string[];
 }
 
-export interface RemoteProfileSummary {
-  profile_id: string;
-  display_name: string;
-  is_primary: boolean;
-  has_password: boolean;
-}
-
 export interface PairingCodeResponse {
   code: string;
   expires_in: number;
@@ -175,17 +168,6 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
 
   res = await fetch(input, buildInit(refreshed));
   return res;
-}
-
-export async function listAuthProfiles(): Promise<RemoteProfileSummary[]> {
-  const res = await fetch(`${getAuthApiBase()}/api/v1/auth/profiles`, {
-    method: "GET",
-    mode: "cors",
-    credentials: "include",
-    headers: { ...CSRF_HEADER },
-  });
-  if (!res.ok) throw new AuthError(`Auth profiles fetch failed (${res.status})`, res.status);
-  return res.json() as Promise<RemoteProfileSummary[]>;
 }
 
 function parseTokenResponse(data: Partial<AuthTokenResponse>, label: string): AuthTokenResponse {

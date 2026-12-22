@@ -39,13 +39,31 @@ export function MobileFilterSheet({
   onClose,
 }: MobileFilterSheetProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const cleanup = trapFocusInContainer(sheetRef.current);
     const firstBtn = sheetRef.current?.querySelector<HTMLElement>("button");
     firstBtn?.focus();
-    return cleanup;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      cleanup();
+      window.removeEventListener("keydown", onKeyDown);
+      restoreFocusRef.current?.focus();
+    };
   }, [open]);
 
   if (!open) return null;
@@ -84,7 +102,7 @@ export function MobileFilterSheet({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {/* Language */}
           <section>
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
               Language
             </div>
             <div className="grid grid-cols-4 gap-2">
@@ -107,7 +125,7 @@ export function MobileFilterSheet({
 
           {/* Streaming Apps with OTT logos */}
           <section>
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
               Streaming Apps
             </div>
             <div className="flex flex-wrap gap-2">
@@ -135,7 +153,7 @@ export function MobileFilterSheet({
 
           {/* Moods */}
           <section>
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
               Moods
             </div>
             <div className="grid grid-cols-2 gap-2">

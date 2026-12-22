@@ -170,12 +170,13 @@ export interface GoogleGuestLinkResult {
   profiles: Profile[];
   profile: Profile;
   isNew: boolean;
-  transferred: boolean;
+  copied: boolean;
 }
 
 /**
- * Move one explicitly selected local profile into the signed-in Google profile.
- * This only moves data in this browser; it is not a server sync or Google upload.
+ * Copy one explicitly selected local profile into the signed-in Google profile.
+ * Keep the source profile as a local recovery copy until a durable server sync is
+ * confirmed. This only copies data in this browser; it is not a server sync.
  */
 export function linkGuestProfileToGoogle(
   profiles: Profile[],
@@ -192,7 +193,7 @@ export function linkGuestProfileToGoogle(
       profiles: google.isNew ? [...profiles, google.profile] : profiles,
       profile: google.profile,
       isNew: google.isNew,
-      transferred: false,
+      copied: false,
     };
   }
 
@@ -203,12 +204,10 @@ export function linkGuestProfileToGoogle(
     passwordHash: null,
   };
   const oldGoogleIndex = profiles.findIndex((profile) => profile.id === linked.id);
-  const withoutSourceOrDuplicate = profiles.filter(
-    (profile) => profile.id !== guest.id && profile.id !== linked.id
-  );
-  const insertAt = oldGoogleIndex < 0 ? withoutSourceOrDuplicate.length : Math.min(oldGoogleIndex, withoutSourceOrDuplicate.length);
-  const nextProfiles = [...withoutSourceOrDuplicate];
+  const withoutDuplicate = profiles.filter((profile) => profile.id !== linked.id);
+  const insertAt = oldGoogleIndex < 0 ? withoutDuplicate.length : Math.min(oldGoogleIndex, withoutDuplicate.length);
+  const nextProfiles = [...withoutDuplicate];
   nextProfiles.splice(insertAt, 0, linked);
 
-  return { profiles: nextProfiles, profile: linked, isNew: google.isNew, transferred: true };
+  return { profiles: nextProfiles, profile: linked, isNew: google.isNew, copied: true };
 }

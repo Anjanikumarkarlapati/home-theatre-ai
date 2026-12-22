@@ -65,7 +65,7 @@ export function TasteHomeShelf({
             {model.dnaTags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-full border border-[#f0ebe1]/10 bg-[#1b1916] px-2.5 py-1 text-[11px] font-medium text-[#b5ada0]"
+                className="rounded-full border border-[#f0ebe1]/10 bg-[#1b1916] px-2.5 py-1 text-xs font-medium text-[#b5ada0]"
               >
                 {tag}
               </span>

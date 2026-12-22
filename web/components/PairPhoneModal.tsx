@@ -16,10 +16,17 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
   const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const nativeMicAvailable = open && hasNativeVoiceSearch();
 
   useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCopied(false);
     setCode(newPairCode());
     let cancelled = false;
@@ -38,9 +45,18 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
     const cleanup = trapFocusInContainer(panelRef.current);
     const first = panelRef.current?.querySelector<HTMLElement>("a, button");
     first?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       cancelled = true;
       cleanup();
+      window.removeEventListener("keydown", onKeyDown);
+      restoreFocusRef.current?.focus();
     };
   }, [open]);
 

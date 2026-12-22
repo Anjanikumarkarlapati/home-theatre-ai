@@ -76,7 +76,7 @@ export function MuseDiscoveries({
                   <OttLogo platform={ott.platform} size={20} />
                   <span className="flex flex-col">
                     <span className="text-xs font-semibold leading-tight">{ott.shortLabel}</span>
-                    <span className="text-[10px] text-[#8f877b]">{ott.movieCount} picks</span>
+                    <span className="text-xs text-[#8f877b]">{ott.movieCount} picks</span>
                   </span>
                 </button>
               );

@@ -16,6 +16,7 @@ interface SidebarNavProps {
   activeMood: string;
   activePlatform: string;
   activeLang: "all" | "te" | "hi" | "en";
+  activeDestination: "home" | "search" | "list" | "profile";
   menu: MenuItem[];
   searchQuery: string;
   searchResult: SmartSearchResult;
@@ -28,6 +29,7 @@ interface SidebarNavProps {
   onSearchChange: (q: string) => void;
   onSelectSearchMovie: (movie: Movie, source: "search_direct" | "search_nearby", pos: number) => void;
   onVoiceSearch: () => void;
+  onNavigate: (destination: "home" | "search" | "list" | "profile") => void;
   onOpenPairPhone: () => void;
   onOpenPlus: () => void;
   onToggleEasyMode: () => void;
@@ -49,6 +51,7 @@ export function SidebarNav({
   activeMood,
   activePlatform,
   activeLang,
+  activeDestination,
   menu,
   searchQuery,
   searchResult,
@@ -61,6 +64,7 @@ export function SidebarNav({
   onSearchChange,
   onSelectSearchMovie,
   onVoiceSearch,
+  onNavigate,
   onOpenPairPhone,
   onOpenPlus,
   onToggleEasyMode,
@@ -93,7 +97,7 @@ export function SidebarNav({
             <div className="truncate text-sm font-bold tracking-tight text-[#f0ebe1]">
               Home Theatre AI
             </div>
-            <div className="truncate text-[11px] text-[#8f877b]">
+            <div className="truncate text-xs text-[#8f877b]">
               {isTv ? "10-Foot Cinema Hub" : "Matinee Hub"}
             </div>
           </div>
@@ -113,11 +117,12 @@ export function SidebarNav({
       {/* Compact Tablet Icon Rail (visible only when collapsed on 768-1023px) */}
       {!tabletExpanded && (
         <div className="flex flex-1 flex-col items-center gap-2.5 overflow-y-auto py-3 lg:hidden ht-rail-scroll">
+          <button type="button" title="Home" aria-label="Home" onClick={() => onNavigate("home")} className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#f0ebe1]/12 bg-[#1b1916] text-[#f0ebe1] hover:border-[#e66c49]">⌂</button>
           <button
             type="button"
-            title="Search & Filters"
-            aria-label="Open search and filters"
-            onClick={() => setTabletExpanded(true)}
+            title="Search"
+            aria-label="Search"
+            onClick={() => onNavigate("search")}
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#f0ebe1]/12 bg-[#1b1916] text-[#f0ebe1] hover:border-[#e66c49]"
           >
             <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
@@ -125,6 +130,7 @@ export function SidebarNav({
               <path d="m13.5 13.5 3.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
           </button>
+          <button type="button" title="My List" aria-label="My List" onClick={() => onNavigate("list")} className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#f0ebe1]/12 bg-[#1b1916] text-[#f0ebe1] hover:border-[#e66c49]">▤</button>
           <button
             type="button"
             title={isTv ? "Phone Mic Remote" : "Voice Search"}
@@ -159,7 +165,7 @@ export function SidebarNav({
             type="button"
             title="Profile & Data"
             aria-label="Open profile and data"
-            onClick={onOpenPlus}
+            onClick={() => onNavigate("profile")}
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#f0ebe1]/12 bg-[#1b1916] text-xs font-bold text-[#c9a461] hover:border-[#c9a461]"
           >
             {activeProfile.name.charAt(0).toUpperCase()}
@@ -188,13 +194,48 @@ export function SidebarNav({
         }`}
       >
         <div className="flex-1 overflow-y-auto px-3 py-3 ht-rail-scroll">
+          <nav aria-label="Primary destinations" className="mb-5 grid gap-1">
+            {([
+              ["home", "Home", "⌂"],
+              ["search", "Search", "⌕"],
+              ["list", "My List", "▤"],
+            ] as const).map(([destination, label, icon]) => (
+              <button
+                key={destination}
+                type="button"
+                aria-current={activeDestination === destination ? "page" : undefined}
+                onClick={() => onNavigate(destination)}
+                className={`flex min-h-[44px] items-center gap-3 rounded-lg border-l-2 px-3 text-left text-sm font-semibold transition-colors ${
+                  activeDestination === destination
+                    ? "border-[#e66c49] bg-[#1b1916] text-[#f0ebe1]"
+                    : "border-transparent text-[#b5ada0] hover:bg-[#1b1916] hover:text-[#f0ebe1]"
+                }`}
+              >
+                <span aria-hidden="true" className="w-5 text-center text-lg text-[#c9a461]">{icon}</span>
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-current={activeDestination === "profile" ? "page" : undefined}
+              onClick={() => onNavigate("profile")}
+              className={`flex min-h-[44px] items-center gap-3 rounded-lg border-l-2 px-3 text-left text-sm font-semibold transition-colors ${
+                activeDestination === "profile"
+                  ? "border-[#e66c49] bg-[#1b1916] text-[#f0ebe1]"
+                  : "border-transparent text-[#b5ada0] hover:bg-[#1b1916] hover:text-[#f0ebe1]"
+              }`}
+            >
+              <span aria-hidden="true" className="w-5 text-center text-lg text-[#c9a461]">◉</span>
+              Profile
+            </button>
+          </nav>
           {/* Find */}
           <section className="mb-6">
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-xs font-medium text-[#8f877b]">
                 Find
               </span>
-              <kbd className="hidden rounded border border-[#f0ebe1]/15 bg-[#0e0d0b] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#8f877b] pointer-fine:inline-flex">
+              <kbd className="hidden rounded border border-[#f0ebe1]/15 bg-[#0e0d0b] px-1.5 py-0.5 font-mono text-xs font-medium text-[#8f877b] pointer-fine:inline-flex">
                 /
               </kbd>
             </div>
@@ -287,7 +328,7 @@ export function SidebarNav({
                     <span className="truncate">{item.label}</span>
                   </span>
                   {isTv && idx < 9 && (
-                    <span className="text-[10px] font-semibold text-[#8f877b]">{idx + 1}</span>
+                    <span className="text-xs font-semibold text-[#8f877b]">{idx + 1}</span>
                   )}
                 </button>
               ))}
@@ -309,7 +350,7 @@ export function SidebarNav({
                     data-filter-plat={plat}
                     aria-pressed={active}
                     onClick={() => onPlatformChange(plat)}
-                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
                       active
                         ? "bg-[#e66c49] text-[#0e0d0b]"
                         : "border border-[#f0ebe1]/12 bg-[#1b1916] text-[#b5ada0] hover:border-[#f0ebe1]/30 hover:text-[#f0ebe1]"
@@ -347,7 +388,7 @@ export function SidebarNav({
             <button
               type="button"
               onClick={onToggleEasyMode}
-              className={`min-h-[38px] rounded-lg border px-2 text-[11px] font-medium ${
+              className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium ${
                 easyMode
                   ? "border-[#c9a461] bg-[#c9a461]/15 text-[#c9a461]"
                   : "border-[#f0ebe1]/10 bg-[#1b1916] text-[#b5ada0]"
@@ -364,7 +405,7 @@ export function SidebarNav({
                   : "Toggle 10-Foot Smart TV Mode"
               }
               onClick={onToggleTvMode}
-              className={`min-h-[38px] truncate rounded-lg border px-2 text-[11px] font-medium ${
+              className={`min-h-[38px] truncate rounded-lg border px-2 text-xs font-medium ${
                 isTv
                   ? "border-[#63b58b] bg-[#63b58b]/15 text-[#63b58b]"
                   : "border-[#f0ebe1]/10 bg-[#1b1916] text-[#b5ada0]"
@@ -390,7 +431,7 @@ export function SidebarNav({
               type="button"
               id="ht-lock-switch-btn"
               onClick={onLockSwitch}
-              className="min-h-[36px] shrink-0 rounded-lg border border-[#f0ebe1]/15 bg-[#25221d] px-2.5 text-[11px] font-medium text-[#b5ada0] hover:border-[#e66c49] hover:text-[#f0ebe1]"
+              className="min-h-[36px] shrink-0 rounded-lg border border-[#f0ebe1]/15 bg-[#25221d] px-2.5 text-xs font-medium text-[#b5ada0] hover:border-[#e66c49] hover:text-[#f0ebe1]"
             >
               Lock / Switch
             </button>

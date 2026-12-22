@@ -100,5 +100,6 @@ def test_new_guest_requires_password_confirmation_and_google_transfer_is_explici
     assert 'id="ht-new-profile-pw-confirm"' in source
     assert "required" in source
     assert 'id="ht-google-transfer-dialog"' in source
-    assert "Continue with Google and transfer" in source
-    assert "Continue without transferring" in source
+    assert "Continue with Google and copy data" in source
+    assert "Continue without copying" in source
+    assert "recovery copy" in source

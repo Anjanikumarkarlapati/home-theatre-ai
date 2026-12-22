@@ -634,7 +634,7 @@ export function VoiceAssistantModal({
             <h2 id="ht-assistant-title" className="text-base font-bold">
               Gemini Voice Assistant
             </h2>
-            <p className="text-[11px] text-[#b5ada0]">
+            <p className="text-xs text-[#b5ada0]">
               Full-DB fuzzy search + AI title matching + online fallback
             </p>
           </div>
@@ -643,7 +643,7 @@ export function VoiceAssistantModal({
               type="button"
               onClick={() => setSpeakReplies((v) => !v)}
               aria-pressed={speakReplies}
-              className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold ${
+              className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-semibold ${
                 speakReplies
                   ? "border-[#63b58b]/60 bg-[#63b58b]/15 text-[#63b58b]"
                   : "border-[#f0ebe1]/15 bg-[#141210] text-[#b5ada0]"
@@ -698,12 +698,12 @@ export function VoiceAssistantModal({
                           <p className="truncate text-xs font-semibold text-[#f0ebe1]">
                             {it.title} {it.year ? `(${it.year})` : ""}
                           </p>
-                          <p className="truncate text-[10px] text-[#b5ada0]">
+                          <p className="truncate text-xs text-[#b5ada0]">
                             {it.match_reason || "In catalog"}
                             {primaryPlat ? ` · ${primaryPlat}` : ""}
                           </p>
                         </div>
-                        <span className="shrink-0 text-[10px] font-bold text-[#63b58b]">Open</span>
+                        <span className="shrink-0 text-xs font-bold text-[#63b58b]">Open</span>
                       </button>
                     );
                   })}
@@ -712,7 +712,7 @@ export function VoiceAssistantModal({
 
               {turn.externalItems && turn.externalItems.length > 0 && (
                 <div className="mt-2 w-full">
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#c9a461]">
+                  <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#c9a461]">
                     Found Online
                   </p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -727,13 +727,13 @@ export function VoiceAssistantModal({
                           <p className="truncate text-xs font-semibold text-[#f0ebe1]">
                             {it.title} {it.year ? `(${it.year})` : ""}
                           </p>
-                          <p className="truncate text-[10px] text-[#b5ada0]">
+                          <p className="truncate text-xs text-[#b5ada0]">
                             {it.platforms.length > 0
                               ? `India OTT: ${it.platforms.join(", ")}`
                               : "Search on OTT"}
                           </p>
                         </div>
-                        <span className="shrink-0 text-[10px] font-bold text-[#c9a461]">Watch</span>
+                        <span className="shrink-0 text-xs font-bold text-[#c9a461]">Watch</span>
                       </button>
                     ))}
                   </div>

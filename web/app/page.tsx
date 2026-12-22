@@ -179,7 +179,7 @@ export default function HomePage() {
         }
         const linked = linkGuestProfileToGoogle(current, session.user, pendingTransferId);
         const { profile } = linked;
-        if (linked.isNew || linked.transferred) {
+        if (linked.isNew || linked.copied) {
           saveProfiles(linked.profiles);
           setProfiles(linked.profiles);
         }
@@ -959,22 +959,29 @@ export default function HomePage() {
     openMovie(pool[idx], "dice", idx);
   }, [tastePicks, filteredMovies, openMovie]);
 
+  const focusSearchInput = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.setTimeout(() => {
+      const candidates = [
+        document.getElementById("ht-mobile-search"),
+        document.getElementById("ht-sidebar-search"),
+      ];
+      candidates.find((node) => node instanceof HTMLInputElement && node.getClientRects().length > 0)?.focus();
+    }, 180);
+  }, []);
+
   const handleMobileTab = useCallback((tab: MobileNavTab) => {
     setMobileTab(tab);
     if (tab === "home") {
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } else if (tab === "taste") {
-      document.getElementById("section-taste-home")?.scrollIntoView({ behavior: "smooth" }) ||
-        document.getElementById("ht-taste-onboard")?.scrollIntoView({ behavior: "smooth" });
-    } else if (tab === "filters") {
-      setFilterSheetOpen(true);
     } else if (tab === "search") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      window.setTimeout(() => document.getElementById("ht-mobile-search")?.focus(), 180);
+      focusSearchInput();
+    } else if (tab === "list") {
+      document.getElementById("section-watchlist")?.scrollIntoView({ behavior: "smooth" });
     } else if (tab === "profile") {
       setPlusOpen(true);
     }
-  }, []);
+  }, [focusSearchInput]);
 
   // Wait for hydration before deciding between gate and hub
   if (!hydrated) {
@@ -1023,12 +1030,14 @@ export default function HomePage() {
         activeMood={activeMood}
         activePlatform={activePlatform}
         activeLang={activeLang}
+        activeDestination={mobileTab}
         menu={menu}
         searchQuery={searchQuery}
         searchResult={smartSearchResult}
         easyMode={easyMode}
         tvOverride={tvOverride}
         isListeningVoice={isListeningVoice}
+        onNavigate={handleMobileTab}
         onMoodChange={setActiveMood}
         onPlatformChange={setActivePlatform}
         onLangChange={setActiveLang}
@@ -1054,7 +1063,7 @@ export default function HomePage() {
           }}
         >
           {/* Mobile compact header (<768px) with built-in device Voice Mic + PWA Install */}
-          <header className="mb-3 flex items-center justify-between gap-2 md:hidden">
+          <header className="ht-mobile-header mb-3 flex items-center justify-between gap-2 md:hidden">
             <div className="flex min-w-0 items-center gap-2">
               <img
                 src={withBasePath("/logo.svg")}
@@ -1097,7 +1106,7 @@ export default function HomePage() {
           </header>
 
           {/* Mobile smart search input (with live fuzzy & nearby matches) + quick-filter strip */}
-          <div className="mb-4 space-y-2.5 md:hidden">
+          <div className="ht-mobile-tools mb-4 space-y-2.5 md:hidden">
             <SmartSearchBox
               id="ht-mobile-search"
               value={searchQuery}
@@ -1120,7 +1129,7 @@ export default function HomePage() {
               >
                 <span>Filters</span>
                 {activeFilterCount > 0 && (
-                  <span className="rounded-full bg-[#e66c49] px-1.5 py-0.5 text-[10px] font-bold text-[#0e0d0b]">
+                  <span className="rounded-full bg-[#e66c49] px-1.5 py-0.5 text-xs font-bold text-[#0e0d0b]">
                     {activeFilterCount}
                   </span>
                 )}
@@ -1216,48 +1225,6 @@ export default function HomePage() {
                 />
               )}
 
-              <TasteHomeShelf
-                model={tasteModel}
-                dailyKey={dailyKey}
-                picks={tastePicks}
-                ratings={ratings}
-                preferredPlatform={activePlatform}
-                onOpenMovie={(m, pos) => openMovie(m, "home", pos)}
-                onDismissMovie={handleDismissMovie}
-                onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("home", id, pos)}
-                onFocusEnd={(id) => trackerRef.current?.onFocusEnd("home", id)}
-                onResetFilters={resetFilters}
-              />
-
-              {watchlistMovies.length > 0 && (
-                <MovieRail
-                  id="section-watchlist"
-                  railId="rail-watchlist"
-                  title="My Watchlist"
-                  subtitle={`${watchlistMovies.length} saved for your next movie night`}
-                  movies={watchlistMovies}
-                  badge="Saved"
-                  ratings={ratings}
-                  preferredPlatform={activePlatform}
-                  onOpenMovie={(m, pos) => openMovie(m, "watchlist", pos)}
-                  onDismissMovie={handleDismissMovie}
-                  onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("watchlist", id, pos)}
-                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("watchlist", id)}
-                />
-              )}
-
-              <MuseDiscoveries
-                picks={musePicks}
-                ratings={ratings}
-                recommendedOtts={recommendedOtts}
-                activePlatform={activePlatform}
-                onSelectPlatform={setActivePlatform}
-                onOpenMovie={(m, pos) => openMovie(m, "muse", pos)}
-                onDismissMovie={handleDismissMovie}
-                onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("muse", id, pos)}
-                onFocusEnd={(id) => trackerRef.current?.onFocusEnd("muse", id)}
-              />
-
               {continueWatchingCards.length > 0 && (
                 <MovieRail
                   id="section-continue_watching"
@@ -1276,6 +1243,67 @@ export default function HomePage() {
                   onFocusEnd={(id) => trackerRef.current?.onFocusEnd("continue_watching", id)}
                 />
               )}
+
+              <TasteHomeShelf
+                model={tasteModel}
+                dailyKey={dailyKey}
+                picks={tastePicks}
+                ratings={ratings}
+                preferredPlatform={activePlatform}
+                onOpenMovie={(m, pos) => openMovie(m, "home", pos)}
+                onDismissMovie={handleDismissMovie}
+                onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("home", id, pos)}
+                onFocusEnd={(id) => trackerRef.current?.onFocusEnd("home", id)}
+                onResetFilters={resetFilters}
+              />
+
+              <section id="section-watchlist" className="mt-9 scroll-mt-5 sm:mt-11 lg:mt-14">
+                {watchlistMovies.length > 0 ? (
+                  <MovieRail
+                    id="rail-watchlist-section"
+                    railId="rail-watchlist"
+                    title="My List"
+                    subtitle={`${watchlistMovies.length} saved for your next movie night`}
+                    movies={watchlistMovies}
+                    badge="Saved"
+                    ratings={ratings}
+                    preferredPlatform={activePlatform}
+                    onOpenMovie={(m, pos) => openMovie(m, "watchlist", pos)}
+                    onDismissMovie={handleDismissMovie}
+                    onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("watchlist", id, pos)}
+                    onFocusEnd={(id) => trackerRef.current?.onFocusEnd("watchlist", id)}
+                  />
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-[#f0ebe1]/15 bg-[#141210] p-5 sm:p-7">
+                    <p className="text-xs font-semibold text-[#c9a461]">My List</p>
+                    <h2 className="mt-1 text-lg font-semibold text-[#f0ebe1] sm:text-xl">
+                      Save a film for later
+                    </h2>
+                    <p className="mt-1 text-sm text-[#b5ada0]">
+                      Titles you add to My List will be ready here for your next movie night.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={focusSearchInput}
+                      className="mt-3 min-h-[44px] rounded-lg border border-[#f0ebe1]/20 bg-[#1b1916] px-4 text-sm font-semibold text-[#f0ebe1] hover:border-[#e66c49]"
+                    >
+                      Find a film
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              <MuseDiscoveries
+                picks={musePicks}
+                ratings={ratings}
+                recommendedOtts={recommendedOtts}
+                activePlatform={activePlatform}
+                onSelectPlatform={setActivePlatform}
+                onOpenMovie={(m, pos) => openMovie(m, "muse", pos)}
+                onDismissMovie={handleDismissMovie}
+                onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("muse", id, pos)}
+                onFocusEnd={(id) => trackerRef.current?.onFocusEnd("muse", id)}
+              />
 
               {becauseYouWatchedCards.length > 0 && tasteModel.anchorMovie && (
                 <MovieRail
@@ -1450,7 +1478,6 @@ export default function HomePage() {
 
       <MobileBottomNav
         activeTab={mobileTab}
-        activeFilterCount={activeFilterCount}
         onSelect={handleMobileTab}
       />
 

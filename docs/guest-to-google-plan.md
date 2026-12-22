@@ -8,9 +8,9 @@ The web app stores guest profiles and ratings in browser localStorage. The creat
 
 Require a password and confirmation when creating a guest profile. Accept 8 to 128 characters, including spaces and Unicode, with no character-class rule. Continue to hash it before storage. Keep the strength label advisory.
 
-## Phase 3: explicit Google transfer
+## Phase 3: explicit Google copy
 
-Before Google sign-in, offer the user a selected local profile to transfer or an option to keep profiles separate. Persist only the selected local profile ID for the OAuth round trip. On successful Google return, merge ratings by existing timestamps, deduplicate events and lists through the current profile-store merge behavior, discard the guest password hash, and remove the source profile. A declined transfer leaves the local profile untouched. Explain that this operation remains in the current browser.
+Before Google sign-in, offer the user a selected local profile to copy or an option to keep profiles separate. Persist only the selected local profile ID for the OAuth round trip. On successful Google return, merge ratings by existing timestamps, deduplicate events and lists through the current profile-store merge behavior, and discard the guest password hash from the Google-linked copy. Keep the original guest profile as a recovery copy because no durable server save is available in this build. Explain that this operation remains in the current browser.
 
 ## Phase 4: verify and audit
 
@@ -29,7 +29,7 @@ Run TypeScript checks, browser unit tests, targeted profile-gate tests, and live
 
 - **Phase 1, audit:** complete. The guest profile and its password hash live in browser localStorage. Google OAuth currently authenticates a user through Neon Auth, but no backend endpoint links or imports local guest data.
 - **Phase 2, password:** complete. New guest profiles require matching passwords from 8 to 128 characters. All character types remain accepted. New hashes use PBKDF2-SHA256 at 600,000 rounds with a random salt; old hashes retain their encoded round count for verification.
-- **Phase 3, transfer:** complete for this browser. Google sign-in now asks which local profile to transfer or whether to keep data separate. The callback merges data into the Google profile and drops the old password hash. The dialog states that it doesn't upload or sync the data.
+- **Phase 3, copy:** complete for this browser. Google sign-in asks which local profile to copy or whether to keep data separate. The callback merges data into the Google profile, drops the old password hash from that copy, and preserves the source guest as a recovery copy. The dialog states that it doesn't upload or sync the data.
 - **Phase 4, checks:** complete locally. TypeScript, Vitest, targeted UI checks, production export, two viewport checks, and package audit results are recorded below.
 
 ## Verification record
@@ -45,6 +45,6 @@ Run TypeScript checks, browser unit tests, targeted profile-gate tests, and live
 
 ## Scoped security review
 
-Threats considered: forged Google identity, tampered local profile IDs, accidental source deletion, password disclosure, and local script access. The Google profile ID is derived from the Neon Auth session user; the sessionStorage transfer value only selects browser-local data and doesn't grant account access. The source profile is deleted only in the successful callback path. Password plaintext is neither persisted nor passed to OAuth; the stored hash is dropped when linking. The `npm audit` dependency check found no known package vulnerabilities at high severity.
+Threats considered: forged Google identity, tampered local profile IDs, accidental source deletion, password disclosure, and local script access. The Google profile ID is derived from the Neon Auth session user; the sessionStorage copy value only selects browser-local data and doesn't grant account access. The source profile is retained because there is no verified durable server write in this flow. Password plaintext is neither persisted nor passed to OAuth; the stored hash is omitted from the Google-linked copy. The `npm audit` dependency check found no known package vulnerabilities at high severity.
 
 Residual risk: localStorage data and password hashes are readable by same-origin JavaScript and can be modified by the device owner. This is a local profile lock, not server authentication. This change doesn't provide cross-device transfer, server-side ownership, or an audit trail. Don't present it as a cloud account migration until a backend Google-token verification and household import endpoint exist.

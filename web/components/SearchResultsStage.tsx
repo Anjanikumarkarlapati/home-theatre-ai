@@ -83,7 +83,7 @@ export function SearchResultsStage({
             <h2 className="text-lg font-bold tracking-tight text-[#f0ebe1] sm:text-xl">
               Search Results for &ldquo;{result.query}&rdquo;
             </h2>
-            <span className="rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#c9a461]">
+            <span className="rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#c9a461]">
               {result.totalDirectCount} direct · {nearbyMovies.length} nearby
             </span>
           </div>
@@ -101,13 +101,13 @@ export function SearchResultsStage({
           )}
           {intentTags.length > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
+              <span className="text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
                 Detected:
               </span>
               {intentTags.map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-md border border-[#f0ebe1]/12 bg-[#1b1916] px-2 py-0.5 text-[11px] font-medium text-[#b5ada0]"
+                  className="rounded-md border border-[#f0ebe1]/12 bg-[#1b1916] px-2 py-0.5 text-xs font-medium text-[#b5ada0]"
                 >
                   {tag}
                 </span>
@@ -179,7 +179,7 @@ export function SearchResultsStage({
                 <h3 className="text-sm font-bold text-[#c9a461]">
                   Found Online ({remoteSearch.external_items.length})
                 </h3>
-                <p className="text-[11px] text-[#b5ada0]">
+                <p className="text-xs text-[#b5ada0]">
                   Not in your local catalog yet — fetched via AI &amp; TMDB internet search
                 </p>
               </div>
@@ -207,7 +207,7 @@ export function SearchResultsStage({
                         className="h-16 w-11 shrink-0 rounded-md object-cover"
                       />
                     ) : (
-                      <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-md bg-[#25221d] text-[10px] text-[#8f877b]">
+                      <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-md bg-[#25221d] text-xs text-[#8f877b]">
                         Film
                       </div>
                     )}
@@ -215,12 +215,12 @@ export function SearchResultsStage({
                       <p className="truncate text-xs font-bold text-[#f0ebe1]">
                         {item.title} {item.year ? `(${item.year})` : ""}
                       </p>
-                      <p className="mt-0.5 truncate text-[11px] text-[#c9a461]">
+                      <p className="mt-0.5 truncate text-xs text-[#c9a461]">
                         {item.platforms.length > 0
                           ? `India OTT: ${item.platforms.join(", ")}`
                           : "Search on streaming apps"}
                       </p>
-                      <span className="mt-1 inline-block rounded bg-[#c9a461]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#c9a461]">
+                      <span className="mt-1 inline-block rounded bg-[#c9a461]/15 px-1.5 py-0.5 text-xs font-semibold text-[#c9a461]">
                         Found online
                       </span>
                     </div>

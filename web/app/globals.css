@@ -20,7 +20,7 @@
   --color-accent-match: #63b58b;
   --color-focus-ring: #f2d08a;
 
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Devanagari", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -116,6 +116,16 @@
   min-height: var(--tv-min-target);
 }
 
+.ht-tv-mode #ht-hero .text-xs {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.ht-tv-mode #ht-hero button {
+  min-height: 56px;
+  font-size: 16px;
+}
+
 html {
   scroll-padding-top: 24px;
   scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom));
@@ -136,9 +146,148 @@ body {
   container-type: inline-size;
 }
 
+.ht-hero {
+  isolation: isolate;
+}
+
+@media (min-width: 768px) {
+  .ht-hero-content {
+    padding-top: clamp(2rem, 4.2vw, 4rem);
+    padding-bottom: clamp(2rem, 4.2vw, 4rem);
+  }
+}
+
 .ht-hero-title {
   letter-spacing: -0.025em;
   text-wrap: balance;
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) and (orientation: landscape) {
+  .ht-detail-backdrop {
+    padding: 24px;
+  }
+
+  .ht-detail-panel {
+    display: grid;
+    width: min(100%, 1100px);
+    max-width: none;
+    max-height: 88dvh;
+    grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .ht-detail-handle {
+    display: none;
+  }
+
+  .ht-detail-art {
+    grid-column: 1;
+    grid-row: 1;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .ht-detail-content {
+    grid-column: 2;
+    grid-row: 1;
+    max-height: 88dvh;
+    overflow-y: auto;
+    padding-bottom: 24px;
+  }
+}
+
+.ht-tv-mode .ht-detail-backdrop {
+  align-items: stretch;
+  padding: var(--tv-safe-y) var(--tv-safe-x);
+}
+
+.ht-tv-mode .ht-detail-panel {
+  display: grid;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  grid-template-columns: minmax(340px, 0.9fr) minmax(0, 1.1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 1rem;
+}
+
+.ht-tv-mode .ht-detail-handle {
+  display: none;
+}
+
+.ht-tv-mode .ht-detail-art {
+  grid-column: 1;
+  grid-row: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.ht-tv-mode .ht-detail-content {
+  grid-column: 2;
+  grid-row: 1;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 2rem;
+}
+
+.ht-tv-mode #ht-modal-title {
+  font-size: clamp(2rem, 3vw, 3rem);
+}
+
+.ht-tv-mode .ht-detail-content > p {
+  font-size: 1rem;
+}
+
+.ht-tv-mode main h2 {
+  font-size: clamp(1.625rem, 2vw, 2rem);
+  line-height: 1.2;
+}
+
+.ht-tv-mode .ht-card h3 {
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.ht-tv-mode .ht-card .text-xs,
+.ht-tv-mode .ht-card p {
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+@media (min-width: 768px) and (max-width: 1279px) and (orientation: portrait) {
+  #ht-sidebar {
+    display: none;
+  }
+
+  #ht-bottom-nav {
+    display: grid;
+  }
+
+  .ht-mobile-header {
+    display: flex;
+  }
+
+  .ht-mobile-tools {
+    display: block;
+  }
+
+  main {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom)) !important;
+  }
+
+  .ht-detail-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .ht-detail-panel {
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    border-radius: 1rem 1rem 0 0;
+  }
 }
 
 @container (max-width: 520px) {

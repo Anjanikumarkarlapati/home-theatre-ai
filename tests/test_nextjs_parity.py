@@ -316,3 +316,33 @@ def test_remote_page_and_mic_target_size(base_url: str) -> None:
         assert box is not None and box["width"] >= 88 and box["height"] >= 88, f"Mic CTA too small: {box}"
         browser.close()
     assert errors == [], f"Unexpected pageerrors on /remote/: {errors}"
+
+
+def test_thesis_navigation_and_adaptive_detail_layout(base_url: str) -> None:
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{base_url}/", wait_until="networkidle")
+        _unlock_with_temp_profile(page, name="DesignViewer", pw="")
+
+        mobile_destinations = page.locator("#ht-bottom-nav [data-mobile-tab]").evaluate_all(
+            "els => els.map(el => el.dataset.mobileTab)"
+        )
+        assert mobile_destinations == ["home", "search", "list", "profile"]
+        page.locator("#ht-bottom-nav [data-mobile-tab='list']").click()
+        assert page.locator("#section-watchlist").is_visible()
+
+        page.locator("#ht-bottom-nav [data-mobile-tab='search']").click()
+        page.wait_for_function("() => document.activeElement?.id === 'ht-mobile-search'")
+
+        page.set_viewport_size({"width": 768, "height": 1024})
+        assert page.locator("#ht-bottom-nav").is_visible()
+        assert page.locator("#ht-sidebar").is_hidden()
+
+        page.set_viewport_size({"width": 1024, "height": 768})
+        page.locator("#ht-hero-details-btn").scroll_into_view_if_needed()
+        page.locator("#ht-hero-details-btn").click()
+        page.wait_for_selector("#ht-modal-backdrop", timeout=5000)
+        assert page.locator(".ht-detail-panel").evaluate("el => getComputedStyle(el).display") == "grid"
+
+        browser.close()

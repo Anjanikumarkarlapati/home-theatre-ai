@@ -274,7 +274,8 @@ jobs:
 
       - name: Sync new movies to Neon/Postgres (optional CD)
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # This secret must be a dedicated catalog writer, never the API or migration role.
+          DATABASE_URL: ${{ secrets.CATALOG_DATABASE_URL }}
         run: |
           if [ -n "${DATABASE_URL:-}" ]; then
             python -m pip install --quiet -r requirements-backend.txt numpy

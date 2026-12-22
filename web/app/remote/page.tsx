@@ -104,7 +104,7 @@ export default function RemotePage() {
           }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setStatus(`Sent "${payload.query}" to TV #${code}.`);
+        setStatus(`Relay accepted "${payload.query}" for TV #${code}. TV delivery is not confirmed.`);
         setText("");
         return;
       } catch (err) {
@@ -190,7 +190,7 @@ export default function RemotePage() {
           />
           <div className="text-left">
             <h1 className="text-lg font-bold tracking-tight">Phone Mic Remote</h1>
-            <p className="text-[11px] text-[#8f877b]">Voice &amp; quick search for your TV</p>
+            <p className="text-xs text-[#8f877b]">Voice &amp; quick search for your TV</p>
           </div>
         </div>
 

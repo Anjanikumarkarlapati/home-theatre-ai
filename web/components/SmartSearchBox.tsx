@@ -147,7 +147,7 @@ export function SmartSearchBox({
 
           {topDirect.length > 0 && (
             <div className="mb-2">
-              <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-widest text-[#8f877b]">
+              <div className="mb-1 flex items-center justify-between px-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
                 <span>Best Matches</span>
                 <span className="tabular-nums text-[#b5ada0]">
                   {searchResult.totalDirectCount} found
@@ -178,7 +178,7 @@ export function SmartSearchBox({
                           className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#131210]"
                         />
                       ) : (
-                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#131210] text-[10px] text-[#8f877b]">
+                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#131210] text-xs text-[#8f877b]">
                           Film
                         </div>
                       )}
@@ -187,23 +187,23 @@ export function SmartSearchBox({
                           <span className="truncate text-xs font-semibold text-[#f0ebe1]">
                             {hit.movie.title}
                           </span>
-                          <span className="shrink-0 text-[10px] font-semibold tabular-nums text-[#c9a461]">
+                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[#c9a461]">
                             {hit.movie.year}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-[#b5ada0]">
+                        <div className="mt-0.5 truncate text-xs text-[#b5ada0]">
                           {hit.matchReason}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
                           {hit.availableInIndia && hit.primaryOtt ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#63b58b]">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#63b58b]">
                               <OttLogo platform={hit.primaryOtt} size={13} />
                               <span>{hit.primaryOtt}</span>
                             </span>
                           ) : (
                             <span
                               data-ott-unavailable="true"
-                              className="truncate text-[10px] font-medium text-[#e66c49]"
+                              className="truncate text-xs font-medium text-[#e66c49]"
                             >
                               {INDIAN_OTT_UNAVAILABLE_MSG}
                             </span>
@@ -219,9 +219,9 @@ export function SmartSearchBox({
 
           {topNearby.length > 0 && (
             <div>
-              <div className="mb-1 flex items-center justify-between border-t border-[#f0ebe1]/10 px-2 pt-2 text-[10px] font-semibold uppercase tracking-widest text-[#63b58b]">
+              <div className="mb-1 flex items-center justify-between border-t border-[#f0ebe1]/10 px-2 pt-2 text-xs font-semibold uppercase tracking-widest text-[#63b58b]">
                 <span>Nearby Movies Detected</span>
-                <span className="text-[10px] font-normal normal-case text-[#8f877b]">
+                <span className="text-xs font-normal normal-case text-[#8f877b]">
                   Similar vibe &amp; cast
                 </span>
               </div>
@@ -251,7 +251,7 @@ export function SmartSearchBox({
                           className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#131210]"
                         />
                       ) : (
-                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#131210] text-[10px] text-[#8f877b]">
+                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#131210] text-xs text-[#8f877b]">
                           Film
                         </div>
                       )}
@@ -260,23 +260,23 @@ export function SmartSearchBox({
                           <span className="truncate text-xs font-semibold text-[#f0ebe1]">
                             {near.movie.title}
                           </span>
-                          <span className="shrink-0 text-[10px] font-semibold tabular-nums text-[#8f877b]">
+                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[#8f877b]">
                             {near.movie.year}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-[#b5ada0]">
+                        <div className="mt-0.5 truncate text-xs text-[#b5ada0]">
                           {near.nearbyReason}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
                           {near.availableInIndia && near.primaryOtt ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#63b58b]">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#63b58b]">
                               <OttLogo platform={near.primaryOtt} size={13} />
                               <span>{near.primaryOtt}</span>
                             </span>
                           ) : (
                             <span
                               data-ott-unavailable="true"
-                              className="truncate text-[10px] font-medium text-[#e66c49]"
+                              className="truncate text-xs font-medium text-[#e66c49]"
                             >
                               {INDIAN_OTT_UNAVAILABLE_MSG}
                             </span>

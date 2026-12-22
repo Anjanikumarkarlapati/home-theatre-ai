@@ -1,106 +1,72 @@
-# Home Theatre AI — Multi-Device Design Thesis & Manual
+# Home Theatre AI — Cross-device Design Thesis
 
-A single-source design manual for **Home Theatre AI** across **Smart TV (10-foot)**, **Laptop / Desktop**, **Tablet**, **Mobile**, and **Phone Remote** ecosystems. Built on the **Matinee Charcoal & Vermilion** token system, **Netflix × Criterion** editorial composition, and **Neon (Lakebase Postgres 17) + FastAPI** multi-profile architecture.
+**Version:** December 2026 · **Product:** household movie discovery and OTT handoff · **Detailed provider research:** [OTT_PLATFORM_GUIDELINES.md](OTT_PLATFORM_GUIDELINES.md)
 
-> For the complete **1,701-button inventory**, **4-tier placement contract**, **multi-ratio viewport matrix** (`16:9`, `21:9`, `32:9`, `16:10`, `4:3`, `3:2`, `9:16`), and **TV overscan rules**, see [BUTTON_PLACEMENT_MANUAL.md](BUTTON_PLACEMENT_MANUAL.md) (implemented via [2026-12-21-cross-device-button-manual.md](superpowers/plans/2026-12-21-cross-device-button-manual.md)).
+## Thesis
 
----
+Home Theatre AI is the calm, household-aware guide that answers **“What should we watch, and where can we watch it?”** across the services a family uses. It brings a fragmented, region-specific catalog into one readable discovery experience. The app is not a streaming service and must not imply that it controls provider playback, subscription entitlement, or device compatibility unless its evidence supports that claim.
 
-## 1. Core Design Thesis
+One product identity spans TV, phone, tablet, laptop and installed web app. Interaction changes for the device. On TV, focus and distance are central. On phone, thumb reach and quick refinement matter. On tablet, browse and detail can share space. On laptop, keyboard and comparison density matter. Shared data, language, recommendation logic and visual tokens remain consistent.
 
-1. **One Identity, Four Ergonomics** — Color, typography, hierarchy, and taste logic stay identical across every screen. Only **navigation chrome**, **card density**, **touch/focus target size**, and **viewing distance scale** adapt per device.
-2. **Cinema Quiet, Never Neon Slop** — Warm espresso neutrals (`#0e0d0b`–`#25221d`) keep posters dominant and prevent eye strain in dark rooms. One signature accent (**Cinema Vermilion `#e66c49`**) drives primary action; **Rating Brass (`#c9a461`)** marks star scores; **Match Moss (`#63b58b`)** marks personal match affinity and live sync.
-3. **10-Foot GPU Discipline** — Zero `backdrop-filter: blur` on headers, rails, bottom navs, or modals. Smart TV WebViews stay smooth at 60 fps during 4-direction D-pad glides.
-4. **Honest Signals & Editorial Calm** — Every recommendation explains *why* it appears (`Because you rated X 5★`, `Like Y`). Every counter uses `tabular-nums`. Every user string renders via safe `textContent` escaping.
-5. **Primary First, Infinite Profiles** — **Anjani** (`primary`) is always first and protected against deletion (enforced in UI, FastAPI `409 Conflict`, and Postgres `prevent_primary_delete()` trigger). Other viewers join via the **`+ Add Profile`** action with isolated ratings, likes, dislikes, watchlist, recommendations, and custom add-on info.
+## Product principles
 
----
+1. **Household first.** A household owns synchronized data; adult Google accounts are members; profiles are viewing identities. Guest data stays local. Shared-screen UI avoids exposing personal identity details.
+2. **Honest availability.** A provider match, a verified India offer and a playable offer on the current device are different facts. Show the strongest fact the data supports and make uncertainty legible.
+3. **Regional discovery is core.** Telugu, Hindi and English are first-class; mixed-language queries are expected. Regional providers such as aha, Sun NXT, ETV Win and Hoichoi belong alongside global services.
+4. **The next action is obvious.** A title card has one primary action. “Watch on …” requires a verified destination; otherwise show “Search …”. Keep like, save, rating and “not for me” secondary.
+5. **TV is remote-native.** Every visible action can be reached with arrows, selected with OK and left with Back. Focus is visible on every screen and restored after dialogs.
+6. **Privacy and family controls are truthful.** Guest is device-local, PIN is described as a screen lock, kid filtering relies on sourced certification, and unknown-rated titles are hidden in a kids profile.
 
-## 2. Color & Token System (`Matinee Charcoal & Vermilion`)
+## OTT platform strategy
 
-| Role | Token | Hex | Contrast / Usage |
-|---|---|---|---|
-| Deep Void | `--bg-deep` | `#0e0d0b` | Outer shell, deep scrim backing |
-| Canvas | `--bg-canvas` | `#131210` | Main page background |
-| Elevated Surface | `--bg-elevated` | `#181613` | Left rail, top bar, modals, sheets |
-| Card Surface | `--bg-card` | `#1b1916` | Movie cards, profile tiles, KPI cells |
-| Card Hover / Focus | `--bg-card-hover` | `#25221d` | Active hover/pressed surface |
-| Primary Ink | `--ink-primary` | `#f0ebe1` | `15.76:1` on canvas — headings, titles |
-| Secondary Ink | `--ink-secondary` | `#b5ada0` | `8.42:1` on canvas — descriptions, metadata |
-| Muted Ink | `--ink-muted` | `#8f877b` | `5.28:1` on canvas / `4.94:1` on card — labels |
-| On-Accent Ink | `--ink-on-accent` | `#120d0b` | `6.07:1` on `#e66c49` — button/avatar text |
-| Cinema Vermilion | `--accent-cinema` | `#e66c49` | `5.89:1` on canvas — primary CTAs, active tabs |
-| Rating Brass | `--accent-gold` | `#c9a461` | `7.49:1` on canvas — star rating pills |
-| Match Moss | `--accent-match` | `#63b58b` | `7.11:1` on canvas — match %, live sync, liked |
-| Focus Ring | `--focus-ring` / `--key-gold` | `#f2d08a` | `12.63:1` on canvas — keyboard & 10-foot D-pad focus |
+Use provider-neutral cards and controls. The service registry is data; the app’s identity stays warm, quiet and consistent. Do not recolor a full card to match a service or reproduce any provider’s logo treatment, page layout or proprietary artwork.
 
----
+Availability is an offer record with provider, territory, access type, evidence/source, freshness, confidence, optional device targets and safe destination. Access types distinguish included subscription, free-with-ads, add-on, rent, buy and live. Stale data moves to a search fallback. Brand color never carries the only meaning.
 
-## 3. Spatial Grid, Radii & Motion
+The catalogue treats the Indian provider set as extensible: Netflix, Prime Video, JioHotstar, ZEE5, SonyLIV, aha, Sun NXT, ETV Win, Apple TV, Lionsgate Play, MUBI, Vi Movies & TV, Hoichoi, YouTube and other verified services. Normalize aliases and mergers. MX Player is a transition alias toward Prime Video because the provider has announced the unification and discontinuation of some MX surfaces; never hard-code it as an enduring TV/web platform. Keep region-specific catalog claims explicit.
 
-- **Base Rhythm**: Strict `4px` / `8dp` spacing scale (`4`, `8`, `12`, `16`, `20`, `24`, `32`).
-- **Radii**: `--radius-sm: 4px` (badges), `--radius-md: 8px` (buttons, inputs, KPI cells, pills), `--radius-lg: 12px` (modals, FAB, poster shells).
-- **Motion**: Crisp `150ms` transitions (`ease-standard`). Card focus uses subtle `translate3d(0, -3px, 0)` (no jarring zoom jumps). Respects `prefers-reduced-motion: reduce` by disabling animations/transitions.
-- **No Glass Blurs**: Solid `--bg-elevated` surfaces replace translucent blurred backdrops across all devices.
+## Visual language
 
----
+The Matinee Charcoal and Vermilion system keeps artwork readable in a dark room without turning the interface into a wall of black cards. Use canvas `#0e0d0b`, surfaces `#141210` and `#181613`, primary text `#f0ebe1`, muted text `#b5ada0`, primary action accent `#e66c49`, rating brass `#c9a461`, and availability moss `#63b58b`.
 
-## 4. Device-by-Device Layout Blueprint
+Create one token scale for type, spacing, radii, focus, borders and motion. Keep typography editorial but plain. Use clear title hierarchy, tabular numbers for counts and runtimes, and consistent sentence case. Minimum text is 12px everywhere; TV body copy aims for 16px or larger at 960×540. Meet WCAG AA contrast for text and controls. Availability and certification use text plus optional icon, never color alone.
 
-| Axis | Smart TV (10-foot) | Laptop / Desktop | Tablet | Mobile |
-|---|---|---|---|---|
-| **Viewport / Scale** | `1280×720` (`zoom: 0.6667` via `calibrateTvZoom`) | `1440×900` / `1280×800` (`zoom: 1`) | `768×1024` (`15.5px` base) | `390×844` (`100dvh`, safe-area inset) |
-| **Navigation Chrome** | Fixed `304px` left rail + bottom-right helper dock | Fixed `272px` left rail | `68px` icon-only expandable left rail | `61px` sticky top bar + fixed bottom tab bar (`Home`, `Moods`, `Filters`, `Library`, `Remote`) |
-| **Card Geometry** | 6 full cards + OTT chips above fold | Full multi-card horizontal rails | Compact `192px`-wide cards | Snap-friendly horizontal rails, `44px+` controls |
-| **Profile Switcher** | Left-rail rounded-square monogram pills + `+ Add Profile` | Left-rail + wide `780px` Profile Studio modal | Expandable rail + responsive modal | Drawer/Profile tab, 3×2 KPI grid, 1-col boards |
-| **Modal Layout** | Full-contrast elevated dialog, D-pad `Escape`/Back | `min(780px, 100%)`, 6-up KPI strip, 2-col boards | 2-col boards, 6-up/3×2 KPI strip | `100%` width, 3×2 KPI strip (`For You` label avoids clipping), 1-col boards |
-| **Primary Input** | IR D-pad (`Up/Down/Left/Right/OK/Back`), number keys `1–9`, Voice, Phone Remote | Mouse, trackpad, keyboard arrows, `Escape` | Touch (`44px+` targets), optional keyboard | Single-thumb touch (`44px+` targets), bottom-sheet Filters |
-| **FAB (`+`) Size** | `68×68px` (`right: 32px; bottom: 32px`) | `44×44px` (`right: 20px; bottom: 20px`) | `44×44px` | `48×48px` above fixed bottom nav (`bottom: 76px`) |
+No backdrop blur, decorative motion, pill clusters, floating content-covering controls, hover-only action, or poster badge collisions. Poster failure uses a clean title placeholder. Focus motion is short and stable. Reduced-motion preference removes nonessential transitions.
 
----
+## Information architecture
 
-## 5. Multi-Profile Studio Specification
+Primary navigation is **Home · Search · My List · Profile**. One primary destination per item: one search surface, one filter surface, one profile menu. Keep navigation persistent on the surfaces where the platform supports it.
 
-Every profile renders identically across devices using safe DOM text insertion (`textContent`):
+Home order is **Featured · Continue Watching · For You · other rails**. Each recommendation has a brief reason. Include editorial rails only when they help the household choose; avoid a long stack of near-duplicate genres or provider-logo shelves.
 
-1. **Switcher Row**: `32×32` rounded-square monogram avatars with `2px` vermilion active border. **Anjani** is always slot #1 (`isPrimary: true`). Trailing dashed **`+ Add Profile`** button opens the creation form (`Name`, `Bio`, `Favorite genres`, `Languages`).
-2. **Profile Hero Banner**: `52×52` monogram badge, display name, `Primary` badge (for Anjani only), `Neon API connected` / `Local storage` status badge, bio, and favorite genre chips. Non-primary profiles show `Delete profile`.
-3. **6-Up KPI Strip (`tabular-nums`)**: `Ratings` · `Likes` · `Dislikes` · `For You` · `Watchlist` · `Watched`.
-4. **Personalization Progress Bar**: `views / 500`, `labeled`, and `dislikes / 50` toward the next recommender stage.
-5. **Two-Column Editorial Boards** (1 column on `<= 680px`):
-   - **Movies Liked** (moss `Liked` pill)
-   - **All Ratings** (brass `N★` pill, sorted highest first)
-   - **Recommendations** (full-width card, moss `% · reason`)
-   - **Movies Disliked** (explicit skips + `1–2★` low ratings)
-   - **Watchlist** (`Saved` items)
-6. **Add-on: Store Your Information**: Bio, favorite genres, personal notes, plus dynamic custom key/value add-on entries (e.g., `Fav Director: S. S. Rajamouli`) synced per profile.
+Search runs local matching while the viewer types. Enter, Ask, or completed speech starts conversational interpretation. Automatic pause submission requires at least three words and cancels the prior request. A single reply card explains the parsed intent and result fit; it can offer a few useful follow-ups and optional spoken playback. Guests retain local search and do not call account NLP endpoints.
 
----
+## Device blueprints
 
-## 6. Cross-Ecosystem Input & Accessibility Manual
+| Surface | Navigation and layout | Detail and input | Acceptance focus |
+| --- | --- | --- | --- |
+| **TV / Google TV / Android TV / Fire TV** | Left rail; featured item then horizontal shelves; 10-foot spacing and overscan-safe content. | Full-screen detail; D-pad, OK, Back; phone remote or native voice where available. | At 960×540, large readable type, focus on first load, complete key-only path, no trap in fields/dialogs, destructive actions out of ordinary focus flow. |
+| **Phone / iPhone** | Bottom bar with Home, Search, My List, Profile; safe areas; single-thumb reach. | Title detail as bottom sheet; one filters bottom sheet; tap and keyboard paths; mic only when functional. | At 390×844 portrait and landscape, targets ≥44×44px, no duplicated controls, no covered content, session and offline states clear. |
+| **Tablet** | Adaptive navigation; two panes in landscape when useful, mobile navigation at narrow width. | Side detail pane landscape, sheet portrait; touch, keyboard and trackpad. | No stretched phone cards, reflow on orientation change, focus order preserved. |
+| **Laptop / desktop** | Left rail, one top search field, one filter row, readable max-width content. | Centered dialog or detail pane; keyboard, pointer, trackpad. | 1440×900; Tab/Shift+Tab, visible focus, `/` search shortcut, Escape closes one layer and returns focus. |
+| **Installed web app** | Same responsive IA and tokens. | Google GIS flow and session restore tested per OS/browser behavior. | Test separately on iOS installed mode and Android install; popup failure, cookie refresh, offline state and relaunch recovery. |
 
-- **Keyboard & TV D-Pad**: `Tab` / `Arrow` navigation never traps focus; `.ht-skip-link` jumps straight to `#ht-main`. Focused controls ALWAYS display the `2px` `#f2d08a` ring (`12.63:1`). `Escape` / Android `Back` closes modals and drawers before scrolling up.
-- **Touch Ergonomics**: Every interactive button, chip, tab, and pill targets `min-height: 44px` on touch viewports with `touch-action: manipulation`.
-- **Screen Readers & Contrast**: All text meets WCAG 2.2 AA (`>= 4.94:1` even on muted card captions). Dynamic count banners expose `role="status" aria-atomic="true"`. Modals use `role="dialog" aria-modal="true" aria-labelledby`.
-- **Reduced Motion**: `@media (prefers-reduced-motion: reduce)` halts transitions and micro-lifts immediately.
-- **Phone Remote Companion (`remote.html`)**: Mirrors the exact same `Matinee Charcoal & Vermilion` tokens, `0 FAIL / 0 REFLEX / 0 WARN` sloplint score, and pairs via 4-digit code to send voice/keyboard queries to any TV WebView.
+## Interaction contracts
 
----
+- **Focus:** Every screen has a sensible initial focus. A modal traps focus and returns it to the opener. Back/Escape closes one layer. Text fields cannot capture arrow navigation indefinitely.
+- **Card:** Title, year and provider data never overlap. The primary action is visually distinct; destructive controls are secondary and never focused by default.
+- **Availability:** State provider and access type only when verified. If only a search destination is known, say so. If unknown, say “Availability not confirmed.” Do not claim “not streaming anywhere” from an incomplete catalog.
+- **Errors:** Loading, empty, offline, unavailable and server-failure states tell the person what happened and the next action. Failed sign-in never silently falls back to an unprotected server session.
+- **Remote:** Phone selects a named authorized TV. “Delivered” appears only after the TV acknowledges. A failed delivery remains retryable and cannot silently target another household.
+- **Kids:** Filter by sourced, region-appropriate certification. Unknown certification is hidden in kids mode. If the catalog source is incomplete, explain the limitation rather than overclaim safety.
+- **Voice:** Before first use, explain that audio and queries go to Google. Do not store audio. Use one concierge reply card. The model does not control fixed safety/availability copy.
 
-## 7. Backend & Data Architecture Summary
+## Quality bar and review
 
-- **Database**: **Neon Lakebase Postgres 17** (`home-theatre-ai` / `winter-scene-97280118`, `pgvector` exact scan, 11 base tables + 2 views, `uq_profiles_single_primary` + `prevent_primary_delete()` protecting **Anjani**).
-- **API**: **FastAPI** (`backend/main.py`, 28 OpenAPI operations under `/health` and `/api/v1/*`, optional `HT_API_TOKEN` Bearer auth, `CORS` allowlist, idempotent `/api/v1/events/batch`, plus `/recommendations/generate` and `/concierge`).
-- **Offline-First Sync**: Browser uses `ProfileStore` (`localStorage`) immediately with zero latency; `SyncAdapter` flushes queued events to `HT_NEON_CONFIG.apiBaseUrl` when configured. Zero database credentials ever ship to client JavaScript.
+The required browser sizes are 390×844, 1440×900 and 960×540. Add 768×1024 tablet portrait/landscape checks. TV tests use keys only. Test Chrome, Edge, Firefox and Safari for desktop keyboard and visible focus. Test iPhone and installed web app separately. An emulator is not evidence of real-device behavior; record actual model, OS, browser and result for each hardware check.
 
----
+Before an OTT release, review the provider matrix and links in [OTT_PLATFORM_GUIDELINES.md](OTT_PLATFORM_GUIDELINES.md), catalog freshness, offer type, region, link safety, artwork rights, language data, certification source and unavailable state. Treat device support as time-sensitive. Design review includes phone, laptop and TV wireframes/screenshots before a UI phase is built.
 
-## 8. QA Checklist Before Any UI Change
+## Source and scope
 
-- [ ] No hardcoded off-token hexes where a CSS variable exists.
-- [ ] Zero `backdrop-filter: blur` introduced on Smart TV or overlay surfaces.
-- [ ] All touch targets `>= 44×44px` on Mobile/Tablet; focus ring `#f2d08a` visible on TV/Desktop.
-- [ ] `overflowX === false` and zero `pageerror`s at `1280×720` (TV), `1440×900` (Laptop), `768×1024` (Tablet), and `390×844` (Mobile).
-- [ ] KPI labels & board titles never clip or wrap awkwardly on `390×844`.
-- [ ] `Anjani` remains first (`is_primary = true`), and non-primary profiles isolate ratings/likes/dislikes/add-ons cleanly.
-- [ ] `python -m pytest tests/test_plus_data_ui.py tests/test_profile_store_migration.py tests/test_sync_and_impressions.py tests/test_fastapi_backend.py -v` passes.
+The detailed provider table and official sources are in [OTT_PLATFORM_GUIDELINES.md](OTT_PLATFORM_GUIDELINES.md). Current provider pages document materially different device and plan constraints, so this thesis avoids universal claims such as “all services work on all TVs”. Key foundational guidance comes from [Android TV navigation](https://developer.android.com/training/tv/get-started/navigation), [Android TV focus](https://developer.android.com/design/ui/tv/guides/styles/focus-system), and [Android TV layout guidance](https://developer.android.com/training/tv/playback/compose/layouts).

@@ -54,6 +54,7 @@ jobs:
         working-directory: web
         env:
           NEXT_PUBLIC_BASE_PATH: /home-theatre-ai
+          NEXT_PUBLIC_NEON_AUTH_URL: ${{ vars.NEXT_PUBLIC_NEON_AUTH_URL }}
         run: npm run build
 
       - name: Upload Pages artifact

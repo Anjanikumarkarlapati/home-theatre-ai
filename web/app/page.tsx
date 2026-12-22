@@ -27,6 +27,12 @@ import {
   type SmartSearchApiResponse,
 } from "@/lib/apiClient";
 import { logoutSession } from "@/lib/authClient";
+import {
+  findOrCreateGoogleProfile,
+  getNeonAuthSession,
+  isNeonAuthConfigured,
+  signOutNeonAuth,
+} from "@/lib/neonAuth";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
 import {
   detectBrowserDeviceProfile,
@@ -156,6 +162,26 @@ export default function HomePage() {
     setTvOverride(loadTvOverrideMode());
     setSyncState(createInitialSyncState(loadSyncOptIn(), 0));
     setHydrated(true);
+
+    // Restore Google OAuth session from Neon Auth when returning from callback
+    if (!unlocked && isNeonAuthConfigured()) {
+      let cancelled = false;
+      void getNeonAuthSession().then((session) => {
+        if (cancelled || !session?.user) return;
+        const current = loadProfiles();
+        const { profile, isNew } = findOrCreateGoogleProfile(current, session.user);
+        if (isNew) {
+          const next = [...current, profile];
+          saveProfiles(next);
+          setProfiles(next);
+        }
+        setUnlockedProfileId(profile.id);
+        setActiveProfileId(profile.id);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
   }, []);
 
   // Automatic multi-device & Smart TV ecosystem detector
@@ -391,6 +417,7 @@ export default function HomePage() {
 
   const handleLockSwitch = useCallback(() => {
     void logoutSession();
+    void signOutNeonAuth();
     setUnlockedProfileId(null);
     setActiveProfileId(null);
     setSelectedMovie(null);

@@ -58,7 +58,8 @@ class Settings:
             "http://localhost:3000,http://127.0.0.1:3000,"
             "http://localhost:5173,http://127.0.0.1:5173,"
             "http://localhost:4173,http://127.0.0.1:4173,"
-            "https://anjanikumarkarlapati.github.io"
+            "https://anjanikumarkarlapati.github.io,"
+            "https://home-theatre-ai.vercel.app"
         )
         env = os.getenv("HT_ENV", "local").strip().lower() or "local"
         raw_secret = os.getenv("HT_JWT_SECRET", "").strip()

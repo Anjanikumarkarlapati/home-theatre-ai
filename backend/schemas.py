@@ -18,7 +18,7 @@ MEDIA_TYPE_PATTERN = r"^[a-zA-Z0-9_-]{1,24}$"
 SURFACE_PATTERN = r"^[a-zA-Z0-9_:-]{1,60}$"
 _MAX_TAG_ITEM_LEN = 48
 
-ListType = Literal["like", "dislike", "watchlist", "watched", "recommendation"]
+ListType = Literal["like", "dislike", "ignored", "watchlist", "watched", "recommendation"]
 EventType = Literal[
     "rate",
     "like",
@@ -94,12 +94,21 @@ class LoginRequest(_PasswordModel):
     device_label: str = Field(default="web", max_length=64)
 
 
+class GoogleAuthExchangeRequest(_ApiModel):
+    neon_token: str = Field(..., min_length=20, max_length=8192, alias="neonToken")
+    device_label: str = Field(default="web", max_length=64, alias="deviceLabel")
+
+
 class AuthTokenResponse(_ApiModel):
     access_token: str
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: int
     profile_id: str
     scopes: list[str]
+    account_type: Literal["google", "household"] | None = None
+    email: str | None = None
+    display_name: str | None = None
+    avatar_url: str | None = None
 
 
 class PairingCodeResponse(_ApiModel):
@@ -203,6 +212,15 @@ class ProfileSummaryResponse(_ApiModel):
     addons_count: int = 0
     has_password: bool = False
     password_updated_at: datetime | None = None
+    account_type: Literal["google", "household"] = "household"
+    auth_provider: Literal["google", "local"] = "local"
+    google_user_id: str | None = None
+    google_email: str | None = None
+    avatar_url: str | None = None
+    google_linked_at: datetime | None = None
+    last_synced_at: datetime | None = None
+    in_progress_count: int = 0
+    pending_shares_count: int = 0
 
 
 class PasswordSetRequest(_PasswordModel):
@@ -382,6 +400,98 @@ class ProfileOverviewResponse(_ApiModel):
     watched: list[MovieListItemResponse]
     addons: list[AddonResponse]
     custom_items: list[CustomItemResponse]
+
+
+# --- Full Cross-Device Central State Sync (Google Accounts Only) ---
+
+
+class ProfileStateInProgressItem(_ApiModel):
+    movie_id: int = Field(..., gt=0, le=2_147_483_647)
+    platform: str = Field(default="OTT", min_length=1, max_length=64)
+    launched_at: int = Field(default=0, ge=0)
+
+
+class ProfileStatePendingShareItem(_ApiModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    url: str = Field(..., min_length=1, max_length=500)
+    source_host: str = Field(default="social", min_length=1, max_length=80, alias="sourceHost")
+    raw_text: str | None = Field(default=None, max_length=600, alias="rawText")
+    title: str | None = Field(default=None, max_length=200)
+    extracted_candidate: str | None = Field(default=None, max_length=160, alias="extractedCandidate")
+    created_at: int = Field(default=0, ge=0, alias="createdAt")
+    note: str | None = Field(default=None, max_length=240)
+
+
+class ProfileStateCustomItem(_ApiModel):
+    id: int = Field(..., gt=0, le=2_147_483_647)
+    title: str = Field(..., min_length=1, max_length=120)
+    year: str = Field(default="", max_length=10)
+    genres: list[str] = Field(default_factory=list, max_length=10)
+    lang_code: str = Field(default="te", max_length=8)
+    stars: int | None = Field(default=None, ge=1, le=5)
+    note: str | None = Field(default=None, max_length=240)
+    added_at: int = Field(default=0, ge=0)
+
+
+class ProfileStatePayload(_ApiModel):
+    ratings: dict[str, int] = Field(default_factory=dict)
+    rating_ts: dict[str, int] = Field(default_factory=dict, alias="ratingTs")
+    likes: list[int] = Field(default_factory=list, max_length=5000)
+    dislikes: list[int] = Field(default_factory=list, max_length=5000)
+    ignored: list[int] = Field(default_factory=list, max_length=5000)
+    watched: list[int] = Field(default_factory=list, max_length=5000)
+    watchlist: list[int] = Field(default_factory=list, max_length=5000)
+    in_progress: list[ProfileStateInProgressItem] = Field(default_factory=list, max_length=200, alias="inProgress")
+    custom_items: list[ProfileStateCustomItem] = Field(default_factory=list, max_length=500, alias="customItems")
+    pending_shares: list[ProfileStatePendingShareItem] = Field(default_factory=list, max_length=100, alias="pendingShares")
+    addons: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("ratings")
+    @classmethod
+    def _validate_ratings(cls, v: dict[str, int]) -> dict[str, int]:
+        if len(v) > 5000:
+            raise ValueError("ratings exceeds maximum of 5000 entries.")
+        clean: dict[str, int] = {}
+        for key, stars in v.items():
+            if not str(key).isdigit():
+                raise ValueError(f"Invalid rating movie key: {key}")
+            star_int = int(stars)
+            if star_int < 1 or star_int > 5:
+                raise ValueError(f"Rating stars must be between 1 and 5 for key {key}")
+            clean[str(key)] = star_int
+        return clean
+
+    @field_validator("likes", "dislikes", "ignored", "watched", "watchlist")
+    @classmethod
+    def _validate_id_lists(cls, v: list[int]) -> list[int]:
+        seen: set[int] = set()
+        out: list[int] = []
+        for item in v:
+            n = int(item)
+            if n <= 0 or n > 2_147_483_647:
+                raise ValueError("Movie IDs must be positive 32-bit integers.")
+            if n not in seen:
+                seen.add(n)
+                out.append(n)
+        return out
+
+
+class ProfileStateResponse(_ApiModel):
+    profile_id: str
+    account_type: Literal["google", "household"]
+    storage_scope: Literal["neon_central"] = "neon_central"
+    last_synced_at: datetime | None = None
+    ratings: dict[str, int] = Field(default_factory=dict)
+    ratingTs: dict[str, int] = Field(default_factory=dict)
+    likes: list[int] = Field(default_factory=list)
+    dislikes: list[int] = Field(default_factory=list)
+    ignored: list[int] = Field(default_factory=list)
+    watched: list[int] = Field(default_factory=list)
+    watchlist: list[int] = Field(default_factory=list)
+    inProgress: list[dict[str, Any]] = Field(default_factory=list)
+    customItems: list[dict[str, Any]] = Field(default_factory=list)
+    pendingShares: list[dict[str, Any]] = Field(default_factory=list)
+    addons: list[str] = Field(default_factory=list)
 
 
 # --- Events & Impressions ---

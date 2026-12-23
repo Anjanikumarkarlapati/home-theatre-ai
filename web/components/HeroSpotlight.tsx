@@ -1,9 +1,9 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
+import { formatDubbedLabel, resolveMovieArtwork } from "@/lib/artworkSegregation";
 import {
-  isSafeHttpsUrl,
   getOttActionLabel,
   normalizeOttKey,
   resolveMovieOttActions,
@@ -14,29 +14,65 @@ import {
   INDIAN_OTT_UNAVAILABLE_MSG,
 } from "@/lib/outlierDetector";
 import { launchOttDeepLink } from "@/lib/tvBridge";
+import { useMagneticHover } from "@/lib/useApplePhysics";
 import type { Movie } from "@/lib/types";
 
 interface HeroSpotlightProps {
   movie: Movie | null;
+  slides?: Movie[];
   preferredPlatform?: string;
+  autoPlayHero?: boolean;
+  isCompactViewport?: boolean;
   onOpenDetails: (movie: Movie) => void;
   onOttLaunch?: (movie: Movie, platform: string) => void;
 }
 
 /**
- * Hero Spotlight strictly capped at 2 CTAs: `Play on <OTT>` (or `Watch Trailer`) and `Details`.
- * Explicitly states Indian OTT availability when a title is not streaming on Indian OTTs.
+ * Apple TV Tier-1 full-bleed 16:9 theatrical hero stage.
+ * - Zero-cost CSS ambient glow (no expensive 46px GPU blur filter).
+ * - Face-safe focal framing (object-[center_22%]) + dual directional cinema scrims.
+ * - Strictly 2 primary CTAs inside #ht-hero (#ht-hero-play-btn + #ht-hero-details-btn).
+ * - Optional calm crossfade rotation governed by user Auto-Play Hero setting.
  */
 export function HeroSpotlight({
   movie,
+  slides,
   preferredPlatform,
+  autoPlayHero = false,
+  isCompactViewport = false,
   onOpenDetails,
   onOttLaunch,
 }: HeroSpotlightProps) {
-  if (!movie) return null;
+  const pool = slides && slides.length > 0 ? slides.slice(0, 5) : movie ? [movie] : [];
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const poolSignature = pool.map((m) => m.id).join(",");
+  const playMag = useMagneticHover<HTMLButtonElement>(2.5);
+  const detailsMag = useMagneticHover<HTMLButtonElement>(2.5);
 
-  const ott = assessIndianOttAvailability(movie, preferredPlatform);
-  const actions = resolveMovieOttActions(movie);
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [poolSignature]);
+
+  useEffect(() => {
+    if (!autoPlayHero || paused || pool.length <= 1) return;
+    if (
+      typeof document !== "undefined" &&
+      document.documentElement.dataset.reduceMotion === "true"
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % pool.length);
+    }, 9000);
+    return () => window.clearInterval(timer);
+  }, [autoPlayHero, paused, pool.length]);
+
+  if (pool.length === 0) return null;
+
+  const activeMovie = pool[activeIndex % pool.length];
+  const ott = assessIndianOttAvailability(activeMovie, preferredPlatform);
+  const actions = resolveMovieOttActions(activeMovie);
   const primaryAction = ott.availableInIndia
     ? actions.find(
         (a) =>
@@ -46,112 +82,192 @@ export function HeroSpotlight({
       actions[0] ||
       null
     : null;
-  const trailerUrl = resolveTrailerUrl(movie);
+  const trailerUrl = resolveTrailerUrl(activeMovie);
   const playLabel = primaryAction ? getOttActionLabel(primaryAction) : "Watch Trailer";
   const playPlatform = primaryAction ? primaryAction.platform : "YouTube";
   const playUrl = primaryAction ? primaryAction.launch_url : trailerUrl;
-  const rawBackdrop = movie.backdrop_url || movie.poster_url || "";
-  const backdrop = isSafeHttpsUrl(rawBackdrop) ? rawBackdrop.trim() : "";
+  const artwork = resolveMovieArtwork(activeMovie, "hero_backdrop", isCompactViewport);
+  const dubLabel = formatDubbedLabel(activeMovie);
+
+  const metaParts: string[] = [];
+  if (activeMovie.year) metaParts.push(String(activeMovie.year));
+  if (activeMovie.runtime) {
+    const mins = activeMovie.runtime;
+    metaParts.push(mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`);
+  }
+  if (activeMovie.genres?.length) metaParts.push(activeMovie.genres.slice(0, 2).join(" / "));
+  if (dubLabel) metaParts.push(dubLabel);
 
   return (
-    <section
-      id="ht-hero"
-      className="ht-hero-container ht-hero relative isolate overflow-hidden rounded-2xl border border-[#f0ebe1]/12 bg-[#141210]"
+    <div
+      className="relative"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocusCapture={() => setPaused(true)}
+      onBlurCapture={() => setPaused(false)}
     >
-      {backdrop && (
-        <img
-          src={backdrop}
-          alt=""
-          aria-hidden="true"
-          fetchPriority="high"
-          decoding="async"
-          className="ht-hero-art absolute inset-0 h-full w-full object-cover object-[center_38%] opacity-70"
-        />
-      )}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0e0d0b]/95 via-[#0e0d0b]/76 to-[#0e0d0b]/10" />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0e0d0b]/95 via-[#0e0d0b]/25 to-transparent" />
-      <div
-        className="ht-hero-content relative z-10 flex max-w-2xl flex-col justify-end p-5 sm:p-8 lg:p-10"
-        style={{ minHeight: "var(--hero-min-height)" }}
+      {/* Zero-cost CSS ambient glow behind hero frame */}
+      <div aria-hidden="true" className="ht-hero-bleed" />
+
+      <section
+        id="ht-hero"
+        aria-label="Featured title"
+        className="ht-hero-container ht-hero relative z-10 isolate overflow-hidden rounded-[22px] border border-white/[0.1] bg-[#000000] shadow-[0_24px_60px_rgba(0,0,0,0.58)]"
       >
-        {/* Clean unboxed editorial metadata line */}
-        <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold tabular-nums text-[#b5ada0]">
-          <span className="font-semibold text-[#c9a461]">Featured</span>
-          <span aria-hidden="true" className="text-[#8f877b]">
-            ·
-          </span>
-          <span className="text-[#f0ebe1]">{movie.year}</span>
-          {movie.score && (
-            <>
-              <span aria-hidden="true" className="text-[#8f877b]">
-                ·
-              </span>
-              <span
-                className="inline-flex items-center gap-1 text-[#63b58b]"
-                aria-label={`Rating ${movie.score}`}
-              >
-                <span aria-hidden="true">★</span>
-                {movie.score}
-              </span>
-            </>
-          )}
-          {ott.availableInIndia && ott.primaryPlatform && (
-            <>
-              <span aria-hidden="true" className="text-[#8f877b]">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[#f0ebe1]">
-                <OttLogo platform={ott.primaryPlatform} size={16} />
-                <span>{ott.primaryShortLabel}</span>
-              </span>
-            </>
+        {/* Tier-1 16:9 Hero Backdrop with face-safe focal framing */}
+        <div key={activeMovie.id} className="ht-hero-crossfade absolute inset-0">
+          {artwork.src ? (
+            <img
+              src={artwork.src}
+              alt=""
+              aria-hidden="true"
+              loading="eager"
+              fetchPriority="high"
+              decoding="sync"
+              referrerPolicy="no-referrer"
+              className={`ht-hero-art h-full w-full object-cover opacity-88 ${artwork.objectPosition}`}
+            />
+          ) : (
+            <div className="h-full w-full bg-gradient-to-br from-[#232323] via-[#141414] to-[#000000]" />
           )}
         </div>
 
-        <h1 className="ht-hero-title font-semibold tracking-tight text-[#f0ebe1]">
-          {movie.title}
-        </h1>
-        <p className="mt-2 line-clamp-2 text-[15px] text-[#b5ada0] sm:text-base">
-          {movie.why || movie.overview}
-        </p>
+        {/* Dual directional cinema scrims */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#000000]/94 via-[#141414]/62 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/28 to-transparent" />
 
-        {!ott.availableInIndia && (
-          <p className="mt-2 text-xs font-semibold text-[#f2d08a]" data-ott-unavailable="true">
-            {INDIAN_OTT_UNAVAILABLE_MSG}
+        <div
+          className="ht-hero-content relative z-10 flex max-w-2xl flex-col justify-end p-6 sm:p-9 lg:p-12"
+          style={{ minHeight: "var(--hero-min-height)" }}
+        >
+          {/* Clean unboxed Apple TV editorial metadata line */}
+          <div className="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-[#B3B3B3]">
+            <span className="font-semibold text-[#E50914]">Featured</span>
+            {metaParts.map((part) => (
+              <React.Fragment key={part}>
+                <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                <span className="text-white/90">{part}</span>
+              </React.Fragment>
+            ))}
+            {activeMovie.score && (
+              <>
+                <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                <span className="ht-tabular font-semibold text-[#46D369]" aria-label={`Rating ${activeMovie.score}`}>
+                  {activeMovie.score}
+                </span>
+              </>
+            )}
+            {ott.availableInIndia && ott.primaryPlatform && (
+              <>
+                <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                <span className="inline-flex items-center gap-1.5 text-white">
+                  <OttLogo platform={ott.primaryPlatform} size={15} />
+                  <span>{ott.primaryShortLabel}</span>
+                </span>
+              </>
+            )}
+          </div>
+
+          <h1 key={`title-${activeMovie.id}`} className="ht-hero-title ht-hero-crossfade font-bold text-white">
+            {activeMovie.title}
+          </h1>
+
+          <p
+            className="mt-3 line-clamp-2 max-w-[58ch] leading-relaxed text-[#E5E5E5]/90"
+            style={{ fontSize: "var(--type-body)" }}
+          >
+            {activeMovie.why || activeMovie.overview}
           </p>
-        )}
 
-        {/* Exactly 2 Hero CTAs per BUTTON_PLACEMENT_MANUAL */}
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            id="ht-hero-play-btn"
-            onClick={() => {
-              launchOttDeepLink(
-                playPlatform,
-                primaryAction?.package,
-                primaryAction?.tv_url,
-                playUrl
-              );
-              if (primaryAction?.is_direct) {
-                onOttLaunch?.(movie, primaryAction.platform);
-              }
-            }}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-[#e66c49] px-6 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d]"
-          >
-            <OttLogo platform={playPlatform} size={18} />
-            <span>{playLabel}</span>
-          </button>
-          <button
-            type="button"
-            id="ht-hero-details-btn"
-            onClick={() => onOpenDetails(movie)}
-            className="inline-flex min-h-[48px] items-center justify-center rounded-lg border border-[#f0ebe1]/22 bg-[#1b1916] px-6 text-sm font-medium text-[#f0ebe1] transition-colors hover:border-[#f0ebe1]/55 hover:bg-[#25221d]"
-          >
-            Details
-          </button>
+          {!ott.availableInIndia && (
+            <p className="mt-2.5 text-xs font-medium text-[#F5C518]" data-ott-unavailable="true">
+              {INDIAN_OTT_UNAVAILABLE_MSG}
+            </p>
+          )}
+
+          {/* Strictly 2 Hero CTAs inside #ht-hero */}
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              id="ht-hero-play-btn"
+              {...playMag}
+              onClick={() => {
+                launchOttDeepLink(
+                  playPlatform,
+                  primaryAction?.package,
+                  primaryAction?.tv_url,
+                  playUrl
+                );
+                if (primaryAction?.is_direct) {
+                  onOttLaunch?.(activeMovie, primaryAction.platform);
+                }
+              }}
+              className="ht-magnetic inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] bg-[#E50914] px-7 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(229,9,20,0.32)] hover:bg-[#F40612] active:scale-[0.97]"
+            >
+              <OttLogo platform={playPlatform} size={18} />
+              <span>{playLabel}</span>
+            </button>
+            <button
+              type="button"
+              id="ht-hero-details-btn"
+              {...detailsMag}
+              onClick={() => onOpenDetails(activeMovie)}
+              className="ht-glass-elevated ht-magnetic inline-flex min-h-[48px] items-center justify-center rounded-[12px] border px-7 text-[15px] font-semibold text-white hover:bg-[#2d2d2d]/90 active:scale-[0.97]"
+            >
+              Details
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+
+      {/* Slide indicator strip outside #ht-hero so hero CTA contract stays strictly <=2 */}
+      {pool.length > 1 && (
+        <div
+          className="mt-3 flex items-center justify-between gap-3 px-1"
+          aria-label="Featured carousel controls"
+        >
+          <div className="flex items-center gap-2" role="tablist" aria-label="Featured titles">
+            {pool.map((item, idx) => {
+              const selected = idx === activeIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-label={`Show ${item.title}`}
+                  onClick={() => setActiveIndex(idx)}
+                  className="flex min-h-[32px] items-center px-0.5"
+                >
+                  <span
+                    className={`block h-1.5 rounded-full transition-[width,background-color] duration-200 ${
+                      selected ? "w-7 bg-[#E50914]" : "w-2 bg-white/30 hover:bg-white/60"
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="hidden items-center gap-1.5 pointer-fine:flex">
+            <button
+              type="button"
+              aria-label="Previous featured movie"
+              onClick={() => setActiveIndex((i) => (i - 1 + pool.length) % pool.length)}
+              className="ht-glass-elevated flex h-8 w-8 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d]"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              aria-label="Next featured movie"
+              onClick={() => setActiveIndex((i) => (i + 1) % pool.length)}
+              className="ht-glass-elevated flex h-8 w-8 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d]"
+            >
+              ›
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

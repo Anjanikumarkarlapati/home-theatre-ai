@@ -105,7 +105,7 @@ export function SmartSearchBox({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           aria-label="Search movies, actors, directors, moods, or nearby titles"
-          className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] py-2 pl-3 pr-9 text-sm text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none"
+          className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/15 bg-[#141414] py-2 pl-3 pr-9 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
         />
         {value.length > 0 && (
           <button
@@ -115,7 +115,7 @@ export function SmartSearchBox({
               onChange("");
               setOpen(false);
             }}
-            className="absolute right-1.5 flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-[#8f877b] hover:bg-[#1b1916] hover:text-[#f0ebe1]"
+            className="absolute right-1.5 flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-[#8C8C8C] hover:bg-[#181818] hover:text-[#FFFFFF]"
           >
             ×
           </button>
@@ -126,19 +126,19 @@ export function SmartSearchBox({
         <div
           id={`${id}-listbox`}
           role="listbox"
-          className={`absolute top-full z-50 mt-1.5 max-h-[70vh] overflow-y-auto rounded-2xl border border-[#f0ebe1]/20 bg-[#181613] p-2 shadow-2xl ht-rail-scroll ${
+          className={`absolute top-full z-50 mt-1.5 max-h-[70vh] overflow-y-auto rounded-2xl border border-[#FFFFFF]/20 bg-[#181818] p-2 shadow-2xl ht-rail-scroll ${
             dropdownAlign === "full"
               ? "left-0 right-0 w-full"
               : "left-0 w-[min(360px,calc(100vw-2rem))]"
           }`}
         >
           {searchResult.didYouMean && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#c9a461]/30 bg-[#1b1916] px-2.5 py-1.5 text-xs">
-              <span className="text-[#b5ada0]">Did you mean</span>
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#F5C518]/30 bg-[#181818] px-2.5 py-1.5 text-xs">
+              <span className="text-[#B3B3B3]">Did you mean</span>
               <button
                 type="button"
                 onClick={() => onChange(searchResult.didYouMean!)}
-                className="font-semibold text-[#c9a461] underline decoration-[#c9a461]/50 underline-offset-2 hover:text-[#f0ebe1]"
+                className="font-semibold text-[#F5C518] underline decoration-[#F5C518]/50 underline-offset-2 hover:text-[#FFFFFF]"
               >
                 {searchResult.didYouMean}
               </button>
@@ -147,9 +147,9 @@ export function SmartSearchBox({
 
           {topDirect.length > 0 && (
             <div className="mb-2">
-              <div className="mb-1 flex items-center justify-between px-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
-                <span>Best Matches</span>
-                <span className="tabular-nums text-[#b5ada0]">
+              <div className="mb-1 flex items-center justify-between px-2 text-xs font-semibold text-[#8C8C8C]">
+                <span>Best matches</span>
+                <span className="tabular-nums text-[#B3B3B3]">
                   {searchResult.totalDirectCount} found
                 </span>
               </div>
@@ -168,42 +168,42 @@ export function SmartSearchBox({
                         setOpen(false);
                       }}
                       className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors ${
-                        isActive ? "bg-[#25221d] ring-1 ring-[#e66c49]" : "hover:bg-[#1b1916]"
+                        isActive ? "bg-[#232323] ring-1 ring-[#E50914]" : "hover:bg-[#181818]"
                       }`}
                     >
                       {isSafeHttpsUrl(hit.movie.poster_url) ? (
                         <img
                           src={hit.movie.poster_url.trim()}
                           alt=""
-                          className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#131210]"
+                          className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#141414]"
                         />
                       ) : (
-                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#131210] text-xs text-[#8f877b]">
+                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#141414] text-xs text-[#8C8C8C]">
                           Film
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate text-xs font-semibold text-[#f0ebe1]">
+                          <span className="truncate text-xs font-semibold text-[#FFFFFF]">
                             {hit.movie.title}
                           </span>
-                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[#c9a461]">
+                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[#F5C518]">
                             {hit.movie.year}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate text-xs text-[#b5ada0]">
+                        <div className="mt-0.5 truncate text-xs text-[#B3B3B3]">
                           {hit.matchReason}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
                           {hit.availableInIndia && hit.primaryOtt ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#63b58b]">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#46D369]">
                               <OttLogo platform={hit.primaryOtt} size={13} />
                               <span>{hit.primaryOtt}</span>
                             </span>
                           ) : (
                             <span
                               data-ott-unavailable="true"
-                              className="truncate text-xs font-medium text-[#e66c49]"
+                              className="truncate text-xs font-medium text-[#E50914]"
                             >
                               {INDIAN_OTT_UNAVAILABLE_MSG}
                             </span>
@@ -219,9 +219,9 @@ export function SmartSearchBox({
 
           {topNearby.length > 0 && (
             <div>
-              <div className="mb-1 flex items-center justify-between border-t border-[#f0ebe1]/10 px-2 pt-2 text-xs font-semibold uppercase tracking-widest text-[#63b58b]">
-                <span>Nearby Movies Detected</span>
-                <span className="text-xs font-normal normal-case text-[#8f877b]">
+              <div className="mb-1 flex items-center justify-between border-t border-white/[0.08] px-2 pt-2 text-xs font-semibold text-[#46D369]">
+                <span>Nearby movies</span>
+                <span className="text-xs font-normal text-[#8C8C8C]">
                   Similar vibe &amp; cast
                 </span>
               </div>
@@ -241,42 +241,42 @@ export function SmartSearchBox({
                         setOpen(false);
                       }}
                       className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors ${
-                        isActive ? "bg-[#25221d] ring-1 ring-[#63b58b]" : "hover:bg-[#1b1916]"
+                        isActive ? "bg-[#232323] ring-1 ring-[#46D369]" : "hover:bg-[#181818]"
                       }`}
                     >
                       {isSafeHttpsUrl(near.movie.poster_url) ? (
                         <img
                           src={near.movie.poster_url.trim()}
                           alt=""
-                          className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#131210]"
+                          className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#141414]"
                         />
                       ) : (
-                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#131210] text-xs text-[#8f877b]">
+                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-[#141414] text-xs text-[#8C8C8C]">
                           Film
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate text-xs font-semibold text-[#f0ebe1]">
+                          <span className="truncate text-xs font-semibold text-[#FFFFFF]">
                             {near.movie.title}
                           </span>
-                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[#8f877b]">
+                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[#8C8C8C]">
                             {near.movie.year}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate text-xs text-[#b5ada0]">
+                        <div className="mt-0.5 truncate text-xs text-[#B3B3B3]">
                           {near.nearbyReason}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
                           {near.availableInIndia && near.primaryOtt ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#63b58b]">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#46D369]">
                               <OttLogo platform={near.primaryOtt} size={13} />
                               <span>{near.primaryOtt}</span>
                             </span>
                           ) : (
                             <span
                               data-ott-unavailable="true"
-                              className="truncate text-xs font-medium text-[#e66c49]"
+                              className="truncate text-xs font-medium text-[#E50914]"
                             >
                               {INDIAN_OTT_UNAVAILABLE_MSG}
                             </span>

@@ -1,0 +1,473 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { withBasePath } from "@/lib/apiClient";
+import type { NavLayoutMode } from "@/lib/uiPreferences";
+import { useMagneticHover } from "@/lib/useApplePhysics";
+
+export type AppDestination = "home" | "search" | "list";
+
+interface TopNavBarProps {
+  activeDestination: AppDestination;
+  onSelectDestination: (dest: AppDestination) => void;
+  navLayout: NavLayoutMode;
+  autoMinimizeBar: boolean;
+  isTv: boolean;
+  isGuest: boolean;
+  profileName: string;
+  profileAvatarUrl?: string | null;
+  profileEmail?: string | null;
+  voiceListening?: boolean;
+  voiceLabel: string;
+  watchlistCount: number;
+  dubbedCount?: number;
+  pinnedOtts: string[];
+  activePlatform: string;
+  onSelectPlatform: (platform: string) => void;
+  onOpenVoice: () => void;
+  onOpenAccount: () => void;
+  onLockSwitch: () => void;
+}
+
+const DESTINATIONS: Array<{ key: AppDestination; label: string }> = [
+  { key: "home", label: "Home" },
+  { key: "search", label: "Search" },
+  { key: "list", label: "My List" },
+];
+
+/**
+ * Real Apple TV 3-Zone Top Navigation Bar + optional GPU-only Collapsible Side Drawer.
+ * - Zero layout-reflow width animations (drawer uses translate3d only).
+ * - Liquid Glass on Desktop/Tablet; solid matte #0D0D0D with >=48px D-pad targets on Smart TV.
+ * - Scroll-aware auto-minimize via compositor transform/opacity when enabled.
+ */
+export function TopNavBar({
+  activeDestination,
+  onSelectDestination,
+  navLayout,
+  autoMinimizeBar,
+  isTv,
+  isGuest,
+  profileName,
+  profileAvatarUrl,
+  profileEmail,
+  voiceListening = false,
+  voiceLabel,
+  watchlistCount,
+  pinnedOtts,
+  activePlatform,
+  onSelectPlatform,
+  onOpenVoice,
+  onOpenAccount,
+  onLockSwitch,
+}: TopNavBarProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [compactScroll, setCompactScroll] = useState(false);
+  const lastScrollYRef = useRef(0);
+  const voiceMag = useMagneticHover<HTMLButtonElement>(2.5);
+  const accountMag = useMagneticHover<HTMLButtonElement>(2.5);
+
+  const showDrawerTrigger = navLayout === "drawer";
+
+  useEffect(() => {
+    if (!autoMinimizeBar || isTv) {
+      setCompactScroll(false);
+      return;
+    }
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        ticking = false;
+        const y = window.scrollY;
+        const delta = y - lastScrollYRef.current;
+        if (y < 48) {
+          setCompactScroll(false);
+        } else if (delta > 10 && y > 120) {
+          setCompactScroll(true);
+        } else if (delta < -8) {
+          setCompactScroll(false);
+        }
+        lastScrollYRef.current = y;
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [autoMinimizeBar, isTv]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || e.key === "GoBack" || e.keyCode === 10009 || e.keyCode === 461) {
+        e.preventDefault();
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
+
+  const initial = (profileName || "G").trim().slice(0, 1).toUpperCase();
+
+  return (
+    <>
+      {/* Desktop, Landscape Tablet & Smart TV Top Navigation Bar */}
+      <header
+        id="ht-top-nav"
+        aria-label="Primary Navigation"
+        className={`ht-desktop-topbar ht-glass ht-scroll-edge-top sticky top-0 z-40 hidden border-b transition-transform duration-200 md:block ${
+          compactScroll ? "-translate-y-1.5 opacity-95" : "translate-y-0 opacity-100"
+        }`}
+        style={{
+          paddingLeft: "var(--tv-safe-x)",
+          paddingRight: "var(--tv-safe-x)",
+        }}
+      >
+        <div className="mx-auto flex h-[64px] max-w-[var(--stage-max-width)] items-center justify-between gap-4">
+          {/* Left Zone: Brand & optional Drawer button */}
+          <div className="flex shrink-0 items-center gap-3">
+            {showDrawerTrigger && (
+              <button
+                type="button"
+                aria-label="Open navigation drawer"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen(true)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-[#B3B3B3] transition-colors hover:bg-white/[0.08] hover:text-white"
+              >
+                <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
+                  <path
+                    d="M3.5 5.5h13M3.5 10h13M3.5 14.5h9"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectDestination("home")}
+              className="flex items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-opacity hover:opacity-90"
+            >
+              <img
+                src={withBasePath("/logo.svg")}
+                alt=""
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 rounded-lg"
+              />
+              <span className="whitespace-nowrap text-[16px] font-bold tracking-[-0.02em] text-white">
+                Home Theatre
+              </span>
+            </button>
+          </div>
+
+          {/* Center Zone: 4 clean Apple TV single-line destinations */}
+          <nav
+            aria-label="Sections"
+            data-rail-id="top-nav-tabs"
+            className="flex items-center gap-1 lg:gap-2"
+          >
+            {DESTINATIONS.map((dest) => {
+              const active = activeDestination === dest.key;
+              return (
+                <button
+                  key={dest.key}
+                  type="button"
+                  data-rail-item="true"
+                  data-nav-dest={dest.key}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onSelectDestination(dest.key)}
+                  className={`relative flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[15px] font-semibold tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] ${
+                    active
+                      ? "bg-white/[0.12] text-white"
+                      : "text-[#B3B3B3] hover:bg-white/[0.06] hover:text-white"
+                  }`}
+                >
+                  <span>{dest.label}</span>
+                  {dest.key === "list" && watchlistCount > 0 && (
+                    <span className="ht-tabular text-xs font-medium text-[#8C8C8C]">
+                      {watchlistCount}
+                    </span>
+                  )}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-4 bottom-0.5 h-[2px] rounded-full bg-[#E50914]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Zone: Voice Mic + Account Avatar */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              id="ht-top-voice-btn"
+              aria-label={voiceLabel}
+              title={voiceLabel}
+              onClick={onOpenVoice}
+              {...voiceMag}
+              className={`ht-magnetic relative flex h-10 w-10 items-center justify-center rounded-full border transition-colors active:scale-[0.95] ${
+                voiceListening
+                  ? "ht-voice-pulse border-[#E50914] bg-[#E50914] text-white"
+                  : "border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.14]"
+              }`}
+            >
+              <svg viewBox="0 0 20 20" fill="none" className="h-[18px] w-[18px]" aria-hidden="true">
+                <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+                <path
+                  d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4M7.5 17.4h5"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              id="ht-top-account-btn"
+              aria-label={`Account & Settings (${profileName})`}
+              onClick={onOpenAccount}
+              {...accountMag}
+              className="ht-magnetic flex min-h-[40px] items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.06] py-1 pl-1.5 pr-3 text-left transition-colors hover:bg-white/[0.14] active:scale-[0.97]"
+            >
+              {profileAvatarUrl ? (
+                <img
+                  src={profileAvatarUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-7 w-7 rounded-full object-cover"
+                />
+              ) : (
+                <span
+                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white ${
+                    isGuest ? "bg-[#2D2D2D]" : "bg-[#E50914]"
+                  }`}
+                >
+                  {initial}
+                </span>
+              )}
+              <span className="max-w-[120px] truncate whitespace-nowrap text-sm font-semibold text-white">
+                {profileName}
+              </span>
+              {isGuest && (
+                <span className="text-[11px] font-medium text-[#8C8C8C]">Guest</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              id="ht-lock-switch-btn"
+              aria-label="Switch Account"
+              title="Switch Account"
+              onClick={onLockSwitch}
+              className="hidden h-10 items-center rounded-xl px-2.5 text-xs font-medium text-[#8C8C8C] transition-colors hover:bg-white/[0.06] hover:text-white md:inline-flex"
+            >
+              Switch
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile & Portrait Tablet Compact Top Header (<= 52px height) */}
+      <header
+        aria-label="Mobile Header"
+        className="ht-mobile-header ht-glass sticky top-0 z-40 flex items-center justify-between border-b px-4 py-2 md:hidden"
+        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+      >
+        <button
+          type="button"
+          onClick={() => onSelectDestination("home")}
+          className="flex min-h-[40px] items-center gap-2 text-left"
+        >
+          <img src={withBasePath("/logo.svg")} alt="" aria-hidden="true" className="h-6 w-6 rounded-md" />
+          <span className="whitespace-nowrap text-[15px] font-bold tracking-[-0.02em] text-white">
+            Home Theatre
+          </span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={voiceLabel}
+            onClick={onOpenVoice}
+            className={`relative flex h-10 w-10 items-center justify-center rounded-full border transition-transform active:scale-[0.94] ${
+              voiceListening
+                ? "ht-voice-pulse border-[#E50914] bg-[#E50914] text-white"
+                : "border-white/[0.12] bg-white/[0.06] text-white"
+            }`}
+          >
+            <svg viewBox="0 0 20 20" fill="none" className="h-[18px] w-[18px]" aria-hidden="true">
+              <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+              <path
+                d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4M7.5 17.4h5"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            aria-label={`Account & Settings (${profileName})`}
+            onClick={onOpenAccount}
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] active:scale-[0.94]"
+          >
+            {profileAvatarUrl ? (
+              <img
+                src={profileAvatarUrl}
+                alt={profileName}
+                referrerPolicy="no-referrer"
+                className="h-8 w-8 rounded-full object-cover"
+              />
+            ) : (
+              <span
+                className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold text-white ${
+                  isGuest ? "bg-[#2D2D2D]" : "bg-[#E50914]"
+                }`}
+              >
+                {initial}
+              </span>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Optional GPU-only Collapsible Side Drawer (Apple .sidebarAdaptable pattern, zero layout reflow) */}
+      <div
+        aria-hidden={!drawerOpen}
+        className={`fixed inset-0 z-50 transition-opacity duration-200 ${
+          drawerOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      >
+        <div
+          className="absolute inset-0 bg-black/70"
+          onClick={() => setDrawerOpen(false)}
+        />
+        <aside
+          role="dialog"
+          aria-modal={drawerOpen}
+          aria-label="Navigation Drawer"
+          className={`ht-glass-elevated absolute inset-y-0 left-0 flex w-[288px] max-w-[85vw] flex-col border-r p-5 transition-transform duration-250 ${
+            drawerOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+          style={{ transitionTimingFunction: "var(--ease-apple-smooth)" }}
+        >
+          <div className="mb-6 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <img src={withBasePath("/logo.svg")} alt="" className="h-7 w-7 rounded-lg" />
+              <span className="text-base font-bold text-white">Home Theatre</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Close drawer"
+              onClick={() => setDrawerOpen(false)}
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-[#B3B3B3] hover:bg-white/[0.08] hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            {DESTINATIONS.map((dest) => {
+              const active = activeDestination === dest.key;
+              return (
+                <button
+                  key={dest.key}
+                  type="button"
+                  onClick={() => {
+                    onSelectDestination(dest.key);
+                    setDrawerOpen(false);
+                  }}
+                  className={`flex min-h-[46px] w-full items-center justify-between rounded-xl px-3.5 text-left text-[15px] font-semibold transition-colors ${
+                    active
+                      ? "bg-[#E50914] text-white"
+                      : "text-[#B3B3B3] hover:bg-white/[0.07] hover:text-white"
+                  }`}
+                >
+                  <span>{dest.label}</span>
+                  {dest.key === "list" && watchlistCount > 0 && (
+                    <span className="ht-tabular text-xs opacity-80">{watchlistCount}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {pinnedOtts.length > 0 && (
+            <div className="mt-6 border-t border-white/[0.08] pt-5">
+              <p className="mb-2.5 px-2 text-xs font-semibold uppercase tracking-wider text-[#8C8C8C]">
+                Pinned OTT Apps
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectPlatform("ALL");
+                    onSelectDestination("home");
+                    setDrawerOpen(false);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    activePlatform === "ALL"
+                      ? "bg-white text-black"
+                      : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+                  }`}
+                >
+                  All Apps
+                </button>
+                {pinnedOtts.map((ott) => (
+                  <button
+                    key={ott}
+                    type="button"
+                    onClick={() => {
+                      onSelectPlatform(ott);
+                      onSelectDestination("home");
+                      setDrawerOpen(false);
+                    }}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      activePlatform === ott
+                        ? "bg-white text-black"
+                        : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+                    }`}
+                  >
+                    {ott}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-auto border-t border-white/[0.08] pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                onOpenAccount();
+              }}
+              className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-white/[0.06]"
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${
+                  isGuest ? "bg-[#2D2D2D]" : "bg-[#E50914]"
+                }`}
+              >
+                {initial}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-white">{profileName}</p>
+                <p className="truncate text-xs text-[#8C8C8C]">
+                  {isGuest ? "Guest · Browser only" : profileEmail || "Account & Settings"}
+                </p>
+              </div>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}

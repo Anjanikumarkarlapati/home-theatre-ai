@@ -1,9 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { AppleSearchView } from "@/components/AppleSearchView";
 import { HeroSpotlight } from "@/components/HeroSpotlight";
 import { MobileBottomNav, type MobileNavTab } from "@/components/MobileBottomNav";
 import { MobileFilterSheet } from "@/components/MobileFilterSheet";
+import { MovieCard } from "@/components/MovieCard";
 import { MovieDetailModal } from "@/components/MovieDetailModal";
 import { MovieRail } from "@/components/MovieRail";
 import { MuseDiscoveries } from "@/components/MuseDiscoveries";
@@ -11,30 +20,35 @@ import { OttLogo } from "@/components/OttLogo";
 import { PairPhoneModal } from "@/components/PairPhoneModal";
 import { PlusProfileModal } from "@/components/PlusProfileModal";
 import { ProfileGate } from "@/components/ProfileGate";
-import { PWAInstallButton } from "@/components/PWAInstallButton";
-import { SearchResultsStage } from "@/components/SearchResultsStage";
-import { SidebarNav } from "@/components/SidebarNav";
-import { SmartSearchBox } from "@/components/SmartSearchBox";
 import { TasteHomeShelf } from "@/components/TasteHomeShelf";
+import { TopNavBar, type AppDestination } from "@/components/TopNavBar";
 import { VoiceAssistantModal } from "@/components/VoiceAssistantModal";
 import {
+  fetchCatalogDubbed,
   fetchCatalogLanguage,
   fetchCatalogMeta,
+  fetchNeonProfileState,
   postEventsBatch,
   postImpressionsBatch,
+  saveNeonProfileState,
   smartSearchCatalog,
   withBasePath,
   type SmartSearchApiResponse,
 } from "@/lib/apiClient";
-import { logoutSession } from "@/lib/authClient";
 import {
-  getNeonAuthSession,
-  isNeonAuthConfigured,
-  linkGuestProfileToGoogle,
-  PENDING_GUEST_TRANSFER_KEY,
-  signOutNeonAuth,
-} from "@/lib/neonAuth";
+  buildMovieDerivedIndex,
+  isMalayalamTeluguDub,
+  isTamilTeluguDub,
+  matchesLanguageSelection,
+} from "@/lib/artworkSegregation";
+import {
+  exchangeGoogleTokenForSession,
+  isApiBaseConfigured,
+  logoutSession,
+} from "@/lib/authClient";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
+import { buildLanguageCategoryRails } from "@/lib/categoryRails";
+import { rerankWithDecisionApi } from "@/lib/decisionClient";
 import {
   detectBrowserDeviceProfile,
   detectDeviceProfile,
@@ -45,26 +59,68 @@ import {
   type TvOverrideMode,
 } from "@/lib/deviceProfile";
 import { createImpressionTracker, type ImpressionTracker } from "@/lib/impressionTracker";
+import {
+  getNeonAuthSession,
+  getNeonAuthToken,
+  isNeonAuthConfigured,
+  linkGuestProfileToGoogle,
+  PENDING_GUEST_TRANSFER_KEY,
+  signInWithGoogle,
+  signOutNeonAuth,
+} from "@/lib/neonAuth";
+import {
+  buildNlgMovieContexts,
+  parseQueryNluViaApi,
+  streamNlgReplyViaApi,
+} from "@/lib/nlpClient";
+import {
+  mergeNluConstraints,
+  removeConstraintChip,
+  type NluConstraintChip,
+  type NluConstraints,
+} from "@/lib/nlpTypes";
 import { matchPlatformFilter } from "@/lib/ottPlatforms";
-import { searchMoviesWithNearby } from "@/lib/smartSearch";
+import { recommendOttPlatforms } from "@/lib/outlierDetector";
 import {
-  assessIndianOttAvailability,
-  assessMovieQualityAndOutliers,
-  computeCatalogQualityStats,
-  recommendOttPlatforms,
-} from "@/lib/outlierDetector";
-import {
+  addPendingShare,
+  applyRemoteProfileState,
+  clearGoogleOfflineCache,
+  createDefaultPrimaryProfile,
+  ensureWatchlistContains,
+  getProfileStorageMode,
   getUnlockedProfileId,
+  isGoogleProfile,
+  isGuestProfile,
   loadProfiles,
+  mergeProfileData,
   recordInProgress,
   recordMovieOpen,
   recordSearchEvent,
+  removePendingShare,
+  resetProfileData,
+  resolvePendingShareToWatchlist,
   saveProfiles,
   setUnlockedProfileId,
   toggleProfileListId,
   updateProfileRating,
 } from "@/lib/profileStore";
-import { createRailFocusMemory, moveSpatialFocus } from "@/lib/spatialNav";
+import { getActiveFestival, selectFestivalMovies } from "@/lib/seasonalCalendar";
+import {
+  extractAndValidateSharePayload,
+  matchSharePayloadToCatalog,
+  type RawSharePayload,
+  type ShareMatchResolution,
+} from "@/lib/shareMatcher";
+import {
+  buildLocalGroundedNlgSummary,
+  buildLocalNluConstraints,
+  searchMoviesWithNearby,
+} from "@/lib/smartSearch";
+import {
+  createRailFocusMemory,
+  isTvBackKeyEvent,
+  moveSpatialFocus,
+} from "@/lib/spatialNav";
 import { flushSyncQueue } from "@/lib/syncQueue";
 import {
   createInitialSyncState,
@@ -81,12 +137,18 @@ import {
   tasteDailyKey,
 } from "@/lib/tasteEngine";
 import {
-  calibrateTvZoom,
   handleSmartBack,
   normalizeTvKey,
   registerAndroidCallbacks,
 } from "@/lib/tvBridge";
 import type { CatalogMeta, Movie, Profile, QueuedImpression } from "@/lib/types";
+import {
+  applyUiPreferencesToDocument,
+  DEFAULT_UI_PREFERENCES,
+  loadUiPreferences,
+  saveUiPreferences,
+  type UiPreferences,
+} from "@/lib/uiPreferences";
 
 interface SpeechRecInstance {
   lang: string;
@@ -100,6 +162,13 @@ interface SpeechRecInstance {
   stop: () => void;
 }
 
+const LANG_OPTIONS: Array<{ key: "all" | "te" | "hi" | "en"; label: string }> = [
+  { key: "te", label: "Telugu" },
+  { key: "hi", label: "Hindi" },
+  { key: "en", label: "English" },
+  { key: "all", label: "All Languages" },
+];
+
 export default function HomePage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
@@ -109,20 +178,24 @@ export default function HomePage() {
   const [moviesTe, setMoviesTe] = useState<Movie[]>([]);
   const [moviesHi, setMoviesHi] = useState<Movie[]>([]);
   const [moviesEn, setMoviesEn] = useState<Movie[]>([]);
+  const [moviesDubs, setMoviesDubs] = useState<Movie[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [activeDestination, setActiveDestination] = useState<AppDestination>("home");
   const [activeLang, setActiveLang] = useState<"all" | "te" | "hi" | "en">("te");
   const [activeMood, setActiveMood] = useState("ALL");
   const [activePlatform, setActivePlatform] = useState("ALL");
+  const [homeDubFilter, setHomeDubFilter] = useState<"all" | "ml" | "ta">("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [easyMode, setEasyMode] = useState(false);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const [uiPrefs, setUiPrefs] = useState<UiPreferences>(DEFAULT_UI_PREFERENCES);
   const [tvOverride, setTvOverride] = useState<TvOverrideMode>("auto");
   const [remoteKeyDetected, setRemoteKeyDetected] = useState(false);
   const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>(() =>
     detectDeviceProfile("", 1280, 720)
   );
-  const [mobileTab, setMobileTab] = useState<MobileNavTab>("home");
 
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -130,12 +203,31 @@ export default function HomePage() {
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>(() => createInitialSyncState(false, 0));
   const [queuedImpressions, setQueuedImpressions] = useState<QueuedImpression[]>([]);
-  const [undoDismiss, setUndoDismiss] = useState<{ movie: Movie } | null>(null);
+  const [undoDismiss, setUndoDismiss] = useState<{
+    movie: Movie;
+    kind?: "dismiss" | "share_add";
+    note?: string;
+  } | null>(null);
+  const [shareInput, setShareInput] = useState("");
+  const [shareNoteInput, setShareNoteInput] = useState("");
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareConfirm, setShareConfirm] = useState<ShareMatchResolution | null>(null);
+  const [shareConfirmSearch, setShareConfirmSearch] = useState("");
+  const [pendingResolveId, setPendingResolveId] = useState<string | null>(null);
+  const [pendingResolveQuery, setPendingResolveQuery] = useState("");
+  const [decisionRerankedIds, setDecisionRerankedIds] = useState<number[] | null>(null);
   const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState("");
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [remoteSearch, setRemoteSearch] = useState<SmartSearchApiResponse | null>(null);
   const [remoteSearchLoading, setRemoteSearchLoading] = useState(false);
+  const [searchNluOverride, setSearchNluOverride] = useState<NluConstraints | null>(null);
+  const [searchNluLoading, setSearchNluLoading] = useState(false);
+  const [searchNlgSummary, setSearchNlgSummary] = useState("");
+  const [searchNlgStreaming, setSearchNlgStreaming] = useState(false);
+  const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
 
   const lastFocusedCardRef = useRef<number | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -143,64 +235,115 @@ export default function HomePage() {
   const speechRecRef = useRef<SpeechRecInstance | null>(null);
   const railMemoryRef = useRef(createRailFocusMemory());
   const trackerRef = useRef<ImpressionTracker | null>(null);
+  const centralHydratedProfileRef = useRef<string | null>(null);
+  const lastSavedStateSigRef = useRef<string>("");
+  const googleTransferredRef = useRef<boolean>(false);
 
-  const showVoiceToast = useCallback((msg: string, durationMs = 3500) => {
+  const showVoiceToast = useCallback((msg: string, durationMs = 3200) => {
     setVoiceToast(msg);
     if (voiceToastTimerRef.current) clearTimeout(voiceToastTimerRef.current);
     voiceToastTimerRef.current = setTimeout(() => setVoiceToast(null), durationMs);
   }, []);
 
-  // Hydrate profiles, TV override preference, and session unlock state
+  // Hydrate profiles, Apple TV UI preferences, TV override, and Google OAuth return
   useEffect(() => {
-    const loaded = loadProfiles();
-    setProfiles(loaded);
-    const unlocked = getUnlockedProfileId();
-    if (unlocked && loaded.some((p) => p.id === unlocked)) {
-      setActiveProfileId(unlocked);
-    } else {
+    let unlocked: string | null = null;
+    try {
+      const loaded = loadProfiles();
+      setProfiles(loaded);
+      unlocked = getUnlockedProfileId();
+      if (unlocked && loaded.some((p) => p.id === unlocked)) {
+        setActiveProfileId(unlocked);
+      } else {
+        setActiveProfileId(null);
+      }
+      const loadedPrefs = loadUiPreferences();
+      setUiPrefs(loadedPrefs);
+      applyUiPreferencesToDocument(loadedPrefs);
+      setTvOverride(loadTvOverrideMode());
+      setSyncState(createInitialSyncState(loadSyncOptIn(), 0));
+    } catch {
+      setProfiles([createDefaultPrimaryProfile()]);
       setActiveProfileId(null);
+      setUiPrefs(DEFAULT_UI_PREFERENCES);
+      setTvOverride("auto");
+      setSyncState(createInitialSyncState(false, 0));
+    } finally {
+      setHydrated(true);
     }
-    setTvOverride(loadTvOverrideMode());
-    setSyncState(createInitialSyncState(loadSyncOptIn(), 0));
-    setHydrated(true);
 
-    // Restore Google OAuth session from Neon Auth when returning from callback
     if (!unlocked && isNeonAuthConfigured()) {
       let cancelled = false;
-      void getNeonAuthSession().then((session) => {
-        if (cancelled || !session?.user) return;
-        const current = loadProfiles();
-        let pendingTransferId: string | null = null;
-        try {
-          pendingTransferId = window.sessionStorage.getItem(PENDING_GUEST_TRANSFER_KEY);
-          window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
-        } catch {
-          pendingTransferId = null;
-        }
-        const linked = linkGuestProfileToGoogle(current, session.user, pendingTransferId);
-        const { profile } = linked;
-        if (linked.isNew || linked.copied) {
-          saveProfiles(linked.profiles);
-          setProfiles(linked.profiles);
-        }
-        setUnlockedProfileId(profile.id);
-        setActiveProfileId(profile.id);
-      });
+      void getNeonAuthSession()
+        .then((session) => {
+          if (cancelled || !session?.user) return;
+          const current = loadProfiles();
+          let pendingTransferId: string | null = null;
+          try {
+            pendingTransferId = window.sessionStorage.getItem(PENDING_GUEST_TRANSFER_KEY);
+            window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
+          } catch {
+            pendingTransferId = null;
+          }
+          const linked = linkGuestProfileToGoogle(current, session.user, pendingTransferId);
+          const { profile } = linked;
+          googleTransferredRef.current = linked.copied;
+          if (linked.isNew || linked.copied) {
+            saveProfiles(linked.profiles);
+            setProfiles(linked.profiles);
+          }
+          setUnlockedProfileId(profile.id);
+          setActiveProfileId(profile.id);
+        })
+        .catch(() => {
+          // Neon Auth unreachable: remain on profile gate
+        });
       return () => {
         cancelled = true;
       };
     }
   }, []);
 
-  // Automatic multi-device & Smart TV ecosystem detector
-  // Reacts to resize, orientationchange, pointer/hover media queries, late Android TV bridge injection, and TV remote keys
+  const handleUpdateUiPrefs = useCallback(
+    (next: UiPreferences) => {
+      setUiPrefs(next);
+      saveUiPreferences(activeProfileId, next);
+      applyUiPreferencesToDocument(next);
+    },
+    [activeProfileId]
+  );
+
+  // Sync per-profile UI preferences when switching active profiles
+  useEffect(() => {
+    if (!hydrated) return;
+    const loaded = loadUiPreferences(activeProfileId);
+    setUiPrefs(loaded);
+    applyUiPreferencesToDocument(loaded);
+  }, [activeProfileId, hydrated]);
+
+  // Register minimal PWA Service Worker (enables Android/ChromeOS Web Share Target)
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    if (window.location.protocol !== "https:" && window.location.hostname !== "localhost") return;
+    void navigator.serviceWorker.register(withBasePath("/sw.js")).catch(() => {
+      // Ignore registration failures on restricted origins
+    });
+  }, []);
+
+  // Multi-device & Smart TV detector — uses pure fluid CSS variables (zero CSS zoom!)
   useEffect(() => {
     const updateDevice = () => {
-      const next = detectBrowserDeviceProfile(tvOverride, { remoteKeyDetected });
-      setDeviceProfile(next);
-      document.documentElement.classList.toggle("ht-tv-mode", next.isTv);
-      const zoom = calibrateTvZoom(next.isTv);
-      document.documentElement.style.zoom = zoom !== 1 ? String(zoom) : "";
+      try {
+        const next = detectBrowserDeviceProfile(tvOverride, { remoteKeyDetected });
+        setDeviceProfile(next);
+        document.documentElement.classList.toggle("ht-tv-mode", next.isTv);
+        // Ensure legacy CSS zoom is never set (causes blurriness & scroll jitter)
+        if (document.documentElement.style.zoom) {
+          document.documentElement.style.zoom = "";
+        }
+      } catch {
+        // Keep safe default profile
+      }
     };
     updateDevice();
     window.addEventListener("resize", updateDevice);
@@ -213,7 +356,6 @@ export default function HomePage() {
     mqCoarse?.addEventListener?.("change", updateDevice);
     mqHover?.addEventListener?.("change", updateDevice);
 
-    // Re-check briefly after mount in case Android TV WebView injects HTAndroidBridge asynchronously
     const bridgeTimer = window.setTimeout(updateDevice, 350);
 
     return () => {
@@ -225,36 +367,57 @@ export default function HomePage() {
     };
   }, [tvOverride, remoteKeyDetected]);
 
-  // Automatic Smart TV remote-control sensing (DPAD_CENTER, Tizen Return, webOS Back, Media/Channel keys)
+  // Global Input Modality Isolation: dpad vs pointer vs touch
   useEffect(() => {
-    const onRemoteSense = (e: KeyboardEvent) => {
+    const root = document.documentElement;
+    if (!root.dataset.inputMode) {
+      root.dataset.inputMode = deviceProfile.isTv ? "dpad" : "pointer";
+    }
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") {
+        root.dataset.inputMode = "pointer";
+      } else if (e.pointerType === "touch") {
+        root.dataset.inputMode = "touch";
+      }
+    };
+    const onTouchStart = () => {
+      root.dataset.inputMode = "touch";
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        isDedicatedTvRemoteKeyEvent(e.key, e.keyCode)
+      ) {
+        root.dataset.inputMode = "dpad";
+      }
       if (isDedicatedTvRemoteKeyEvent(e.key, e.keyCode)) {
         setRemoteKeyDetected((already) => {
           if (!already && tvOverride !== "force-off") {
-            showVoiceToast("Smart TV remote detected — 10-Foot TV Mode enabled.", 3200);
+            showVoiceToast("Smart TV remote detected — 10-Foot TV Mode enabled.", 3000);
           }
           return true;
         });
       }
     };
-    window.addEventListener("keydown", onRemoteSense, { passive: true });
-    return () => window.removeEventListener("keydown", onRemoteSense);
-  }, [tvOverride, showVoiceToast]);
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("keydown", onKeyDown, { passive: true });
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [deviceProfile.isTv, tvOverride, showVoiceToast]);
 
-  const handleToggleTvMode = useCallback(() => {
-    setTvOverride((prev) => {
-      let next: TvOverrideMode;
-      if (deviceProfile.isTv) {
-        next = deviceProfile.autoDetectedTv ? "force-off" : "auto";
-      } else {
-        next = prev === "force-off" && deviceProfile.autoDetectedTv ? "auto" : "force-on";
-      }
-      saveTvOverrideMode(next);
-      return next;
-    });
-  }, [deviceProfile.isTv, deviceProfile.autoDetectedTv]);
+  const handleChangeTvOverride = useCallback((next: TvOverrideMode) => {
+    setTvOverride(next);
+    saveTvOverrideMode(next);
+  }, []);
 
-  // Dwell-gated impression tracker (400ms preview debounce / 1500ms impression threshold)
+  // Dwell-gated impression tracker (400ms preview debounce / 1500ms dwell)
   useEffect(() => {
     const tracker = createImpressionTracker({
       onImpression: (imp) => {
@@ -276,7 +439,7 @@ export default function HomePage() {
     };
   }, []);
 
-  // Clear timers & active speech recognition on unmount
+  // Clear timers & speech recognition on unmount
   useEffect(() => {
     return () => {
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -289,21 +452,22 @@ export default function HomePage() {
     };
   }, []);
 
-  // Fast initial payload: fetch meta.json + catalog-te.json first; defer hi/en lazily
+  // Fast initial payload: fetch meta.json + catalog-te.json + catalog-dubs.json first; defer hi/en lazily
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [metaData, teData] = await Promise.all([
+        const [metaData, teData, dubsData] = await Promise.all([
           fetchCatalogMeta(),
           fetchCatalogLanguage("te"),
+          fetchCatalogDubbed().catch(() => [] as Movie[]),
         ]);
         if (cancelled) return;
         setMeta(metaData);
         setMoviesTe(teData);
+        setMoviesDubs(dubsData);
         setLoading(false);
 
-        // Background lazy load for Muse cross-language discoveries & language switch
         Promise.allSettled([
           fetchCatalogLanguage("hi"),
           fetchCatalogLanguage("en"),
@@ -329,14 +493,58 @@ export default function HomePage() {
     [profiles, activeProfileId]
   );
 
-  const allMovies = useMemo(
-    () => dedupeCanonicalEntities([...moviesTe, ...moviesHi, ...moviesEn]),
-    [moviesTe, moviesHi, moviesEn]
+  const isGuest = useMemo(() => isGuestProfile(activeProfile), [activeProfile]);
+
+  const guestMergeCandidate = useMemo(() => {
+    if (!activeProfile || isGuest) return null;
+    if (activeProfile.accountType !== "google" && !activeProfile.id.startsWith("google-")) {
+      return null;
+    }
+    return (
+      profiles.find((p) => {
+        if (p.id === activeProfile.id || p.id.startsWith("google-")) return false;
+        const count =
+          Object.keys(p.data.ratings || {}).length +
+          (p.data.watchlist?.length || 0) +
+          (p.data.likes?.length || 0);
+        return count > 0;
+      }) || null
+    );
+  }, [activeProfile, isGuest, profiles]);
+
+  // Merge all loaded catalog splits + dubbed films, deduplicating by canonical entity while preserving unique IDs
+  const allMovies = useMemo(() => {
+    const byId = new Map<number, Movie>();
+    for (const m of [...moviesTe, ...moviesDubs, ...moviesHi, ...moviesEn]) {
+      const existing = byId.get(m.id);
+      if (!existing) {
+        byId.set(m.id, m);
+      } else if (m.is_dub && !existing.is_dub) {
+        byId.set(m.id, { ...existing, is_dub: true, dub_lang: m.dub_lang || "te" });
+      }
+    }
+    return dedupeCanonicalEntities(Array.from(byId.values()));
+  }, [moviesTe, moviesDubs, moviesHi, moviesEn]);
+
+  const activeCatalog = useMemo(
+    () => (allMovies.length > 0 ? allMovies : moviesTe),
+    [allMovies, moviesTe]
+  );
+
+  // Pre-compute OTT & Empirical Bayes quality metadata once per catalog load (zero sort-loop thrash!)
+  const derivedIndex = useMemo(
+    () => buildMovieDerivedIndex(activeCatalog),
+    [activeCatalog]
   );
 
   const moviesById = useMemo(
-    () => new Map(allMovies.map((m) => [m.id, m])),
-    [allMovies]
+    () => new Map(activeCatalog.map((m) => [m.id, m])),
+    [activeCatalog]
+  );
+
+  const watchlistIds = useMemo(
+    () => new Set(activeProfile?.data.watchlist || []),
+    [activeProfile]
   );
 
   const persistProfiles = useCallback((next: Profile[]) => {
@@ -363,14 +571,230 @@ export default function HomePage() {
     [profiles, persistProfiles]
   );
 
-  const handleToggleSyncOptIn = useCallback((enabled: boolean) => {
-    saveSyncOptIn(enabled);
-    setSyncState((prev) => transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled }));
+  const handleMergeGuestHistory = useCallback(
+    (guestId: string) => {
+      if (!activeProfile) return;
+      const guest = profiles.find((p) => p.id === guestId);
+      if (!guest) return;
+      const merged: Profile = {
+        ...activeProfile,
+        data: mergeProfileData(activeProfile.data, guest.data),
+      };
+      handleUpdateProfile(merged);
+    },
+    [activeProfile, profiles, handleUpdateProfile]
+  );
+
+  const handleResetGuestData = useCallback(() => {
+    if (!activeProfile || !isGuest) return;
+    handleUpdateProfile(resetProfileData(activeProfile));
+  }, [activeProfile, isGuest, handleUpdateProfile]);
+
+  const handleUpgradeToGoogle = useCallback(() => {
+    void signInWithGoogle().catch((err) => {
+      showVoiceToast(
+        err instanceof Error ? err.message : "Could not start Google sign-in.",
+        3500
+      );
+    });
+  }, [showVoiceToast]);
+
+  const handleToggleSyncOptIn = useCallback(
+    (enabled: boolean) => {
+      if (isGuest) return;
+      saveSyncOptIn(enabled);
+      setSyncState((prev) => transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled }));
+    },
+    [isGuest]
+  );
+
+  const storageMode = useMemo(() => getProfileStorageMode(activeProfile), [activeProfile]);
+
+  const serializeCentralProfileState = useCallback((profile: Profile): string => {
+    const d = profile.data;
+    return JSON.stringify({
+      ratings: d.ratings || {},
+      ratingTs: d.ratingTs || {},
+      likes: d.likes || [],
+      dislikes: d.dislikes || [],
+      ignored: d.ignored || [],
+      watched: d.watched || [],
+      watchlist: d.watchlist || [],
+      inProgress: d.inProgress || [],
+      customItems: d.customItems || [],
+      pendingShares: d.pendingShares || [],
+      addons: d.addons || [],
+    });
   }, []);
 
-  // Opt-in idempotent sync flush: 0 network calls when optInEnabled === false
+  // Central Neon hydration for Google accounts vs strict device-local lock for Guest accounts
   useEffect(() => {
-    if (!syncState.optInEnabled || !activeProfile) return;
+    if (!hydrated || !activeProfile) return;
+
+    if (storageMode === "device_local") {
+      centralHydratedProfileRef.current = null;
+      lastSavedStateSigRef.current = "";
+      setSyncState((prev) =>
+        prev.optInEnabled ? transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: false }) : prev
+      );
+      return;
+    }
+
+    if (!isGoogleProfile(activeProfile)) return;
+
+    // Google accounts automatically use central Neon storage
+    setSyncState((prev) =>
+      prev.optInEnabled ? prev : transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: true })
+    );
+
+    if (!isApiBaseConfigured()) {
+      centralHydratedProfileRef.current = activeProfile.id;
+      return;
+    }
+
+    if (centralHydratedProfileRef.current === activeProfile.id) return;
+
+    let cancelled = false;
+    const profileSnapshot = activeProfile;
+
+    void (async () => {
+      try {
+        const neonToken = await getNeonAuthToken();
+        if (cancelled) return;
+        if (neonToken) {
+          await exchangeGoogleTokenForSession(neonToken, deviceProfile.isTv ? "tv" : "web");
+        }
+        if (cancelled) return;
+
+        const remote = await fetchNeonProfileState(profileSnapshot.id);
+        if (cancelled) return;
+
+        const remoteHasData =
+          Object.keys(remote.ratings || {}).length > 0 ||
+          (remote.likes?.length || 0) > 0 ||
+          (remote.dislikes?.length || 0) > 0 ||
+          (remote.ignored?.length || 0) > 0 ||
+          (remote.watched?.length || 0) > 0 ||
+          (remote.watchlist?.length || 0) > 0 ||
+          (remote.inProgress?.length || 0) > 0 ||
+          (remote.customItems?.length || 0) > 0 ||
+          (remote.pendingShares?.length || 0) > 0 ||
+          (remote.addons?.length || 0) > 0;
+
+        const localHasData =
+          Object.keys(profileSnapshot.data.ratings || {}).length > 0 ||
+          (profileSnapshot.data.likes?.length || 0) > 0 ||
+          (profileSnapshot.data.dislikes?.length || 0) > 0 ||
+          (profileSnapshot.data.ignored?.length || 0) > 0 ||
+          (profileSnapshot.data.watched?.length || 0) > 0 ||
+          (profileSnapshot.data.watchlist?.length || 0) > 0 ||
+          (profileSnapshot.data.inProgress?.length || 0) > 0 ||
+          (profileSnapshot.data.customItems?.length || 0) > 0 ||
+          (profileSnapshot.data.pendingShares?.length || 0) > 0 ||
+          (profileSnapshot.data.addons?.length || 0) > 0;
+
+        let resolvedProfile: Profile;
+        if (googleTransferredRef.current || (!remoteHasData && localHasData)) {
+          const remoteBase = applyRemoteProfileState(profileSnapshot, remote);
+          const mergedData = mergeProfileData(remoteBase.data, profileSnapshot.data);
+          const saved = await saveNeonProfileState(profileSnapshot.id, mergedData);
+          if (cancelled) return;
+          googleTransferredRef.current = false;
+          resolvedProfile = applyRemoteProfileState(profileSnapshot, saved);
+        } else {
+          resolvedProfile = applyRemoteProfileState(profileSnapshot, remote);
+        }
+
+        lastSavedStateSigRef.current = serializeCentralProfileState(resolvedProfile);
+        centralHydratedProfileRef.current = resolvedProfile.id;
+        setProfiles((prev) => {
+          const next = prev.map((p) => (p.id === resolvedProfile.id ? resolvedProfile : p));
+          saveProfiles(next);
+          return next;
+        });
+        setSyncState((prev) =>
+          transitionSyncMode(
+            prev.optInEnabled ? prev : transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: true }),
+            { type: "SYNC_SUCCEEDED", syncedAt: Date.now(), pendingCount: 0 }
+          )
+        );
+      } catch (err) {
+        if (cancelled) return;
+        centralHydratedProfileRef.current = profileSnapshot.id;
+        setSyncState((prev) =>
+          transitionSyncMode(
+            prev.optInEnabled ? prev : transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: true }),
+            {
+              type: "SYNC_FAILED",
+              error: err instanceof Error ? err.message : "Central Neon sync unavailable",
+            }
+          )
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, activeProfile, storageMode, deviceProfile.isTv, serializeCentralProfileState]);
+
+  // Debounced central Neon state persistence for Google accounts (never fires for Guests)
+  useEffect(() => {
+    if (
+      !hydrated ||
+      !activeProfile ||
+      storageMode !== "neon_central" ||
+      !isGoogleProfile(activeProfile) ||
+      !isApiBaseConfigured() ||
+      centralHydratedProfileRef.current !== activeProfile.id
+    ) {
+      return;
+    }
+
+    const nextSig = serializeCentralProfileState(activeProfile);
+    if (nextSig === lastSavedStateSigRef.current) return;
+
+    let cancelled = false;
+    const targetProfile = activeProfile;
+    const timer = setTimeout(async () => {
+      try {
+        await saveNeonProfileState(targetProfile.id, targetProfile.data);
+        if (cancelled) return;
+        lastSavedStateSigRef.current = nextSig;
+        setSyncState((prev) =>
+          transitionSyncMode(prev, {
+            type: "SYNC_SUCCEEDED",
+            syncedAt: Date.now(),
+          })
+        );
+      } catch (err) {
+        if (cancelled) return;
+        setSyncState((prev) =>
+          transitionSyncMode(prev, {
+            type: "SYNC_FAILED",
+            error: err instanceof Error ? err.message : "Failed to save state to Neon",
+          })
+        );
+      }
+    }, 700);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [hydrated, activeProfile, storageMode, serializeCentralProfileState]);
+
+  // Opt-in idempotent sync flush (strictly disabled for device-local Guests)
+  useEffect(() => {
+    if (
+      isGuest ||
+      storageMode === "device_local" ||
+      !syncState.optInEnabled ||
+      !activeProfile ||
+      !isApiBaseConfigured()
+    ) {
+      return;
+    }
     const pendingEvents = activeProfile.data.events.filter((e) => e.synced !== true);
     const pendingImps = queuedImpressions.filter((i) => i.synced !== true);
     if (pendingEvents.length === 0 && pendingImps.length === 0) return;
@@ -379,6 +803,7 @@ export default function HomePage() {
     const timer = setTimeout(async () => {
       const result = await flushSyncQueue({
         optInEnabled: syncState.optInEnabled,
+        storageMode,
         events: activeProfile.data.events,
         impressions: queuedImpressions,
         transport: {
@@ -421,18 +846,28 @@ export default function HomePage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [syncState.optInEnabled, activeProfile, queuedImpressions, handleUpdateProfile]);
+  }, [isGuest, storageMode, syncState.optInEnabled, activeProfile, queuedImpressions, handleUpdateProfile]);
 
   const handleLockSwitch = useCallback(() => {
     void logoutSession();
     void signOutNeonAuth();
+    clearGoogleOfflineCache();
+    centralHydratedProfileRef.current = null;
+    lastSavedStateSigRef.current = "";
+    googleTransferredRef.current = false;
+    setProfiles((prev) => {
+      const localOnly = prev.filter((p) => !isGoogleProfile(p));
+      return localOnly.length > 0 ? localOnly : [createDefaultPrimaryProfile()];
+    });
     setUnlockedProfileId(null);
     setActiveProfileId(null);
     setSelectedMovie(null);
     setPlusOpen(false);
     setPairOpen(false);
     setFilterSheetOpen(false);
+    setAssistantOpen(false);
     setUndoDismiss(null);
+    setActiveDestination("home");
     setActiveMood("ALL");
     setActivePlatform("ALL");
     setSearchQuery("");
@@ -441,8 +876,7 @@ export default function HomePage() {
   const handleRate = useCallback(
     (movie: Movie, stars: number) => {
       if (!activeProfile) return;
-      const updated = updateProfileRating(activeProfile, movie.id, stars);
-      handleUpdateProfile(updated);
+      handleUpdateProfile(updateProfileRating(activeProfile, movie.id, stars));
     },
     [activeProfile, handleUpdateProfile]
   );
@@ -484,7 +918,7 @@ export default function HomePage() {
       if (!activeProfile) return;
       if (activeProfile.data.ignored.includes(movie.id)) return;
       handleUpdateProfile(toggleProfileListId(activeProfile, "ignored", movie.id));
-      setUndoDismiss({ movie });
+      setUndoDismiss({ movie, kind: "dismiss" });
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       undoTimerRef.current = setTimeout(() => {
         setUndoDismiss(null);
@@ -495,12 +929,262 @@ export default function HomePage() {
 
   const handleUndoDismiss = useCallback(() => {
     if (!activeProfile || !undoDismiss) return;
-    if (activeProfile.data.ignored.includes(undoDismiss.movie.id)) {
+    if (undoDismiss.kind === "share_add") {
+      if (activeProfile.data.watchlist.includes(undoDismiss.movie.id)) {
+        handleUpdateProfile(toggleProfileListId(activeProfile, "watchlist", undoDismiss.movie.id));
+      }
+    } else if (activeProfile.data.ignored.includes(undoDismiss.movie.id)) {
       handleUpdateProfile(toggleProfileListId(activeProfile, "ignored", undoDismiss.movie.id));
     }
     setUndoDismiss(null);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, [activeProfile, undoDismiss, handleUpdateProfile]);
+
+  const handleProcessSocialShare = useCallback(
+    async (raw: RawSharePayload, extraNote = "") => {
+      const current = activeProfileRef.current;
+      if (!current) return;
+      setShareError(null);
+      const validated = extractAndValidateSharePayload(raw);
+      if (!validated.ok) {
+        setShareError(validated.error || "Unsupported link.");
+        return;
+      }
+
+      setShareBusy(true);
+      try {
+        const noteText = extraNote.trim();
+        const localRes = matchSharePayloadToCatalog(
+          validated,
+          activeCatalog,
+          noteText ? `${validated.clueText} ${noteText}`.trim() : undefined
+        );
+
+        let finalRes: ShareMatchResolution = localRes;
+
+        // Immediately reject clearly non-movie Instagram Reels / YouTube Shorts / viral boilerplate
+        if (localRes.tier === "rejected_non_movie") {
+          setShareError(
+            localRes.rejectionReason ||
+              "No movie reference detected in this Instagram Reel or clip. Enter a movie title clue if it references a film."
+          );
+          return;
+        }
+
+        // If user is signed in and there are text clues (not already a 0.96 exact match),
+        // calibrate with server Gemini + Decisions API (/api/share/match) including is_movie_reference gate
+        if (
+          !isGuestProfile(current) &&
+          (validated.clueText || noteText) &&
+          localRes.bestConfidence < 0.95
+        ) {
+          try {
+            const candidatePool =
+              localRes.candidates.length > 0
+                ? localRes.candidates.map((c) => c.movie)
+                : searchMoviesWithNearby(
+                    activeCatalog,
+                    noteText || validated.clueText,
+                    { activeLang: "all", directLimit: 6, nearbyLimit: 0 }
+                  ).directMatches.map((d) => d.movie);
+
+            const apiRes = await fetch(withBasePath("/api/share/match/"), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                title: validated.title,
+                text: validated.rawText,
+                url: validated.url,
+                note: noteText,
+                candidates: candidatePool.slice(0, 6).map((m) => ({
+                  id: m.id,
+                  title: m.title,
+                  year: m.year,
+                  original_language: m.original_language || m.lang_code,
+                  genres: m.genres,
+                  director: m.director,
+                  cast: m.cast,
+                })),
+              }),
+            });
+
+            if (apiRes.ok) {
+              const serverData = (await apiRes.json()) as {
+                tier?: "auto_add" | "confirm" | "rejected_non_movie" | "pending";
+                verifiedMatchId?: number | null;
+                confidence?: number;
+                extractedTitles?: string[];
+                extractedClues?: string;
+                reason?: string;
+              };
+              if (serverData.tier === "rejected_non_movie") {
+                setShareError(
+                  serverData.reason ||
+                    "No movie reference detected in this shared Reel or post. Add a movie title clue if it references a film."
+                );
+                return;
+              }
+              if (serverData.verifiedMatchId) {
+                const hit = moviesById.get(serverData.verifiedMatchId);
+                if (hit && typeof serverData.confidence === "number") {
+                  const boostedCandidates = [
+                    {
+                      movie: hit,
+                      confidence: serverData.confidence,
+                      reason: "Verified via Gemini Decisions API",
+                    },
+                    ...localRes.candidates.filter((c) => c.movie.id !== hit.id),
+                  ].slice(0, 5);
+                  finalRes = {
+                    ...localRes,
+                    tier: serverData.tier || localRes.tier,
+                    bestConfidence: serverData.confidence,
+                    topMatch: boostedCandidates[0],
+                    candidates: boostedCandidates,
+                    extractedQuery:
+                      serverData.extractedTitles?.[0] ||
+                      serverData.extractedClues ||
+                      localRes.extractedQuery,
+                  };
+                }
+              } else if (serverData.extractedTitles && serverData.extractedTitles.length > 0) {
+                const rematched = matchSharePayloadToCatalog(
+                  validated,
+                  activeCatalog,
+                  serverData.extractedTitles[0]
+                );
+                if (rematched.tier !== "rejected_non_movie" && rematched.bestConfidence > finalRes.bestConfidence) {
+                  finalRes = rematched;
+                }
+              }
+            }
+          } catch {
+            // Fall back cleanly to local deterministic match
+          }
+        }
+
+        const guestTag = isGuestProfile(current) ? " · Saved locally (Guest)" : " · Synced to My List";
+
+        if (finalRes.tier === "auto_add" && finalRes.topMatch) {
+          const matchedMovie = finalRes.topMatch.movie;
+          const { profile: updated } = ensureWatchlistContains(current, matchedMovie.id, Date.now(), {
+            source: "social_share",
+            host: validated.sourceHost,
+          });
+          handleUpdateProfileRef.current(updated);
+          setShareInput("");
+          setShareNoteInput("");
+          setUndoDismiss({
+            movie: matchedMovie,
+            kind: "share_add",
+            note: `Added "${matchedMovie.title}" from ${validated.sourceHost}${guestTag}`,
+          });
+          if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
+          return;
+        }
+
+        if (finalRes.tier === "confirm" && finalRes.candidates.length > 0) {
+          setShareConfirm(finalRes);
+          setShareConfirmSearch(finalRes.extractedQuery || "");
+          setShareInput("");
+          setShareNoteInput("");
+          return;
+        }
+
+        // Bare link with no caption/clue -> save to Pending Share Inbox
+        const updatedPending = addPendingShare(current, {
+          url: validated.url,
+          sourceHost: validated.sourceHost,
+          rawText: validated.rawText || undefined,
+          title: validated.title || undefined,
+          extractedCandidate: finalRes.extractedQuery || undefined,
+          note: noteText || undefined,
+        });
+        handleUpdateProfileRef.current(updatedPending);
+        setShareInput("");
+        setShareNoteInput("");
+        setActiveDestination("list");
+        showVoiceToast(
+          `Saved link to Pending Share Inbox (${validated.sourceHost}${guestTag}). Add a title or search to match.`,
+          4800
+        );
+      } finally {
+        setShareBusy(false);
+      }
+    },
+    [activeCatalog, moviesById, showVoiceToast]
+  );
+
+  // Consume incoming PWA Web Share Target handoff (?incomingShare=1) once hydrated & catalog ready
+  useEffect(() => {
+    if (!hydrated || !activeProfile || loading || activeCatalog.length === 0) return;
+    if (typeof window === "undefined") return;
+    let rawStr: string | null = null;
+    try {
+      rawStr = window.sessionStorage.getItem("ht_incoming_share_v1");
+      if (rawStr) window.sessionStorage.removeItem("ht_incoming_share_v1");
+    } catch {
+      rawStr = null;
+    }
+    if (!rawStr) return;
+    try {
+      const parsed = JSON.parse(rawStr) as RawSharePayload;
+      setActiveDestination("list");
+      void handleProcessSocialShare(parsed);
+      if (window.location.search.includes("incomingShare=1")) {
+        window.history.replaceState({}, "", withBasePath("/"));
+      }
+    } catch {
+      // ignore malformed handoff
+    }
+  }, [hydrated, activeProfile, loading, activeCatalog.length, handleProcessSocialShare]);
+
+  // Listen for QR Remote commands on BroadcastChannel and send real tv_ack only after TV receives them
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+    const ch = new BroadcastChannel("ht-remote-channel");
+    ch.onmessage = (ev) => {
+      const msg = ev.data as {
+        type?: string;
+        query?: string;
+        share_url?: string;
+        code?: string;
+        command_id?: string;
+      } | null;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "voice_query" && typeof msg.query === "string" && msg.query.trim()) {
+        setActiveDestination("search");
+        setSearchQuery(msg.query.trim());
+        showVoiceToast(`TV received remote search: "${msg.query.trim()}"`, 3200);
+        if (msg.command_id) {
+          ch.postMessage({
+            type: "tv_ack",
+            command_id: msg.command_id,
+            code: msg.code || "",
+            ts: Date.now(),
+          });
+        }
+      } else if (msg.type === "share_link" && (msg.share_url || msg.query)) {
+        setActiveDestination("list");
+        void handleProcessSocialShare({
+          url: msg.share_url || "",
+          text: msg.query || msg.share_url || "",
+        });
+        if (msg.command_id) {
+          ch.postMessage({
+            type: "tv_ack",
+            command_id: msg.command_id,
+            code: msg.code || "",
+            ts: Date.now(),
+          });
+        }
+      }
+    };
+    return () => {
+      ch.close();
+    };
+  }, [handleProcessSocialShare, showVoiceToast]);
 
   const resetFilters = useCallback(() => {
     setActiveMood("ALL");
@@ -508,27 +1192,88 @@ export default function HomePage() {
     setSearchQuery("");
   }, []);
 
-  /**
-   * Device-specific Voice Search:
-   * - Smart TV (`deviceProfile.voiceMode === "phone_remote"`): opens Phone Mic Remote pairing
-   *   (with optional native Android TV remote mic action inside the modal).
-   * - Mobile, Tablet, Foldable, Laptop, Desktop (`deviceProfile.voiceMode === "built_in_mic"`):
-   *   uses the device's built-in browser microphone directly via Web Speech API.
-   */
-  const handleVoiceSearch = useCallback(() => {
+  // Device-aware Apple TV Voice Search (direct Web Speech on phone/laptop -> Search Hub; Phone Remote on Smart TV)
+  const handleTriggerVoice = useCallback(() => {
     if (deviceProfile.voiceMode === "phone_remote") {
       setPairOpen(true);
       return;
     }
-    setAssistantOpen(true);
-  }, [deviceProfile.voiceMode]);
+
+    if (isListeningVoice) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setIsListeningVoice(false);
+      return;
+    }
+
+    const SpeechCtor =
+      typeof window !== "undefined"
+        ? (window as unknown as {
+            SpeechRecognition?: new () => SpeechRecInstance;
+            webkitSpeechRecognition?: new () => SpeechRecInstance;
+          }).SpeechRecognition ||
+          (window as unknown as {
+            webkitSpeechRecognition?: new () => SpeechRecInstance;
+          }).webkitSpeechRecognition
+        : undefined;
+
+    if (!SpeechCtor) {
+      setActiveDestination("search");
+      if (!isGuest) {
+        setAssistantOpen(true);
+      } else {
+        showVoiceToast("Browser voice mic not supported here — type in Search instead.", 3200);
+      }
+      return;
+    }
+
+    setActiveDestination("search");
+    try {
+      const rec = new SpeechCtor();
+      rec.lang = "en-IN";
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      rec.onstart = () => {
+        setIsListeningVoice(true);
+        setVoiceTranscript("");
+        showVoiceToast("Listening… Say a movie, actor, or mood.", 4000);
+      };
+      rec.onresult = (ev) => {
+        let transcript = "";
+        for (let i = 0; i < ev.results.length; i++) {
+          transcript += ev.results[i][0]?.transcript || "";
+        }
+        const cleaned = transcript.trim();
+        setVoiceTranscript(cleaned);
+        if (cleaned) {
+          setSearchQuery(cleaned);
+        }
+      };
+      rec.onerror = () => {
+        setIsListeningVoice(false);
+        showVoiceToast("Could not hear voice input. Try again or type in Search.", 3000);
+      };
+      rec.onend = () => {
+        setIsListeningVoice(false);
+      };
+      speechRecRef.current = rec;
+      rec.start();
+    } catch {
+      setIsListeningVoice(false);
+      setActiveDestination("search");
+    }
+  }, [deviceProfile.voiceMode, isListeningVoice, isGuest, showVoiceToast]);
 
   // Register Android TV WebView callbacks
   useEffect(() => {
     return registerAndroidCallbacks({
       onVoiceResult: (q) => {
+        setActiveDestination("search");
         setSearchQuery(q);
-        showVoiceToast(`Voice search: "${q}"`, 2500);
+        showVoiceToast(`Voice search: "${q}"`, 2600);
       },
       onRestoreFocus: () => {
         const focusId = lastFocusedCardRef.current;
@@ -545,9 +1290,9 @@ export default function HomePage() {
   const handleUpdateProfileRef = useRef(handleUpdateProfile);
   handleUpdateProfileRef.current = handleUpdateProfile;
 
-  // Local behavioral data collection for search queries (debounced, works offline/dev mode)
+  // Debounced local search telemetry
   useEffect(() => {
-    const trimmed = searchQuery.trim();
+    const trimmed = deferredSearchQuery.trim();
     if (trimmed.length < 2) return;
     const timer = setTimeout(() => {
       const current = activeProfileRef.current;
@@ -558,25 +1303,22 @@ export default function HomePage() {
       }
     }, 800);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [deferredSearchQuery]);
 
-  const openMovie = useCallback(
-    (mv: Movie, surface?: string, position?: number) => {
-      lastFocusedCardRef.current = mv.id;
-      if (surface) {
-        trackerRef.current?.onClick(surface, mv.id, position ?? 0);
+  const openMovie = useCallback((mv: Movie, surface?: string, position?: number) => {
+    lastFocusedCardRef.current = mv.id;
+    if (surface) {
+      trackerRef.current?.onClick(surface, mv.id, position ?? 0);
+    }
+    const current = activeProfileRef.current;
+    if (current) {
+      const next = recordMovieOpen(current, mv.id, surface || "catalog");
+      if (next !== current) {
+        handleUpdateProfileRef.current(next);
       }
-      const current = activeProfileRef.current;
-      if (current) {
-        const next = recordMovieOpen(current, mv.id, surface || "catalog");
-        if (next !== current) {
-          handleUpdateProfileRef.current(next);
-        }
-      }
-      setSelectedMovie(mv);
-    },
-    []
-  );
+    }
+    setSelectedMovie(mv);
+  }, []);
 
   const closeMovieModal = useCallback(() => {
     setSelectedMovie(null);
@@ -591,7 +1333,7 @@ export default function HomePage() {
 
   const menu = useMemo(() => meta?.menu || [], [meta]);
 
-  // 4-Direction Spatial D-pad Nav, `/` Search Shortcut, `1-9` TV Mood Jump, & 3-tier Smart Back
+  // 4-Direction Spatial D-pad Nav, `/` Search Shortcut, `1-9` TV Mood Jump, & Multi-Vendor Smart Back
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -609,32 +1351,44 @@ export default function HomePage() {
         return;
       }
 
-      // Desktop `/` shortcut focuses search bar immediately
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const searchInput =
-          (document.getElementById("ht-sidebar-search") as HTMLInputElement | null) ||
-          (document.getElementById("ht-mobile-search") as HTMLInputElement | null);
-        if (searchInput && searchInput.offsetParent !== null) {
-          e.preventDefault();
-          searchInput.focus();
-          return;
-        }
+        e.preventDefault();
+        setActiveDestination("search");
+        window.setTimeout(() => {
+          document.getElementById("ht-apple-search-input")?.focus();
+        }, 60);
+        return;
       }
 
       const action = normalizeTvKey(e.key, e.keyCode);
 
-      if (action.type === "back") {
+      if (action.type === "back" || isTvBackKeyEvent(e)) {
         const handled = handleSmartBack({
-          hasOpenModal: () => Boolean(selectedMovie || plusOpen || pairOpen || filterSheetOpen),
+          hasOpenModal: () =>
+            Boolean(
+              selectedMovie || plusOpen || pairOpen || filterSheetOpen || assistantOpen || shareConfirm
+            ),
           closeModal: () => {
             if (selectedMovie) closeMovieModal();
             setPlusOpen(false);
             setPairOpen(false);
             setFilterSheetOpen(false);
+            setAssistantOpen(false);
+            setShareConfirm(null);
+            setShareConfirmSearch("");
           },
           hasActiveFilter: () =>
-            activeMood !== "ALL" || activePlatform !== "ALL" || Boolean(searchQuery),
-          resetFilters,
+            activeDestination !== "home" ||
+            activeMood !== "ALL" ||
+            activePlatform !== "ALL" ||
+            Boolean(searchQuery),
+          resetFilters: () => {
+            if (activeDestination !== "home") {
+              setActiveDestination("home");
+            } else {
+              resetFilters();
+            }
+          },
           isScrolledDown: () => window.scrollY > 120,
           scrollToTop: () => window.scrollTo({ top: 0, behavior: "smooth" }),
         });
@@ -642,17 +1396,24 @@ export default function HomePage() {
         return;
       }
 
-      // 1-9 mood quick-jump on Smart TV
-      if (action.type === "shortcut" && deviceProfile.isTv && !selectedMovie && !plusOpen && !pairOpen) {
+      if (
+        action.type === "shortcut" &&
+        deviceProfile.isTv &&
+        !selectedMovie &&
+        !plusOpen &&
+        !pairOpen &&
+        !assistantOpen &&
+        !shareConfirm
+      ) {
         const item = menu[action.digit - 1];
         if (item) {
           e.preventDefault();
+          setActiveDestination("home");
           setActiveMood(item.key);
         }
         return;
       }
 
-      // 4-direction spatial navigation on Smart TV or when navigating movie cards
       if (
         (action.type === "up" ||
           action.type === "down" ||
@@ -661,10 +1422,13 @@ export default function HomePage() {
         !selectedMovie &&
         !plusOpen &&
         !pairOpen &&
-        !filterSheetOpen
+        !filterSheetOpen &&
+        !assistantOpen &&
+        !shareConfirm
       ) {
         const activeEl = document.activeElement as HTMLElement | null;
-        const onRailCard = activeEl?.dataset.focusGroup === "rail";
+        const onRailCard =
+          activeEl?.dataset.focusGroup === "rail" || activeEl?.dataset.railItem === "true";
         if (deviceProfile.isTv || onRailCard) {
           const moved = moveSpatialFocus(action.type, { memory: railMemoryRef.current });
           if (moved) {
@@ -680,6 +1444,9 @@ export default function HomePage() {
     plusOpen,
     pairOpen,
     filterSheetOpen,
+    assistantOpen,
+    shareConfirm,
+    activeDestination,
     activeMood,
     activePlatform,
     searchQuery,
@@ -708,34 +1475,170 @@ export default function HomePage() {
     return buildTasteModel(moviesById, activeProfile?.data || emptyData);
   }, [moviesById, activeProfile]);
 
-  const activeCatalog = useMemo(
-    () => (allMovies.length > 0 ? allMovies : moviesTe),
-    [allMovies, moviesTe]
-  );
+  const localSearchNlu = useMemo(() => {
+    const q = deferredSearchQuery.trim();
+    if (q.length < 2) return null;
+    return buildLocalNluConstraints(q);
+  }, [deferredSearchQuery]);
 
-  const catalogQualityStats = useMemo(
-    () => computeCatalogQualityStats(activeCatalog),
-    [activeCatalog]
-  );
+  const effectiveSearchNlu = searchNluOverride ?? localSearchNlu;
+
+  // Reset manual/server NLU override whenever query is cleared
+  useEffect(() => {
+    if (searchQuery.trim().length < 2) {
+      setSearchNluOverride(null);
+      setSearchNlgSummary("");
+      setSearchNluLoading(false);
+      setSearchNlgStreaming(false);
+    }
+  }, [searchQuery]);
 
   const smartSearchResult = useMemo(
     () =>
-      searchMoviesWithNearby(activeCatalog, searchQuery, {
-        activeLang,
-        activePlatform,
-        activeMood,
+      searchMoviesWithNearby(activeCatalog, deferredSearchQuery, {
+        activeLang: "all",
+        activePlatform: "ALL",
+        activeMood: "ALL",
         excludedIds: new Set(activeProfile?.data.ignored || []),
         directLimit: 24,
         nearbyLimit: 12,
+        nluConstraints: effectiveSearchNlu,
       }),
-    [activeCatalog, searchQuery, activeLang, activePlatform, activeMood, activeProfile]
+    [activeCatalog, deferredSearchQuery, activeProfile, effectiveSearchNlu]
   );
 
-  // Debounced full-DB + Gemini LLM + TMDB internet fallback search when local hits are weak or missing
+  // Conversational NLU + Grounded Streaming NLG for natural-language Search Bar queries
   useEffect(() => {
-    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-    const q = searchQuery.trim();
-    if (!apiBase || q.length < 2) {
+    const q = deferredSearchQuery.trim();
+    if (activeDestination !== "search" || q.length < 2) {
+      return;
+    }
+
+    const words = q.split(/\s+/).filter(Boolean);
+    const isConversational = words.length >= 2 && q.length >= 6;
+    const localSummary = buildLocalGroundedNlgSummary(q, smartSearchResult, effectiveSearchNlu);
+
+    // Guests or short single-word queries get instant strictly catalog-grounded local NLG with zero network latency
+    if (isGuest || !isConversational) {
+      setSearchNluLoading(false);
+      setSearchNlgStreaming(false);
+      setSearchNlgSummary(localSummary);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearchNluLoading(true);
+      let resolvedNlu: NluConstraints | null = effectiveSearchNlu;
+      try {
+        const nluRes = await parseQueryNluViaApi(
+          { query: q, previousConstraints: null },
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        resolvedNlu = nluRes.mergedConstraints || nluRes.nlu;
+        setSearchNluOverride(resolvedNlu);
+      } catch {
+        if (controller.signal.aborted) return;
+        resolvedNlu = localSearchNlu;
+      } finally {
+        if (!controller.signal.aborted) setSearchNluLoading(false);
+      }
+
+      const refinedResult = searchMoviesWithNearby(activeCatalog, q, {
+        activeLang: "all",
+        activePlatform: "ALL",
+        activeMood: "ALL",
+        excludedIds: new Set(activeProfile?.data.ignored || []),
+        directLimit: 24,
+        nearbyLimit: 12,
+        nluConstraints: resolvedNlu,
+      });
+
+      const { matches, nearbyMatches } = buildNlgMovieContexts(refinedResult, activePlatform);
+      setSearchNlgSummary("");
+      setSearchNlgStreaming(true);
+      let streamed = "";
+      try {
+        await streamNlgReplyViaApi(
+          { query: q, nlu: resolvedNlu, matches, nearbyMatches },
+          {
+            onDelta: (chunk) => {
+              if (controller.signal.aborted) return;
+              streamed += chunk;
+              setSearchNlgSummary(streamed);
+            },
+          },
+          controller.signal
+        );
+        if (!controller.signal.aborted && !streamed.trim()) {
+          setSearchNlgSummary(buildLocalGroundedNlgSummary(q, refinedResult, resolvedNlu));
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearchNlgSummary(buildLocalGroundedNlgSummary(q, refinedResult, resolvedNlu));
+        }
+      } finally {
+        if (!controller.signal.aborted) setSearchNlgStreaming(false);
+      }
+    }, 480);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+    // Intentionally triggers on query/destination/submit changes (not on searchNluOverride loop)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDestination, deferredSearchQuery, isGuest, searchSubmitNonce]);
+
+  const handleSearchQueryChange = useCallback((next: string) => {
+    setSearchNluOverride(null);
+    setSearchQuery(next);
+  }, []);
+
+  const handleRemoveSearchConstraintChip = useCallback(
+    (chip: NluConstraintChip) => {
+      const base = searchNluOverride ?? localSearchNlu;
+      if (!base) return;
+      const updated = removeConstraintChip(base, chip);
+      setSearchNluOverride(updated);
+      const nextRes = searchMoviesWithNearby(activeCatalog, deferredSearchQuery, {
+        activeLang: "all",
+        activePlatform: "ALL",
+        activeMood: "ALL",
+        excludedIds: new Set(activeProfile?.data.ignored || []),
+        directLimit: 24,
+        nearbyLimit: 12,
+        nluConstraints: updated,
+      });
+      setSearchNlgSummary(buildLocalGroundedNlgSummary(deferredSearchQuery.trim(), nextRes, updated));
+    },
+    [searchNluOverride, localSearchNlu, activeCatalog, deferredSearchQuery, activeProfile]
+  );
+
+  const handleApplySearchFollowUp = useCallback(
+    (followUp: string) => {
+      const base = searchNluOverride ?? localSearchNlu;
+      const followParsed = buildLocalNluConstraints(followUp);
+      const merged = mergeNluConstraints(base, {
+        ...followParsed,
+        intent: "followup",
+        mergeWithPrevious: true,
+      });
+      setSearchNluOverride(merged);
+      const nextQuery = searchQuery.trim()
+        ? `${searchQuery.trim()} ${followUp}`.trim()
+        : followUp;
+      setSearchQuery(nextQuery);
+      setSearchSubmitNonce((n) => n + 1);
+    },
+    [searchNluOverride, localSearchNlu, searchQuery]
+  );
+
+  // Debounced remote backend/internet fallback search (disabled for Guests to honor open-profile guardrails)
+  useEffect(() => {
+    const q = deferredSearchQuery.trim();
+    if (isGuest || !isApiBaseConfigured() || q.length < 2) {
       setRemoteSearch(null);
       setRemoteSearchLoading(false);
       return;
@@ -756,49 +1659,93 @@ export default function HomePage() {
           useLlm: true,
           useInternet: true,
         });
-        if (!cancelled) {
-          setRemoteSearch(res);
-        }
+        if (!cancelled) setRemoteSearch(res);
       } catch {
-        if (!cancelled) {
-          setRemoteSearch(null);
-        }
+        if (!cancelled) setRemoteSearch(null);
       } finally {
-        if (!cancelled) {
-          setRemoteSearchLoading(false);
-        }
+        if (!cancelled) setRemoteSearchLoading(false);
       }
     }, 450);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searchQuery, activeLang, smartSearchResult.directMatches]);
+  }, [isGuest, deferredSearchQuery, activeLang, smartSearchResult.directMatches]);
 
-  const filteredMovies = useMemo(() => {
-    const q = searchQuery.trim();
-    if (q.length >= 2) {
-      // Combine typo-tolerant direct matches with nearby matches so users never hit false dead ends
-      const combined = [
-        ...smartSearchResult.directMatches.map((d) => d.movie),
-        ...smartSearchResult.nearbyMovies.map((n) => n.movie),
-      ];
-      return combined;
+  // Malayalam & Tamil movies dubbed in Telugu + Underrated South Gems
+  const { malayalamDubs, tamilDubs, allSouthDubs, underratedGems } = useMemo(() => {
+    const ignoredSet = new Set(activeProfile?.data.ignored || []);
+    const mlIdSet = new Set(meta?.telugu_dubbed_ml || []);
+    const taIdSet = new Set(meta?.telugu_dubbed_ta || []);
+    const gemIdSet = new Set(meta?.underrated_gems || []);
+
+    const ml: Movie[] = [];
+    const ta: Movie[] = [];
+    const gems: Movie[] = [];
+
+    for (const m of activeCatalog) {
+      if (ignoredSet.has(m.id)) continue;
+      if (mlIdSet.has(m.id) || isMalayalamTeluguDub(m)) {
+        ml.push(m);
+      } else if (taIdSet.has(m.id) || isTamilTeluguDub(m)) {
+        ta.push(m);
+      }
+      if (gemIdSet.has(m.id) && matchesLanguageSelection(m, activeLang)) {
+        gems.push(m);
+      }
     }
 
+    const byQuality = (a: Movie, b: Movie) => {
+      const da = derivedIndex.get(a.id);
+      const db = derivedIndex.get(b.id);
+      const sa = (da?.quality.calibratedQuality ?? 0) + (da?.availableInIndia ? 0.12 : -0.1);
+      const sb = (db?.quality.calibratedQuality ?? 0) + (db?.availableInIndia ? 0.12 : -0.1);
+      return sb - sa || a.id - b.id;
+    };
+
+    ml.sort(byQuality);
+    ta.sort(byQuality);
+    gems.sort(byQuality);
+
+    const combined = [...ml, ...ta].sort(byQuality);
+    return {
+      malayalamDubs: ml,
+      tamilDubs: ta,
+      allSouthDubs: combined,
+      underratedGems: gems,
+    };
+  }, [activeCatalog, meta, activeProfile, derivedIndex, activeLang]);
+
+  const homeDubFilteredMovies = useMemo(() => {
+    const base =
+      homeDubFilter === "ml"
+        ? malayalamDubs
+        : homeDubFilter === "ta"
+          ? tamilDubs
+          : allSouthDubs;
+    if (activePlatform === "ALL") return base;
+    const hit = base.filter((m) => matchPlatformFilter(m.platforms, activePlatform));
+    return hit.length > 0 ? hit : base;
+  }, [homeDubFilter, malayalamDubs, tamilDubs, allSouthDubs, activePlatform]);
+
+  // Fast pre-indexed sort for filteredMovies (strictly enforces Malayalam-dubbed Telugu isolation!)
+  const filteredMovies = useMemo(() => {
     const base =
       activeLang === "te"
-        ? moviesTe
+        ? [...moviesTe, ...allSouthDubs].filter(
+            (m, i, arr) => arr.findIndex((x) => x.id === m.id) === i
+          )
         : activeLang === "hi"
           ? moviesHi
           : activeLang === "en"
             ? moviesEn
-            : allMovies;
+            : activeCatalog;
 
     const ignoredSet = new Set(activeProfile?.data.ignored || []);
 
     const matches = base.filter((mv) => {
       if (ignoredSet.has(mv.id)) return false;
+      if (!matchesLanguageSelection(mv, activeLang)) return false;
       if (
         activeMood !== "ALL" &&
         !mv.moods.some((m) => m.toLowerCase() === activeMood.toLowerCase())
@@ -808,23 +1755,20 @@ export default function HomePage() {
       if (!matchPlatformFilter(mv.platforms, activePlatform)) {
         return false;
       }
-      if (q) {
-        const hay = `${mv.title} ${mv.director || ""} ${mv.cast || ""} ${mv.genres.join(" ")} ${mv.platforms.join(" ")}`.toLowerCase();
-        if (!hay.includes(q.toLowerCase())) return false;
-      }
       return true;
     });
 
-    // Rank by Empirical Bayes outlier-damped quality + verified Indian OTT availability
     return [...matches].sort((a, b) => {
-      const qaA = assessMovieQualityAndOutliers(a, catalogQualityStats);
-      const qaB = assessMovieQualityAndOutliers(b, catalogQualityStats);
-      const ottA = assessIndianOttAvailability(a, activePlatform);
-      const ottB = assessIndianOttAvailability(b, activePlatform);
+      const da = derivedIndex.get(a.id);
+      const db = derivedIndex.get(b.id);
       const scoreA =
-        qaA.calibratedQuality + (ottA.availableInIndia ? 0.12 : -0.14) + (a.is_new ? 0.04 : 0);
+        (da?.quality.calibratedQuality ?? 0) +
+        (da?.availableInIndia ? 0.12 : -0.14) +
+        (a.is_new ? 0.04 : 0);
       const scoreB =
-        qaB.calibratedQuality + (ottB.availableInIndia ? 0.12 : -0.14) + (b.is_new ? 0.04 : 0);
+        (db?.quality.calibratedQuality ?? 0) +
+        (db?.availableInIndia ? 0.12 : -0.14) +
+        (b.is_new ? 0.04 : 0);
       return scoreB - scoreA || a.id - b.id;
     });
   }, [
@@ -832,13 +1776,12 @@ export default function HomePage() {
     moviesTe,
     moviesHi,
     moviesEn,
-    allMovies,
+    allSouthDubs,
+    activeCatalog,
     activeProfile,
     activeMood,
     activePlatform,
-    searchQuery,
-    smartSearchResult,
-    catalogQualityStats,
+    derivedIndex,
   ]);
 
   const activeFilters = useMemo(
@@ -855,20 +1798,82 @@ export default function HomePage() {
     [activeCatalog, tasteModel, activeLang]
   );
 
+  const baseTastePicks = useMemo(
+    () => rankTasteHome(activeCatalog, tasteModel, dailyKey, 20, activeFilters),
+    [activeCatalog, tasteModel, dailyKey, activeFilters]
+  );
+
+  // Optional Gemini Decisions API calibrated reranking for signed-in users with taste signals
+  useEffect(() => {
+    setDecisionRerankedIds(null);
+    if (isGuest || tasteModel.signalCount < 2 || baseTastePicks.length < 4) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void rerankWithDecisionApi({
+        movies: baseTastePicks.slice(0, 16),
+        model: tasteModel,
+        activeLang,
+        signal: controller.signal,
+      }).then((res) => {
+        if (!controller.signal.aborted && res?.orderedIds?.length) {
+          setDecisionRerankedIds(res.orderedIds);
+        }
+      });
+    }, 600);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [isGuest, tasteModel, activeLang, baseTastePicks]);
+
   const tastePicks = useMemo(() => {
-    const ranked = rankTasteHome(activeCatalog, tasteModel, dailyKey, 20, activeFilters);
-    if (!searchQuery.trim()) return ranked;
-    const allowedIds = new Set(filteredMovies.map((m) => m.id));
-    return ranked.filter((m) => allowedIds.has(m.id));
-  }, [activeCatalog, tasteModel, dailyKey, activeFilters, searchQuery, filteredMovies]);
+    if (!decisionRerankedIds || decisionRerankedIds.length === 0) return baseTastePicks;
+    const byId = new Map(baseTastePicks.map((m) => [m.id, m]));
+    const ordered: Movie[] = [];
+    const seen = new Set<number>();
+    for (const id of decisionRerankedIds) {
+      const m = byId.get(id);
+      if (m && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(m);
+      }
+    }
+    for (const m of baseTastePicks) {
+      if (!seen.has(m.id)) ordered.push(m);
+    }
+    return ordered;
+  }, [baseTastePicks, decisionRerankedIds]);
+
+  // Config-driven Asia/Kolkata Festival & Seasonal Rail
+  const activeFestival = useMemo(
+    () => getActiveFestival(new Date(), uiPrefs.seasonalOverride),
+    [uiPrefs.seasonalOverride]
+  );
+
+  const festivalMovies = useMemo(
+    () =>
+      selectFestivalMovies(activeCatalog, activeFestival, tasteModel, {
+        activeLang,
+        activePlatform,
+        limit: 14,
+      }),
+    [activeCatalog, activeFestival, tasteModel, activeLang, activePlatform]
+  );
+
+  // Plot-exception OTT Taste Category Rails across ALL language scopes ("all" | "te" | "hi" | "en")
+  // Strictly obeys matchesLanguageSelection so Malayalam-dubbed Telugu stays isolated inside "te" only.
+  const languageCategoryRails = useMemo(() => {
+    return buildLanguageCategoryRails(activeCatalog, activeLang, tasteModel, {
+      activePlatform,
+      limitPerRail: 14,
+      dailyKey,
+    });
+  }, [activeCatalog, activeLang, tasteModel, activePlatform, dailyKey]);
 
   const musePicks = useMemo(() => {
     const topTasteIds = new Set(tastePicks.slice(0, 8).map((m) => m.id));
-    const picks = computeMuseDiscoveries(activeCatalog, tasteModel, topTasteIds, 8, activeFilters);
-    if (!searchQuery.trim()) return picks;
-    const allowedIds = new Set(filteredMovies.map((m) => m.id));
-    return picks.filter((p) => allowedIds.has(p.movie.id));
-  }, [activeCatalog, tasteModel, tastePicks, activeFilters, searchQuery, filteredMovies]);
+    return computeMuseDiscoveries(activeCatalog, tasteModel, topTasteIds, 8, activeFilters);
+  }, [activeCatalog, tasteModel, tastePicks, activeFilters]);
 
   const watchlistMovies = useMemo(() => {
     const ids = activeProfile?.data.watchlist || [];
@@ -892,15 +1897,12 @@ export default function HomePage() {
 
   const becauseYouWatchedCards = useMemo(() => {
     if (!tasteModel.anchorMovie) return [];
-    const cards = rankSurface("because_you_watched", activeCatalog, tasteModel, {
+    return rankSurface("because_you_watched", activeCatalog, tasteModel, {
       limit: 14,
       dailyKey,
       ...activeFilters,
     });
-    if (!searchQuery.trim()) return cards;
-    const allowedIds = new Set(filteredMovies.map((m) => m.id));
-    return cards.filter((c) => allowedIds.has(c.movie.id));
-  }, [activeCatalog, tasteModel, dailyKey, activeFilters, searchQuery, filteredMovies]);
+  }, [activeCatalog, tasteModel, dailyKey, activeFilters]);
 
   const weeknightCards = useMemo(
     () =>
@@ -915,7 +1917,7 @@ export default function HomePage() {
   const trendingCards = useMemo(
     () =>
       rankSurface("trending_velocity", filteredMovies.length > 0 ? filteredMovies : activeCatalog, tasteModel, {
-        limit: 14,
+        limit: 10,
         dailyKey,
         ...activeFilters,
       }),
@@ -935,17 +1937,18 @@ export default function HomePage() {
     return filteredMovies.filter((m) => idSet.has(m.id));
   }, [meta, filteredMovies]);
 
-  const heroMovie = useMemo(() => {
+  const heroSlides = useMemo(() => {
     const pool = newArrivals.length > 0 ? newArrivals : filteredMovies;
-    if (pool.length === 0) return null;
-    // Prefer a verified Indian OTT release with credible votes over low-vote outliers
-    const verifiedIndian = pool.find((m) => {
-      const ott = assessIndianOttAvailability(m, activePlatform);
-      const qa = assessMovieQualityAndOutliers(m, catalogQualityStats);
-      return ott.availableInIndia && !qa.isLowVoteOutlier;
+    if (pool.length === 0) return [];
+    const verified = pool.filter((m) => {
+      const d = derivedIndex.get(m.id);
+      return Boolean(d?.availableInIndia && !d?.quality.isLowVoteOutlier);
     });
-    return verifiedIndian || pool[0];
-  }, [newArrivals, filteredMovies, activePlatform, catalogQualityStats]);
+    const source = verified.length > 0 ? verified : pool;
+    return source.slice(0, 5);
+  }, [newArrivals, filteredMovies, derivedIndex]);
+
+  const heroMovie = heroSlides[0] || null;
 
   const activeFilterCount =
     (activeMood !== "ALL" ? 1 : 0) +
@@ -959,50 +1962,43 @@ export default function HomePage() {
     openMovie(pool[idx], "dice", idx);
   }, [tastePicks, filteredMovies, openMovie]);
 
-  const focusSearchInput = useCallback(() => {
+  const handleSelectDestination = useCallback((dest: AppDestination) => {
+    setActiveDestination(dest);
     window.scrollTo({ top: 0, behavior: "smooth" });
-    window.setTimeout(() => {
-      const candidates = [
-        document.getElementById("ht-mobile-search"),
-        document.getElementById("ht-sidebar-search"),
-      ];
-      candidates.find((node) => node instanceof HTMLInputElement && node.getClientRects().length > 0)?.focus();
-    }, 180);
+    if (dest === "search") {
+      window.setTimeout(() => {
+        document.getElementById("ht-apple-search-input")?.focus();
+      }, 120);
+    }
   }, []);
 
-  const handleMobileTab = useCallback((tab: MobileNavTab) => {
-    setMobileTab(tab);
-    if (tab === "home") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    } else if (tab === "search") {
-      focusSearchInput();
-    } else if (tab === "list") {
-      document.getElementById("section-watchlist")?.scrollIntoView({ behavior: "smooth" });
-    } else if (tab === "profile") {
-      setPlusOpen(true);
-    }
-  }, [focusSearchInput]);
-
-  // Wait for hydration before deciding between gate and hub
   if (!hydrated) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#0e0d0b] text-[#b5ada0]">
+      <main className="ht-gate-canvas flex min-h-screen items-center justify-center text-[#B3B3B3]">
         Loading Home Theatre AI...
       </main>
     );
   }
 
-  // Fresh sessions always land on Who's watching?
   if (!activeProfile) {
     return (
-      <ProfileGate
-        profiles={profiles}
-        catalogMovies={allMovies.length > 0 ? allMovies : moviesTe}
-        onUnlock={handleUnlock}
-        onAddProfile={handleAddProfile}
-        onUpdateProfile={handleUpdateProfile}
-        onSelectPrimaryLang={(lang) => setActiveLang(lang)}
-      />
+      <>
+        <ProfileGate
+          profiles={profiles}
+          catalogMovies={activeCatalog}
+          isTv={deviceProfile.isTv}
+          onUnlock={handleUnlock}
+          onAddProfile={handleAddProfile}
+          onUpdateProfile={handleUpdateProfile}
+          onSelectPrimaryLang={(lang) => setActiveLang(lang)}
+          onOpenTvCode={() => setPairOpen(true)}
+        />
+        <PairPhoneModal
+          open={pairOpen}
+          isTv={deviceProfile.isTv}
+          onClose={() => setPairOpen(false)}
+        />
+      </>
     );
   }
 
@@ -1013,6 +2009,12 @@ export default function HomePage() {
   const trendingSubtitles = Object.fromEntries(
     trendingCards.filter((c) => c.reason).map((c) => [c.movie.id, c.reason!])
   );
+  const voiceLabel =
+    deviceProfile.voiceMode === "phone_remote"
+      ? "Pair Phone Mic Remote"
+      : isListeningVoice
+        ? "Stop Voice Search"
+        : "Voice Search";
 
   return (
     <div
@@ -1020,39 +2022,34 @@ export default function HomePage() {
       data-form-factor={deviceProfile.formFactor}
       data-voice-mode={deviceProfile.voiceMode}
       data-tv-source={deviceProfile.tvDetectionSource}
-      className={`flex min-h-screen bg-[#0e0d0b] text-[#f0ebe1] ${easyMode ? "easy-mode" : ""} ${
-        deviceProfile.isTv ? "ht-tv-mode" : ""
-      }`}
+      className={`min-h-screen bg-[#141414] text-white ${
+        uiPrefs.textScale === "easy" ? "easy-mode" : ""
+      } ${deviceProfile.isTv ? "ht-tv-mode" : ""}`}
     >
-      <SidebarNav
-        activeProfile={activeProfile}
-        deviceProfile={deviceProfile}
-        activeMood={activeMood}
+      {/* Apple TV 3-Zone Top Navigation Bar + Compact Mobile Header + Optional GPU Side Drawer */}
+      <TopNavBar
+        activeDestination={activeDestination}
+        onSelectDestination={handleSelectDestination}
+        navLayout={uiPrefs.navLayout}
+        autoMinimizeBar={uiPrefs.autoMinimizeBar}
+        isTv={deviceProfile.isTv}
+        isGuest={isGuest}
+        profileName={activeProfile.name}
+        profileAvatarUrl={activeProfile.avatarUrl}
+        profileEmail={activeProfile.email}
+        voiceListening={isListeningVoice}
+        voiceLabel={voiceLabel}
+        watchlistCount={watchlistMovies.length}
+        dubbedCount={allSouthDubs.length}
+        pinnedOtts={uiPrefs.pinnedOtts}
         activePlatform={activePlatform}
-        activeLang={activeLang}
-        activeDestination={mobileTab}
-        menu={menu}
-        searchQuery={searchQuery}
-        searchResult={smartSearchResult}
-        easyMode={easyMode}
-        tvOverride={tvOverride}
-        isListeningVoice={isListeningVoice}
-        onNavigate={handleMobileTab}
-        onMoodChange={setActiveMood}
-        onPlatformChange={setActivePlatform}
-        onLangChange={setActiveLang}
-        onSearchChange={setSearchQuery}
-        onSelectSearchMovie={(m, source, pos) => openMovie(m, source, pos)}
-        onVoiceSearch={handleVoiceSearch}
-        onOpenPairPhone={() => setPairOpen(true)}
-        onOpenPlus={() => setPlusOpen(true)}
-        onToggleEasyMode={() => setEasyMode((v) => !v)}
-        onToggleTvMode={handleToggleTvMode}
+        onSelectPlatform={setActivePlatform}
+        onOpenVoice={handleTriggerVoice}
+        onOpenAccount={() => setPlusOpen(true)}
         onLockSwitch={handleLockSwitch}
-        onDiceRoll={handleDiceRoll}
       />
 
-      <main className="min-w-0 flex-1 pb-[calc(88px+env(safe-area-inset-bottom))] md:pb-12">
+      <main className="min-w-0 pb-[calc(84px+env(safe-area-inset-bottom))] md:pb-14">
         <div
           className="mx-auto w-full"
           style={{
@@ -1062,111 +2059,6 @@ export default function HomePage() {
             paddingTop: "var(--tv-safe-y)",
           }}
         >
-          {/* Mobile compact header (<768px) with built-in device Voice Mic + PWA Install */}
-          <header className="ht-mobile-header mb-3 flex items-center justify-between gap-2 md:hidden">
-            <div className="flex min-w-0 items-center gap-2">
-              <img
-                src={withBasePath("/logo.svg")}
-                alt="Home Theatre AI"
-                className="h-8 w-8 shrink-0 rounded-md border border-[#f0ebe1]/15 bg-[#1b1916] p-0.5"
-              />
-              <span className="truncate text-sm font-bold tracking-tight">Home Theatre AI</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <PWAInstallButton compact />
-              <button
-                type="button"
-                id="ht-mobile-voice-btn"
-                aria-label={isListeningVoice ? "Stop listening" : "Voice search with phone mic"}
-                onClick={handleVoiceSearch}
-                className={`flex h-11 w-11 items-center justify-center rounded-xl border transition-colors ${
-                  isListeningVoice
-                    ? "border-[#e66c49] bg-[#e66c49] text-[#0e0d0b]"
-                    : "border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1]"
-                }`}
-              >
-                <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
-                  <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
-                  <path
-                    d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.5"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
-              <button
-                type="button"
-                onClick={handleLockSwitch}
-                className="min-h-[44px] rounded-xl border border-[#f0ebe1]/15 bg-[#1b1916] px-3 text-xs font-semibold text-[#c9a461]"
-              >
-                {activeProfile.name}
-              </button>
-            </div>
-          </header>
-
-          {/* Mobile smart search input (with live fuzzy & nearby matches) + quick-filter strip */}
-          <div className="ht-mobile-tools mb-4 space-y-2.5 md:hidden">
-            <SmartSearchBox
-              id="ht-mobile-search"
-              value={searchQuery}
-              placeholder="Search title, actor, director, mood, year..."
-              searchResult={smartSearchResult}
-              dropdownAlign="full"
-              onChange={setSearchQuery}
-              onSelectMovie={(m, source, pos) => openMovie(m, source, pos)}
-            />
-            <div className="ht-rail-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
-              <button
-                type="button"
-                id="ht-mobile-filters-chip"
-                onClick={() => setFilterSheetOpen(true)}
-                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold ${
-                  activeFilterCount > 0
-                    ? "border-[#e66c49] bg-[#e66c49]/15 text-[#f0ebe1]"
-                    : "border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1]"
-                }`}
-              >
-                <span>Filters</span>
-                {activeFilterCount > 0 && (
-                  <span className="rounded-full bg-[#e66c49] px-1.5 py-0.5 text-xs font-bold text-[#0e0d0b]">
-                    {activeFilterCount}
-                  </span>
-                )}
-              </button>
-              {activePlatform !== "ALL" && (
-                <button
-                  type="button"
-                  onClick={() => setActivePlatform("ALL")}
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#e66c49]/50 bg-[#1b1916] px-3 text-xs font-semibold text-[#f0ebe1]"
-                >
-                  <OttLogo platform={activePlatform} size={15} />
-                  <span>{activePlatform} ×</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setFilterSheetOpen(true)}
-                className="min-h-[44px] shrink-0 rounded-xl border border-[#f0ebe1]/12 bg-[#141210] px-3 text-xs font-medium text-[#b5ada0]"
-              >
-                {activeLang === "all"
-                  ? "All Langs"
-                  : activeLang === "te"
-                    ? "Telugu"
-                    : activeLang === "hi"
-                      ? "Hindi"
-                      : "English"}
-              </button>
-              <button
-                type="button"
-                onClick={handleDiceRoll}
-                className="min-h-[44px] shrink-0 rounded-xl border border-[#c9a461]/35 bg-[#1b1916] px-3.5 text-xs font-semibold text-[#c9a461]"
-              >
-                Roll Tonight
-              </button>
-            </div>
-          </div>
-
           {loading ? (
             <div
               role="status"
@@ -1175,16 +2067,27 @@ export default function HomePage() {
               className="space-y-9 sm:space-y-11"
             >
               <div
-                className="animate-pulse rounded-2xl border border-[#f0ebe1]/8 bg-[#141210]"
+                className="animate-pulse rounded-[24px] border border-white/8 bg-[#181818]"
                 style={{ minHeight: "var(--hero-min-height)" }}
               />
               <div>
-                <div className="mb-3 h-5 w-48 animate-pulse rounded bg-[#25221d]" />
-                <div className="flex gap-3 overflow-hidden">
+                <div className="mb-4 h-6 w-52 animate-pulse rounded-md bg-[#232323]" />
+                <div className="flex gap-4 overflow-hidden">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="aspect-video w-[268px] shrink-0 animate-pulse rounded-[12px] bg-[#181818] sm:w-[296px] lg:w-[324px]"
+                    />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="mb-4 h-6 w-44 animate-pulse rounded-md bg-[#232323]" />
+                <div className="flex gap-4 overflow-hidden">
                   {Array.from({ length: 6 }).map((_, i) => (
                     <div
                       key={i}
-                      className="aspect-[2/3] w-[148px] shrink-0 animate-pulse rounded-xl bg-[#1b1916] sm:w-[168px] lg:w-[184px]"
+                      className="aspect-[2/3] w-[148px] shrink-0 animate-pulse rounded-[12px] bg-[#181818] sm:w-[172px] lg:w-[188px]"
                     />
                   ))}
                 </div>
@@ -1192,50 +2095,415 @@ export default function HomePage() {
               <span className="sr-only">Loading catalog...</span>
             </div>
           ) : loadError ? (
-            <div className="rounded-2xl border border-[#e66c49]/40 bg-[#1b1916] p-8 text-center">
-              <p className="text-sm font-semibold text-[#f07e5d]">{loadError}</p>
+            <div className="rounded-2xl border border-[#E50914]/40 bg-[#181818] p-8 text-center">
+              <p className="text-sm font-semibold text-[#F40612]">{loadError}</p>
             </div>
-          ) : (
-            <>
-              {searchQuery.trim().length >= 2 && (
-                <SearchResultsStage
-                  result={smartSearchResult}
-                  remoteSearch={remoteSearch}
-                  remoteLoading={remoteSearchLoading}
+          ) : activeDestination === "search" ? (
+            /* DEDICATED APPLE TV FULL-STAGE SEARCH & VOICE HUB (zero floating dropdowns) */
+            <AppleSearchView
+              query={searchQuery}
+              onQueryChange={handleSearchQueryChange}
+              result={smartSearchResult}
+              activeNlu={effectiveSearchNlu}
+              nluLoading={searchNluLoading}
+              nlgSummary={searchNlgSummary}
+              nlgStreaming={searchNlgStreaming}
+              remoteSearch={remoteSearch}
+              remoteLoading={remoteSearchLoading}
+              isTv={deviceProfile.isTv}
+              isGuest={isGuest}
+              voiceListening={isListeningVoice}
+              voiceTranscript={voiceTranscript}
+              voiceLabel={voiceLabel}
+              derivedIndex={derivedIndex}
+              watchlistIds={watchlistIds}
+              ratings={ratings}
+              preferredPlatform={activePlatform}
+              onTriggerVoice={handleTriggerVoice}
+              onRemoveConstraintChip={handleRemoveSearchConstraintChip}
+              onApplyFollowUp={handleApplySearchFollowUp}
+              onSubmitConversationalSearch={() => setSearchSubmitNonce((n) => n + 1)}
+              onOpenMovie={(m, surface, pos) => openMovie(m, surface, pos)}
+              onQuickToggleWatchlist={handleToggleWatchlist}
+              onOttLaunch={handleOttLaunch}
+              onOpenAssistant={!isGuest ? () => setAssistantOpen(true) : undefined}
+              onDismissMovie={handleDismissMovie}
+              onFocusStart={(surface, id, pos) =>
+                trackerRef.current?.onFocusStart(surface, id, pos)
+              }
+              onFocusEnd={(surface, id) => trackerRef.current?.onFocusEnd(surface, id)}
+            />
+          ) : activeDestination === "list" ? (
+            /* DEDICATED APPLE TV MY LIST / UP NEXT VIEW */
+            <section id="section-list-hub" className="space-y-8 pb-6">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#F5C518]">
+                    Up Next · {activeProfile.name}
+                    {isGuest ? " · Saved locally (Guest)" : ""}
+                  </p>
+                  <h1 className="ht-section-title mt-1 text-2xl font-bold text-white sm:text-3xl">
+                    My List
+                  </h1>
+                  <p className="mt-1 text-sm text-[#B3B3B3]">
+                    {watchlistMovies.length > 0
+                      ? `${watchlistMovies.length} saved titles ready for your next movie night`
+                      : "Save films from Home, Search, or paste a shared Reel/post link below."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectDestination("home")}
+                  className="min-h-[44px] rounded-xl bg-white/[0.08] px-4 text-sm font-semibold text-white hover:bg-white/[0.15]"
+                >
+                  Explore Home
+                </button>
+              </div>
+
+              {/* Compact Social Link Share-to-My-List Box (iOS/Desktop fallback & direct link paste) */}
+              <div
+                id="ht-share-link-box"
+                className="rounded-2xl border border-white/[0.08] bg-[#181818] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      Add from Instagram Reel, Post, X/Twitter, or YouTube
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#8C8C8C]">
+                      Paste a shared link (and optional caption or movie clue). High-confidence matches auto-add with Undo.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-medium text-[#8C8C8C]">
+                    {isGuest ? "Guest · Browser only" : "Synced to Profile"}
+                  </span>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!shareInput.trim() || shareBusy) return;
+                    void handleProcessSocialShare(
+                      { text: shareInput.trim() },
+                      shareNoteInput
+                    );
+                  }}
+                  className="mt-3 flex flex-col gap-2 sm:flex-row"
+                >
+                  <input
+                    id="ht-share-url-input"
+                    type="text"
+                    maxLength={800}
+                    value={shareInput}
+                    onChange={(e) => setShareInput(e.target.value)}
+                    placeholder="Paste Instagram, X/Twitter, or YouTube link + caption…"
+                    aria-label="Shared social link or text"
+                    className="min-h-[44px] flex-1 rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+                  />
+                  <input
+                    id="ht-share-note-input"
+                    type="text"
+                    maxLength={160}
+                    value={shareNoteInput}
+                    onChange={(e) => setShareNoteInput(e.target.value)}
+                    placeholder="Optional movie clue…"
+                    aria-label="Optional movie title clue"
+                    className="min-h-[44px] rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none sm:w-48"
+                  />
+                  <button
+                    type="submit"
+                    disabled={shareBusy || !shareInput.trim()}
+                    className="min-h-[44px] shrink-0 rounded-xl bg-[#E50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-45"
+                  >
+                    {shareBusy ? "Matching…" : "Add to My List"}
+                  </button>
+                </form>
+                {shareError && (
+                  <p className="mt-2 text-xs text-[#F5C518]">{shareError}</p>
+                )}
+              </div>
+
+              {/* Pending Share Inbox (unresolved bare links saved for later matching) */}
+              {(activeProfile.data.pendingShares || []).length > 0 && (
+                <div
+                  id="ht-pending-share-inbox"
+                  className="rounded-2xl border border-white/[0.08] bg-[#0D0D0D] p-4 sm:p-5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Pending Share Inbox ({(activeProfile.data.pendingShares || []).length})
+                      </h2>
+                      <p className="mt-0.5 text-xs text-[#8C8C8C]">
+                        Bare links without captions stay here until you match them to a movie.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 space-y-2.5">
+                    {(activeProfile.data.pendingShares || []).map((item) => {
+                      const resolving = pendingResolveId === item.id;
+                      const quickHits = resolving && pendingResolveQuery.trim().length >= 2
+                        ? searchMoviesWithNearby(activeCatalog, pendingResolveQuery, {
+                            activeLang: "all",
+                            directLimit: 4,
+                            nearbyLimit: 0,
+                          }).directMatches
+                        : [];
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-xl border border-white/[0.08] bg-[#181818] p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-white">
+                                {item.sourceHost}
+                                {item.extractedCandidate ? ` · "${item.extractedCandidate}"` : ""}
+                              </p>
+                              <p className="truncate text-[11px] text-[#8C8C8C]">{item.url}</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingResolveId(resolving ? null : item.id);
+                                  setPendingResolveQuery(item.extractedCandidate || item.note || "");
+                                }}
+                                className="min-h-[36px] rounded-lg bg-white/[0.08] px-3 text-xs font-semibold text-white hover:bg-white/[0.15]"
+                              >
+                                {resolving ? "Close" : "Match Movie"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateProfile(removePendingShare(activeProfile, item.id))
+                                }
+                                className="min-h-[36px] rounded-lg px-2.5 text-xs font-medium text-[#8C8C8C] hover:text-white"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                          {resolving && (
+                            <div className="mt-2.5 space-y-2 border-t border-white/[0.08] pt-2.5">
+                              <input
+                                type="text"
+                                value={pendingResolveQuery}
+                                onChange={(e) => setPendingResolveQuery(e.target.value)}
+                                placeholder="Type the movie name from this Reel/post…"
+                                className="min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+                              />
+                              {quickHits.length > 0 && (
+                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                  {quickHits.map(({ movie }) => (
+                                    <button
+                                      key={movie.id}
+                                      type="button"
+                                      onClick={() => {
+                                        handleUpdateProfile(
+                                          resolvePendingShareToWatchlist(
+                                            activeProfile,
+                                            item.id,
+                                            movie.id
+                                          )
+                                        );
+                                        setPendingResolveId(null);
+                                        setPendingResolveQuery("");
+                                        showVoiceToast(`Added "${movie.title}" to My List.`, 2800);
+                                      }}
+                                      className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.1] bg-[#0D0D0D] px-3 py-2 text-left text-xs hover:border-[#46D369]"
+                                    >
+                                      <span className="truncate font-semibold text-white">
+                                        {movie.title} ({movie.year})
+                                      </span>
+                                      <span className="shrink-0 font-bold text-[#46D369]">+ Add</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {continueWatchingCards.length > 0 && (
+                <MovieRail
+                  id="section-list-continue"
+                  railId="rail-list-continue"
+                  title="Continue Watching"
+                  subtitle="Recently launched on your streaming apps"
+                  movies={continueWatchingCards.map((c) => c.movie)}
+                  variant={uiPrefs.continueWatchingArt === "poster" ? "poster" : "landscape"}
+                  badge="Resume"
+                  showProgress
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
-                  onApplyQuery={setSearchQuery}
-                  onClearSearch={() => setSearchQuery("")}
-                  onOpenMovie={(m, surface, pos) => openMovie(m, surface, pos)}
-                  onOpenAssistant={() => setAssistantOpen(true)}
+                  onOpenMovie={(m, pos) => openMovie(m, "continue_watching", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
                   onDismissMovie={handleDismissMovie}
-                  onFocusStart={(surface, id, pos) =>
-                    trackerRef.current?.onFocusStart(surface, id, pos)
-                  }
-                  onFocusEnd={(surface, id) => trackerRef.current?.onFocusEnd(surface, id)}
                 />
               )}
 
-              {searchQuery.trim().length < 2 && (
-                <HeroSpotlight
-                  movie={heroMovie}
-                  preferredPlatform={activePlatform}
-                  onOpenDetails={(m) => openMovie(m, "hero", 0)}
-                  onOttLaunch={handleOttLaunch}
-                />
+              {watchlistMovies.length > 0 ? (
+                <div
+                  data-rail-id="my-list-grid"
+                  className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+                >
+                  {watchlistMovies.map((mv, idx) => (
+                    <MovieCard
+                      key={mv.id}
+                      movie={mv}
+                      derived={derivedIndex.get(mv.id)}
+                      userRating={ratings[String(mv.id)]}
+                      inWatchlist
+                      preferredPlatform={activePlatform}
+                      onOpen={(m) => openMovie(m, "watchlist", idx)}
+                      onQuickToggleWatchlist={handleToggleWatchlist}
+                      onDismiss={handleDismissMovie}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-white/15 bg-[#181818] p-8 text-center">
+                  <h2 className="text-lg font-semibold text-white">Your My List is empty</h2>
+                  <p className="mt-1.5 text-sm text-[#B3B3B3]">
+                    Tap + List on any movie card or paste a shared Reel/post link above to save it here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDestination("search")}
+                    className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white hover:bg-[#F40612]"
+                  >
+                    Find a film
+                  </button>
+                </div>
               )}
+            </section>
+          ) : (
+            /* APPLE TV HOME EXPERIENCE */
+            <>
+              <HeroSpotlight
+                movie={heroMovie}
+                slides={heroSlides}
+                preferredPlatform={activePlatform}
+                autoPlayHero={uiPrefs.autoPlayHero}
+                isCompactViewport={deviceProfile.formFactor === "mobile"}
+                onOpenDetails={(m) => openMovie(m, "hero", 0)}
+                onOttLaunch={handleOttLaunch}
+              />
 
+              {/* Contextual Browse Strip (clean inline Apple TV filter row below Hero) */}
+              <section
+                aria-label="Browse Filters"
+                className="mt-6 flex flex-col gap-3 border-b border-white/[0.06] pb-5"
+              >
+                <div className="ht-rail-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
+                  {/* Language Segmented Selector */}
+                  <div
+                    role="group"
+                    aria-label="Language"
+                    className="inline-flex shrink-0 items-center rounded-xl bg-[#181818] p-1 ring-1 ring-white/[0.08]"
+                  >
+                    {LANG_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        aria-pressed={activeLang === opt.key}
+                        onClick={() => setActiveLang(opt.key)}
+                        className={`min-h-[36px] whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
+                          activeLang === opt.key
+                            ? "bg-white text-black"
+                            : "text-[#B3B3B3] hover:text-white"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Pinned OTT quick filters */}
+                  {uiPrefs.pinnedOtts.map((ott) => {
+                    const active = activePlatform.toLowerCase() === ott.toLowerCase();
+                    return (
+                      <button
+                        key={ott}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setActivePlatform(active ? "ALL" : ott)}
+                        className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
+                          active
+                            ? "bg-[#E50914] text-white"
+                            : "bg-[#181818] text-[#B3B3B3] ring-1 ring-white/[0.08] hover:text-white"
+                        }`}
+                      >
+                        <OttLogo platform={ott} size={16} />
+                        <span>{ott}</span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Filters Sheet trigger (especially useful on Mobile/Tablet) */}
+                  <button
+                    type="button"
+                    id="ht-mobile-filters-chip"
+                    onClick={() => setFilterSheetOpen(true)}
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                      activeFilterCount > 0
+                        ? "border-[#E50914] bg-[#E50914]/15 text-white"
+                        : "border-white/12 bg-[#181818] text-[#B3B3B3] hover:text-white"
+                    }`}
+                  >
+                    <span>Mood &amp; Filters</span>
+                    {activeFilterCount > 0 && (
+                      <span className="ht-tabular rounded-full bg-[#E50914] px-1.5 py-0.5 text-[11px] font-bold text-white">
+                        {activeFilterCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Roll Tonight Surprise */}
+                  <button
+                    type="button"
+                    onClick={handleDiceRoll}
+                    className="inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap rounded-xl border border-white/12 bg-[#181818] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/30 hover:bg-[#232323]"
+                  >
+                    Surprise Me
+                  </button>
+
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-medium text-[#8C8C8C] hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* 1. Continue Watching (Netflix + Prime immediate resume) */}
               {continueWatchingCards.length > 0 && (
                 <MovieRail
                   id="section-continue_watching"
                   railId="rail-continue_watching"
                   title="Continue Watching"
-                  subtitle="Recently launched on your streaming apps"
+                  subtitle="Pick up right where you left off"
                   movies={continueWatchingCards.map((c) => c.movie)}
+                  variant={uiPrefs.continueWatchingArt === "poster" ? "poster" : "landscape"}
                   badge="Resume"
+                  showProgress
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, "continue_watching", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
                   onDismissMovie={handleDismissMovie}
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart("continue_watching", id, pos)
@@ -1244,6 +2512,31 @@ export default function HomePage() {
                 />
               )}
 
+              {/* 2. Config-driven Seasonal & Festival Spotlight (Asia/Kolkata, never empty) */}
+              {activeFestival && festivalMovies.length > 0 && (
+                <MovieRail
+                  id={`section-festival-${activeFestival.key}`}
+                  railId={`rail-festival_${activeFestival.key}`}
+                  title={activeFestival.label}
+                  subtitle={`${activeFestival.eyebrow} · ${activeFestival.subtitle}`}
+                  movies={festivalMovies}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, `festival_${activeFestival.key}`, pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart(`festival_${activeFestival.key}`, id, pos)
+                  }
+                  onFocusEnd={(id) =>
+                    trackerRef.current?.onFocusEnd(`festival_${activeFestival.key}`, id)
+                  }
+                />
+              )}
+
+              {/* 3. Top Picks for You (Taste Home Daily Edit — Netflix #1 personalized shelf) */}
               <TasteHomeShelf
                 model={tasteModel}
                 dailyKey={dailyKey}
@@ -1257,6 +2550,166 @@ export default function HomePage() {
                 onResetFilters={resetFilters}
               />
 
+              {/* 4. Top 10 Trending Now (Netflix numbered chart rail promoted to top discovery tier) */}
+              {filteredMovies.length > 0 && trendingCards.length > 0 && (
+                <MovieRail
+                  id="section-trending_velocity"
+                  railId="rail-trending_velocity"
+                  title="Top 10 Trending Now"
+                  subtitle="Gaining momentum across audiences this week"
+                  movies={trendingCards.map((c) => c.movie)}
+                  subtitlesById={trendingSubtitles}
+                  numbered
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, "trending_velocity", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart("trending_velocity", id, pos)
+                  }
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("trending_velocity", id)}
+                />
+              )}
+
+              {/* 5. Because You Watched (Netflix + Prime contextual anchor shelf) */}
+              {becauseYouWatchedCards.length > 0 && tasteModel.anchorMovie && (
+                <MovieRail
+                  id="section-because_you_watched"
+                  railId="rail-because_you_watched"
+                  title={`Because You Watched ${tasteModel.anchorMovie.title}`}
+                  subtitle="Matched by mood, genre, and filmmaking craft"
+                  movies={becauseYouWatchedCards.map((c) => c.movie)}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, "because_you_watched", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart("because_you_watched", id, pos)
+                  }
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("because_you_watched", id)}
+                />
+              )}
+
+              {/* 6. Just Added (Prime Recently Added / Netflix New Releases freshness shelf) */}
+              {filteredMovies.length > 0 && (
+                <MovieRail
+                  id="section-new_arrivals"
+                  railId="rail-new_arrivals"
+                  title="Just Added"
+                  subtitle={`Updated ${meta?.build_day || "daily"} · modern OTT releases`}
+                  movies={newArrivals}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, "new_arrivals", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart("new_arrivals", id, pos)
+                  }
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("new_arrivals", id)}
+                />
+              )}
+
+              {/* 7. Plot-Exception Genre Category Rails (Comedy, Thrillers with Plot, Feel-Good & Girls' Night Out, Romance) */}
+              {languageCategoryRails.map((catRail) => (
+                <MovieRail
+                  key={catRail.id}
+                  id={`section-${catRail.id}`}
+                  railId={`rail-${catRail.id}`}
+                  title={catRail.title}
+                  subtitle={catRail.subtitle}
+                  movies={catRail.movies}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, catRail.id, pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) => trackerRef.current?.onFocusStart(catRail.id, id, pos)}
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd(catRail.id, id)}
+                />
+              ))}
+
+              {/* 8. Malayalam & Tamil Dubbed in Telugu — strictly scoped ONLY when Telugu ("te") is selected */}
+              {activeLang === "te" && malayalamDubs.length > 0 && (
+                <MovieRail
+                  id="section-dubbed-ml"
+                  railId="rail-dubbed_ml"
+                  title="Malayalam Movies Dubbed in Telugu"
+                  subtitle={`${malayalamDubs.length} acclaimed Malayalam thrillers, dramas & entertainers streaming with Telugu audio`}
+                  movies={malayalamDubs}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, "dubbed_ml", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("dubbed_ml", id, pos)}
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("dubbed_ml", id)}
+                />
+              )}
+
+              {activeLang === "te" && allSouthDubs.length > 0 && (
+                <MovieRail
+                  id="section-dubbed-all"
+                  railId="rail-dubbed_all"
+                  title="Malayalam & Tamil Dubbed in Telugu"
+                  subtitle="Handpicked South Indian blockbusters and hidden gems in Telugu audio"
+                  movies={homeDubFilteredMovies}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  headerAccessory={
+                    <div
+                      role="group"
+                      aria-label="Filter dubbed languages"
+                      className="inline-flex items-center rounded-xl bg-[#181818] p-1 ring-1 ring-white/[0.08]"
+                    >
+                      {(
+                        [
+                          { key: "all", label: "Dubbed (All)" },
+                          { key: "ml", label: "Malayalam → Telugu" },
+                          { key: "ta", label: "Tamil → Telugu" },
+                        ] as Array<{ key: "all" | "ml" | "ta"; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          aria-pressed={homeDubFilter === opt.key}
+                          onClick={() => setHomeDubFilter(opt.key)}
+                          className={`min-h-[34px] whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                            homeDubFilter === opt.key
+                              ? "bg-white text-black"
+                              : "text-[#B3B3B3] hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  }
+                  onOpenMovie={(m, pos) => openMovie(m, "dubbed_all", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart("dubbed_all", id, pos)
+                  }
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("dubbed_all", id)}
+                />
+              )}
+
+              {/* 9. My List Section */}
               <section id="section-watchlist" className="mt-9 scroll-mt-5 sm:mt-11 lg:mt-14">
                 {watchlistMovies.length > 0 ? (
                   <MovieRail
@@ -1266,26 +2719,31 @@ export default function HomePage() {
                     subtitle={`${watchlistMovies.length} saved for your next movie night`}
                     movies={watchlistMovies}
                     badge="Saved"
+                    derivedIndex={derivedIndex}
+                    watchlistIds={watchlistIds}
                     ratings={ratings}
                     preferredPlatform={activePlatform}
                     onOpenMovie={(m, pos) => openMovie(m, "watchlist", pos)}
+                    onQuickToggleWatchlist={handleToggleWatchlist}
                     onDismissMovie={handleDismissMovie}
-                    onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("watchlist", id, pos)}
+                    onFocusStart={(id, pos) =>
+                      trackerRef.current?.onFocusStart("watchlist", id, pos)
+                    }
                     onFocusEnd={(id) => trackerRef.current?.onFocusEnd("watchlist", id)}
                   />
                 ) : (
-                  <div className="rounded-2xl border border-dashed border-[#f0ebe1]/15 bg-[#141210] p-5 sm:p-7">
-                    <p className="text-xs font-semibold text-[#c9a461]">My List</p>
-                    <h2 className="mt-1 text-lg font-semibold text-[#f0ebe1] sm:text-xl">
+                  <div className="rounded-2xl border border-dashed border-white/15 bg-[#0D0D0D] p-5 sm:p-7">
+                    <p className="text-xs font-semibold text-[#F5C518]">My List</p>
+                    <h2 className="mt-1 text-lg font-semibold text-white sm:text-xl">
                       Save a film for later
                     </h2>
-                    <p className="mt-1 text-sm text-[#b5ada0]">
+                    <p className="mt-1 text-sm text-[#B3B3B3]">
                       Titles you add to My List will be ready here for your next movie night.
                     </p>
                     <button
                       type="button"
-                      onClick={focusSearchInput}
-                      className="mt-3 min-h-[44px] rounded-lg border border-[#f0ebe1]/20 bg-[#1b1916] px-4 text-sm font-semibold text-[#f0ebe1] hover:border-[#e66c49]"
+                      onClick={() => handleSelectDestination("search")}
+                      className="mt-3 min-h-[44px] rounded-lg border border-white/20 bg-[#181818] px-4 text-sm font-semibold text-white hover:border-[#E50914]"
                     >
                       Find a film
                     </button>
@@ -1293,48 +2751,18 @@ export default function HomePage() {
                 )}
               </section>
 
-              <MuseDiscoveries
-                picks={musePicks}
-                ratings={ratings}
-                recommendedOtts={recommendedOtts}
-                activePlatform={activePlatform}
-                onSelectPlatform={setActivePlatform}
-                onOpenMovie={(m, pos) => openMovie(m, "muse", pos)}
-                onDismissMovie={handleDismissMovie}
-                onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("muse", id, pos)}
-                onFocusEnd={(id) => trackerRef.current?.onFocusEnd("muse", id)}
-              />
-
-              {becauseYouWatchedCards.length > 0 && tasteModel.anchorMovie && (
-                <MovieRail
-                  id="section-because_you_watched"
-                  railId="rail-because_you_watched"
-                  title={`Because You Watched ${tasteModel.anchorMovie.title}`}
-                  subtitle="Matched by mood, genre, and filmmaking craft"
-                  movies={becauseYouWatchedCards.map((c) => c.movie)}
-                  ratings={ratings}
-                  preferredPlatform={activePlatform}
-                  onOpenMovie={(m, pos) => openMovie(m, "because_you_watched", pos)}
-                  onDismissMovie={handleDismissMovie}
-                  onFocusStart={(id, pos) =>
-                    trackerRef.current?.onFocusStart("because_you_watched", id, pos)
-                  }
-                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("because_you_watched", id)}
-                />
-              )}
-
               {filteredMovies.length === 0 ? (
                 <div
                   id="ht-global-empty"
-                  className="mt-8 rounded-2xl border border-dashed border-[#f0ebe1]/15 bg-[#141210] p-8 text-center"
+                  className="mt-8 rounded-2xl border border-dashed border-white/15 bg-[#0D0D0D] p-8 text-center"
                 >
-                  <p className="text-sm text-[#b5ada0]">
-                    No movies match your current search or filters.
+                  <p className="text-sm text-[#B3B3B3]">
+                    No movies match your current filters.
                   </p>
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="mt-3 min-h-[44px] rounded-xl bg-[#e66c49] px-5 text-xs font-semibold text-[#0e0d0b]"
+                    className="mt-3 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white"
                   >
                     Clear filters
                   </button>
@@ -1342,41 +2770,8 @@ export default function HomePage() {
               ) : (
                 <>
                   <div id="ht-global-empty" className="hidden" aria-hidden="true" />
-                  <MovieRail
-                    id="section-new_arrivals"
-                    railId="rail-new_arrivals"
-                    title="Just Added"
-                    subtitle={`Updated ${meta?.build_day || "daily"} · modern OTT releases`}
-                    movies={newArrivals}
-                    ratings={ratings}
-                    preferredPlatform={activePlatform}
-                    onOpenMovie={(m, pos) => openMovie(m, "new_arrivals", pos)}
-                    onDismissMovie={handleDismissMovie}
-                    onFocusStart={(id, pos) =>
-                      trackerRef.current?.onFocusStart("new_arrivals", id, pos)
-                    }
-                    onFocusEnd={(id) => trackerRef.current?.onFocusEnd("new_arrivals", id)}
-                  />
 
-                  {trendingCards.length > 0 && (
-                    <MovieRail
-                      id="section-trending_velocity"
-                      railId="rail-trending_velocity"
-                      title="Trending Now"
-                      subtitle="Gaining momentum across audiences this week"
-                      movies={trendingCards.map((c) => c.movie)}
-                      subtitlesById={trendingSubtitles}
-                      ratings={ratings}
-                      preferredPlatform={activePlatform}
-                      onOpenMovie={(m, pos) => openMovie(m, "trending_velocity", pos)}
-                      onDismissMovie={handleDismissMovie}
-                      onFocusStart={(id, pos) =>
-                        trackerRef.current?.onFocusStart("trending_velocity", id, pos)
-                      }
-                      onFocusEnd={(id) => trackerRef.current?.onFocusEnd("trending_velocity", id)}
-                    />
-                  )}
-
+                  {/* 10. Weeknight Under 2h */}
                   {weeknightCards.length > 0 && (
                     <MovieRail
                       id="section-weeknight_sub2h"
@@ -1385,9 +2780,12 @@ export default function HomePage() {
                       subtitle="Tightly paced movies 120 minutes or shorter"
                       movies={weeknightCards.map((c) => c.movie)}
                       subtitlesById={weeknightSubtitles}
+                      derivedIndex={derivedIndex}
+                      watchlistIds={watchlistIds}
                       ratings={ratings}
                       preferredPlatform={activePlatform}
                       onOpenMovie={(m, pos) => openMovie(m, "weeknight_sub2h", pos)}
+                      onQuickToggleWatchlist={handleToggleWatchlist}
                       onDismissMovie={handleDismissMovie}
                       onFocusStart={(id, pos) =>
                         trackerRef.current?.onFocusStart("weeknight_sub2h", id, pos)
@@ -1396,6 +2794,42 @@ export default function HomePage() {
                     />
                   )}
 
+                  {/* 11. Muse Cross-Language Discoveries */}
+                  <MuseDiscoveries
+                    picks={musePicks}
+                    ratings={ratings}
+                    recommendedOtts={recommendedOtts}
+                    activePlatform={activePlatform}
+                    onSelectPlatform={setActivePlatform}
+                    onOpenMovie={(m, pos) => openMovie(m, "muse", pos)}
+                    onDismissMovie={handleDismissMovie}
+                    onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("muse", id, pos)}
+                    onFocusEnd={(id) => trackerRef.current?.onFocusEnd("muse", id)}
+                  />
+
+                  {/* 12. Underrated South Indian Gems */}
+                  {underratedGems.length > 0 && (
+                    <MovieRail
+                      id="section-underrated-gems"
+                      railId="rail-underrated_gems"
+                      title="Underrated South Indian Gems"
+                      subtitle="Critically acclaimed Telugu, Malayalam & Tamil films worth discovering"
+                      movies={underratedGems}
+                      derivedIndex={derivedIndex}
+                      watchlistIds={watchlistIds}
+                      ratings={ratings}
+                      preferredPlatform={activePlatform}
+                      onOpenMovie={(m, pos) => openMovie(m, "underrated_gems", pos)}
+                      onQuickToggleWatchlist={handleToggleWatchlist}
+                      onDismissMovie={handleDismissMovie}
+                      onFocusStart={(id, pos) =>
+                        trackerRef.current?.onFocusStart("underrated_gems", id, pos)
+                      }
+                      onFocusEnd={(id) => trackerRef.current?.onFocusEnd("underrated_gems", id)}
+                    />
+                  )}
+
+                  {/* 13. Top Catalog / Language Picks */}
                   <MovieRail
                     id="section-all_picks"
                     railId="rail-all_picks"
@@ -1406,14 +2840,18 @@ export default function HomePage() {
                     }
                     subtitle={`${filteredMovies.length} movies available`}
                     movies={filteredMovies}
+                    derivedIndex={derivedIndex}
+                    watchlistIds={watchlistIds}
                     ratings={ratings}
                     preferredPlatform={activePlatform}
                     onOpenMovie={(m, pos) => openMovie(m, "catalog", pos)}
+                    onQuickToggleWatchlist={handleToggleWatchlist}
                     onDismissMovie={handleDismissMovie}
                     onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("catalog", id, pos)}
                     onFocusEnd={(id) => trackerRef.current?.onFocusEnd("catalog", id)}
                   />
 
+                  {/* 14. 2000s Modern Classics */}
                   {classics.length > 0 && (
                     <MovieRail
                       id="section-classics_2000s"
@@ -1421,9 +2859,12 @@ export default function HomePage() {
                       title="2000s Modern Classics"
                       subtitle="High-craft favourites since 2000"
                       movies={classics}
+                      derivedIndex={derivedIndex}
+                      watchlistIds={watchlistIds}
                       ratings={ratings}
                       preferredPlatform={activePlatform}
                       onOpenMovie={(m, pos) => openMovie(m, "classics", pos)}
+                      onQuickToggleWatchlist={handleToggleWatchlist}
                       onDismissMovie={handleDismissMovie}
                       onFocusStart={(id, pos) =>
                         trackerRef.current?.onFocusStart("classics", id, pos)
@@ -1443,14 +2884,14 @@ export default function HomePage() {
           id="ht-voice-toast"
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#e66c49]/50 bg-[#1b1916] px-4 py-2.5 text-xs font-medium text-[#f0ebe1] shadow-xl md:bottom-6"
+          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#E50914]/50 bg-[#181818] px-4 py-2.5 text-xs font-medium text-white shadow-xl md:bottom-6"
         >
           <span>{voiceToast}</span>
           {isListeningVoice && (
             <button
               type="button"
-              onClick={handleVoiceSearch}
-              className="min-h-[36px] rounded-lg bg-[#e66c49] px-3 font-semibold text-[#0e0d0b]"
+              onClick={handleTriggerVoice}
+              className="min-h-[36px] rounded-lg bg-[#E50914] px-3 font-semibold text-white"
             >
               Stop
             </button>
@@ -1463,22 +2904,156 @@ export default function HomePage() {
           id="ht-undo-toast"
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-[#f0ebe1]/20 bg-[#1b1916] px-4 py-2.5 text-xs text-[#f0ebe1] shadow-xl md:bottom-6"
+          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-white/20 bg-[#181818] px-4 py-2.5 text-xs text-white shadow-xl md:bottom-6"
         >
-          <span>Hidden &ldquo;{undoDismiss.movie.title}&rdquo;</span>
+          <span>
+            {undoDismiss.note || `Hidden “${undoDismiss.movie.title}”`}
+          </span>
           <button
             type="button"
             onClick={handleUndoDismiss}
-            className="min-h-[36px] rounded-lg bg-[#e66c49] px-3 font-semibold text-[#0e0d0b] hover:bg-[#f07e5d]"
+            className="min-h-[36px] shrink-0 rounded-lg bg-[#E50914] px-3 font-semibold text-white hover:bg-[#F40612]"
           >
             Undo
           </button>
         </div>
       )}
 
+      {/* Uncertain Social Share Confirmation Card (reusing existing modal styling) */}
+      {shareConfirm && (
+        <div
+          id="ht-share-confirm-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm shared movie match"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShareConfirm(null);
+          }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#141414]/88 p-0 sm:items-center sm:p-4"
+        >
+          <div className="w-full max-w-lg rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-[#FFFFFF] sm:rounded-2xl sm:pb-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">Confirm Movie for My List</h2>
+                <p className="mt-0.5 text-xs text-[#B3B3B3]">
+                  Shared from {shareConfirm.payload.sourceHost}
+                  {isGuest ? " · Saved locally (Guest)" : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close share confirmation"
+                onClick={() => setShareConfirm(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414] text-base"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-3 space-y-2">
+              {shareConfirm.candidates.slice(0, 4).map(({ movie, confidence, reason }) => (
+                <button
+                  key={movie.id}
+                  type="button"
+                  onClick={() => {
+                    const { profile: updated } = ensureWatchlistContains(
+                      activeProfile,
+                      movie.id,
+                      Date.now(),
+                      { source: "social_share_confirm", host: shareConfirm.payload.sourceHost }
+                    );
+                    handleUpdateProfile(updated);
+                    setShareConfirm(null);
+                    setUndoDismiss({
+                      movie,
+                      kind: "share_add",
+                      note: `Added "${movie.title}" to My List${isGuest ? " · Saved locally (Guest)" : ""}`,
+                    });
+                    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+                    undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 5000);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-[#0D0D0D] px-3.5 py-2.5 text-left transition-colors hover:border-[#46D369]"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-white">
+                      {movie.title} ({movie.year})
+                    </p>
+                    <p className="truncate text-[11px] text-[#8C8C8C]">
+                      {reason} · {Math.round(confidence * 100)}% match
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-bold text-[#46D369]">+ My List</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 border-t border-white/[0.08] pt-3">
+              <input
+                type="text"
+                value={shareConfirmSearch}
+                onChange={(e) => setShareConfirmSearch(e.target.value)}
+                placeholder="Or search another movie title…"
+                aria-label="Search catalog to match shared link"
+                className="min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+              />
+              {shareConfirmSearch.trim().length >= 2 && (
+                <div className="mt-2 space-y-1.5">
+                  {searchMoviesWithNearby(activeCatalog, shareConfirmSearch, {
+                    activeLang: "all",
+                    directLimit: 3,
+                    nearbyLimit: 0,
+                  }).directMatches.map(({ movie }) => (
+                    <button
+                      key={`s-${movie.id}`}
+                      type="button"
+                      onClick={() => {
+                        const { profile: updated } = ensureWatchlistContains(
+                          activeProfile,
+                          movie.id,
+                          Date.now(),
+                          { source: "social_share_search" }
+                        );
+                        handleUpdateProfile(updated);
+                        setShareConfirm(null);
+                        showVoiceToast(`Added "${movie.title}" to My List.`, 3000);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2 text-left text-xs hover:border-[#E50914]"
+                    >
+                      <span className="truncate font-semibold text-white">
+                        {movie.title} ({movie.year})
+                      </span>
+                      <span className="shrink-0 font-bold text-[#46D369]">+ Add</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const updated = addPendingShare(activeProfile, {
+                    url: shareConfirm.payload.url,
+                    sourceHost: shareConfirm.payload.sourceHost,
+                    rawText: shareConfirm.payload.rawText || undefined,
+                    extractedCandidate: shareConfirm.extractedQuery || undefined,
+                  });
+                  handleUpdateProfile(updated);
+                  setShareConfirm(null);
+                  setActiveDestination("list");
+                  showVoiceToast("Saved link to Pending Share Inbox.", 3000);
+                }}
+                className="mt-3 min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] text-xs font-semibold text-[#B3B3B3] hover:text-white"
+              >
+                None of these — Save to Pending Share Inbox
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile 4-Tab Apple TV Bottom Navigation Bar */}
       <MobileBottomNav
-        activeTab={mobileTab}
-        onSelect={handleMobileTab}
+        activeTab={activeDestination as MobileNavTab}
+        onSelect={(tab) => handleSelectDestination(tab)}
       />
 
       <MobileFilterSheet
@@ -1519,7 +3094,16 @@ export default function HomePage() {
         profile={activeProfile}
         allMovies={activeCatalog}
         syncState={syncState}
-        onToggleSyncOptIn={handleToggleSyncOptIn}
+        uiPrefs={uiPrefs}
+        onUpdateUiPrefs={handleUpdateUiPrefs}
+        tvOverride={tvOverride}
+        onChangeTvOverride={handleChangeTvOverride}
+        isTv={deviceProfile.isTv}
+        guestMergeCandidate={guestMergeCandidate}
+        onMergeGuestHistory={handleMergeGuestHistory}
+        onResetGuestData={handleResetGuestData}
+        onSignInGoogle={handleUpgradeToGoogle}
+        onToggleSyncOptIn={!isGuest ? handleToggleSyncOptIn : undefined}
         onClose={() => setPlusOpen(false)}
         onUpdateProfile={handleUpdateProfile}
         onLockSwitch={handleLockSwitch}
@@ -1531,26 +3115,20 @@ export default function HomePage() {
         onClose={() => setPairOpen(false)}
       />
 
-      <VoiceAssistantModal
-        open={assistantOpen}
-        catalog={activeCatalog}
-        activeLang={activeLang}
-        activePlatform={activePlatform}
-        onClose={() => setAssistantOpen(false)}
-        onOpenMovie={(m) => openMovie(m, "assistant", 0)}
-        onApplySearch={(q) => setSearchQuery(q)}
-      />
-
-      <button
-        type="button"
-        id="ht-assistant-fab"
-        aria-label="Open Gemini Voice Assistant"
-        onClick={() => setAssistantOpen(true)}
-        className="fixed bottom-24 right-4 z-40 hidden items-center gap-2 rounded-full border border-[#e66c49]/60 bg-[#1b1916] px-4 py-2.5 text-xs font-semibold text-[#f0ebe1] shadow-lg hover:border-[#e66c49] hover:bg-[#25221d] md:bottom-6 md:right-6 md:inline-flex"
-      >
-        <span aria-hidden="true">🎙</span>
-        <span>Voice Assistant</span>
-      </button>
+      {!isGuest && (
+        <VoiceAssistantModal
+          open={assistantOpen}
+          catalog={activeCatalog}
+          activeLang={activeLang}
+          activePlatform={activePlatform}
+          onClose={() => setAssistantOpen(false)}
+          onOpenMovie={(m) => openMovie(m, "assistant", 0)}
+          onApplySearch={(q) => {
+            setActiveDestination("search");
+            setSearchQuery(q);
+          }}
+        />
+      )}
     </div>
   );
 }

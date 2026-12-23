@@ -25,7 +25,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0e0d0b",
+  themeColor: "#141414",
 };
 
 export default function RootLayout({
@@ -40,10 +40,10 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Devanagari:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
         />
       </head>
-      <body className="min-h-screen bg-[#0e0d0b] font-sans text-[#f0ebe1] antialiased selection:bg-[#e66c49]/30 selection:text-[#f0ebe1]">
+      <body className="min-h-screen bg-[#141414] font-sans text-[#FFFFFF] antialiased selection:bg-[#E50914]/40 selection:text-[#FFFFFF]">
         {children}
       </body>
     </html>

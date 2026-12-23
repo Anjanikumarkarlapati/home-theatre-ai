@@ -9,6 +9,15 @@ import {
   transcribeConversationalAudio,
   type SmartSearchApiItem,
 } from "@/lib/apiClient";
+import { isApiBaseConfigured } from "@/lib/authClient";
+import {
+  buildNlgMovieContexts,
+  parseQueryNluViaApi,
+  streamNlgReplyViaApi,
+  synthesizeSpeechViaApi,
+  transcribeAudioViaApi,
+} from "@/lib/nlpClient";
+import type { NluConstraints } from "@/lib/nlpTypes";
 import { buildFallbackOttUrl, resolveMovieOttActions } from "@/lib/ottPlatforms";
 import { searchMoviesWithNearby } from "@/lib/smartSearch";
 import { launchOttDeepLink } from "@/lib/tvBridge";
@@ -103,6 +112,7 @@ export function VoiceAssistantModal({
   const audioUrlRef = useRef<string | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const constraintsRef = useRef<Record<string, unknown>>({});
+  const nluConstraintsRef = useRef<NluConstraints | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const stopAudioPlayback = useCallback(() => {
@@ -215,8 +225,7 @@ export function VoiceAssistantModal({
     async (text: string) => {
       if (!speakReplies || typeof window === "undefined" || !text.trim()) return;
       stopAudioPlayback();
-      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-      if (apiBase) {
+      if (isApiBaseConfigured()) {
         try {
           const blob = await synthesizeConversationalReply(text.slice(0, 600));
           const url = URL.createObjectURL(blob);
@@ -230,6 +239,29 @@ export function VoiceAssistantModal({
           };
           await audio.play();
           return;
+        } catch {
+          stopAudioPlayback();
+        }
+      } else {
+        try {
+          const tts = await synthesizeSpeechViaApi(text.slice(0, 600));
+          if (tts.audioBase64) {
+            const binary = atob(tts.audioBase64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const blob = new Blob([bytes], { type: tts.mimeType || "audio/wav" });
+            const url = URL.createObjectURL(blob);
+            audioUrlRef.current = url;
+            const audio = new Audio(url);
+            audioRef.current = audio;
+            audio.onended = () => stopAudioPlayback();
+            audio.onerror = () => {
+              stopAudioPlayback();
+              speakBrowserFallback(text);
+            };
+            await audio.play();
+            return;
+          }
         } catch {
           stopAudioPlayback();
         }
@@ -260,10 +292,94 @@ export function VoiceAssistantModal({
         content: m.content.slice(0, 400),
       }));
 
-      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
       try {
-        if (!apiBase) {
-          throw new Error("API URL not configured");
+        if (!isApiBaseConfigured()) {
+          const nluResp = await parseQueryNluViaApi({
+            query: text,
+            previousConstraints: nluConstraintsRef.current,
+          });
+          const merged = nluResp.mergedConstraints || nluResp.nlu;
+          nluConstraintsRef.current = merged;
+
+          const effectiveLang: "all" | "te" | "hi" | "en" =
+            merged.languages.length === 1 &&
+            (merged.languages[0] === "te" ||
+              merged.languages[0] === "hi" ||
+              merged.languages[0] === "en")
+              ? merged.languages[0]
+              : activeLang;
+
+          const localSearch = searchMoviesWithNearby(
+            catalog,
+            merged.cleanedQuery || text,
+            {
+              activeLang: effectiveLang,
+              activePlatform,
+              directLimit: 8,
+              nearbyLimit: 4,
+              nluConstraints: merged,
+            }
+          );
+          const mappedItems = localSearch.directMatches.map((d) =>
+            toApiItemFromMovie(d.movie, d.matchReason)
+          );
+          const { matches, nearbyMatches } = buildNlgMovieContexts(
+            localSearch,
+            activePlatform
+          );
+
+          const streamId = `a-${Date.now()}`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: streamId,
+              role: "assistant",
+              content: "",
+              items: mappedItems,
+              llmUsed: true,
+              notFound: mappedItems.length === 0,
+            },
+          ]);
+
+          const controller = new AbortController();
+          streamAbortRef.current?.abort();
+          streamAbortRef.current = controller;
+
+          let streamed = "";
+          try {
+            await streamNlgReplyViaApi(
+              {
+                query: text,
+                nlu: merged,
+                matches,
+                nearbyMatches,
+              },
+              {
+                onDelta: (chunk) => {
+                  streamed += chunk;
+                  setMessages((prev) =>
+                    prev.map((m) => (m.id === streamId ? { ...m, content: streamed } : m))
+                  );
+                },
+              },
+              controller.signal
+            );
+            if (!streamed.trim()) {
+              streamed =
+                mappedItems.length > 0
+                  ? `Here are the top matches for "${text}" on your catalog.`
+                  : `No exact match found for "${text}" in the catalog right now.`;
+              setMessages((prev) =>
+                prev.map((m) => (m.id === streamId ? { ...m, content: streamed } : m))
+              );
+            }
+            void speak(streamed);
+            return;
+          } finally {
+            if (streamAbortRef.current === controller) {
+              streamAbortRef.current = null;
+            }
+          }
         }
 
         // Build compact multi-turn context for NLU follow-up merging
@@ -523,9 +639,7 @@ export function VoiceAssistantModal({
       }
     };
 
-    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
     const canRecord =
-      Boolean(apiBase) &&
       typeof window !== "undefined" &&
       typeof MediaRecorder !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia);
@@ -563,7 +677,21 @@ export function VoiceAssistantModal({
             setStatusNote("Recording was empty or too long. Please try again.");
             return;
           }
-          setStatusNote("Transcribing audio…");
+          setStatusNote("Transcribing audio with Gemini…");
+          if (!isApiBaseConfigured()) {
+            void transcribeAudioViaApi(blob, activeLang === "all" ? "auto" : activeLang)
+              .then((res) => {
+                setStatusNote(null);
+                if (res.transcript) {
+                  void sendMessage(res.transcript);
+                }
+              })
+              .catch(() => {
+                setStatusNote("Gemini transcription unavailable. Trying browser mic…");
+                startBrowserSpeech();
+              });
+            return;
+          }
           const reader = new FileReader();
           reader.onloadend = async () => {
             try {
@@ -626,15 +754,15 @@ export function VoiceAssistantModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/88 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#141414]/88 p-0 sm:items-center sm:p-4"
     >
-      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1] sm:rounded-2xl">
-        <div className="flex items-center justify-between border-b border-[#f0ebe1]/10 px-5 py-3.5">
+      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] text-[#FFFFFF] sm:rounded-2xl">
+        <div className="flex items-center justify-between border-b border-[#FFFFFF]/10 px-5 py-3.5">
           <div>
             <h2 id="ht-assistant-title" className="text-base font-bold">
               Gemini Voice Assistant
             </h2>
-            <p className="text-xs text-[#b5ada0]">
+            <p className="text-xs text-[#B3B3B3]">
               Full-DB fuzzy search + AI title matching + online fallback
             </p>
           </div>
@@ -645,8 +773,8 @@ export function VoiceAssistantModal({
               aria-pressed={speakReplies}
               className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-semibold ${
                 speakReplies
-                  ? "border-[#63b58b]/60 bg-[#63b58b]/15 text-[#63b58b]"
-                  : "border-[#f0ebe1]/15 bg-[#141210] text-[#b5ada0]"
+                  ? "border-[#46D369]/60 bg-[#46D369]/15 text-[#46D369]"
+                  : "border-[#FFFFFF]/15 bg-[#0D0D0D] text-[#B3B3B3]"
               }`}
             >
               {speakReplies ? "Voice On" : "Voice Off"}
@@ -656,7 +784,7 @@ export function VoiceAssistantModal({
               id="ht-assistant-close"
               aria-label="Close voice assistant"
               onClick={onClose}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b]/80 text-lg hover:border-[#e66c49]"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414]/80 text-lg hover:border-[#E50914]"
             >
               ×
             </button>
@@ -672,10 +800,10 @@ export function VoiceAssistantModal({
               <div
                 className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                   turn.role === "user"
-                    ? "bg-[#e66c49] font-medium text-[#0e0d0b]"
+                    ? "bg-[#E50914] font-medium text-white"
                     : turn.notFound
-                      ? "border border-[#c9a461]/40 bg-[#141210] text-[#f2d08a]"
-                      : "border border-[#f0ebe1]/10 bg-[#141210] text-[#f0ebe1]"
+                      ? "border border-[#F5C518]/40 bg-[#0D0D0D] text-[#F5C518]"
+                      : "border border-[#FFFFFF]/10 bg-[#0D0D0D] text-[#FFFFFF]"
                 }`}
               >
                 {turn.content}
@@ -692,18 +820,18 @@ export function VoiceAssistantModal({
                         key={`cat-${it.tmdb_id}`}
                         type="button"
                         onClick={() => handleOpenItem(it)}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#f0ebe1]/12 bg-[#25221d] px-3 py-2 text-left hover:border-[#e66c49]"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#FFFFFF]/12 bg-[#232323] px-3 py-2 text-left hover:border-[#E50914]"
                       >
                         <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-[#f0ebe1]">
+                          <p className="truncate text-xs font-semibold text-[#FFFFFF]">
                             {it.title} {it.year ? `(${it.year})` : ""}
                           </p>
-                          <p className="truncate text-xs text-[#b5ada0]">
+                          <p className="truncate text-xs text-[#B3B3B3]">
                             {it.match_reason || "In catalog"}
                             {primaryPlat ? ` · ${primaryPlat}` : ""}
                           </p>
                         </div>
-                        <span className="shrink-0 text-xs font-bold text-[#63b58b]">Open</span>
+                        <span className="shrink-0 text-xs font-bold text-[#46D369]">Open</span>
                       </button>
                     );
                   })}
@@ -712,7 +840,7 @@ export function VoiceAssistantModal({
 
               {turn.externalItems && turn.externalItems.length > 0 && (
                 <div className="mt-2 w-full">
-                  <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#c9a461]">
+                  <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#F5C518]">
                     Found Online
                   </p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -721,19 +849,19 @@ export function VoiceAssistantModal({
                         key={`ext-${it.tmdb_id}`}
                         type="button"
                         onClick={() => handleOpenItem(it)}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#c9a461]/30 bg-[#141210] px-3 py-2 text-left hover:border-[#c9a461]"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#F5C518]/30 bg-[#0D0D0D] px-3 py-2 text-left hover:border-[#F5C518]"
                       >
                         <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-[#f0ebe1]">
+                          <p className="truncate text-xs font-semibold text-[#FFFFFF]">
                             {it.title} {it.year ? `(${it.year})` : ""}
                           </p>
-                          <p className="truncate text-xs text-[#b5ada0]">
+                          <p className="truncate text-xs text-[#B3B3B3]">
                             {it.platforms.length > 0
                               ? `India OTT: ${it.platforms.join(", ")}`
                               : "Search on OTT"}
                           </p>
                         </div>
-                        <span className="shrink-0 text-xs font-bold text-[#c9a461]">Watch</span>
+                        <span className="shrink-0 text-xs font-bold text-[#F5C518]">Watch</span>
                       </button>
                     ))}
                   </div>
@@ -743,13 +871,13 @@ export function VoiceAssistantModal({
           ))}
 
           {loading && (
-            <div className="text-xs text-[#b5ada0]">Searching catalog, Gemini AI &amp; online…</div>
+            <div className="text-xs text-[#B3B3B3]">Searching catalog, Gemini AI &amp; online…</div>
           )}
           <div ref={endRef} />
         </div>
 
         {(statusNote || interimText) && (
-          <div className="border-t border-[#f0ebe1]/10 bg-[#141210] px-5 py-2 text-xs text-[#c9a461]">
+          <div className="border-t border-[#FFFFFF]/10 bg-[#0D0D0D] px-5 py-2 text-xs text-[#F5C518]">
             {interimText ? `Heard: “${interimText}”` : statusNote}
           </div>
         )}
@@ -763,7 +891,7 @@ export function VoiceAssistantModal({
               void sendMessage(q);
             }
           }}
-          className="flex items-center gap-2 border-t border-[#f0ebe1]/10 bg-[#141210] p-3 pb-[calc(12px+env(safe-area-inset-bottom))]"
+          className="flex items-center gap-2 border-t border-[#FFFFFF]/10 bg-[#0D0D0D] p-3 pb-[calc(12px+env(safe-area-inset-bottom))]"
         >
           <button
             type="button"
@@ -772,8 +900,8 @@ export function VoiceAssistantModal({
             onClick={toggleMic}
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-base font-bold transition-colors ${
               listening
-                ? "border-[#e66c49] bg-[#e66c49] text-[#0e0d0b]"
-                : "border-[#f0ebe1]/20 bg-[#1b1916] text-[#f0ebe1] hover:border-[#e66c49]"
+                ? "border-[#E50914] bg-[#E50914] text-white"
+                : "border-[#FFFFFF]/20 bg-[#181818] text-[#FFFFFF] hover:border-[#E50914]"
             }`}
           >
             {listening ? "■" : "🎙"}
@@ -785,12 +913,12 @@ export function VoiceAssistantModal({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask by title, typo, actor, or mood…"
-            className="min-h-[44px] flex-1 rounded-xl border border-[#f0ebe1]/15 bg-[#1b1916] px-3.5 text-sm text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none"
+            className="min-h-[44px] flex-1 rounded-xl border border-[#FFFFFF]/15 bg-[#181818] px-3.5 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
           />
           <button
             type="submit"
             disabled={loading || !input.trim()}
-            className="min-h-[44px] rounded-xl bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d] disabled:opacity-45"
+            className="min-h-[44px] rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612] disabled:opacity-45"
           >
             Ask
           </button>

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   parseConversationalIntent,
   streamConversationalReply,
@@ -7,9 +7,19 @@ import {
 } from "@/lib/apiClient";
 
 const ORIGINAL_FETCH = globalThis.fetch;
+const ORIGINAL_API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+beforeEach(() => {
+  process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.test";
+});
 
 afterEach(() => {
   globalThis.fetch = ORIGINAL_FETCH;
+  if (ORIGINAL_API_BASE === undefined) {
+    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+  } else {
+    process.env.NEXT_PUBLIC_API_BASE_URL = ORIGINAL_API_BASE;
+  }
   vi.restoreAllMocks();
 });
 

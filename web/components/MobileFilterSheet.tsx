@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import { FILTER_PLATFORMS } from "@/lib/ottPlatforms";
 import { trapFocusInContainer } from "@/lib/spatialNav";
+import { useSpringSheetDismiss } from "@/lib/useApplePhysics";
 import type { MenuItem } from "@/lib/types";
 
 interface MobileFilterSheetProps {
@@ -38,7 +39,7 @@ export function MobileFilterSheet({
   onReset,
   onClose,
 }: MobileFilterSheetProps) {
-  const sheetRef = useRef<HTMLDivElement>(null);
+  const { sheetRef, dragHandlers } = useSpringSheetDismiss<HTMLDivElement>(onClose);
   const closeRef = useRef(onClose);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
@@ -77,23 +78,29 @@ export function MobileFilterSheet({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/90 md:items-center md:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#141414]/90 md:items-center md:p-4"
     >
       <div
         ref={sheetRef}
-        className="flex max-h-[88dvh] w-full max-w-lg flex-col rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] text-[#f0ebe1] md:rounded-2xl"
+        className="ht-modal-in ht-glass-elevated flex max-h-[88dvh] w-full max-w-lg flex-col rounded-t-[24px] border text-[#FFFFFF] md:rounded-[24px]"
       >
-        <div className="flex justify-center pt-2.5 md:hidden">
-          <span className="h-1 w-10 rounded-full bg-[#f0ebe1]/25" aria-hidden="true" />
+        <div
+          {...dragHandlers}
+          className="flex touch-none justify-center pb-1 pt-3 md:hidden"
+        >
+          <span className="h-1.5 w-11 rounded-full bg-[#FFFFFF]/30" aria-hidden="true" />
         </div>
 
-        <div className="flex items-center justify-between border-b border-[#f0ebe1]/10 px-5 py-3.5">
+        <div
+          {...dragHandlers}
+          className="flex items-center justify-between border-b border-[#FFFFFF]/10 px-5 py-3.5"
+        >
           <h2 className="text-base font-bold">Filter Catalog</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close filters"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b] text-lg"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414] text-lg"
           >
             ×
           </button>
@@ -102,7 +109,7 @@ export function MobileFilterSheet({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {/* Language */}
           <section>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8C8C8C]">
               Language
             </div>
             <div className="grid grid-cols-4 gap-2">
@@ -113,8 +120,8 @@ export function MobileFilterSheet({
                   onClick={() => onLangChange(l.key)}
                   className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
                     activeLang === l.key
-                      ? "bg-[#e66c49] text-[#0e0d0b]"
-                      : "border border-[#f0ebe1]/12 bg-[#141210] text-[#b5ada0]"
+                      ? "bg-[#E50914] text-white"
+                      : "border border-[#FFFFFF]/12 bg-[#0D0D0D] text-[#B3B3B3]"
                   }`}
                 >
                   {l.label}
@@ -125,7 +132,7 @@ export function MobileFilterSheet({
 
           {/* Streaming Apps with OTT logos */}
           <section>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8C8C8C]">
               Streaming Apps
             </div>
             <div className="flex flex-wrap gap-2">
@@ -139,8 +146,8 @@ export function MobileFilterSheet({
                     onClick={() => onPlatformChange(plat)}
                     className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-semibold transition-colors ${
                       active
-                        ? "bg-[#e66c49] text-[#0e0d0b]"
-                        : "border border-[#f0ebe1]/12 bg-[#141210] text-[#b5ada0]"
+                        ? "bg-[#E50914] text-white"
+                        : "border border-[#FFFFFF]/12 bg-[#0D0D0D] text-[#B3B3B3]"
                     }`}
                   >
                     {plat !== "ALL" && <OttLogo platform={plat} size={16} />}
@@ -153,7 +160,7 @@ export function MobileFilterSheet({
 
           {/* Moods */}
           <section>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-[#8C8C8C]">
               Moods
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -164,13 +171,13 @@ export function MobileFilterSheet({
                   onClick={() => onMoodChange(item.key)}
                   className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold transition-colors ${
                     activeMood === item.key
-                      ? "bg-[#25221d] text-[#f0ebe1] ring-1 ring-[#e66c49]"
-                      : "border border-[#f0ebe1]/10 bg-[#141210] text-[#b5ada0]"
+                      ? "bg-[#232323] text-[#FFFFFF] ring-1 ring-[#E50914]"
+                      : "border border-[#FFFFFF]/10 bg-[#0D0D0D] text-[#B3B3B3]"
                   }`}
                 >
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: item.color || "#c9a461" }}
+                    style={{ backgroundColor: item.color || "#F5C518" }}
                   />
                   <span className="truncate">{item.label}</span>
                 </button>
@@ -179,18 +186,18 @@ export function MobileFilterSheet({
           </section>
         </div>
 
-        <div className="flex gap-2.5 border-t border-[#f0ebe1]/10 px-5 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:pb-4">
+        <div className="flex gap-2.5 border-t border-[#FFFFFF]/10 px-5 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:pb-4">
           <button
             type="button"
             onClick={onReset}
-            className="min-h-[48px] flex-1 rounded-xl border border-[#f0ebe1]/20 bg-[#141210] text-sm font-semibold text-[#b5ada0]"
+            className="min-h-[48px] flex-1 rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] text-sm font-semibold text-[#B3B3B3]"
           >
             Reset
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[48px] flex-[2] rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
+            className="min-h-[48px] flex-[2] rounded-xl bg-[#E50914] text-sm font-semibold text-white"
           >
             Apply Filters
           </button>

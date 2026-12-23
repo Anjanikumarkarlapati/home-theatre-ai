@@ -2,13 +2,17 @@ import { RECSYS_CONTRACT } from "./recsysContract";
 import type {
   CustomMovieItem,
   InProgressEntry,
+  PendingShareItem,
   Profile,
   ProfileData,
   RatingEvent,
 } from "./types";
 
 const STORAGE_KEY = "ht_profiles_v2";
+const GOOGLE_OFFLINE_CACHE_KEY = "ht_google_profile_cache_v1";
 const SESSION_UNLOCKED_KEY = "ht_unlocked_profile_id";
+
+export type ProfileStorageMode = "neon_central" | "device_local";
 
 const LEGACY_KEYS = {
   ratings: "ht_ratings_v1",
@@ -40,6 +44,7 @@ export function createEmptyProfileData(): ProfileData {
     watchlist: [],
     inProgress: [],
     customItems: [],
+    pendingShares: [],
     addons: [],
     events: [],
   };
@@ -50,8 +55,58 @@ export function createDefaultPrimaryProfile(): Profile {
     id: PRIMARY_PROFILE_ID,
     name: "Anjani",
     isPrimary: true,
+    accountType: "guest",
     passwordHash: null,
     createdAt: 0,
+    data: createEmptyProfileData(),
+  };
+}
+
+export function isGoogleProfile(profile: Profile | null | undefined): boolean {
+  if (!profile) return false;
+  return profile.accountType === "google" || profile.id.startsWith("google-");
+}
+
+/**
+ * Determines whether a profile is operating as a Guest session (browser-local,
+ * no Google sign-in and no password protection).
+ * Opening unlocked "Anjani" or clicking "Continue as Guest" returns true so
+ * Guest-scoped settings are enforced.
+ */
+export function isGuestProfile(profile: Profile | null | undefined): boolean {
+  if (!profile) return true;
+  if (isGoogleProfile(profile)) return false;
+  if (profile.accountType === "guest") return !profile.passwordHash;
+  if (profile.passwordHash) return false;
+  if (profile.accountType === "household") return false;
+  return true;
+}
+
+/**
+ * Authoritative persistence boundary:
+ * - Google accounts -> central Neon PostgreSQL database ("neon_central")
+ * - Guest accounts  -> strictly device-local localStorage ("device_local")
+ */
+export function getProfileStorageMode(profile: Profile | null | undefined): ProfileStorageMode {
+  if (!profile || isGuestProfile(profile)) return "device_local";
+  return "neon_central";
+}
+
+export function createGuestProfile(name = "Guest"): Profile {
+  return {
+    id: `guest-${Date.now().toString(36)}`,
+    name: name.trim().slice(0, 40) || "Guest",
+    isPrimary: false,
+    accountType: "guest",
+    passwordHash: null,
+    createdAt: Date.now(),
+    data: createEmptyProfileData(),
+  };
+}
+
+export function resetProfileData(profile: Profile): Profile {
+  return {
+    ...profile,
     data: createEmptyProfileData(),
   };
 }
@@ -62,6 +117,15 @@ function safeParseJson<T>(raw: string | null, fallback: T): T {
     return JSON.parse(raw) as T;
   } catch {
     return fallback;
+  }
+}
+
+function safeGetLocalItem(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
   }
 }
 
@@ -145,13 +209,13 @@ export function appendEventWithRingCap(
 
 function migrateLegacyData(): ProfileData | null {
   if (typeof window === "undefined") return null;
-  const ratingsRaw = window.localStorage.getItem(LEGACY_KEYS.ratings);
-  const likesRaw = window.localStorage.getItem(LEGACY_KEYS.likes);
-  const dislikesRaw = window.localStorage.getItem(LEGACY_KEYS.dislikes);
-  const ignoredRaw = window.localStorage.getItem(LEGACY_KEYS.ignored);
-  const watchedRaw = window.localStorage.getItem(LEGACY_KEYS.watched);
-  const watchlistRaw = window.localStorage.getItem(LEGACY_KEYS.watchlist);
-  const ratingTsRaw = window.localStorage.getItem(LEGACY_KEYS.ratingTs);
+  const ratingsRaw = safeGetLocalItem(LEGACY_KEYS.ratings);
+  const likesRaw = safeGetLocalItem(LEGACY_KEYS.likes);
+  const dislikesRaw = safeGetLocalItem(LEGACY_KEYS.dislikes);
+  const ignoredRaw = safeGetLocalItem(LEGACY_KEYS.ignored);
+  const watchedRaw = safeGetLocalItem(LEGACY_KEYS.watched);
+  const watchlistRaw = safeGetLocalItem(LEGACY_KEYS.watchlist);
+  const ratingTsRaw = safeGetLocalItem(LEGACY_KEYS.ratingTs);
 
   if (!ratingsRaw && !likesRaw && !dislikesRaw && !watchedRaw && !ignoredRaw && !watchlistRaw) {
     return null;
@@ -220,6 +284,35 @@ function sanitizeAddons(arr: unknown): string[] {
     .filter(Boolean);
 }
 
+function sanitizePendingShares(arr: unknown): PendingShareItem[] {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set<string>();
+  const out: PendingShareItem[] = [];
+  for (const raw of arr.slice(0, 100)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const rec = raw as Record<string, unknown>;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim().slice(0, 64) : "";
+    const url = typeof rec.url === "string" ? rec.url.trim().slice(0, 500) : "";
+    if (!id || !url || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      url,
+      sourceHost:
+        typeof rec.sourceHost === "string" && rec.sourceHost.trim()
+          ? rec.sourceHost.trim().slice(0, 80)
+          : "social",
+      rawText: typeof rec.rawText === "string" ? rec.rawText.slice(0, 600) : undefined,
+      title: typeof rec.title === "string" ? rec.title.slice(0, 200) : undefined,
+      extractedCandidate:
+        typeof rec.extractedCandidate === "string" ? rec.extractedCandidate.slice(0, 160) : undefined,
+      createdAt: Number.isFinite(Number(rec.createdAt)) ? Number(rec.createdAt) : Date.now(),
+      note: typeof rec.note === "string" ? rec.note.slice(0, 240) : undefined,
+    });
+  }
+  return out.sort((a, b) => b.createdAt - a.createdAt);
+}
+
 function normalizeProfile(raw: Partial<Profile>): Profile {
   const rawId = String(raw.id || `p_${Date.now()}`).slice(0, 80);
   const id = rawId === "anjani" ? PRIMARY_PROFILE_ID : rawId;
@@ -231,10 +324,31 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
       ? raw.passwordHash
       : null;
 
+  const accountType: Profile["accountType"] =
+    raw.accountType === "google" || id.startsWith("google-")
+      ? "google"
+      : raw.accountType === "household" || Boolean(validHash)
+        ? "household"
+        : "guest";
+
+  const email =
+    typeof raw.email === "string" && raw.email.trim()
+      ? raw.email.trim().slice(0, 160)
+      : null;
+
+  const avatarUrl =
+    typeof raw.avatarUrl === "string" &&
+    (raw.avatarUrl.startsWith("https://") || raw.avatarUrl.startsWith("http://localhost"))
+      ? raw.avatarUrl.trim().slice(0, 500)
+      : null;
+
   return {
     id,
     name: String(raw.name || (isPrimary ? "Anjani" : "Profile")).trim().slice(0, 40) || "Profile",
     isPrimary,
+    accountType,
+    email,
+    avatarUrl,
     passwordHash: validHash,
     createdAt: Number(raw.createdAt) || Date.now(),
     data: {
@@ -247,6 +361,7 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
       watchlist: uniqPositiveInts(data.watchlist),
       inProgress: normalizeInProgress(data.inProgress),
       customItems: sanitizeCustomItems(data.customItems),
+      pendingShares: sanitizePendingShares(data.pendingShares),
       addons: sanitizeAddons(data.addons),
       events: Array.isArray(data.events)
         ? data.events.filter((ev) => Boolean(ev) && typeof ev === "object" && !Array.isArray(ev))
@@ -291,6 +406,10 @@ export function mergeProfileData(base: ProfileData, incoming: ProfileData): Prof
     watchlist: uniqPositiveInts([...(base.watchlist || []), ...(incoming.watchlist || [])]),
     inProgress: normalizeInProgress([...(base.inProgress || []), ...(incoming.inProgress || [])]),
     customItems: mergedCustom,
+    pendingShares: sanitizePendingShares([
+      ...(base.pendingShares || []),
+      ...(incoming.pendingShares || []),
+    ]),
     addons: Array.from(new Set([...(base.addons || []), ...(incoming.addons || [])])),
     events: mergedEvents,
   };
@@ -335,6 +454,55 @@ export function migrateAnjaniToPrimary(rawProfiles: Partial<Profile>[]): Profile
   return [primary, ...others];
 }
 
+export function applyRemoteProfileState(
+  profile: Profile,
+  remote: Partial<ProfileData>
+): Profile {
+  const unsyncedEvents = (profile.data.events || []).filter((ev) => ev.synced !== true);
+  const ratings: Record<string, number> = {};
+  if (remote.ratings && typeof remote.ratings === "object") {
+    for (const [k, v] of Object.entries(remote.ratings)) {
+      const stars = Number(v);
+      if (/^\d+$/.test(k) && Number.isFinite(stars) && stars >= 1 && stars <= 5) {
+        ratings[k] = Math.round(stars);
+      }
+    }
+  }
+  const ratingTs: Record<string, number> = {};
+  if (remote.ratingTs && typeof remote.ratingTs === "object") {
+    for (const [k, v] of Object.entries(remote.ratingTs)) {
+      const ts = Number(v);
+      if (/^\d+$/.test(k) && Number.isFinite(ts) && ts > 0) ratingTs[k] = ts;
+    }
+  }
+  return {
+    ...profile,
+    data: {
+      ratings,
+      ratingTs,
+      likes: uniqPositiveInts(remote.likes),
+      dislikes: uniqPositiveInts(remote.dislikes),
+      ignored: uniqPositiveInts(remote.ignored),
+      watched: uniqPositiveInts(remote.watched),
+      watchlist: uniqPositiveInts(remote.watchlist),
+      inProgress: normalizeInProgress(remote.inProgress),
+      customItems: sanitizeCustomItems(remote.customItems),
+      pendingShares: sanitizePendingShares(remote.pendingShares),
+      addons: sanitizeAddons(remote.addons),
+      events: unsyncedEvents,
+    },
+  };
+}
+
+export function clearGoogleOfflineCache(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(GOOGLE_OFFLINE_CACHE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadProfiles(): Profile[] {
   if (typeof window === "undefined") {
     return [createDefaultPrimaryProfile()];
@@ -349,14 +517,26 @@ export function loadProfiles(): Profile[] {
     // ignore storage errors
   }
 
-  const stored = safeParseJson<Partial<Profile>[] | null>(
-    window.localStorage.getItem(STORAGE_KEY),
+  const storedLocal = safeParseJson<Partial<Profile>[] | null>(
+    safeGetLocalItem(STORAGE_KEY),
     null
   );
-  if (Array.isArray(stored) && stored.length > 0) {
-    const hadAnjani = stored.some((p) => p?.id === "anjani");
-    const migrated = migrateAnjaniToPrimary(stored);
-    if (hadAnjani) {
+  const storedGoogleCache = safeParseJson<Partial<Profile>[] | null>(
+    safeGetLocalItem(GOOGLE_OFFLINE_CACHE_KEY),
+    null
+  );
+
+  const combinedRaw: Partial<Profile>[] = [];
+  if (Array.isArray(storedLocal)) combinedRaw.push(...storedLocal);
+  if (Array.isArray(storedGoogleCache)) combinedRaw.push(...storedGoogleCache);
+
+  if (combinedRaw.length > 0) {
+    const hadAnjani = combinedRaw.some((p) => p?.id === "anjani");
+    const hadLegacyGoogleInLocal =
+      Array.isArray(storedLocal) &&
+      storedLocal.some((p) => p?.accountType === "google" || String(p?.id || "").startsWith("google-"));
+    const migrated = migrateAnjaniToPrimary(combinedRaw);
+    if (hadAnjani || hadLegacyGoogleInLocal) {
       saveProfiles(migrated);
     }
     return migrated;
@@ -370,10 +550,23 @@ export function loadProfiles(): Profile[] {
   return initial;
 }
 
+/**
+ * Persist device-local profiles (Guest / local) strictly to `ht_profiles_v2`,
+ * while isolating any active Google profile offline fallback cache under
+ * `ht_google_profile_cache_v1` (cleared on sign-out without touching Guest data).
+ */
 export function saveProfiles(profiles: Profile[]): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(profiles));
+    const localDeviceProfiles = profiles.filter((p) => !isGoogleProfile(p));
+    const googleProfiles = profiles.filter((p) => isGoogleProfile(p));
+
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(localDeviceProfiles));
+    if (googleProfiles.length > 0) {
+      window.localStorage.setItem(GOOGLE_OFFLINE_CACHE_KEY, JSON.stringify(googleProfiles));
+    } else {
+      window.localStorage.removeItem(GOOGLE_OFFLINE_CACHE_KEY);
+    }
   } catch {
     // ignore quota errors gracefully
   }
@@ -414,6 +607,7 @@ export function createProfile(name: string, passwordHash: string | null): Profil
     id: `${slug}-${Date.now().toString(36)}`,
     name: cleanName,
     isPrimary: false,
+    accountType: passwordHash ? "household" : "guest",
     passwordHash,
     createdAt: Date.now(),
     data: createEmptyProfileData(),
@@ -639,6 +833,81 @@ export function addCustomItem(
       customItems: [newItem, ...profile.data.customItems],
     },
   };
+}
+
+export function ensureWatchlistContains(
+  profile: Profile,
+  movieId: number,
+  nowMs: number = Date.now(),
+  meta?: Record<string, unknown>
+): { profile: Profile; added: boolean } {
+  if (profile.data.watchlist.includes(movieId)) {
+    return { profile, added: false };
+  }
+  const nextWatchlist = [movieId, ...profile.data.watchlist];
+  const { events } = appendEventWithRingCap(profile.data.events, {
+    client_event_id: newClientEventId(),
+    item_id: movieId,
+    type: "watchlist",
+    meta,
+    ts: nowMs,
+    synced: false,
+  });
+  return {
+    added: true,
+    profile: {
+      ...profile,
+      data: {
+        ...profile.data,
+        watchlist: nextWatchlist,
+        events,
+      },
+    },
+  };
+}
+
+export function addPendingShare(
+  profile: Profile,
+  item: Omit<PendingShareItem, "id" | "createdAt">,
+  nowMs: number = Date.now()
+): Profile {
+  const existing = profile.data.pendingShares || [];
+  const normalizedUrl = item.url.trim();
+  const deduped = existing.filter((p) => p.url !== normalizedUrl);
+  const nextItem: PendingShareItem = {
+    ...item,
+    id: `share-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    url: normalizedUrl,
+    createdAt: nowMs,
+  };
+  return {
+    ...profile,
+    data: {
+      ...profile.data,
+      pendingShares: [nextItem, ...deduped].slice(0, 100),
+    },
+  };
+}
+
+export function removePendingShare(profile: Profile, shareId: string): Profile {
+  const existing = profile.data.pendingShares || [];
+  return {
+    ...profile,
+    data: {
+      ...profile.data,
+      pendingShares: existing.filter((p) => p.id !== shareId),
+    },
+  };
+}
+
+export function resolvePendingShareToWatchlist(
+  profile: Profile,
+  shareId: string,
+  movieId: number,
+  nowMs: number = Date.now()
+): Profile {
+  const cleaned = removePendingShare(profile, shareId);
+  return ensureWatchlistContains(cleaned, movieId, nowMs, { source: "pending_share" }).profile;
 }
 
 export function exportProfileJson(profile: Profile): string {

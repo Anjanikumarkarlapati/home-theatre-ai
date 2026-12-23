@@ -29,7 +29,26 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from generate_feed import _is_publishable_movie, _normalize_legacy_feeds
+try:
+    from generate_feed import _is_publishable_movie, _normalize_legacy_feeds
+except ModuleNotFoundError:
+    def _is_publishable_movie(item: dict[str, Any], build_day: date | None = None) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if not item.get("id") or not str(item.get("title") or "").strip():
+            return False
+        if item.get("adult") is True:
+            return False
+        yr = movie_release_year(item)
+        if yr is None or yr < MIN_RELEASE_YEAR:
+            return False
+        if build_day is not None and not is_released(item.get("release_date"), build_day):
+            return False
+        return True
+
+    def _normalize_legacy_feeds(cache: dict[str, Any]) -> dict[str, Any]:
+        return cache
+
 from recommender import (
     MIN_RELEASE_YEAR,
     canonical_entity_id,
@@ -84,7 +103,9 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     out["is_released"] = bool(is_released(out.get("release_date"), build_day))
     out["bayesian_quality"] = round(float(bayesian_quality), 5)
     out["score_num"] = round(_parse_score_num(out.get("score")), 2)
-    out["lang_code"] = str(out.get("lang_code") or out.get("original_language") or "te").strip().lower()
+    orig_lang = str(out.get("original_language") or out.get("lang_code") or "te").strip().lower()
+    out["lang_code"] = orig_lang
+    out["original_language"] = orig_lang
     out["moods"] = list(out.get("moods") or [])
     out["genres"] = list(out.get("genres") or [])
     out["platforms"] = list(out.get("platforms") or [])
@@ -100,11 +121,22 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     out["social"] = social
     out["classifier"] = out.get("classifier") if isinstance(out.get("classifier"), dict) else {}
     out["entity_id"] = canonical_entity_id(out)
-    audio_langs = {out["lang_code"]}
-    for lang in (out.get("audio_langs") or []):
+    is_telugu_dub = bool(out.get("is_dub")) or bool(out.get("is_dubbed")) or "telugu_dubbed" in out["categories"]
+    if is_telugu_dub:
+        out["is_dub"] = True
+        out["dub_lang"] = str(out.get("dub_lang") or "te").strip().lower()
+    elif out.get("dub_lang"):
+        out["dub_lang"] = str(out.get("dub_lang")).strip().lower()
+    audio_langs = {orig_lang}
+    if out.get("dub_lang"):
+        audio_langs.add(str(out["dub_lang"]).strip().lower())
+    for lang in list(out.get("audio_langs") or []) + list(out.get("audio_languages") or []):
         if lang:
             audio_langs.add(str(lang).strip().lower())
-    out["audio_langs"] = sorted(audio_langs)
+    sorted_audio = sorted(audio_langs)
+    out["audio_langs"] = sorted_audio
+    out["audio_languages"] = sorted_audio
+    out["is_dubbed"] = any(lang != orig_lang for lang in sorted_audio) or bool(out.get("is_dub"))
     return out
 
 
@@ -224,12 +256,29 @@ def export_web_catalog(
     )
 
     by_lang: dict[str, list[dict[str, Any]]] = {"te": [], "hi": [], "en": []}
+    dubbed_and_south: list[dict[str, Any]] = []
     counts_by_lang: Counter[str] = Counter()
     for mv in enriched:
         lc = mv["lang_code"]
+        audio_langs = mv.get("audio_languages") or mv.get("audio_langs") or []
+        is_te_dub = lc != "te" and (
+            "te" in audio_langs
+            or mv.get("dub_lang") == "te"
+            or "telugu_dubbed" in mv["categories"]
+        )
         counts_by_lang[lc] += 1
-        if lc in by_lang:
+        if lc == "te" or is_te_dub:
+            by_lang["te"].append(mv)
+        elif lc in ("hi", "en"):
             by_lang[lc].append(mv)
+        if (
+            mv.get("is_dub")
+            or mv.get("is_dubbed")
+            or "telugu_dubbed" in mv["categories"]
+            or "underrated_gems" in mv["categories"]
+            or lc in ("ml", "ta")
+        ):
+            dubbed_and_south.append(mv)
 
     # Curated ID lists for fast initial rails without duplicating movie payloads
     new_arrivals = [
@@ -247,6 +296,52 @@ def export_web_catalog(
             key=lambda x: float(x.get("bayesian_quality") or 0.0),
             reverse=True,
         )[:40]
+    ]
+    telugu_dubbed_ml = [
+        int(m["id"])
+        for m in sorted(
+            [
+                x
+                for x in enriched
+                if x["lang_code"] == "ml"
+                and (x.get("is_dub") or "telugu_dubbed" in x["categories"] or "te" in (x.get("audio_langs") or []))
+            ],
+            key=lambda x: (float(x.get("bayesian_quality") or 0.0), int(x.get("year") or 0)),
+            reverse=True,
+        )
+    ]
+    telugu_dubbed_ta = [
+        int(m["id"])
+        for m in sorted(
+            [
+                x
+                for x in enriched
+                if x["lang_code"] == "ta"
+                and (x.get("is_dub") or "telugu_dubbed" in x["categories"] or "te" in (x.get("audio_langs") or []))
+            ],
+            key=lambda x: (float(x.get("bayesian_quality") or 0.0), int(x.get("year") or 0)),
+            reverse=True,
+        )
+    ]
+    telugu_dubbed_all = [
+        int(m["id"])
+        for m in sorted(
+            [
+                x
+                for x in enriched
+                if x.get("is_dub") or "telugu_dubbed" in x["categories"]
+            ],
+            key=lambda x: (float(x.get("bayesian_quality") or 0.0), int(x.get("year") or 0)),
+            reverse=True,
+        )
+    ]
+    underrated_gems = [
+        int(m["id"])
+        for m in sorted(
+            [x for x in enriched if "underrated_gems" in x["categories"]],
+            key=lambda x: (float(x.get("bayesian_quality") or 0.0), int(x.get("year") or 0)),
+            reverse=True,
+        )
     ]
     monthly: dict[str, list[int]] = {str(m): [] for m in range(1, 13)}
     for mv in enriched:
@@ -274,6 +369,10 @@ def export_web_catalog(
         "menu": menu,
         "new_arrivals": new_arrivals,
         "classics_2000s": classics_2000s,
+        "telugu_dubbed_ml": telugu_dubbed_ml,
+        "telugu_dubbed_ta": telugu_dubbed_ta,
+        "telugu_dubbed_all": telugu_dubbed_all,
+        "underrated_gems": underrated_gems,
         "monthly": monthly,
         "classifier_model": classifier_model,
     }
@@ -285,8 +384,17 @@ def export_web_catalog(
         "catalog-te.json": _write_json(out_dir / "catalog-te.json", by_lang["te"]),
         "catalog-hi.json": _write_json(out_dir / "catalog-hi.json", by_lang["hi"]),
         "catalog-en.json": _write_json(out_dir / "catalog-en.json", by_lang["en"]),
+        "catalog-dubs.json": _write_json(out_dir / "catalog-dubs.json", dubbed_and_south),
     }
-    return {"build_day": build_day.isoformat(), "total_movies": len(enriched), "counts_by_lang": dict(counts_by_lang), "sizes": sizes}
+    return {
+        "build_day": build_day.isoformat(),
+        "total_movies": len(enriched),
+        "counts_by_lang": dict(counts_by_lang),
+        "telugu_dubbed_ml": len(telugu_dubbed_ml),
+        "telugu_dubbed_ta": len(telugu_dubbed_ta),
+        "underrated_gems": len(underrated_gems),
+        "sizes": sizes,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

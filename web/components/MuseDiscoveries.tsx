@@ -34,27 +34,27 @@ export function MuseDiscoveries({
   return (
     <section
       id="section-muse-discoveries"
-      className="mt-9 border-t border-[#63b58b]/40 pt-5 sm:mt-11 lg:mt-14"
+      className="mt-10 border-t border-white/[0.08] pt-7 sm:mt-12 lg:mt-14"
     >
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <div className="mb-1 text-xs font-medium text-[#63b58b]">
+          <div className="mb-1 text-xs font-medium text-[#46D369]">
             For you · credibility-checked
           </div>
-          <h2 className="text-lg font-semibold tracking-[-0.015em] text-[#f0ebe1] sm:text-2xl">
+          <h2 className="ht-section-title font-semibold text-white">
             Your Personal Recommendations
           </h2>
-          <p className="mt-1 text-xs text-[#8f877b]">
-            Tailored movie and Indian OTT picks calibrated for your taste and filtered against outliers
+          <p className="mt-1 text-xs text-[#8C8C8C] sm:text-[13px]">
+            Tailored movie and Indian OTT picks calibrated for your taste
           </p>
         </div>
       </div>
 
-      {/* Recommended Indian OTT Platforms for the viewer's taste */}
+      {/* Recommended Indian OTT platform selector */}
       {recommendedOtts.length > 0 && onSelectPlatform && (
-        <div className="mb-4">
-          <div className="mb-2 text-xs font-medium text-[#8f877b]">
-            Recommended Indian OTT platforms for you
+        <div className="mb-5">
+          <div className="mb-2 text-xs font-medium text-[#8C8C8C]">
+            Recommended streaming apps for you
           </div>
           <div className="ht-rail-scroll flex items-center gap-2 overflow-x-auto pb-1">
             {recommendedOtts.map((ott) => {
@@ -67,16 +67,18 @@ export function MuseDiscoveries({
                   type="button"
                   data-recommended-ott={ott.filterValue}
                   onClick={() => onSelectPlatform(selected ? "ALL" : ott.filterValue)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border px-3 text-left transition-colors ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-2.5 rounded-xl px-3.5 text-left transition-colors ${
                     selected
-                      ? "border-[#e66c49] bg-[#e66c49]/15 text-[#f0ebe1]"
-                      : "border-[#f0ebe1]/12 bg-[#1b1916] text-[#f0ebe1] hover:border-[#63b58b]"
+                      ? "bg-[#E50914] text-white"
+                      : "bg-[#181818] text-white ring-1 ring-white/[0.08] hover:bg-[#232323]"
                   }`}
                 >
                   <OttLogo platform={ott.platform} size={20} />
                   <span className="flex flex-col">
                     <span className="text-xs font-semibold leading-tight">{ott.shortLabel}</span>
-                    <span className="text-xs text-[#8f877b]">{ott.movieCount} picks</span>
+                    <span className={`text-xs ${selected ? "text-white/85" : "text-[#8C8C8C]"}`}>
+                      {ott.movieCount} picks
+                    </span>
                   </span>
                 </button>
               );
@@ -89,7 +91,7 @@ export function MuseDiscoveries({
         <div
           id="rail-muse_discoveries"
           data-rail-id="rail-muse_discoveries"
-          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2 pointer-coarse:snap-x pointer-coarse:snap-mandatory scroll-pl-1"
+          className="ht-rail-scroll flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 pt-2 sm:gap-5"
         >
           {picks.map((pick, idx) => (
             <MovieCard
@@ -97,7 +99,6 @@ export function MuseDiscoveries({
               movie={pick.movie}
               preferredPlatform={activePlatform}
               userRating={ratings[String(pick.movie.id)]}
-              badge="For You"
               subtitle={pick.museReason}
               onOpen={(m) => onOpenMovie(m, idx)}
               onDismiss={onDismissMovie}
@@ -107,7 +108,7 @@ export function MuseDiscoveries({
           ))}
         </div>
       ) : (
-        <p className="text-xs text-[#b5ada0]">
+        <p className="text-xs text-[#B3B3B3]">
           No personal recommendations found on {activePlatform}. Try clearing the platform filter.
         </p>
       )}

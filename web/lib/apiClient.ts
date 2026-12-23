@@ -1,5 +1,15 @@
 import { authFetch, getAuthApiBase, normalizeSafeServiceUrl } from "./authClient";
-import type { CatalogMeta, ConciergeResponse, Movie, Profile, VoiceConfig } from "./types";
+import type {
+  CatalogMeta,
+  ConciergeResponse,
+  CustomMovieItem,
+  InProgressEntry,
+  Movie,
+  PendingShareItem,
+  Profile,
+  ProfileData,
+  VoiceConfig,
+} from "./types";
 
 export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
 
@@ -128,11 +138,84 @@ export async function fetchRemoteProfiles(): Promise<Profile[]> {
   return res.json() as Promise<Profile[]>;
 }
 
+export function isGuestProfileId(profileId: string | null | undefined): boolean {
+  if (!profileId) return true;
+  const normalized = profileId.trim().toLowerCase();
+  return normalized === "guest" || normalized.startsWith("guest-") || normalized.startsWith("guest_");
+}
+
+export interface RemoteProfileState {
+  profile_id: string;
+  account_type: "google" | "household";
+  storage_scope: "neon_central";
+  last_synced_at: string | null;
+  ratings: Record<string, number>;
+  ratingTs: Record<string, number>;
+  likes: number[];
+  dislikes: number[];
+  ignored: number[];
+  watched: number[];
+  watchlist: number[];
+  inProgress: InProgressEntry[];
+  customItems: CustomMovieItem[];
+  pendingShares: PendingShareItem[];
+  addons: string[];
+}
+
+export async function fetchNeonProfileState(profileId: string): Promise<RemoteProfileState> {
+  if (isGuestProfileId(profileId)) {
+    throw new ApiError("Guest accounts are device-local only and do not sync to Neon.", 403);
+  }
+  const res = await authFetch(
+    `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/state`,
+    {
+      method: "GET",
+      headers: buildJsonHeaders(),
+    }
+  );
+  if (!res.ok) throw new ApiError(`Profile state fetch failed (${res.status})`, res.status);
+  return res.json() as Promise<RemoteProfileState>;
+}
+
+export async function saveNeonProfileState(
+  profileId: string,
+  data: ProfileData
+): Promise<RemoteProfileState> {
+  if (isGuestProfileId(profileId)) {
+    throw new ApiError("Guest accounts are device-local only and cannot write to Neon.", 403);
+  }
+  const res = await authFetch(
+    `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/state`,
+    {
+      method: "PUT",
+      headers: buildJsonHeaders(),
+      body: JSON.stringify({
+        ratings: data.ratings || {},
+        ratingTs: data.ratingTs || {},
+        likes: data.likes || [],
+        dislikes: data.dislikes || [],
+        ignored: data.ignored || [],
+        watched: data.watched || [],
+        watchlist: data.watchlist || [],
+        inProgress: data.inProgress || [],
+        customItems: data.customItems || [],
+        pendingShares: data.pendingShares || [],
+        addons: data.addons || [],
+      }),
+    }
+  );
+  if (!res.ok) throw new ApiError(`Profile state save failed (${res.status})`, res.status);
+  return res.json() as Promise<RemoteProfileState>;
+}
+
 export async function saveProfileRating(
   profileId: string,
   tmdbId: number,
   stars: number
 ): Promise<unknown> {
+  if (isGuestProfileId(profileId)) {
+    throw new ApiError("Guest accounts are device-local only and cannot write to Neon.", 403);
+  }
   const method = stars > 0 ? "PUT" : "DELETE";
   const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/ratings/${encodeURIComponent(String(tmdbId))}`,
@@ -349,6 +432,12 @@ export async function fetchCatalogMeta(): Promise<CatalogMeta> {
 export async function fetchCatalogLanguage(lang: "te" | "hi" | "en"): Promise<Movie[]> {
   const res = await fetch(withBasePath(`/data/catalog-${lang}.json`));
   if (!res.ok) throw new Error(`Failed to load catalog-${lang}.json (${res.status})`);
+  return res.json() as Promise<Movie[]>;
+}
+
+export async function fetchCatalogDubbed(): Promise<Movie[]> {
+  const res = await fetch(withBasePath("/data/catalog-dubs.json"));
+  if (!res.ok) return [];
   return res.json() as Promise<Movie[]>;
 }
 

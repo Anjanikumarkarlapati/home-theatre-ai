@@ -4,6 +4,8 @@ import {
   authFetch,
   clearAuthState,
   getAccessToken,
+  getAuthApiBase,
+  isApiBaseConfigured,
   loginProfile,
   logoutSession,
   normalizeSafeServiceUrl,
@@ -134,4 +136,35 @@ describe("authClient", () => {
     expect(normalizeSafeServiceUrl("https://user:pass@api.example.test")).toBe("");
     expect(normalizeSafeServiceUrl("javascript:alert(1)")).toBe("");
   });
+
+  it("stays in local-catalog fallback when NEXT_PUBLIC_API_BASE_URL is unset or loopback on HTTPS", async () => {
+    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    expect(getAuthApiBase()).toBe("");
+    expect(isApiBaseConfigured()).toBe(false);
+    await expect(refreshCheckUnconfigured()).resolves.toBeUndefined();
+
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window: unknown }).window = {
+      location: { protocol: "https:", hostname: "home-theatre-ai.vercel.app" },
+    };
+    try {
+      process.env.NEXT_PUBLIC_API_BASE_URL = "http://127.0.0.1:8000";
+      expect(getAuthApiBase()).toBe("");
+      expect(isApiBaseConfigured()).toBe(false);
+
+      process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.test";
+      expect(getAuthApiBase()).toBe("https://api.example.test");
+      expect(isApiBaseConfigured()).toBe(true);
+    } finally {
+      (globalThis as unknown as { window?: unknown }).window = prevWindow;
+    }
+  });
 });
+
+async function refreshCheckUnconfigured() {
+  const fetchMock = vi.fn();
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  await logoutSession();
+  await expect(loginProfile("primary", "pw")).rejects.toBeInstanceOf(AuthError);
+  expect(fetchMock).not.toHaveBeenCalled();
+}

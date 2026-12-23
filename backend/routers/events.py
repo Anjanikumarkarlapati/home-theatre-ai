@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from psycopg.types.json import Jsonb
 
-from backend.auth_deps import Principal, require_scope
+from backend.auth_deps import Principal, require_central_profile, require_scope
 from backend.db import get_conn
 from backend.recsys_runtime import invalidate_profile_recommendations
 from backend.routers.recommendations import schedule_profile_retrain
@@ -57,7 +57,7 @@ def _mirror_event_to_state(
         list_map = {
             "like": "like",
             "dislike": "dislike",
-            "ignore": "dislike",
+            "ignore": "ignored",
             "dismiss": "dislike",
             "watchlist_add": "watchlist",
             "watch": "watched",
@@ -83,13 +83,26 @@ def _mirror_event_to_state(
         rm_map = {
             "unlike": "like",
             "undislike": "dislike",
-            "unignore": "dislike",
+            "unignore": "ignored",
             "watchlist_remove": "watchlist",
             "unwatch": "watched",
         }
         cur.execute(
             "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND tmdb_id = %s AND list_type = %s",
             (owner_profile_id, ev.tmdb_id, rm_map[ev.event_type]),
+        )
+    elif ev.event_type == "ott_launch" and ev.tmdb_id > 0:
+        platform = str(meta.get("platform") or "OTT").strip()[:64] or "OTT"
+        cur.execute(
+            """
+            INSERT INTO public.profile_in_progress (profile_id, tmdb_id, platform, launched_at)
+            VALUES (%s, %s, %s, COALESCE(%s, now()))
+            ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+            SET platform = EXCLUDED.platform,
+                launched_at = EXCLUDED.launched_at,
+                updated_at = now()
+            """,
+            (owner_profile_id, ev.tmdb_id, platform, ev.created_at),
         )
 
 
@@ -102,6 +115,7 @@ def ingest_events_batch(
 ) -> dict[str, Any]:
     """Idempotently ingest client events strictly scoped to the authenticated principal."""
     owner_id = principal.profile_id
+    require_central_profile(owner_id, principal)
     for ev in body.events:
         if ev.profile_id is not None and ev.profile_id != owner_id:
             raise HTTPException(
@@ -202,6 +216,7 @@ def ingest_impressions_batch(
 ) -> dict[str, Any]:
     """Idempotently ingest dwell-gated impressions strictly scoped to the authenticated principal."""
     owner_id = principal.profile_id
+    require_central_profile(owner_id, principal)
     for imp in body.impressions:
         if imp.profile_id is not None and imp.profile_id != owner_id:
             raise HTTPException(

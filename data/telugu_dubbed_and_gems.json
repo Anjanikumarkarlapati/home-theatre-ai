@@ -29,7 +29,14 @@
     {"title": "Purusha Pretham", "year": 2023, "dub_title": "Purusha Pretham", "is_gem": true, "personas": ["comedy_lover", "thriller_buff"], "why": "Wry dark comedy around an unclaimed body investigation."},
     {"title": "Bhoothakaalam", "year": 2022, "dub_title": "Bhoothakaalam", "is_gem": true, "personas": ["horror_fan", "art_house_cinephile"], "why": "Dread-soaked psychological horror about grief and isolation."},
     {"title": "Kuttavum Shikshayum", "year": 2022, "dub_title": "Kuttavum Shikshayum", "is_gem": true, "personas": ["thriller_buff"], "why": "Unglamorous real-life heist manhunt across hostile terrain."},
-    {"title": "Pachuvum Athbutha Vilakkum", "year": 2023, "dub_title": "Pachuvum Athbutha Vilakkum", "is_gem": true, "personas": ["feel_good_romcom", "family_crowd"], "why": "Easygoing road drama turning strangers into family."}
+    {"title": "Pachuvum Athbutha Vilakkum", "year": 2023, "dub_title": "Pachuvum Athbutha Vilakkum", "is_gem": true, "personas": ["feel_good_romcom", "family_crowd"], "why": "Easygoing road drama turning strangers into family."},
+    {"title": "Drishyam", "year": 2013, "dub_title": "Drishyam", "is_gem": false, "personas": ["thriller_buff", "family_crowd"], "why": "Benchmark family suspense thriller built on airtight alibis."},
+    {"title": "Drishyam 2", "year": 2021, "dub_title": "Drishyam 2", "is_gem": false, "personas": ["thriller_buff", "family_crowd"], "why": "Ingenious sequel twisting a reopened case into a masterstroke."},
+    {"title": "Premam", "year": 2015, "dub_title": "Premam", "is_gem": false, "personas": ["feel_good_romcom", "comedy_lover"], "why": "Beloved coming-of-age romance spanning three memorable chapters."},
+    {"title": "Bangalore Days", "year": 2014, "dub_title": "Bangalore Days", "is_gem": false, "personas": ["feel_good_romcom", "family_crowd"], "why": "Warm cousin-bond drama bursting with charm, laughter, and romance."},
+    {"title": "Hridayam", "year": 2022, "dub_title": "Hridayam", "is_gem": false, "personas": ["feel_good_romcom", "family_crowd"], "why": "Nostalgic college-to-adulthood musical romance loved across South India."},
+    {"title": "Marco", "year": 2024, "dub_title": "Marco", "is_gem": false, "personas": ["mass_entertainer", "thriller_buff"], "why": "High-octane neo-noir revenge action thriller dubbed widely in Telugu."},
+    {"title": "Officer on Duty", "year": 2025, "dub_title": "Officer on Duty", "is_gem": true, "personas": ["thriller_buff"], "why": "Relentless police investigation uncovering a chilling criminal web."}
   ],
   "tamil_telugu_dub": [
     {"title": "Maharaja", "year": 2024, "dub_title": "Maharaja", "is_gem": false, "personas": ["thriller_buff", "mass_entertainer"], "why": "Non-linear revenge thriller built around a single devastating twist."},
@@ -53,7 +60,14 @@
     {"title": "Aaranya Kaandam", "year": 2011, "dub_title": "Aaranya Kaandam", "is_gem": true, "personas": ["art_house_cinephile", "thriller_buff"], "why": "Cult noir gangster day-in-the-life bursting with dark wit."},
     {"title": "Metro", "year": 2016, "dub_title": "Metro", "is_gem": true, "personas": ["thriller_buff"], "why": "Uncompromising urban crime thriller on chain-snatching gangs."},
     {"title": "Sillu Karuppatti", "year": 2019, "dub_title": "Naarinja Mithai", "is_gem": true, "personas": ["feel_good_romcom", "family_crowd"], "why": "Warm romantic anthology tracing love across four age groups."},
-    {"title": "Por Thozhil", "year": 2023, "dub_title": "Por Thozhil", "is_gem": true, "personas": ["thriller_buff"], "why": "Tight mentor-rookie serial-killer hunt with zero filler."}
+    {"title": "Por Thozhil", "year": 2023, "dub_title": "Por Thozhil", "is_gem": true, "personas": ["thriller_buff"], "why": "Tight mentor-rookie serial-killer hunt with zero filler."},
+    {"title": "Vikram", "year": 2022, "dub_title": "Vikram", "is_gem": false, "personas": ["mass_entertainer", "thriller_buff"], "why": "Electrifying Lokesh Kanagaraj espionage action blockbuster."},
+    {"title": "Kaithi", "year": 2019, "dub_title": "Khaidi", "is_gem": false, "personas": ["thriller_buff", "mass_entertainer"], "why": "Relentless one-night prison-to-truck survival thriller with zero songs."},
+    {"title": "Ratsasan", "year": 2018, "dub_title": "Rakshasudu", "is_gem": false, "personas": ["thriller_buff"], "why": "Spine-tingling psychological cat-and-mouse thriller."},
+    {"title": "Thani Oruvan", "year": 2015, "dub_title": "Thani Oruvan", "is_gem": false, "personas": ["thriller_buff", "mass_entertainer"], "why": "Razor-sharp cop-vs-mastermind duel that set a genre benchmark."},
+    {"title": "Soorarai Pottru", "year": 2020, "dub_title": "Aakasam Nee Haddhu Ra", "is_gem": false, "personas": ["family_crowd", "art_house_cinephile"], "why": "Inspiring aviation underdog drama led by a powerhouse Suriya turn."},
+    {"title": "Jailer", "year": 2023, "dub_title": "Jailer", "is_gem": false, "personas": ["mass_entertainer", "comedy_lover"], "why": "Stylish dark-humored Rajinikanth action entertainer."},
+    {"title": "Gargi", "year": 2022, "dub_title": "Gargi", "is_gem": true, "personas": ["thriller_buff", "art_house_cinephile"], "why": "Gripping Sai Pallavi courtroom drama with an unforgettable twist."}
   ],
   "telugu_underrated_gems": [
     {"title": "Mallesham", "year": 2019, "is_gem": true, "personas": ["family_crowd", "art_house_cinephile"], "why": "Sincere Telangana biopic of an inventor easing his mother's loom work."},

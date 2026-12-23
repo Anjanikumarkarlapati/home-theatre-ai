@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  createFocusVelocityTracker,
   createRailFocusMemory,
   findBestSpatialCandidate,
   type RectLike,
@@ -50,5 +51,26 @@ describe("spatialNav 4-direction engine", () => {
     expect(mem.recall("rail-taste_home")).toBe("1407432");
     mem.clear();
     expect(mem.recall("rail-new_arrivals")).toBeNull();
+  });
+
+  it("switches into fast velocity mode on rapid D-pad repeats and resets after idle", () => {
+    vi.useFakeTimers();
+    try {
+      const events: string[] = [];
+      const tracker = createFocusVelocityTracker(160, 220, (v) => events.push(v));
+
+      expect(tracker.recordMove(1000)).toBe("normal");
+      expect(tracker.recordMove(1090)).toBe("fast");
+      expect(tracker.getVelocity()).toBe("fast");
+
+      vi.advanceTimersByTime(250);
+      expect(tracker.getVelocity()).toBe("normal");
+
+      expect(tracker.recordMove(2000)).toBe("normal");
+      expect(events).toEqual(["fast", "normal"]);
+      tracker.reset();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

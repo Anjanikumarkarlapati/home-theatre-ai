@@ -4,21 +4,26 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import jwt
-from jwt import InvalidTokenError
+from jwt import InvalidTokenError, PyJWKClient
 
 from backend.config import Settings, get_settings
 
 ACCESS_TOKEN_TYP = "at+jwt"
 REMOTE_TOKEN_TYP = "rmt+jwt"
 ALLOWED_ALGORITHMS = ("HS256",)
+NEON_JWKS_ALGORITHMS = ("RS256", "ES256", "EdDSA")
 JWT_LEEWAY_SECONDS = 10
 
 _PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _PAIRING_LENGTH = 6
+_jwks_lock = threading.Lock()
+_jwks_clients: dict[str, PyJWKClient] = {}
 
 
 class JWTAuthError(InvalidTokenError):
@@ -204,3 +209,97 @@ def verify_remote_token(
 ) -> dict[str, Any]:
     """Validate an `rmt+jwt` remote control token (rejects `at+jwt` and audience mismatches)."""
     return decode_access_token(token, allowed_types=(REMOTE_TOKEN_TYP,), settings=settings)
+
+
+def _get_jwks_client(jwks_url: str) -> PyJWKClient:
+    with _jwks_lock:
+        client = _jwks_clients.get(jwks_url)
+        if client is None:
+            client = PyJWKClient(jwks_url, cache_keys=True, lifespan=3600)
+            _jwks_clients[jwks_url] = client
+        return client
+
+
+def _expected_neon_issuers(neon_auth_url: str) -> set[str]:
+    if not neon_auth_url:
+        return set()
+    parsed = urlparse(neon_auth_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+    candidates = {neon_auth_url.rstrip("/"), f"{neon_auth_url.rstrip('/')}/"}
+    if origin:
+        candidates.add(origin)
+        candidates.add(f"{origin}/")
+    return candidates
+
+
+def verify_neon_auth_jwt(
+    token: str,
+    *,
+    settings: Settings | None = None,
+    signing_key: Any | None = None,
+) -> dict[str, Any]:
+    """Cryptographically verify a Neon Auth (Managed Better Auth) Google JWT via JWKS."""
+    cfg = settings or get_settings()
+    if not isinstance(token, str) or not token.strip():
+        raise JWTAuthError("Missing Neon Auth token.")
+    if signing_key is None and not cfg.neon_auth_jwks_url:
+        raise JWTAuthError("Neon Auth JWKS URL is not configured on the server.")
+
+    try:
+        header = jwt.get_unverified_header(token)
+    except InvalidTokenError as exc:
+        raise JWTAuthError("Malformed Neon Auth JWT header.") from exc
+
+    alg = str(header.get("alg") or "")
+    if alg not in NEON_JWKS_ALGORITHMS:
+        raise JWTAuthError(f"Disallowed Neon Auth JWT algorithm: {alg}")
+
+    try:
+        key_obj = signing_key
+        if key_obj is None:
+            jwk_client = _get_jwks_client(cfg.neon_auth_jwks_url)
+            key_obj = jwk_client.get_signing_key_from_jwt(token).key
+        payload = jwt.decode(
+            token,
+            key_obj,
+            algorithms=list(NEON_JWKS_ALGORITHMS),
+            leeway=JWT_LEEWAY_SECONDS,
+            options={
+                "require": ["sub", "exp"],
+                "verify_signature": True,
+                "verify_exp": True,
+                "verify_aud": False,
+                "verify_iss": False,
+            },
+        )
+    except InvalidTokenError as exc:
+        raise JWTAuthError(f"Invalid Neon Auth token: {exc}") from exc
+    except Exception as exc:
+        raise JWTAuthError("Unable to verify Neon Auth signing key.") from exc
+
+    if cfg.neon_auth_url:
+        iss = str(payload.get("iss") or "").strip()
+        if iss and iss not in _expected_neon_issuers(cfg.neon_auth_url):
+            raise JWTAuthError("Unexpected Neon Auth token issuer.")
+
+    sub = str(payload.get("sub") or "").strip()
+    if not sub or len(sub) > 128:
+        raise JWTAuthError("Invalid subject claim in Neon Auth token.")
+
+    email_raw = payload.get("email")
+    email = str(email_raw).strip().lower()[:160] if isinstance(email_raw, str) and email_raw.strip() else ""
+    name_raw = payload.get("name")
+    name = str(name_raw).strip()[:60] if isinstance(name_raw, str) and name_raw.strip() else ""
+    pic_raw = payload.get("picture") or payload.get("image")
+    avatar_url = (
+        str(pic_raw).strip()[:500]
+        if isinstance(pic_raw, str) and pic_raw.strip().startswith("https://")
+        else None
+    )
+
+    return {
+        "sub": sub,
+        "email": email,
+        "name": name,
+        "avatar_url": avatar_url,
+    }

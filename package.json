@@ -10,5 +10,8 @@
     "lint": "npm run lint --workspace=home-theatre-ai-web",
     "typecheck": "npm run typecheck --workspace=home-theatre-ai-web",
     "test": "npm run test --workspace=home-theatre-ai-web"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0"
   }
 }

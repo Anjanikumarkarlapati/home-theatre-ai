@@ -151,11 +151,18 @@ export function findOrCreateGoogleProfile(
   }
   const fallbackName = user.email.split("@")[0] || "Viewer";
   const displayName = (user.name && user.name.trim() ? user.name.trim() : fallbackName).slice(0, 32);
+  const safeAvatar =
+    typeof user.image === "string" && user.image.startsWith("https://")
+      ? user.image.trim()
+      : null;
   return {
     profile: {
       id: profileId,
       name: displayName,
       isPrimary: false,
+      accountType: "google",
+      email: user.email,
+      avatarUrl: safeAvatar,
       passwordHash: null,
       createdAt: Date.now(),
       data: createEmptyProfileData(),
@@ -175,8 +182,8 @@ export interface GoogleGuestLinkResult {
 
 /**
  * Copy one explicitly selected local profile into the signed-in Google profile.
- * Keep the source profile as a local recovery copy until a durable server sync is
- * confirmed. This only copies data in this browser; it is not a server sync.
+ * Always preserves the real Google account identity (name, email, avatar) — never
+ * overwrites the Google display name with a local guest name like "Anjani".
  */
 export function linkGuestProfileToGoogle(
   profiles: Profile[],
@@ -197,9 +204,16 @@ export function linkGuestProfileToGoogle(
     };
   }
 
+  const safeAvatar =
+    google.profile.avatarUrl ||
+    (typeof user.image === "string" && user.image.startsWith("https://") ? user.image.trim() : null);
+
   const linked: Profile = {
     ...google.profile,
-    name: google.isNew ? guest.name : google.profile.name,
+    accountType: "google",
+    email: google.profile.email || user.email,
+    avatarUrl: safeAvatar,
+    name: google.profile.name,
     data: mergeProfileData(google.profile.data, guest.data),
     passwordHash: null,
   };

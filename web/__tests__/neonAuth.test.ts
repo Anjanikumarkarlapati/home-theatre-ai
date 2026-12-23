@@ -106,7 +106,9 @@ describe("neonAuth helpers", () => {
 
     expect(result.copied).toBe(true);
     expect(result.profile.id).toBe("google-user-123");
-    expect(result.profile.name).toBe("Anjani");
+    expect(result.profile.name).toBe("Anjani Kumar");
+    expect(result.profile.accountType).toBe("google");
+    expect(result.profile.email).toBe("anjani@example.com");
     expect(result.profile.passwordHash).toBeNull();
     expect(result.profile.data.ratings["123"]).toBe(5);
     expect(result.profile.data.likes).toContain(123);

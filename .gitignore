@@ -29,3 +29,13 @@ debug.log
 
 # Local Hallmark tool cache (parallel session workbench)
 .hallmark/
+
+# Build outputs, type caches, and heavy generated artifacts
+.next/
+web/.next/
+web/out/
+out/
+*.tsbuildinfo
+docs/shots/
+graphify-out/
+

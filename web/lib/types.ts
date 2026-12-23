@@ -43,15 +43,20 @@ export interface Movie {
   vote_count?: number;
   runtime?: number | null;
   lang_code: string;
+  original_language?: string;
   language?: string;
   media_type?: string;
   genres: string[];
   genre_ids?: number[];
   moods: string[];
   categories: string[];
+  taste_categories?: string[];
+  seasonal_tags?: string[];
   platforms: string[];
   ott_access?: string;
   is_dub?: boolean;
+  is_dubbed?: boolean;
+  dub_lang?: string;
   is_family_safe?: boolean;
   is_lang_verified?: boolean;
   is_new?: boolean;
@@ -69,6 +74,7 @@ export interface Movie {
   real_buzz_mentions?: number;
   entity_id?: string;
   audio_langs?: string[];
+  audio_languages?: string[];
   actions: MovieAction[];
   social: MovieSocial;
   classifier: MovieClassifier;
@@ -87,6 +93,10 @@ export interface CatalogMeta {
   menu: MenuItem[];
   new_arrivals: number[];
   classics_2000s: number[];
+  telugu_dubbed_ml?: number[];
+  telugu_dubbed_ta?: number[];
+  telugu_dubbed_all?: number[];
+  underrated_gems?: number[];
   monthly: Record<string, number[]>;
   classifier_model: Record<string, unknown>;
 }
@@ -144,6 +154,17 @@ export interface CustomMovieItem {
   added_at: number;
 }
 
+export interface PendingShareItem {
+  id: string;
+  url: string;
+  sourceHost: string;
+  rawText?: string;
+  title?: string;
+  extractedCandidate?: string;
+  createdAt: number;
+  note?: string;
+}
+
 export interface ProfileData {
   ratings: Record<string, number>;
   ratingTs: Record<string, number>;
@@ -154,9 +175,12 @@ export interface ProfileData {
   watchlist: number[];
   inProgress?: InProgressEntry[];
   customItems: CustomMovieItem[];
+  pendingShares?: PendingShareItem[];
   addons: string[];
   events: RatingEvent[];
 }
+
+export type ProfileAccountType = "google" | "household" | "guest";
 
 export interface Profile {
   id: string;
@@ -164,6 +188,9 @@ export interface Profile {
   isPrimary: boolean;
   passwordHash: string | null;
   createdAt: number;
+  accountType?: ProfileAccountType;
+  email?: string | null;
+  avatarUrl?: string | null;
   data: ProfileData;
 }
 
@@ -237,8 +264,10 @@ export interface VoiceConfig {
 }
 
 export interface VoiceCommandPayload {
-  type: "voice_query";
+  type: "voice_query" | "share_link";
   query: string;
   ts: number;
   source: "remote" | "agentphone" | "tv";
+  command_id?: string;
+  share_url?: string;
 }

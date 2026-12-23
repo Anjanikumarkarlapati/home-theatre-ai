@@ -1,3 +1,4 @@
+import { matchesLanguageSelection } from "./artworkSegregation";
 import { dedupeCanonicalEntities } from "./canonicalEntity";
 import { matchPlatformFilter, normalizeOttKey } from "./ottPlatforms";
 import {
@@ -217,19 +218,27 @@ export function buildTasteModel(
     bumpMoviePlatforms(mv, 0.25);
   }
 
-  // 7. Recent local behavioral data collection (movie opens & OTT launches)
+  // 7. Recent local behavioral sequence (Meta Reels short-term session momentum)
   const recentEvents = (data.events || []).slice(-60);
+  const recentPositiveWindow = recentEvents.slice(-10);
   for (const ev of recentEvents) {
+    const isUltraRecent = recentPositiveWindow.includes(ev);
+    const seqMultiplier = isUltraRecent ? 1.35 : 1.0;
     if (ev.type === "ott_launch") {
       const plat = typeof ev.meta?.platform === "string" ? ev.meta.platform : "";
       const pk = normalizeOttKey(plat);
       if (pk !== "other") {
-        bump(platformWeights, pk, 0.65 * ratingRecencyWeight(ev.ts, nowMs, "short"));
+        bump(platformWeights, pk, 0.65 * seqMultiplier * ratingRecencyWeight(ev.ts, nowMs, "short"));
       }
-    } else if (ev.type === "movie_open" && ev.item_id > 0 && !negativeIds.has(ev.item_id)) {
+    } else if (
+      (ev.type === "movie_open" || ev.type === "watchlist") &&
+      ev.item_id > 0 &&
+      !negativeIds.has(ev.item_id)
+    ) {
       const mv = moviesById.get(ev.item_id);
       if (!mv) continue;
-      const w = 0.2 * ratingRecencyWeight(ev.ts, nowMs, "short");
+      const baseW = ev.type === "watchlist" ? 0.35 : 0.2;
+      const w = baseW * seqMultiplier * ratingRecencyWeight(ev.ts, nowMs, "short");
       signalCount += 1;
       mv.genres.forEach((g) => bump(genreWeights, g, w));
       mv.moods.forEach((m) => bump(moodWeights, m, w * 1.1));
@@ -402,8 +411,9 @@ function passesActiveFilters(mv: Movie, opts?: RankFilterOptions): boolean {
   if (opts.activePlatform && opts.activePlatform !== "ALL") {
     if (!matchPlatformFilter(mv.platforms, opts.activePlatform)) return false;
   }
-  if (opts.activeLang && opts.activeLang !== "all") {
-    if ((mv.lang_code || "").toLowerCase() !== opts.activeLang) return false;
+  const activeLang = opts.activeLang ?? "all";
+  if (!matchesLanguageSelection(mv, activeLang)) {
+    return false;
   }
   if (opts.activeMood && opts.activeMood !== "ALL") {
     if (!mv.moods.some((m) => m.toLowerCase() === opts.activeMood!.toLowerCase())) return false;

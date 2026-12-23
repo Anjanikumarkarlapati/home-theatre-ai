@@ -344,6 +344,7 @@ LoginRateLimiter = SlidingWindowRateLimiter
 
 login_rate_limiter = SlidingWindowRateLimiter(max_attempts=5, window_seconds=900, namespace="login")
 login_ip_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=900, namespace="login_ip")
+google_auth_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=300, namespace="google_auth")
 pair_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=900, namespace="pair")
 pair_global_rate_limiter = SlidingWindowRateLimiter(max_attempts=60, window_seconds=300, namespace="pair_global")
 pairing_code_rate_limiter = SlidingWindowRateLimiter(max_attempts=10, window_seconds=300, namespace="pairing_code")
@@ -478,6 +479,23 @@ def require_any_principal(
 ) -> Principal:
     """Accept either `at+jwt` or `rmt+jwt` (for remote voice/control routes)."""
     return _resolve_principal(credentials, conn, (ACCESS_TOKEN_TYP, REMOTE_TOKEN_TYP))
+
+
+def is_guest_profile_id(profile_id: str | None) -> bool:
+    """Return True for device-local guest identifiers that must never persist in Neon."""
+    if not profile_id:
+        return True
+    normalized = profile_id.strip().lower()
+    return normalized == "guest" or normalized.startswith("guest-") or normalized.startswith("guest_")
+
+
+def require_central_profile(profile_id: str, principal: Principal | None = None) -> None:
+    """Reject Guest accounts from reading or writing central Neon storage."""
+    if is_guest_profile_id(profile_id) or (principal is not None and (is_guest_profile_id(principal.profile_id) or principal.auth_level == "guest")):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Guest accounts are device-local only and cannot access central Neon storage.",
+        )
 
 
 def require_same_profile(profile_id: str, principal: Principal) -> None:

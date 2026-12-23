@@ -35,56 +35,48 @@ export function TasteHomeShelf({
     <section
       id={hasSignals ? "section-taste-home" : "ht-taste-onboard"}
       data-taste-daily={dailyKey}
-      className="mt-9 border-t border-[#c9a461]/40 pt-5 sm:mt-11 lg:mt-14"
+      className="mt-10 border-t border-white/[0.08] pt-7 sm:mt-12 lg:mt-14"
     >
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-medium text-[#c9a461] tabular-nums">
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums text-[#E50914]">
             <span id="ht-taste-home-count">Daily edit · {picks.length} picks</span>
             {hasSignals && model.anchorMovie && (
               <>
-                <span aria-hidden="true" className="text-[#8f877b]">·</span>
-                <span className="text-[#b5ada0]">
-                  Anchored to {model.anchorMovie.title}
-                </span>
+                <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                <span className="text-[#B3B3B3]">Anchored to {model.anchorMovie.title}</span>
               </>
             )}
           </div>
-          <h2 className="text-lg font-semibold tracking-[-0.015em] text-[#f0ebe1] sm:text-2xl">
+          <h2 className="ht-section-title font-semibold text-white">
             {hasSignals ? "Movies for your taste" : "Top Indian OTT picks to start your taste"}
           </h2>
-          <p className="mt-1 text-xs tabular-nums text-[#8f877b]">
+          <p className="mt-1 text-xs tabular-nums text-[#8C8C8C] sm:text-[13px]">
             {hasSignals
               ? "Refreshes daily 00:00 IST"
-              : "Open, watchlist, or rate any movie 1–5 to personalize your Daily edit and personal picks"}
+              : "Open, save, or rate any movie 1–5 to personalize your Daily edit"}
           </p>
         </div>
 
+        {/* Clean unboxed taste metadata */}
         {model.dnaTags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {model.dnaTags.map((tag) => (
-              <span
-                key={tag}
-                className="rounded-full border border-[#f0ebe1]/10 bg-[#1b1916] px-2.5 py-1 text-xs font-medium text-[#b5ada0]"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
+          <p className="text-xs font-medium text-[#B3B3B3]">
+            {model.dnaTags.join(" · ")}
+          </p>
         )}
       </div>
 
       {picks.length === 0 ? (
         <div
           id="ht-taste-home-empty"
-          className="rounded-xl border border-dashed border-[#f0ebe1]/15 bg-[#1b1916] p-5 text-center"
+          className="rounded-2xl border border-dashed border-white/15 bg-[#181818] p-6 text-center"
         >
-          <p className="text-sm text-[#b5ada0]">No taste matches under current filters.</p>
+          <p className="text-sm text-[#B3B3B3]">No taste matches under current filters.</p>
           <button
             type="button"
             id="ht-taste-home-reset-filters"
             onClick={onResetFilters}
-            className="mt-3 min-h-[44px] rounded-lg bg-[#e66c49] px-4 text-xs font-semibold text-[#0e0d0b]"
+            className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white hover:bg-[#F40612]"
           >
             Reset filters
           </button>
@@ -93,7 +85,7 @@ export function TasteHomeShelf({
         <div
           id="rail-taste_home"
           data-rail-id="rail-taste_home"
-          className="ht-rail-scroll flex gap-3 overflow-x-auto pb-2 pointer-coarse:snap-x pointer-coarse:snap-mandatory scroll-pl-1"
+          className="ht-rail-scroll flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 pt-2 sm:gap-5"
         >
           {picks.map((mv, idx) => (
             <MovieCard
@@ -101,7 +93,6 @@ export function TasteHomeShelf({
               movie={mv}
               preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
-              badge={hasSignals ? "Taste" : "Top Pick"}
               onOpen={(m) => onOpenMovie(m, idx)}
               onDismiss={onDismissMovie}
               onFocusStart={onFocusStart ? (id) => onFocusStart(id, idx) : undefined}

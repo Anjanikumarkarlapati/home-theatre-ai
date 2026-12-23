@@ -3,57 +3,98 @@
 @custom-variant pointer-coarse (@media (pointer: coarse));
 
 @theme {
-  --color-bg-canvas: #0e0d0b;
-  --color-bg-sidebar: #141210;
-  --color-bg-card: #1b1916;
-  --color-bg-elevated: #25221d;
-  --color-border-subtle: rgba(240, 235, 225, 0.1);
-  --color-border-strong: rgba(240, 235, 225, 0.2);
+  /* Semantic Netflix Palette — WCAG AA contrast verified */
+  --color-bg-cinema: #000000;
+  --color-bg-canvas: #141414;
+  --color-bg-sidebar: #0d0d0d;
+  --color-bg-card: #181818;
+  --color-bg-elevated: #232323;
+  --color-bg-hover: #2d2d2d;
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.22);
 
-  --color-text-primary: #f0ebe1;
-  --color-text-secondary: #b5ada0;
-  --color-text-muted: #8f877b;
+  /* Scoped Liquid Glass tokens (active on desktop/tablet/phone, disabled on Smart TV) */
+  --color-glass-surface: rgba(18, 18, 18, 0.74);
+  --color-glass-elevated: rgba(35, 35, 35, 0.78);
+  --color-glass-border: rgba(255, 255, 255, 0.12);
+  --color-glass-specular: rgba(255, 255, 255, 0.18);
 
-  --color-accent-cinema: #e66c49;
-  --color-accent-cinema-hover: #f07e5d;
-  --color-accent-gold: #c9a461;
-  --color-accent-match: #63b58b;
-  --color-focus-ring: #f2d08a;
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #b3b3b3;
+  --color-text-muted: #8c8c8c;
 
-  --font-sans: "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Devanagari", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --color-accent-primary: #e50914;
+  --color-accent-primary-hover: #f40612;
+  --color-accent-positive: #46d369;
+  --color-accent-warning: #f5c518;
+  --color-focus-ring: #e50914;
+
+  /* Native Apple variable SF Pro first + Plus Jakarta Sans + 4 Indic scripts */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root {
-  --bg-canvas: #0e0d0b;
-  --bg-sidebar: #141210;
-  --bg-card: #1b1916;
-  --bg-elevated: #25221d;
-  --border-subtle: rgba(240, 235, 225, 0.1);
-  --border-strong: rgba(240, 235, 225, 0.2);
-  --text-primary: #f0ebe1;
-  --text-secondary: #b5ada0;
-  --text-muted: #8f877b;
-  --accent-cinema: #e66c49;
-  --accent-gold: #c9a461;
-  --accent-match: #63b58b;
-  --focus-ring: #f2d08a;
+  --bg-cinema: #000000;
+  --bg-canvas: #141414;
+  --bg-sidebar: #0d0d0d;
+  --bg-card: #181818;
+  --bg-elevated: #232323;
+  --bg-hover: #2d2d2d;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.22);
 
-  /* Multi-ratio stage & target tokens — never use padding: 5% on TV */
+  --glass-surface: rgba(18, 18, 18, 0.74);
+  --glass-elevated: rgba(35, 35, 35, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-specular: rgba(255, 255, 255, 0.18);
+
+  --text-primary: #ffffff;
+  --text-secondary: #b3b3b3;
+  --text-muted: #8c8c8c;
+
+  --accent-primary: #e50914;
+  --accent-primary-hover: #f40612;
+  --accent-positive: #46d369;
+  --accent-warning: #f5c518;
+  --focus-ring: #e50914;
+
+  /* Apple TV responsive spacing & safe-zone tokens */
   --stage-max-width: 1960px;
   --touch-min-target: 44px;
-  --pointer-min-target: 24px;
+  --pointer-min-target: 32px;
   --tv-min-target: 48px;
   --tv-safe-x: 16px;
   --tv-safe-y: 12px;
-  --hero-min-height: 256px;
+  --hero-min-height: 300px;
+  --poster-card-w: 152px;
+  --still-card-w: 248px;
+
+  /* Apple SwiftUI spring & deceleration motion tokens (compositor-only) */
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-apple-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-apple-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-apple-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --ease-apple-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-apple-smooth: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-apple-bouncy: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+  /* Optical typography scale across Phone -> Tablet -> Laptop -> Smart TV */
+  --text-scale-factor: 1;
+  --type-hero: clamp(1.75rem, 3.8vw, 3rem);
+  --type-section: clamp(1.125rem, 1.8vw, 1.5rem);
+  --type-body: 0.9375rem;
+  --type-caption: 0.8125rem;
 }
 
 @media (min-width: 768px) {
   :root {
-    --tv-safe-x: 24px;
-    --tv-safe-y: 16px;
-    --hero-min-height: 312px;
+    --tv-safe-x: 28px;
+    --tv-safe-y: 20px;
+    --hero-min-height: 360px;
+    --poster-card-w: 174px;
+    --still-card-w: 280px;
+    --type-body: 1rem;
   }
 }
 
@@ -61,27 +102,34 @@
   :root {
     --tv-safe-x: max(36px, 3.2vw);
     --tv-safe-y: 24px;
-    --hero-min-height: 336px;
+    --hero-min-height: 392px;
+    --poster-card-w: 184px;
+    --still-card-w: 296px;
   }
 }
 
 @media (min-width: 1280px) {
   :root {
-    --tv-safe-x: 44px;
-    --tv-safe-y: 28px;
-    --hero-min-height: 360px;
+    --tv-safe-x: 48px;
+    --tv-safe-y: 24px;
+    --hero-min-height: 440px;
+    --poster-card-w: 194px;
+    --still-card-w: 316px;
   }
 }
 
 @media (min-width: 1920px) {
   :root {
     --tv-safe-x: 64px;
-    --tv-safe-y: 44px;
-    --hero-min-height: 392px;
+    --tv-safe-y: 40px;
+    --hero-min-height: 500px;
+    --poster-card-w: 208px;
+    --still-card-w: 344px;
+    --type-body: 1.0625rem;
   }
 }
 
-/* Ultrawide 21:9 & 32:9 monitors — center stage cleanly at 1960px */
+/* Ultrawide 21:9, 32:9 & 5K Studio Displays */
 @media (min-width: 2100px) {
   :root {
     --stage-max-width: 1960px;
@@ -89,25 +137,54 @@
   }
 }
 
-/* 4:3 tablets and square-ish foldables — tighten vertical hero height */
+/* 4:3 tablets and square-ish foldables */
 @media (max-aspect-ratio: 4/3) and (min-width: 768px) {
   :root {
-    --hero-min-height: 284px;
+    --hero-min-height: 324px;
   }
 }
 
-/* Explicit Smart TV 10-foot overscan safe zones (720p -> 64x36, 1080p/4K -> 80x60) */
+/* Dynamic Text Scale presets (Standard / Large / Easy Mode) */
+[data-text-scale="large"] {
+  font-size: 108%;
+}
+
+[data-text-scale="easy"],
+.easy-mode {
+  font-size: 116%;
+}
+
+.easy-mode button,
+.easy-mode a[role="button"],
+[data-text-scale="easy"] button,
+[data-text-scale="easy"] a[role="button"] {
+  min-height: 52px;
+}
+
+/* Smart TV 10-foot overscan safe zones & Apple tvOS optical typography (>=18px floor) */
 .ht-tv-mode {
+  --bg-canvas: #000000;
   --tv-safe-x: 64px;
   --tv-safe-y: 36px;
-  --hero-min-height: 340px;
+  --hero-min-height: 460px;
+  --poster-card-w: 204px;
+  --still-card-w: 344px;
+  --type-hero: clamp(2.75rem, 3.8vw, 4rem);
+  --type-section: clamp(1.75rem, 2.2vw, 2.125rem);
+  --type-body: 1.25rem;
+  --type-caption: 1.125rem;
+  background-color: #000000;
 }
 
 @media (min-width: 1920px) {
   .ht-tv-mode {
-    --tv-safe-x: 80px;
-    --tv-safe-y: 60px;
-    --hero-min-height: 400px;
+    --tv-safe-x: 88px;
+    --tv-safe-y: 54px;
+    --hero-min-height: 520px;
+    --poster-card-w: 224px;
+    --still-card-w: 376px;
+    --type-body: 1.375rem;
+    --type-caption: 1.125rem;
   }
 }
 
@@ -116,19 +193,29 @@
   min-height: var(--tv-min-target);
 }
 
-.ht-tv-mode #ht-hero .text-xs {
-  font-size: 14px;
-  line-height: 1.4;
+.ht-tv-mode #ht-hero .text-xs,
+.ht-tv-mode .ht-card-meta {
+  font-size: 18px;
+  line-height: 1.35;
 }
 
 .ht-tv-mode #ht-hero button {
-  min-height: 56px;
-  font-size: 16px;
+  min-height: 54px;
+  font-size: 18px;
+}
+
+.ht-tv-mode .ht-card-title {
+  font-size: 20px;
+  line-height: 1.28;
+}
+
+.ht-tv-mode main h2.ht-section-title {
+  font-size: var(--type-section);
 }
 
 html {
-  scroll-padding-top: 24px;
-  scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  scroll-padding-top: 84px;
+  scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom));
 }
 
 html,
@@ -137,11 +224,81 @@ body {
   color: var(--text-primary);
   overflow-x: clip;
   max-width: 100vw;
-  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-/* Container query scope for responsive hero and card rails */
+.ht-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Scoped Liquid Glass materials (Desktop, Tablet & Phone) ───────────────── */
+.ht-glass {
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+}
+
+.ht-glass-elevated {
+  background-color: var(--glass-elevated);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  backdrop-filter: blur(24px) saturate(190%);
+  border-color: var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+/* Smart TV 10-foot GPU 60fps guardrail + user Reduce Transparency setting */
+.ht-tv-mode .ht-glass,
+.ht-tv-mode .ht-glass-elevated,
+[data-reduce-transparency="true"] .ht-glass,
+[data-reduce-transparency="true"] .ht-glass-elevated {
+  background-color: #0d0d0d !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none;
+}
+
+.ht-tv-mode .ht-glass-elevated,
+[data-reduce-transparency="true"] .ht-glass-elevated {
+  background-color: #181818 !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ht-glass,
+  .ht-glass-elevated {
+    background-color: #0d0d0d !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none;
+  }
+
+  .ht-glass-elevated {
+    background-color: #181818 !important;
+  }
+}
+
+/* Adaptive scroll-edge dissolve mask under sticky glass top bars */
+.ht-scroll-edge-top::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 20px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(20, 20, 20, 0.65), transparent);
+}
+
+.ht-tv-mode .ht-scroll-edge-top::after {
+  display: none;
+}
+
+/* Container query scope for responsive hero */
 .ht-hero-container {
   container-type: inline-size;
 }
@@ -150,18 +307,149 @@ body {
   isolation: isolate;
 }
 
-@media (min-width: 768px) {
-  .ht-hero-content {
-    padding-top: clamp(2rem, 4.2vw, 4rem);
-    padding-bottom: clamp(2rem, 4.2vw, 4rem);
+/* Zero-cost ambient hero glow (replaces expensive 46px full-bleed GPU blur) */
+.ht-hero-bleed {
+  position: absolute;
+  inset: -16px -24px -36px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.28;
+  background: radial-gradient(
+    ellipse 70% 62% at 62% 28%,
+    rgba(229, 9, 20, 0.26) 0%,
+    rgba(35, 35, 35, 0.14) 46%,
+    transparent 78%
+  );
+  transition: opacity 420ms var(--ease-apple-smooth);
+}
+
+.ht-tv-mode .ht-hero-bleed {
+  opacity: 0.2;
+}
+
+@keyframes ht-hero-fade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
+.ht-hero-crossfade {
+  animation: ht-hero-fade 460ms var(--ease-apple-smooth) both;
+}
+
+@keyframes ht-modal-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.ht-modal-in {
+  animation: ht-modal-enter 260ms var(--ease-apple-smooth) both;
+}
+
+@keyframes ht-sheet-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 32px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ht-sheet-in {
+  animation: ht-sheet-up 320ms var(--ease-apple-smooth) both;
+}
+
+@keyframes ht-view-dissolve {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ht-view-enter {
+  animation: ht-view-dissolve 180ms var(--ease-apple-snappy) both;
+}
+
+@keyframes ht-pop-confirm {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.ht-pop-active {
+  animation: ht-pop-confirm 240ms var(--ease-apple-bouncy);
+}
+
+@keyframes ht-voice-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.ht-voice-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 2px solid rgba(229, 9, 20, 0.85);
+  pointer-events: none;
+  animation: ht-voice-ring 1.35s var(--ease-apple-smooth) infinite;
+}
+
 .ht-hero-title {
-  letter-spacing: -0.025em;
+  font-size: var(--type-hero);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
   text-wrap: balance;
 }
 
+.ht-section-title {
+  font-size: var(--type-section);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+@media (min-width: 768px) {
+  .ht-hero-content {
+    padding-top: clamp(2.5rem, 4.5vw, 4.25rem);
+    padding-bottom: clamp(2rem, 3.8vw, 3.5rem);
+  }
+}
+
+/* Tablet Landscape two-pane detail split */
 @media (min-width: 1024px) and (max-width: 1279px) and (orientation: landscape) {
   .ht-detail-backdrop {
     padding: 24px;
@@ -169,10 +457,10 @@ body {
 
   .ht-detail-panel {
     display: grid;
-    width: min(100%, 1100px);
+    width: min(100%, 1120px);
     max-width: none;
     max-height: 88dvh;
-    grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+    grid-template-columns: minmax(300px, 0.82fr) minmax(0, 1.18fr);
     grid-template-rows: minmax(0, 1fr);
     overflow: hidden;
   }
@@ -193,13 +481,15 @@ body {
     grid-row: 1;
     max-height: 88dvh;
     overflow-y: auto;
-    padding-bottom: 24px;
+    padding-bottom: 28px;
   }
 }
 
+/* Smart TV full-screen cinema detail view */
 .ht-tv-mode .ht-detail-backdrop {
   align-items: stretch;
   padding: var(--tv-safe-y) var(--tv-safe-x);
+  background-color: #000000;
 }
 
 .ht-tv-mode .ht-detail-panel {
@@ -207,10 +497,11 @@ body {
   width: 100%;
   max-width: none;
   max-height: none;
-  grid-template-columns: minmax(340px, 0.9fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(360px, 0.9fr) minmax(0, 1.1fr);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
-  border-radius: 1rem;
+  border-radius: 1.5rem;
+  background-color: #181818;
 }
 
 .ht-tv-mode .ht-detail-handle {
@@ -229,36 +520,23 @@ body {
   grid-row: 1;
   max-height: 100%;
   overflow-y: auto;
-  padding: 2rem;
+  padding: 2.5rem;
 }
 
 .ht-tv-mode #ht-modal-title {
-  font-size: clamp(2rem, 3vw, 3rem);
+  font-size: clamp(2.25rem, 3.2vw, 3.25rem);
+  line-height: 1.08;
 }
 
 .ht-tv-mode .ht-detail-content > p {
-  font-size: 1rem;
+  font-size: 1.25rem;
+  line-height: 1.5;
 }
 
-.ht-tv-mode main h2 {
-  font-size: clamp(1.625rem, 2vw, 2rem);
-  line-height: 1.2;
-}
-
-.ht-tv-mode .ht-card h3 {
-  font-size: 1rem;
-  line-height: 1.3;
-}
-
-.ht-tv-mode .ht-card .text-xs,
-.ht-tv-mode .ht-card p {
-  font-size: 14px;
-  line-height: 1.35;
-}
-
+/* Tablet portrait falls back cleanly to bottom nav & bottom-sheet detail */
 @media (min-width: 768px) and (max-width: 1279px) and (orientation: portrait) {
-  #ht-sidebar {
-    display: none;
+  .ht-desktop-topbar {
+    display: none !important;
   }
 
   #ht-bottom-nav {
@@ -267,10 +545,6 @@ body {
 
   .ht-mobile-header {
     display: flex;
-  }
-
-  .ht-mobile-tools {
-    display: block;
   }
 
   main {
@@ -286,68 +560,264 @@ body {
     width: 100%;
     max-width: none;
     max-height: 92dvh;
-    border-radius: 1rem 1rem 0 0;
+    border-radius: 1.5rem 1.5rem 0 0;
   }
 }
 
 @container (max-width: 520px) {
   .ht-hero-title {
-    font-size: 1.5rem;
-    line-height: 1.15;
+    font-size: 1.75rem;
+    line-height: 1.12;
   }
 }
 
 @container (min-width: 521px) and (max-width: 820px) {
   .ht-hero-title {
-    font-size: 2rem;
-    line-height: 1.12;
+    font-size: 2.25rem;
+    line-height: 1.09;
   }
 }
 
 @container (min-width: 821px) {
   .ht-hero-title {
-    font-size: 2.35rem;
-    line-height: 1.08;
+    font-size: clamp(2.4rem, 3.6vw, 3.25rem);
+    line-height: 1.06;
   }
 }
 
-/* 10-foot GPU 60 fps discipline: zero backdrop-filter blur anywhere */
-*,
-*::before,
-*::after {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+/* Below-the-fold rendering isolation across 1,350+ titles (0 VRAM thrash) */
+.ht-rail-cv {
+  content-visibility: auto;
+  contain: layout style;
+  contain-intrinsic-size: 0 370px;
 }
 
-/* High-contrast TV D-pad focus ring with overscan clearance */
+/* ── Apple TV Modality-Isolated Focus, Cursor & Touch Motion System ─────────── */
 :focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 3px;
+  outline: 2.5px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(229, 9, 20, 0.92);
 }
 
+/* Resting card: ZERO global will-change and ZERO box-shadow animation */
+.ht-card-focus {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --sheen-x: 50%;
+  --sheen-y: 25%;
+  contain: layout style;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: transform 180ms var(--ease-apple-snappy);
+}
+
+/* Compositor-only soft elevation halo (animates opacity only — zero shadow repaint!) */
+.ht-card-halo {
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(229, 9, 20, 0.88), 0 20px 36px rgba(0, 0, 0, 0.72);
+  transition: opacity 160ms var(--ease-apple-snappy);
+  z-index: 2;
+}
+
+/* Overhead radial specular sheen layer (compositor opacity only) */
+.ht-card-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--sheen-x, 50%) var(--sheen-y, 25%),
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.06) 34%,
+    transparent 68%
+  );
+  transition: opacity 180ms var(--ease-apple-quart);
+}
+
+/* Caption shifts gently clear of the elevated poster when focused on TV/keyboard */
+.ht-card-caption {
+  transition: transform 180ms var(--ease-apple-snappy), opacity 160ms var(--ease-apple-quart);
+}
+
+/* D-Pad / Keyboard Focus (Unmistakable 10-foot clarity) */
 .ht-card-focus:focus-visible {
-  transform: translate3d(0, -3px, 0);
-  outline: 4px solid var(--focus-ring);
-  outline-offset: 3px;
+  will-change: transform;
+  transform: translate3d(0, -6px, 0) scale(1.065);
+  outline: none;
+  box-shadow: none;
   z-index: 20;
 }
 
-/* Hide scrollbars cleanly on horizontal rails */
+.ht-card-focus:focus-visible .ht-card-halo {
+  opacity: 1;
+}
+
+.ht-card-focus:focus-visible .ht-card-sheen {
+  opacity: 0.88;
+}
+
+.ht-card-focus:focus-visible .ht-card-caption {
+  transform: translate3d(0, 4px, 0);
+}
+
+/* Subtle directional micro-impulse when stepping left/right on TV remote */
+[data-input-mode="dpad"][data-nav-dir="right"] .ht-card-focus:focus-visible {
+  transform: perspective(1000px) rotateY(1.5deg) translate3d(0, -6px, 0) scale(1.065);
+}
+
+[data-input-mode="dpad"][data-nav-dir="left"] .ht-card-focus:focus-visible {
+  transform: perspective(1000px) rotateY(-1.5deg) translate3d(0, -6px, 0) scale(1.065);
+}
+
+/* Rapid D-pad repeat Fast Scrub Mode (<160ms repeat): instant crisp settle, zero lag */
+[data-focus-velocity="fast"] .ht-card-focus {
+  transition-duration: 60ms;
+}
+
+[data-focus-velocity="fast"] .ht-card-focus:focus-visible {
+  transform: translate3d(0, -3px, 0) scale(1.045);
+}
+
+[data-focus-velocity="fast"] .ht-card-focus:focus-visible .ht-card-sheen {
+  opacity: 0;
+}
+
+/* D-pad / Click press detent */
+.ht-card-focus:active {
+  transform: translate3d(0, -2px, 0) scale(0.97);
+  transition-duration: 90ms;
+}
+
+/* Laptop & Desktop fine-pointer 3D tilt + gliding specular sheen + hover actions */
+@media (hover: hover) and (pointer: fine) {
+  .ht-card-focus:hover {
+    will-change: transform;
+    transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translate3d(0, -5px, 0) scale(1.045);
+    z-index: 15;
+  }
+
+  .ht-card-focus:hover .ht-card-sheen {
+    opacity: 0.92;
+  }
+
+  .ht-card-focus:hover .ht-card-hover-actions {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  /* Magnetic fine-pointer control shift */
+  .ht-magnetic {
+    --mag-x: 0px;
+    --mag-y: 0px;
+    transform: translate3d(var(--mag-x), var(--mag-y), 0);
+    transition:
+      transform 140ms var(--ease-apple-quart),
+      background-color 140ms var(--ease-apple-quart),
+      border-color 140ms var(--ease-apple-quart),
+      color 140ms var(--ease-apple-quart);
+  }
+}
+
+.ht-card-hover-actions {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  transition: opacity 150ms var(--ease-apple-snappy), transform 150ms var(--ease-apple-snappy);
+}
+
+/* Mobile & Tablet touch press feedback (zero sticky hover) */
+@media (hover: none) and (pointer: coarse) {
+  .ht-card-focus:active {
+    transform: scale(0.96);
+    transition-duration: 100ms;
+    transition-timing-function: var(--ease-apple-snappy);
+  }
+}
+
+/* Apple TV avatar focus/hover lift on Profile Gate (targeted GPU promotion) */
+.ht-avatar-card {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --sheen-x: 50%;
+  --sheen-y: 25%;
+  transition: transform 200ms var(--ease-apple-snappy);
+}
+
+.ht-avatar-card:focus-visible {
+  will-change: transform;
+  transform: translate3d(0, -6px, 0) scale(1.07);
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px #e50914, 0 22px 42px rgba(0, 0, 0, 0.82);
+}
+
+.ht-avatar-card:focus-visible .ht-card-sheen {
+  opacity: 0.85;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ht-avatar-card:hover {
+    will-change: transform;
+    transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translate3d(0, -5px, 0) scale(1.055);
+  }
+
+  .ht-avatar-card:hover .ht-card-sheen {
+    opacity: 0.95;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .ht-avatar-card:active {
+    transform: scale(0.95);
+    transition-duration: 100ms;
+  }
+}
+
+/* Horizontal rail scroll with gentle proximity snap and hidden scrollbar */
 .ht-rail-scroll {
   scrollbar-width: none;
   -ms-overflow-style: none;
+  scroll-padding-inline: var(--tv-safe-x);
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
 }
 .ht-rail-scroll::-webkit-scrollbar {
   display: none;
 }
 
-/* Easy Mode scaling for TV seniors/accessibility */
-.easy-mode {
-  font-size: 112%;
+/* Subtle cinema spotlight vignette for Apple TV Profile/Login Gate */
+.ht-gate-canvas {
+  background-color: #000000;
+  background-image: radial-gradient(
+    ellipse 75% 55% at 50% 18%,
+    rgba(229, 9, 20, 0.16) 0%,
+    rgba(20, 20, 20, 0.92) 48%,
+    #000000 100%
+  );
 }
-.easy-mode button,
-.easy-mode a[role="button"] {
-  min-height: 54px;
+
+/* User Reduce Motion toggle + OS prefers-reduced-motion */
+[data-reduce-motion="true"] *,
+[data-reduce-motion="true"] *::before,
+[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 120ms !important;
+  scroll-behavior: auto !important;
+}
+
+[data-reduce-motion="true"] .ht-card-focus,
+[data-reduce-motion="true"] .ht-card-focus:hover,
+[data-reduce-motion="true"] .ht-card-focus:focus-visible,
+[data-reduce-motion="true"] .ht-card-focus:active,
+[data-reduce-motion="true"] .ht-avatar-card:hover,
+[data-reduce-motion="true"] .ht-avatar-card:focus-visible,
+[data-reduce-motion="true"] .ht-magnetic {
+  transform: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -358,5 +828,16 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .ht-card-focus,
+  .ht-card-focus:hover,
+  .ht-card-focus:focus-visible,
+  .ht-card-focus:active,
+  .ht-avatar-card:hover,
+  .ht-avatar-card:focus-visible,
+  .ht-avatar-card:active,
+  .ht-magnetic {
+    transform: none !important;
   }
 }

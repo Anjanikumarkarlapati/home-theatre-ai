@@ -5,6 +5,7 @@ import {
   createEmptyProfileData,
   createProfile,
   importProfileJson,
+  loadProfiles,
   migrateAnjaniToPrimary,
   parseRatingsCsv,
   toggleProfileListId,
@@ -270,5 +271,35 @@ describe("profileStore invariants", () => {
     expect(imported?.ratings).toEqual({ "10": 5, "13": 2 });
     expect(imported?.ratingTs).toEqual({ "10": 1700000000000 });
     expect(imported?.likes).toEqual([1, 3]);
+  });
+
+  it("falls back to default primary profile when localStorage throws SecurityError", () => {
+    const prevWin = (globalThis as unknown as { window?: unknown }).window;
+    const securityErr = new Error("Storage disabled");
+    securityErr.name = "SecurityError";
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      localStorage: {
+        getItem: () => {
+          throw securityErr;
+        },
+        setItem: () => {
+          throw securityErr;
+        },
+        removeItem: () => {
+          throw securityErr;
+        },
+      },
+    };
+    try {
+      const profiles = loadProfiles();
+      expect(profiles.length).toBeGreaterThanOrEqual(1);
+      expect(profiles[0].id).toBe(PRIMARY_PROFILE_ID);
+    } finally {
+      if (prevWin === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window?: unknown }).window = prevWin;
+      }
+    }
   });
 });

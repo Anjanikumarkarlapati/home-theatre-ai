@@ -1,10 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { memo, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import {
+  formatDubbedLabel,
+  resolveMovieArtwork,
+  type MovieDerivedEntry,
+} from "@/lib/artworkSegregation";
+import {
   formatAccessType,
-  isSafeHttpsUrl,
   normalizeOttKey,
   resolveMovieOttActions,
 } from "@/lib/ottPlatforms";
@@ -12,165 +16,311 @@ import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
 } from "@/lib/outlierDetector";
+import { useCardParallax } from "@/lib/useApplePhysics";
 import type { Movie } from "@/lib/types";
+
+export type MovieCardVariant = "poster" | "landscape";
 
 interface MovieCardProps {
   movie: Movie;
+  variant?: MovieCardVariant;
+  rankNumber?: number;
+  derived?: MovieDerivedEntry;
   preferredPlatform?: string;
   userRating?: number;
+  inWatchlist?: boolean;
   subtitle?: string;
   badge?: string;
+  showProgress?: boolean;
+  fluidWidth?: boolean;
   onOpen: (movie: Movie) => void;
+  onQuickToggleWatchlist?: (movie: Movie) => void;
   onQuickRate?: (movie: Movie, stars: number) => void;
   onDismiss?: (movie: Movie) => void;
   onFocusStart?: (movieId: number) => void;
   onFocusEnd?: (movieId: number) => void;
 }
 
-export function MovieCard({
+/**
+ * Apple TV media card implementing Artwork Tiers 2, 3, and 4:
+ * - Tier 2 ("landscape" 16:9): Continue Watching Still Frame with ambient pillarbox fallback
+ * - Tier 3 ("poster" 2:3): Theatrical poster discovery card with unboxed caption below
+ * - Tier 4 (rankNumber): Editorial Top Chart numeral paired with 2:3 poster
+ * Modality-isolated GPU-only animations (cached-rect cursor tilt, TV dual halo, touch compress).
+ */
+function MovieCardInner({
   movie,
+  variant = "poster",
+  rankNumber,
+  derived,
   preferredPlatform,
   userRating,
+  inWatchlist = false,
   subtitle,
-  badge,
+  showProgress = false,
+  fluidWidth = false,
   onOpen,
+  onQuickToggleWatchlist,
   onDismiss,
   onFocusStart,
   onFocusEnd,
 }: MovieCardProps) {
   const [posterFailed, setPosterFailed] = useState(false);
-  const rawPoster = movie.poster_url || movie.backdrop_url || "";
-  const poster = isSafeHttpsUrl(rawPoster) ? rawPoster.trim() : "";
-  const trendBadge = movie.social?.trend_badge;
-  const ott = assessIndianOttAvailability(movie, preferredPlatform);
+  const parallax = useCardParallax<HTMLButtonElement>(variant === "landscape" ? 3.5 : 4.5);
+
+  const isLandscape = variant === "landscape";
+  const tier = isLandscape ? "still_frame" : rankNumber ? "chart_poster" : "theatrical_poster";
+  const artwork = resolveMovieArtwork(movie, tier, false);
+
+  const ott = derived && !preferredPlatform
+    ? {
+        availableInIndia: derived.availableInIndia,
+        primaryPlatform: derived.primaryOtt,
+        primaryShortLabel: derived.primaryOtt,
+        message: derived.availabilityMessage,
+      }
+    : assessIndianOttAvailability(movie, preferredPlatform);
+
   const primaryAction = ott.availableInIndia
     ? resolveMovieOttActions(movie).find(
         (action) => normalizeOttKey(action.platform) === normalizeOttKey(ott.primaryPlatform || "")
       )
     : null;
   const accessType = formatAccessType(primaryAction?.access);
+  const dubLabel = derived ? derived.dubLabel : formatDubbedLabel(movie);
+
+  const widthStyle = fluidWidth
+    ? undefined
+    : {
+        width: isLandscape ? "var(--still-card-w)" : "var(--poster-card-w)",
+      };
+
+  const progressPct = showProgress ? 28 + ((Math.abs(movie.id) * 17) % 52) : 0;
+  const initials = movie.title
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] || "")
+    .join("")
+    .toUpperCase();
 
   return (
-    <div className="group/card relative w-[148px] shrink-0 snap-start sm:w-[168px] lg:w-[184px]">
-      <button
-        type="button"
-        data-movie-id={movie.id}
-        data-focus-group="rail"
-        data-indian-ott={ott.availableInIndia ? ott.primaryShortLabel || "yes" : "unavailable"}
-        onClick={() => onOpen(movie)}
-        onFocus={() => onFocusStart?.(movie.id)}
-        onBlur={() => onFocusEnd?.(movie.id)}
-        onMouseEnter={() => onFocusStart?.(movie.id)}
-        onMouseLeave={() => onFocusEnd?.(movie.id)}
-        className="ht-card ht-card-focus flex h-full w-full flex-col overflow-hidden rounded-xl border border-[#f0ebe1]/8 bg-[#1b1916] text-left transition-[transform,border-color] duration-150 hover:border-[#e66c49]/65"
-      >
-        <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#25221d]">
-          {poster && !posterFailed ? (
-            <>
-              <img
-                src={poster}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                onError={() => setPosterFailed(true)}
-                className="h-full w-full object-cover"
-              />
+    <div
+      className={`group/card relative shrink-0 snap-start ${fluidWidth ? "w-full" : ""} ${
+        rankNumber ? "flex items-end gap-1.5" : ""
+      }`}
+      style={widthStyle}
+    >
+      {rankNumber && (
+        <span
+          aria-hidden="true"
+          className="ht-tabular pointer-events-none select-none pb-12 text-[52px] font-bold leading-none tracking-[-0.06em] text-white/22 sm:text-[64px]"
+        >
+          {rankNumber}
+        </span>
+      )}
+
+      <div className="relative min-w-0 flex-1">
+        <button
+          type="button"
+          data-movie-id={movie.id}
+          data-rail-item="true"
+          data-card-variant={variant}
+          data-artwork-tier={tier}
+          data-focus-group="rail"
+          data-indian-ott={ott.availableInIndia ? ott.primaryShortLabel || "yes" : "unavailable"}
+          onClick={() => onOpen(movie)}
+          onFocus={() => onFocusStart?.(movie.id)}
+          onBlur={() => onFocusEnd?.(movie.id)}
+          onMouseEnter={() => onFocusStart?.(movie.id)}
+          onMouseLeave={() => onFocusEnd?.(movie.id)}
+          onPointerEnter={parallax.onPointerEnter}
+          onPointerMove={parallax.onPointerMove}
+          onPointerLeave={parallax.onPointerLeave}
+          className="ht-card ht-card-focus relative flex h-full w-full flex-col rounded-[14px] text-left"
+        >
+          {/* Artwork tile with locked aspect ratio & zero layout shift */}
+          <div
+            className={`relative w-full overflow-hidden rounded-[12px] bg-[#181818] ring-1 ring-white/[0.08] ${artwork.aspectClass}`}
+          >
+            {/* Compositor-only TV dual focus halo */}
+            <div aria-hidden="true" className="ht-card-halo" />
+
+            {artwork.src && !posterFailed ? (
+              artwork.needsPillarbox ? (
+                /* Real Apple TV aspect-mismatch fallback: ambient pillarbox, zero stretching */
+                <div className="relative flex h-full w-full items-center justify-center bg-[#101012]">
+                  <img
+                    src={artwork.src}
+                    alt={movie.title}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setPosterFailed(true)}
+                    className="h-full w-auto max-w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <img
+                  src={artwork.src}
+                  alt={movie.title}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() => setPosterFailed(true)}
+                  className={`h-full w-full object-cover ${artwork.objectPosition}`}
+                />
+              )
+            ) : (
+              /* Clean typographic monogram poster fallback */
+              <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#232323] to-[#141414] p-4 text-center">
+                <span className="ht-tabular text-2xl font-bold tracking-tight text-white/30">
+                  {initials || "HT"}
+                </span>
+                <span className="mt-2 line-clamp-2 text-xs font-semibold text-white">
+                  {movie.title}
+                </span>
+                <span className="ht-tabular mt-1 text-[11px] text-[#8C8C8C]">{movie.year}</span>
+              </div>
+            )}
+
+            {/* Subtle bottom contrast scrim on 16:9 Continue Watching Still Frames */}
+            {isLandscape && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#0e0d0b]/75 to-transparent"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/84 via-black/32 to-transparent"
               />
-            </>
-          ) : (
-            <div className="flex h-full w-full items-center justify-center p-3 text-center text-sm font-medium text-[#b5ada0]">
-              {movie.title}
-            </div>
-          )}
-          {badge && (
-            <span className="absolute left-2 top-2 rounded-md bg-[#0e0d0b]/92 px-2 py-0.5 text-xs font-semibold text-[#f2d08a]">
-              {badge}
-            </span>
-          )}
-          {trendBadge === "rising" && (
-            <span
-              title="Rising this week"
-              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-xs font-bold text-[#63b58b]"
-            >
-              ▲ Rising
-            </span>
-          )}
-          {trendBadge === "falling" && (
-            <span
-              title="Cooling down"
-              className="absolute bottom-2 left-2 rounded-md bg-[#0e0d0b]/92 px-1.5 py-0.5 text-xs font-bold text-[#b5ada0]"
-            >
-              ▼ Cooling
-            </span>
-          )}
-          {userRating && userRating > 0 && (
-            <span className="absolute right-2 top-2 rounded-md bg-[#e66c49] px-1.5 py-0.5 text-xs font-bold text-[#0e0d0b]">
-              {userRating}★
-            </span>
-          )}
-        </div>
+            )}
 
-        <div className="flex flex-1 flex-col justify-between p-2.5">
-          <div>
-            <h3 className="line-clamp-1 text-sm font-semibold text-[#f0ebe1]">
+            {/* Overhead radial specular sheen */}
+            <div aria-hidden="true" className="ht-card-sheen" />
+
+            {/* Embedded progress bar on Continue Watching cards */}
+            {showProgress && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-3 bottom-3 h-1 overflow-hidden rounded-full bg-white/25"
+              >
+                <div
+                  className="h-full rounded-full bg-[#E50914]"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            )}
+
+            {isLandscape && ott.availableInIndia && ott.primaryPlatform && (
+              <div className="pointer-events-none absolute bottom-6 left-3 flex items-center gap-1.5 text-xs font-medium text-white/95 drop-shadow">
+                <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
+                <span className="truncate">{ott.primaryShortLabel}</span>
+              </div>
+            )}
+
+            {userRating && userRating > 0 && (
+              <span className="ht-tabular absolute right-2 top-2 rounded-md bg-[#E50914] px-1.5 py-0.5 text-xs font-bold text-white shadow">
+                {userRating}★
+              </span>
+            )}
+          </div>
+
+          {/* Clean unboxed Apple TV metadata caption strictly below artwork */}
+          <div className="ht-card-caption mt-2.5 flex flex-1 flex-col px-0.5">
+            <h3 className="ht-card-title line-clamp-1 text-[14px] font-semibold tracking-[-0.01em] text-white sm:text-[15px]">
               {movie.title}
             </h3>
-            <div className="mt-1 flex items-center gap-1 text-xs text-[#b5ada0]">
-              <span>{movie.year}</span>
-              {movie.score && (
+
+            <div className="ht-card-meta mt-0.5 flex items-center gap-1.5 text-xs text-[#B3B3B3]">
+              <span className="ht-tabular">{showProgress ? "Resume" : movie.year}</span>
+              {showProgress && movie.runtime ? (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#63b58b]">{movie.score.split(" ")[0]}</span>
+                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span className="ht-tabular">{movie.runtime} min</span>
+                </>
+              ) : (
+                movie.score && (
+                  <>
+                    <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                    <span className="ht-tabular font-medium text-[#46D369]">
+                      {movie.score.split(" ")[0]}
+                    </span>
+                  </>
+                )
+              )}
+              {!dubLabel && (
+                <>
+                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span className="uppercase">{movie.lang_code}</span>
                 </>
               )}
-              <span aria-hidden="true">·</span>
-              <span className="uppercase">{movie.lang_code}</span>
             </div>
 
-            {ott.availableInIndia && ott.primaryPlatform ? (
-              <>
-                <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#f0ebe1]/90">
+            {dubLabel && (
+              <p className="ht-card-meta mt-0.5 line-clamp-1 text-xs font-medium text-white/80">
+                {dubLabel}
+              </p>
+            )}
+
+            {!isLandscape &&
+              (ott.availableInIndia && ott.primaryPlatform ? (
+                <div className="ht-card-meta mt-1 flex items-center gap-1.5 text-xs text-[#B3B3B3]">
                   <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
-                  <span className="min-w-0 truncate">{ott.primaryShortLabel}</span>
+                  <span className="min-w-0 truncate text-white/85">{ott.primaryShortLabel}</span>
+                  {accessType && (
+                    <span className="hidden truncate text-[#8C8C8C] sm:inline">· {accessType}</span>
+                  )}
                 </div>
-                <p className="mt-0.5 text-xs leading-snug text-[#8f877b]">
-                  {accessType ? `Offer: ${accessType}` : "Offer type not confirmed"}
+              ) : (
+                <p
+                  className="ht-card-meta mt-1 line-clamp-1 text-xs font-medium text-[#F5C518]"
+                  data-ott-unavailable="true"
+                >
+                  {INDIAN_OTT_UNAVAILABLE_MSG}
                 </p>
-              </>
-            ) : (
-              <p
-                className="mt-1.5 text-xs leading-snug font-medium text-[#f2d08a]"
-                data-ott-unavailable="true"
-              >
-                {INDIAN_OTT_UNAVAILABLE_MSG}
+              ))}
+
+            {subtitle && subtitle !== INDIAN_OTT_UNAVAILABLE_MSG && (
+              <p className="ht-card-meta mt-1 line-clamp-1 text-xs text-[#8C8C8C]">
+                {subtitle}
               </p>
             )}
           </div>
-          {subtitle && subtitle !== INDIAN_OTT_UNAVAILABLE_MSG && (
-            <p className="mt-1.5 line-clamp-2 text-xs leading-snug text-[#b5ada0]">
-              {subtitle}
-            </p>
-          )}
-        </div>
-      </button>
-
-      {onDismiss && (
-        <button
-          type="button"
-          aria-label={`Not interested in ${movie.title}`}
-          title="Not interested"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDismiss(movie);
-          }}
-          className="absolute right-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b]/85 text-sm font-bold text-[#f0ebe1] opacity-0 transition-opacity hover:border-[#e66c49] hover:text-[#f07e5d] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-80"
-        >
-          ×
         </button>
-      )}
+
+        {/* Progressive desktop hover quick-action cluster (zero clutter at rest) */}
+        {onQuickToggleWatchlist && (
+          <button
+            type="button"
+            aria-label={inWatchlist ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
+            title={inWatchlist ? "In My List" : "Add to My List"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickToggleWatchlist(movie);
+            }}
+            className={`ht-card-hover-actions absolute left-2 top-2 z-10 hidden h-8 w-8 items-center justify-center rounded-full text-xs font-bold ring-1 transition-colors pointer-fine:flex ${
+              inWatchlist
+                ? "bg-[#E50914] text-white ring-white/30"
+                : "bg-black/75 text-white ring-white/25 hover:bg-white hover:text-black"
+            }`}
+          >
+            {inWatchlist ? "✓" : "+"}
+          </button>
+        )}
+
+        {onDismiss && (
+          <button
+            type="button"
+            aria-label={`Not interested in ${movie.title}`}
+            title="Not interested"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss(movie);
+            }}
+            className="absolute right-1.5 top-1.5 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/78 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-80"
+          >
+            ×
+          </button>
+        )}
+      </div>
     </div>
   );
 }
+
+export const MovieCard = memo(MovieCardInner);

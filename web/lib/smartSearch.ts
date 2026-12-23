@@ -10,6 +10,7 @@
  * - Strictly honors Indian OTT availability and the verbatim unavailable message
  */
 
+import { matchesLanguageSelection } from "./artworkSegregation";
 import { matchPlatformFilter, normalizeOttKey, type KnownOttKey } from "./ottPlatforms";
 import {
   assessIndianOttAvailability,
@@ -17,14 +18,28 @@ import {
   computeCatalogQualityStats,
   INDIAN_OTT_UNAVAILABLE_MSG,
 } from "./outlierDetector";
+import {
+  createEmptyNluConstraints,
+  formatPlotExceptionLabel,
+  formatPlotTropeLabel,
+  type NluConstraints,
+} from "./nlpTypes";
 import type { Movie } from "./types";
 
 export interface ParsedSearchIntent {
   years: number[];
-  langs: Array<"te" | "hi" | "en">;
+  langs: Array<"te" | "hi" | "en" | "ml" | "ta">;
   ottKeys: KnownOttKey[];
   moods: string[];
   genres: string[];
+  plotTropes: string[];
+  plotExceptions: string[];
+  exclusions: string[];
+  people: string[];
+  maxRuntimeMin: number | null;
+  minYear: number | null;
+  maxYear: number | null;
+  wantsDubbed?: boolean;
   isLikeQuery: boolean;
   cleanText: string;
 }
@@ -56,6 +71,7 @@ export interface SmartSearchOptions {
   excludedIds?: Set<number>;
   directLimit?: number;
   nearbyLimit?: number;
+  nluConstraints?: NluConstraints | null;
 }
 
 export interface SmartSearchResult {
@@ -95,9 +111,197 @@ const STOP_WORDS = new Set([
   "nearby",
   "indian",
   "ott",
+  "without",
+  "no",
+  "not",
+  "avoid",
+  "under",
+  "hours",
+  "hour",
+  "mins",
+  "minutes",
+  "min",
+  "only",
+  "something",
+  "want",
+  "show",
+  "me",
+  "find",
+  "please",
 ]);
 
-const LANG_ALIASES: Record<string, "te" | "hi" | "en"> = {
+const INDIAN_CINEMA_TITLE_ALIASES: Array<[RegExp, string]> = [
+  [/\bdrishiyam\b|\bdrushyam\b/gi, "drishyam"],
+  [/\bmanjumel+\b|\bmanjummal\b/gi, "manjummel"],
+  [/\bpremaluu+\b/gi, "premalu"],
+  [/\bbahuabli\b|\bbahubali\b/gi, "baahubali"],
+  [/\bhi nana\b/gi, "hi nanna"],
+  [/\bavesham\b/gi, "aavesham"],
+  [/\bsalar\b/gi, "salaar"],
+  [/\bkantaraa\b/gi, "kantara"],
+];
+
+const INDIAN_CINEMA_PEOPLE_ALIASES: Array<[RegExp, string]> = [
+  [/\bfafa\b|\bfahad\s*fasil\b/i, "Fahadh Faasil"],
+  [/\brajamoli\b|\bssr\b/i, "Rajamouli"],
+  [/\bprabas\b/i, "Prabhas"],
+  [/\btrivikram\b/i, "Trivikram"],
+  [/\blokesh\b|\blcu\b/i, "Lokesh Kanagaraj"],
+  [/\bmahesh\s*babu\b/i, "Mahesh Babu"],
+  [/\ballu\s*arjun\b/i, "Allu Arjun"],
+  [/\bjr\s*ntr\b/i, "N. T. Rama Rao Jr."],
+];
+
+const PLOT_TROPE_PATTERNS: Array<{ key: string; queryRe: RegExp; movieRe: RegExp }> = [
+  {
+    key: "twist",
+    queryRe: /\b(twist|twists|plot twist|twist ending|unexpected ending|shocking twist)\b/i,
+    movieRe: /\b(twist|twists|unexpected|unravel|shocking|secret|suspect|mystery|alibi|deception|mind-?bending)\b/i,
+  },
+  {
+    key: "whodunit",
+    queryRe: /\b(whodunit|whodunnit|detective|murder mystery|investigative|investigation)\b/i,
+    movieRe: /\b(detective|murder|investigat\w*|suspect|clue|clues|whodunit|mystery|case|inspector|police)\b/i,
+  },
+  {
+    key: "heist",
+    queryRe: /\b(heist|robbery|con artist|caper)\b/i,
+    movieRe: /\b(heist|robbery|rob|vault|con artist|scam|thief|thieves|caper|plan)\b/i,
+  },
+  {
+    key: "courtroom",
+    queryRe: /\b(courtroom|legal drama|lawyer|trial)\b/i,
+    movieRe: /\b(courtroom|lawyer|attorney|judge|trial|verdict|justice|legal|case)\b/i,
+  },
+  {
+    key: "time_loop",
+    queryRe: /\b(time loop|time travel|multiverse|sci-?fi puzzle)\b/i,
+    movieRe: /\b(time loop|time travel|timeline|multiverse|alternate|future|past|loop|sci-?fi)\b/i,
+  },
+  {
+    key: "mind_bending",
+    queryRe: /\b(mind-?bending|psychological|cerebral|puzzle)\b/i,
+    movieRe: /\b(mind-?bending|psychological|puzzle|memory|illusion|reality|twist|cerebral|conspiracy)\b/i,
+  },
+  {
+    key: "girls_night",
+    queryRe: /\b(girls?\s*night(\s*out)?|bachelorette|rom-?com|romcom)\b/i,
+    movieRe: /\b(friends|friendship|rom-?com|wedding|love|crush|sister|reunion|road trip|fun|comedy|musical|charming|heartwarming)\b/i,
+  },
+  {
+    key: "feel_good",
+    queryRe: /\b(feel-?good|heartwarming|uplifting|wholesome|breezy|lighthearted)\b/i,
+    movieRe: /\b(heartwarming|feel-?good|uplifting|warm|friendship|charming|joy|breezy|family|coming-of-age|comedy|romance)\b/i,
+  },
+  {
+    key: "cozy",
+    queryRe: /\b(cozy|cosy|comfort|rainy day|monsoon)\b/i,
+    movieRe: /\b(warm|cozy|comfort|rain|monsoon|family|friendship|nostalgic|slice-of-life|gentle|heartwarming)\b/i,
+  },
+  {
+    key: "slow_burn",
+    queryRe: /\b(slow-?burn|atmospheric|grounded)\b/i,
+    movieRe: /\b(slow-?burn|atmospheric|brooding|tension|quiet|grounded|character study|unravel)\b/i,
+  },
+  {
+    key: "revenge",
+    queryRe: /\b(revenge|vengeance|payback)\b/i,
+    movieRe: /\b(revenge|vengeance|avenge|payback|retribution)\b/i,
+  },
+  {
+    key: "survival",
+    queryRe: /\b(survival|trapped|rescue)\b/i,
+    movieRe: /\b(survival|survive|trapped|rescue|cave|stranded|wilderness|escape)\b/i,
+  },
+];
+
+const EXCEPTION_BLOCK_PATTERNS: Record<string, { blockedGenres: string[]; blockedMoods: string[]; blockedTextRe: RegExp }> = {
+  no_dark_trauma: {
+    blockedGenres: ["horror", "war"],
+    blockedMoods: ["dark", "gritty"],
+    blockedTextRe:
+      /\b(trauma|traumatic|abuse|abused|assault|rape|suicide|suicidal|grief|grieving|terminal illness|cancer|genocide|massacre|torture|gore|gory|slasher|serial killer|brutal|tragedy|tragic|bleak|depressing|disturbing|haunted|exorcism|zombie|cannibal|cartel|bereavement|devastating)\b/i,
+  },
+  no_horror: {
+    blockedGenres: ["horror"],
+    blockedMoods: [],
+    blockedTextRe: /\b(horror|slasher|haunted|exorcism|possessed|demon|ghost|zombie|vampire|poltergeist|supernatural terror)\b/i,
+  },
+  no_gore: {
+    blockedGenres: ["horror"],
+    blockedMoods: [],
+    blockedTextRe: /\b(gore|gory|slasher|bloodbath|brutal|torture|massacre|cannibal|chainsaw|dismember|splatter|ultra-?violent)\b/i,
+  },
+  no_sad_ending: {
+    blockedGenres: ["war"],
+    blockedMoods: ["dark"],
+    blockedTextRe: /\b(tragedy|tragic|suicide|bereavement|mourning|terminal illness|bleak|devastating|heartbreaking loss|grief)\b/i,
+  },
+  no_crime: {
+    blockedGenres: ["crime"],
+    blockedMoods: ["gritty"],
+    blockedTextRe: /\b(gangster|mafia|cartel|drug lord|underworld|serial killer|murdered|heist)\b/i,
+  },
+  no_slapstick: {
+    blockedGenres: [],
+    blockedMoods: [],
+    blockedTextRe: /\b(slapstick|spoof|goofy|silly prank|zany)\b/i,
+  },
+};
+
+function expandIndianCinemaAliases(raw: string): { expanded: string; people: string[] } {
+  let text = raw;
+  for (const [re, replacement] of INDIAN_CINEMA_TITLE_ALIASES) {
+    text = text.replace(re, replacement);
+  }
+  const people: string[] = [];
+  for (const [re, canonical] of INDIAN_CINEMA_PEOPLE_ALIASES) {
+    if (re.test(text)) {
+      people.push(canonical);
+      text = text.replace(re, canonical);
+    }
+  }
+  return { expanded: text, people };
+}
+
+function movieViolatesPlotExceptions(
+  mv: Movie,
+  plotExceptions: string[],
+  exclusions: string[]
+): boolean {
+  const genresLower = mv.genres.map((g) => g.toLowerCase());
+  const moodsLower = mv.moods.map((m) => m.toLowerCase());
+  const blob = `${mv.title || ""} ${mv.overview || ""} ${mv.why || ""} ${(mv.keywords || []).join(" ")}`;
+
+  for (const exKey of plotExceptions) {
+    const normKey = exKey.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const rule = EXCEPTION_BLOCK_PATTERNS[normKey];
+    if (!rule) continue;
+    if (rule.blockedGenres.some((g) => genresLower.includes(g))) return true;
+    if (rule.blockedMoods.some((m) => moodsLower.includes(m))) return true;
+    if (rule.blockedTextRe.test(blob)) return true;
+  }
+
+  if (exclusions.length > 0) {
+    const haystack = [
+      ...genresLower,
+      ...moodsLower,
+      (mv.lang_code || "").toLowerCase(),
+      (mv.language || "").toLowerCase(),
+    ];
+    for (const ex of exclusions) {
+      const cleanEx = ex.trim().toLowerCase();
+      if (!cleanEx) continue;
+      if (haystack.some((h) => h.includes(cleanEx))) return true;
+      const escaped = cleanEx.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (cleanEx.length >= 4 && new RegExp(`\\b${escaped}\\b`, "i").test(blob)) return true;
+    }
+  }
+
+  return false;
+}
+
+const LANG_ALIASES: Record<string, "te" | "hi" | "en" | "ml" | "ta"> = {
   telugu: "te",
   tollywood: "te",
   te: "te",
@@ -107,6 +311,12 @@ const LANG_ALIASES: Record<string, "te" | "hi" | "en"> = {
   english: "en",
   hollywood: "en",
   en: "en",
+  malayalam: "ml",
+  mollywood: "ml",
+  ml: "ml",
+  tamil: "ta",
+  kollywood: "ta",
+  ta: "ta",
 };
 
 const OTT_QUERY_ALIASES: Record<string, KnownOttKey> = {
@@ -315,7 +525,8 @@ export function fuzzyStringSimilarity(rawA: string, rawB: string): number {
 }
 
 export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
-  let cleaned = normalizeSearchText(rawQuery);
+  const { expanded, people } = expandIndianCinemaAliases(rawQuery);
+  let cleaned = normalizeSearchText(expanded);
   let isLikeQuery = false;
 
   const likePrefixRe = /^(?:movies?\s+like|similar\s+to|like|near|nearby\s+to|more\s+like)\s+/i;
@@ -324,12 +535,99 @@ export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
     cleaned = cleaned.replace(likePrefixRe, "").trim();
   }
 
-  const tokens = cleaned.split(" ").filter(Boolean);
+  const plotTropes = new Set<string>();
+  const plotExceptions = new Set<string>();
+  const exclusions = new Set<string>();
+
+  // Parse explicit plot exceptions ("without dark trauma", "no horror", "no gore", "no sad ending", "no crime", "no slapstick")
+  if (/\b(no|without|not|avoid|zero)\s+(?:heavy\s+|dark\s+)?(trauma|dark\s*trauma|tragic|tragedy|bleak|depressing|disturbing)\b/i.test(cleaned)) {
+    plotExceptions.add("no_dark_trauma");
+    if (/\b(tragic|tragedy|sad|depressing|bleak)\b/i.test(cleaned)) {
+      plotExceptions.add("no_sad_ending");
+    }
+  }
+  if (/\b(no|without|not|avoid|zero)\s+(?:mindless\s+)?(horror|scary|ghosts?|haunted)\b/i.test(cleaned)) {
+    plotExceptions.add("no_horror");
+    exclusions.add("horror");
+  }
+  if (/\b(no|without|not|avoid|zero)\s+(?:mindless\s+|heavy\s+)?(gore|gory|violence|violent|blood|slasher)\b/i.test(cleaned)) {
+    plotExceptions.add("no_gore");
+  }
+  if (/\b(no|without|not|avoid|zero)\s+(?:sad\s*ending|sad|heavy\s*tragedy|tragedy|tragic)\b/i.test(cleaned)) {
+    plotExceptions.add("no_sad_ending");
+  }
+  if (/\b(no|without|not|avoid|zero)\s+(crime|gangster|mafia)\b/i.test(cleaned)) {
+    plotExceptions.add("no_crime");
+    exclusions.add("crime");
+  }
+  if (/\b(no|without|not|avoid|zero)\s+(slapstick|silly|cheesy)\b/i.test(cleaned)) {
+    plotExceptions.add("no_slapstick");
+  }
+  // Catch generic "no <genre>" or "without <genre>" exclusions before tokenizing positive genres
+  const negationRe = /\b(?:no|without|avoid|not)\s+([a-z-]+)(?:\s+(?:or|and)\s+([a-z-]+))?/gi;
+  let negMatch: RegExpExecArray | null;
+  const negatedWords = new Set<string>();
+  while ((negMatch = negationRe.exec(cleaned)) !== null) {
+    for (const grp of [negMatch[1], negMatch[2]]) {
+      if (!grp) continue;
+      const g = grp.toLowerCase();
+      negatedWords.add(g);
+      if (GENRE_KEYWORDS.has(g) || g === "dark" || g === "sad" || g === "violent" || g === "gore" || g === "trauma" || g === "tragedy") {
+        exclusions.add(g);
+      }
+    }
+  }
+
+  // Parse plot tropes
+  for (const trope of PLOT_TROPE_PATTERNS) {
+    if (trope.queryRe.test(cleaned)) {
+      plotTropes.add(trope.key);
+    }
+  }
+  if (plotTropes.has("girls_night")) {
+    plotExceptions.add("no_horror");
+    plotExceptions.add("no_gore");
+    plotExceptions.add("no_crime");
+  }
+
+  // Parse runtime cap ("under 2 hours", "under 2h", "under 90 min", "short movie")
+  let maxRuntimeMin: number | null = null;
+  const hrMatch = cleaned.match(/\b(?:under|below|less than|max|sub)\s*(\d(?:\.\d)?)\s*(?:h|hr|hrs|hour|hours)\b/i);
+  const minMatch = cleaned.match(/\b(?:under|below|less than|max)\s*(\d{2,3})\s*(?:m|min|mins|minute|minutes)\b/i);
+  if (minMatch) {
+    const val = Number(minMatch[1]);
+    if (val >= 45 && val <= 240) maxRuntimeMin = val;
+  } else if (hrMatch) {
+    const val = Math.round(Number(hrMatch[1]) * 60);
+    if (val >= 45 && val <= 240) maxRuntimeMin = val;
+  } else if (/\b(short movie|short film|quick watch|weeknight)\b/i.test(cleaned)) {
+    maxRuntimeMin = 120;
+  }
+
+  // Parse decade / year range
+  let minYear: number | null = null;
+  let maxYear: number | null = null;
+  const decadeMatch = cleaned.match(/\b(20(?:0|1|2)0)s\b/);
+  if (decadeMatch) {
+    minYear = Number(decadeMatch[1]);
+    maxYear = minYear + 9;
+  } else if (/\b(recent|latest|brand new)\b/i.test(cleaned)) {
+    minYear = 2023;
+  }
+
+  // Strip negation clauses from positive genre/mood token scanning so "comedy without horror" doesn't add horror!
+  const positiveText = cleaned
+    .replace(/\b(?:no|without|avoid|not|zero)\s+(?:heavy\s+|dark\s+|mindless\s+)?[a-z-]+(?:\s+(?:or|and)\s+[a-z-]+)?/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const tokens = positiveText.split(" ").filter(Boolean);
   const years: number[] = [];
-  const langs = new Set<"te" | "hi" | "en">();
+  const langs = new Set<"te" | "hi" | "en" | "ml" | "ta">();
   const ottKeys = new Set<KnownOttKey>();
   const moods = new Set<string>();
   const genres = new Set<string>();
+  let wantsDubbed = false;
 
   for (const tok of tokens) {
     if (/^(19|20)\d{2}$/.test(tok)) {
@@ -340,26 +638,38 @@ export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
       years.push(Number(tok.slice(0, 4)) + 5);
       continue;
     }
+    if (tok === "dub" || tok === "dubs" || tok === "dubbed") {
+      wantsDubbed = true;
+      continue;
+    }
     if (tok in LANG_ALIASES) {
       langs.add(LANG_ALIASES[tok]);
     }
     if (tok in OTT_QUERY_ALIASES) {
       ottKeys.add(OTT_QUERY_ALIASES[tok]);
     }
-    if (GENRE_KEYWORDS.has(tok)) {
+    if (GENRE_KEYWORDS.has(tok) && !negatedWords.has(tok)) {
       genres.add(tok === "scifi" || tok === "sci-fi" || tok === "science" ? "science fiction" : tok);
     }
-    if (tok in MOOD_KEYWORDS) {
+    if (tok in MOOD_KEYWORDS && !negatedWords.has(tok)) {
       moods.add(MOOD_KEYWORDS[tok]);
     }
   }
 
-  // Handle two-word OTT phrases like "prime video", "apple tv", "jio hotstar"
-  if (cleaned.includes("prime video")) ottKeys.add("prime");
-  if (cleaned.includes("apple tv")) ottKeys.add("appletv");
-  if (cleaned.includes("jio hotstar") || cleaned.includes("disney hotstar")) ottKeys.add("jiohotstar");
-  if (cleaned.includes("feel good")) moods.add("feel-good");
-  if (cleaned.includes("sci fi")) genres.add("science fiction");
+  // Handle two-word OTT & mood phrases
+  if (positiveText.includes("prime video")) ottKeys.add("prime");
+  if (positiveText.includes("apple tv")) ottKeys.add("appletv");
+  if (positiveText.includes("jio hotstar") || positiveText.includes("disney hotstar")) ottKeys.add("jiohotstar");
+  if (positiveText.includes("feel good")) {
+    moods.add("feel-good");
+    plotTropes.add("feel_good");
+  }
+  if (positiveText.includes("sci fi")) genres.add("science fiction");
+  if (positiveText.includes("dubbed in telugu") || positiveText.includes("telugu dub")) wantsDubbed = true;
+  if (positiveText.includes("rom com") || positiveText.includes("romcom")) {
+    genres.add("romance");
+    genres.add("comedy");
+  }
 
   return {
     years,
@@ -367,8 +677,50 @@ export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
     ottKeys: Array.from(ottKeys),
     moods: Array.from(moods),
     genres: Array.from(genres),
+    plotTropes: Array.from(plotTropes),
+    plotExceptions: Array.from(plotExceptions),
+    exclusions: Array.from(exclusions),
+    people,
+    maxRuntimeMin,
+    minYear,
+    maxYear,
+    wantsDubbed,
     isLikeQuery,
-    cleanText: cleaned,
+    cleanText: positiveText || cleaned,
+  };
+}
+
+/**
+ * Builds instant zero-latency structured NluConstraints from local NLP parsing so interactive
+ * filter chips and plot-exception filters work immediately on keystroke and offline.
+ */
+export function buildLocalNluConstraints(rawQuery: string): NluConstraints {
+  const intent = parseSearchIntent(rawQuery);
+  const base = createEmptyNluConstraints(intent.cleanText || rawQuery);
+  const scopedLangs = intent.langs.filter((l): l is "te" | "hi" | "en" => l === "te" || l === "hi" || l === "en");
+  if ((intent.langs.includes("ml") || intent.langs.includes("ta")) && intent.wantsDubbed && !scopedLangs.includes("te")) {
+    scopedLangs.push("te");
+  }
+  return {
+    ...base,
+    intent: intent.isLikeQuery
+      ? "similar_to"
+      : intent.genres.length > 0 || intent.plotTropes.length > 0 || intent.plotExceptions.length > 0
+        ? "recommend"
+        : "search",
+    cleanedQuery: intent.cleanText || rawQuery.trim(),
+    languages: scopedLangs,
+    ottPlatforms: intent.ottKeys,
+    genres: intent.genres,
+    moods: intent.moods,
+    plotTropes: intent.plotTropes,
+    plotExceptions: intent.plotExceptions,
+    maxRuntimeMin: intent.maxRuntimeMin,
+    minYear: intent.minYear,
+    maxYear: intent.maxYear,
+    people: intent.people,
+    exclusions: intent.exclusions,
+    confidence: 0.72,
   };
 }
 
@@ -399,12 +751,55 @@ export function searchMoviesWithNearby(
   opts: SmartSearchOptions = {}
 ): SmartSearchResult {
   const query = rawQuery.trim();
-  const parsedIntent = parseSearchIntent(query);
-  const normalizedQuery = parsedIntent.cleanText;
+  const nlu = opts.nluConstraints ?? null;
+  const baseIntent = parseSearchIntent(nlu?.cleanedQuery || query);
+
+  const parsedIntent: ParsedSearchIntent = nlu
+    ? {
+        years: baseIntent.years,
+        langs: Array.from(new Set([...baseIntent.langs, ...nlu.languages])),
+        ottKeys: Array.from(new Set([...baseIntent.ottKeys, ...nlu.ottPlatforms])),
+        moods: Array.from(new Set([...baseIntent.moods, ...nlu.moods.map((m) => m.toLowerCase())])),
+        genres: Array.from(new Set([...baseIntent.genres, ...nlu.genres.map((g) => g.toLowerCase())])),
+        plotTropes: Array.from(new Set([...baseIntent.plotTropes, ...(nlu.plotTropes || []).map((t) => t.toLowerCase())])),
+        plotExceptions: Array.from(
+          new Set([...baseIntent.plotExceptions, ...(nlu.plotExceptions || []).map((e) => e.toLowerCase())])
+        ),
+        exclusions: Array.from(new Set([...baseIntent.exclusions, ...nlu.exclusions.map((e) => e.toLowerCase())])),
+        people: Array.from(new Set([...baseIntent.people, ...nlu.people])),
+        maxRuntimeMin: nlu.maxRuntimeMin ?? baseIntent.maxRuntimeMin,
+        minYear: nlu.minYear ?? baseIntent.minYear,
+        maxYear: nlu.maxYear ?? baseIntent.maxYear,
+        wantsDubbed: baseIntent.wantsDubbed,
+        isLikeQuery: baseIntent.isLikeQuery || nlu.intent === "similar_to" || nlu.referenceTitles.length > 0,
+        cleanText: baseIntent.cleanText || normalizeSearchText(query),
+      }
+    : baseIntent;
+
+  const normalizedQuery = parsedIntent.cleanText || normalizeSearchText(query);
   const directLimit = opts.directLimit ?? 24;
   const nearbyLimit = opts.nearbyLimit ?? 12;
 
-  if (!normalizedQuery) {
+  const hasStructuredNlu = Boolean(
+    (nlu &&
+      (nlu.languages.length > 0 ||
+        nlu.ottPlatforms.length > 0 ||
+        nlu.genres.length > 0 ||
+        nlu.moods.length > 0 ||
+        (nlu.plotTropes?.length ?? 0) > 0 ||
+        (nlu.plotExceptions?.length ?? 0) > 0 ||
+        nlu.maxRuntimeMin !== null ||
+        nlu.minYear !== null ||
+        nlu.maxYear !== null ||
+        nlu.referenceTitles.length > 0 ||
+        nlu.people.length > 0)) ||
+      parsedIntent.plotTropes.length > 0 ||
+      parsedIntent.plotExceptions.length > 0 ||
+      parsedIntent.maxRuntimeMin !== null ||
+      parsedIntent.minYear !== null
+  );
+
+  if (!normalizedQuery && !hasStructuredNlu) {
     return {
       query,
       normalizedQuery: "",
@@ -426,6 +821,27 @@ export function searchMoviesWithNearby(
   const phoneticQuery = phoneticCollapse(normalizedQuery);
   const compactQuery = compactSearchText(normalizedQuery);
 
+  const nluPeopleNorms = parsedIntent.people.map((p) => normalizeSearchText(p)).filter(Boolean);
+  const nluRefNorms = (nlu?.referenceTitles || []).map((t) => normalizeSearchText(t)).filter(Boolean);
+  const activePlotExceptions = parsedIntent.plotExceptions;
+  const activeExclusions = parsedIntent.exclusions;
+  const activeMaxRuntime = parsedIntent.maxRuntimeMin;
+  const activeMinYear = parsedIntent.minYear;
+  const activeMaxYear = parsedIntent.maxYear;
+
+  // Locate explicit reference-title seed movies from the full catalog BEFORE applying target language/OTT filters
+  // so queries like "like RRR but in Hindi on Netflix" inherit RRR's vibe while filtering results to Hindi/Netflix!
+  const explicitRefSeeds: Movie[] = [];
+  if (nluRefNorms.length > 0) {
+    for (const mv of catalog) {
+      const tn = normalizeSearchText(mv.title);
+      if (nluRefNorms.some((rn) => tn === rn || tn.includes(rn) || fuzzyStringSimilarity(rn, mv.title) >= 0.78)) {
+        explicitRefSeeds.push(mv);
+      }
+    }
+  }
+  const explicitRefSeedIds = new Set(explicitRefSeeds.map((m) => m.id));
+
   const eligible = catalog.filter((mv) => {
     if (excluded.has(mv.id)) return false;
     if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) {
@@ -434,6 +850,37 @@ export function searchMoviesWithNearby(
     if (
       activeMood !== "ALL" &&
       !mv.moods.some((m) => m.toLowerCase() === activeMood.toLowerCase())
+    ) {
+      return false;
+    }
+    if (nlu && nlu.languages.length > 0) {
+      const langMatched = nlu.languages.some((l) => matchesLanguageSelection(mv, l));
+      if (!langMatched) return false;
+    }
+    if (nlu && nlu.ottPlatforms.length > 0) {
+      const ottCheck = assessIndianOttAvailability(mv, activePlatform);
+      if (!nlu.ottPlatforms.some((k) => ottCheck.indianKeys.includes(k))) {
+        return false;
+      }
+    }
+    if (
+      activeMaxRuntime &&
+      typeof mv.runtime === "number" &&
+      mv.runtime > 0 &&
+      mv.runtime > activeMaxRuntime
+    ) {
+      return false;
+    }
+    const mvYr = Number(mv.year);
+    if (activeMinYear && Number.isFinite(mvYr) && mvYr < activeMinYear) {
+      return false;
+    }
+    if (activeMaxYear && Number.isFinite(mvYr) && mvYr > activeMaxYear) {
+      return false;
+    }
+    if (
+      (activePlotExceptions.length > 0 || activeExclusions.length > 0) &&
+      movieViolatesPlotExceptions(mv, activePlotExceptions, activeExclusions)
     ) {
       return false;
     }
@@ -612,9 +1059,23 @@ export function searchMoviesWithNearby(
       }
     }
 
-    if (parsedIntent.langs.length > 0 && parsedIntent.langs.includes(mv.lang_code as "te" | "hi" | "en")) {
-      score += 18;
-      intentReasons.push(mv.language || mv.lang_code.toUpperCase());
+    if (parsedIntent.langs.length > 0) {
+      const mvLang = (mv.lang_code || "").toLowerCase() as "te" | "hi" | "en" | "ml" | "ta";
+      const mvDubLang = (mv.dub_lang || "").toLowerCase() as "te" | "hi" | "en" | "ml" | "ta" | "";
+      const hasOrigLang = parsedIntent.langs.includes(mvLang);
+      const hasDubLang = Boolean(mvDubLang && parsedIntent.langs.includes(mvDubLang as "te" | "hi" | "en" | "ml" | "ta"));
+      if (hasOrigLang) {
+        score += mvLang === "ml" || mvLang === "ta" ? 28 : 18;
+        intentReasons.push(mv.language || mv.lang_code.toUpperCase());
+      } else if (hasDubLang && mv.is_dub) {
+        score += 18;
+        intentReasons.push("Telugu Dub");
+      }
+    }
+
+    if (parsedIntent.wantsDubbed && (mv.is_dub || mv.dub_lang === "te")) {
+      score += 28;
+      intentReasons.push("Dubbed in Telugu");
     }
 
     if (parsedIntent.ottKeys.length > 0) {
@@ -666,8 +1127,66 @@ export function searchMoviesWithNearby(
       }
     }
 
+    // 5b. NLU people (actor/director) boost & runtime preference bonus
+    if (nluPeopleNorms.length > 0) {
+      for (const personNorm of nluPeopleNorms) {
+        if (directorNorm && (directorNorm.includes(personNorm) || fuzzyStringSimilarity(personNorm, mv.director || "") >= 0.8)) {
+          score += 56;
+          if (!matchReason) {
+            matchType = "attribute";
+            matchReason = `Director · ${mv.director}`;
+          }
+          break;
+        }
+        const hitActor = castNorms.find(
+          (a) => a.norm.includes(personNorm) || fuzzyStringSimilarity(personNorm, a.raw) >= 0.82
+        );
+        if (hitActor) {
+          score += 52;
+          if (!matchReason) {
+            matchType = "attribute";
+            matchReason = `Cast · ${hitActor.raw}`;
+          }
+          break;
+        }
+      }
+    }
+
+    // 5c. Plot trope scoring & plain-language fit attribution
+    if (parsedIntent.plotTropes.length > 0) {
+      const moviePlotBlob = `${mv.title || ""} ${mv.overview || ""} ${mv.why || ""} ${(mv.keywords || []).join(" ")} ${mv.genres.join(" ")} ${mv.moods.join(" ")}`;
+      for (const tropeKey of parsedIntent.plotTropes) {
+        const tropeDef = PLOT_TROPE_PATTERNS.find((p) => p.key === tropeKey);
+        if (tropeDef && tropeDef.movieRe.test(moviePlotBlob)) {
+          score += 24;
+          const label = formatPlotTropeLabel(tropeKey);
+          intentReasons.push(label);
+          if (!matchReason) {
+            matchType = "plot";
+            matchReason = `Plot fit · ${label}`;
+          }
+        }
+      }
+    }
+
+    if (
+      activeMaxRuntime &&
+      typeof mv.runtime === "number" &&
+      mv.runtime > 0 &&
+      mv.runtime <= activeMaxRuntime
+    ) {
+      score += 14;
+      intentReasons.push(`${mv.runtime} min`);
+    }
+
     // Require minimum relevance before admitting as a direct match
-    if (score < 18) continue;
+    // (When explicit NLU filters narrowed the catalog, admit well-matched filtered titles)
+    const minDirectScore = hasStructuredNlu && parsedIntent.isLikeQuery ? 20 : hasStructuredNlu ? 14 : 18;
+    if (score < minDirectScore) continue;
+    // For "like <movie>" queries, push the reference movie itself to seed nearby discovery rather than crowding direct picks
+    if (nlu?.intent === "similar_to" && explicitRefSeedIds.has(mv.id) && eligible.length > 3) {
+      score -= 10;
+    }
 
     // Gentle preference for active language tab (without hiding cross-language exact matches!)
     if (opts.activeLang && opts.activeLang !== "all" && mv.lang_code === opts.activeLang) {
@@ -700,18 +1219,31 @@ export function searchMoviesWithNearby(
   const directMatches = directCandidates.slice(0, directLimit);
   const directIds = new Set(directMatches.map((d) => d.movie.id));
 
-  // Suggest "Did you mean" when top hit was a fuzzy typo correction
+  // Suggest "Did you mean" when top hit was a fuzzy typo correction or Indian typo alias rewrite
+  const rawQueryNorm = normalizeSearchText(query);
+  const topTitleNorm = directMatches[0] ? normalizeSearchText(directMatches[0].movie.title) : "";
+  const didAliasCorrect =
+    rawQueryNorm.length >= 4 &&
+    !parsedIntent.isLikeQuery &&
+    parsedIntent.plotExceptions.length === 0 &&
+    parsedIntent.exclusions.length === 0 &&
+    rawQueryNorm !== normalizedQuery &&
+    !topTitleNorm.includes(rawQueryNorm) &&
+    topTitleNorm.includes(normalizedQuery);
   const didYouMean =
     directMatches.length > 0 &&
-    directMatches[0].matchType === "fuzzy" &&
-    normalizeSearchText(directMatches[0].movie.title) !== normalizedQuery
+    (directMatches[0].matchType === "fuzzy" || didAliasCorrect) &&
+    topTitleNorm !== rawQueryNorm
       ? directMatches[0].movie.title
       : null;
 
   // --- Nearby Movie Detection ---
-  // Use up to top 3 direct matches as anchor seeds; if user typed a descriptive query with no direct title seed,
-  // build a virtual seed from the parsed intent + query keywords so nearby suggestions still fire!
-  const seeds = directMatches.slice(0, 3).map((d) => d.movie);
+  // Use explicit NLU reference titles + up to top 3 direct matches as anchor seeds; if user typed a descriptive
+  // query with no direct title seed, build a virtual seed from the parsed intent + query keywords!
+  const seeds = [
+    ...explicitRefSeeds.slice(0, 2),
+    ...directMatches.slice(0, 3).map((d) => d.movie),
+  ].filter((m, idx, arr) => arr.findIndex((x) => x.id === m.id) === idx);
   const seedDirectors = new Map<string, string>();
   const seedCast = new Map<string, { raw: string; seedTitle: string }>();
   const seedGenres = new Set<string>(parsedIntent.genres);
@@ -903,3 +1435,41 @@ export function detectQueriedOttKey(query: string): KnownOttKey | null {
   const directKey = normalizeOttKey(query);
   return directKey !== "other" ? directKey : null;
 }
+
+/**
+ * Generates an instant, strictly catalog-grounded 1–2 sentence NLG explanation
+ * citing plot fit, respected plot exceptions, and verified Indian OTT availability
+ * (used as instant/offline fallback when streaming Gemini NLG is unavailable).
+ */
+export function buildLocalGroundedNlgSummary(
+  query: string,
+  result: SmartSearchResult,
+  nlu: NluConstraints | null
+): string {
+  const top = result.directMatches.slice(0, 2);
+  if (top.length === 0) {
+    return `No catalog movies matched "${query}" with all active filters—try removing one constraint chip or broadening the streaming platform.`;
+  }
+
+  const first = top[0];
+  const second = top[1];
+  const ottFirst = first.availableInIndia
+    ? `streaming on ${first.primaryOtt}`
+    : INDIAN_OTT_UNAVAILABLE_MSG;
+
+  const exceptionNote =
+    nlu && nlu.plotExceptions.length > 0
+      ? ` while respecting ${nlu.plotExceptions.slice(0, 2).map(formatPlotExceptionLabel).join(" and ")}`
+      : "";
+
+  if (!second) {
+    return `${first.movie.title} (${first.movie.year}) leads for "${query}" (${first.matchReason.toLowerCase()}${exceptionNote}) — ${ottFirst}.`;
+  }
+
+  const ottSecond = second.availableInIndia
+    ? `on ${second.primaryOtt}`
+    : INDIAN_OTT_UNAVAILABLE_MSG;
+
+  return `${first.movie.title} (${first.movie.year}, ${ottFirst}) and ${second.movie.title} (${second.movie.year}, ${ottSecond}) stand out for "${query}"${exceptionNote}.`;
+}
+

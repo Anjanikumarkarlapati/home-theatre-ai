@@ -29,13 +29,14 @@ export interface SyncTransport {
 
 export async function flushSyncQueue(params: {
   optInEnabled: boolean;
+  storageMode?: "neon_central" | "device_local";
   events: RatingEvent[];
   impressions: QueuedImpression[];
   transport: SyncTransport;
 }): Promise<SyncFlushResult> {
-  const { optInEnabled, events, impressions, transport } = params;
+  const { optInEnabled, storageMode, events, impressions, transport } = params;
 
-  if (!optInEnabled) {
+  if (!optInEnabled || storageMode === "device_local") {
     return {
       attempted: false,
       ackedEventIds: [],

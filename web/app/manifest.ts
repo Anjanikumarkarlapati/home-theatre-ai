@@ -16,8 +16,8 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: `${prefix}/`,
     display: "standalone",
     orientation: "any",
-    background_color: "#0e0d0b",
-    theme_color: "#0e0d0b",
+    background_color: "#141414",
+    theme_color: "#141414",
     categories: ["entertainment", "movies"],
     icons: [
       {
@@ -45,5 +45,20 @@ export default function manifest(): MetadataRoute.Manifest {
         purpose: "any",
       },
     ],
+    share_target: {
+      action: `${prefix}/share/`,
+      method: "GET",
+      params: {
+        title: "title",
+        text: "text",
+        url: "url",
+      },
+    },
+  } as MetadataRoute.Manifest & {
+    share_target: {
+      action: string;
+      method: "GET";
+      params: { title: string; text: string; url: string };
+    };
   };
 }

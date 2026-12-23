@@ -14,8 +14,10 @@ from psycopg.types.json import Jsonb
 from backend.auth_deps import (
     Principal,
     extract_client_ip,
+    is_guest_profile_id,
     login_ip_rate_limiter,
     login_rate_limiter,
+    require_central_profile,
     require_same_profile,
     require_scope,
 )
@@ -39,6 +41,8 @@ from backend.schemas import (
     PasswordVerifyResponse,
     ProfileCreate,
     ProfileOverviewResponse,
+    ProfileStatePayload,
+    ProfileStateResponse,
     ProfileSummaryResponse,
     ProfileUpdate,
     RatingResponse,
@@ -119,6 +123,11 @@ def create_profile(
                 detail="Maximum household profile limit reached.",
             )
         profile_id = body.id or f"prof_{_slugify(body.display_name, 'user')[:20]}_{secrets.token_hex(2)}"
+        if is_guest_profile_id(profile_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Guest accounts are device-local only and cannot be created in Neon.",
+            )
         color = body.avatar_color or PROFILE_COLORS[int(meta["cnt"]) % len(PROFILE_COLORS)]
         sort_order = max(1, int(meta["max_order"]) + 1)
         pw_hash: str | None = None
@@ -879,3 +888,336 @@ def export_profile(
 ) -> dict[str, Any]:
     """Export complete JSON backup for the authenticated profile."""
     return get_profile_overview(profile_id, principal, conn)
+
+
+def _dt_to_ms(value: datetime | None) -> int:
+    if value is None:
+        return 0
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp() * 1000)
+
+
+def _ms_to_dt(ms: int | None) -> datetime:
+    if ms is None or ms <= 0:
+        return datetime.now(timezone.utc)
+    return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc)
+
+
+def _read_profile_state(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> dict[str, Any]:
+    cur.execute(
+        """
+        SELECT id, COALESCE(account_type, 'household') AS account_type, last_synced_at
+        FROM public.profiles
+        WHERE id = %s
+        """,
+        (profile_id,),
+    )
+    prof = cur.fetchone()
+    if not prof:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+
+    cur.execute(
+        "SELECT tmdb_id, stars, updated_at FROM public.profile_ratings WHERE profile_id = %s",
+        (profile_id,),
+    )
+    ratings: dict[str, int] = {}
+    rating_ts: dict[str, int] = {}
+    for row in cur.fetchall():
+        key = str(int(row["tmdb_id"]))
+        ratings[key] = int(row["stars"])
+        ts_ms = _dt_to_ms(row.get("updated_at"))
+        if ts_ms > 0:
+            rating_ts[key] = ts_ms
+
+    cur.execute(
+        """
+        SELECT tmdb_id, list_type
+        FROM public.profile_movie_lists
+        WHERE profile_id = %s
+        ORDER BY updated_at DESC
+        """,
+        (profile_id,),
+    )
+    lists: dict[str, list[int]] = {
+        "like": [],
+        "dislike": [],
+        "ignored": [],
+        "watched": [],
+        "watchlist": [],
+    }
+    for row in cur.fetchall():
+        ltype = str(row.get("list_type") or "")
+        if ltype in lists:
+            lists[ltype].append(int(row["tmdb_id"]))
+
+    cur.execute(
+        """
+        SELECT tmdb_id, platform, launched_at
+        FROM public.profile_in_progress
+        WHERE profile_id = %s
+        ORDER BY launched_at DESC
+        """,
+        (profile_id,),
+    )
+    in_progress = [
+        {
+            "movie_id": int(r["tmdb_id"]),
+            "platform": str(r.get("platform") or "OTT"),
+            "launched_at": _dt_to_ms(r.get("launched_at")),
+        }
+        for r in cur.fetchall()
+    ]
+
+    cur.execute(
+        """
+        SELECT id, url, source_host, raw_text, title, extracted_candidate, note, created_at
+        FROM public.profile_pending_shares
+        WHERE profile_id = %s
+        ORDER BY created_at DESC
+        """,
+        (profile_id,),
+    )
+    pending_shares = [
+        {
+            "id": str(r["id"]),
+            "url": str(r["url"]),
+            "sourceHost": str(r.get("source_host") or "social"),
+            **({"rawText": str(r["raw_text"])} if r.get("raw_text") else {}),
+            **({"title": str(r["title"])} if r.get("title") else {}),
+            **({"extractedCandidate": str(r["extracted_candidate"])} if r.get("extracted_candidate") else {}),
+            **({"note": str(r["note"])} if r.get("note") else {}),
+            "createdAt": _dt_to_ms(r.get("created_at")),
+        }
+        for r in cur.fetchall()
+    ]
+
+    cur.execute(
+        """
+        SELECT tmdb_id, payload, added_at
+        FROM public.custom_items
+        WHERE profile_id = %s
+        ORDER BY added_at DESC
+        """,
+        (profile_id,),
+    )
+    custom_items: list[dict[str, Any]] = []
+    for r in cur.fetchall():
+        payload = r.get("payload") if isinstance(r.get("payload"), dict) else {}
+        custom_items.append(
+            {
+                "id": int(r["tmdb_id"]),
+                "title": str(payload.get("title") or ""),
+                "year": str(payload.get("year") or ""),
+                "genres": list(payload.get("genres") or []),
+                "lang_code": str(payload.get("lang_code") or "te"),
+                **({"stars": int(payload["stars"])} if payload.get("stars") is not None else {}),
+                **({"note": str(payload["note"])} if payload.get("note") else {}),
+                "added_at": int(payload.get("added_at") or _dt_to_ms(r.get("added_at"))),
+            }
+        )
+
+    cur.execute(
+        """
+        SELECT addon_label, addon_key
+        FROM public.profile_addons
+        WHERE profile_id = %s
+        ORDER BY addon_label ASC, addon_key ASC
+        """,
+        (profile_id,),
+    )
+    addons = [str(r.get("addon_label") or r.get("addon_key") or "").strip() for r in cur.fetchall()]
+    addons = [a for a in addons if a]
+
+    return {
+        "profile_id": profile_id,
+        "account_type": str(prof.get("account_type") or "household"),
+        "storage_scope": "neon_central",
+        "last_synced_at": prof.get("last_synced_at"),
+        "ratings": ratings,
+        "ratingTs": rating_ts,
+        "likes": lists["like"],
+        "dislikes": lists["dislike"],
+        "ignored": lists["ignored"],
+        "watched": lists["watched"],
+        "watchlist": lists["watchlist"],
+        "inProgress": in_progress,
+        "customItems": custom_items,
+        "pendingShares": pending_shares,
+        "addons": addons,
+    }
+
+
+@router.get("/{profile_id}/state", response_model=ProfileStateResponse)
+def get_profile_state(
+    profile_id: str,
+    principal: Principal = Depends(require_scope("profile:read")),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Hydrate complete central Neon profile state for a signed-in Google/central account."""
+    require_central_profile(profile_id, principal)
+    require_same_profile(profile_id, principal)
+    with conn.cursor() as cur:
+        return _read_profile_state(cur, profile_id)
+
+
+@router.put("/{profile_id}/state", response_model=ProfileStateResponse)
+def save_profile_state(
+    profile_id: str,
+    body: ProfileStatePayload,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_scope("profile:write")),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Atomically persist full central Neon profile state for a signed-in Google/central account."""
+    require_central_profile(profile_id, principal)
+    require_same_profile(profile_id, principal)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, COALESCE(account_type, 'household') AS account_type FROM public.profiles WHERE id = %s FOR UPDATE",
+            (profile_id,),
+        )
+        prof = cur.fetchone()
+        if not prof:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+
+        # 1. Sync ratings
+        cur.execute("DELETE FROM public.profile_ratings WHERE profile_id = %s", (profile_id,))
+        for tmdb_key, stars in body.ratings.items():
+            tmdb_id = int(tmdb_key)
+            rated_dt = _ms_to_dt(body.rating_ts.get(tmdb_key))
+            cur.execute(
+                """
+                INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, stars, source, rated_at, updated_at)
+                VALUES (%s, %s, 'movie', %s, 'google_sync', %s, %s)
+                """,
+                (profile_id, tmdb_id, int(stars), rated_dt, rated_dt),
+            )
+
+        # 2. Sync movie lists (preserve recommendation notes separately)
+        cur.execute(
+            """
+            DELETE FROM public.profile_movie_lists
+            WHERE profile_id = %s AND list_type IN ('like', 'dislike', 'ignored', 'watched', 'watchlist')
+            """,
+            (profile_id,),
+        )
+        list_batches = (
+            ("like", body.likes),
+            ("dislike", body.dislikes),
+            ("ignored", body.ignored),
+            ("watched", body.watched),
+            ("watchlist", body.watchlist),
+        )
+        for list_type, ids in list_batches:
+            for tmdb_id in ids:
+                cur.execute(
+                    """
+                    INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type)
+                    VALUES (%s, %s, 'movie', %s)
+                    ON CONFLICT (profile_id, tmdb_id, list_type) DO UPDATE SET updated_at = now()
+                    """,
+                    (profile_id, int(tmdb_id), list_type),
+                )
+
+        # 3. Sync Continue Watching (in_progress)
+        cur.execute("DELETE FROM public.profile_in_progress WHERE profile_id = %s", (profile_id,))
+        for item in body.in_progress:
+            cur.execute(
+                """
+                INSERT INTO public.profile_in_progress (profile_id, tmdb_id, platform, launched_at)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+                SET platform = EXCLUDED.platform,
+                    launched_at = EXCLUDED.launched_at,
+                    updated_at = now()
+                """,
+                (profile_id, item.movie_id, item.platform, _ms_to_dt(item.launched_at)),
+            )
+
+        # 4. Sync Pending Share Inbox
+        cur.execute("DELETE FROM public.profile_pending_shares WHERE profile_id = %s", (profile_id,))
+        for share in body.pending_shares:
+            cur.execute(
+                """
+                INSERT INTO public.profile_pending_shares (
+                  id, profile_id, url, source_host, raw_text, title, extracted_candidate, note, created_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (profile_id, url) DO UPDATE
+                SET id = EXCLUDED.id,
+                    source_host = EXCLUDED.source_host,
+                    raw_text = EXCLUDED.raw_text,
+                    title = EXCLUDED.title,
+                    extracted_candidate = EXCLUDED.extracted_candidate,
+                    note = EXCLUDED.note,
+                    updated_at = now()
+                """,
+                (
+                    share.id,
+                    profile_id,
+                    share.url,
+                    share.source_host,
+                    share.raw_text or "",
+                    share.title or "",
+                    share.extracted_candidate or "",
+                    share.note or "",
+                    _ms_to_dt(share.created_at),
+                ),
+            )
+
+        # 5. Sync custom items
+        cur.execute("DELETE FROM public.custom_items WHERE profile_id = %s", (profile_id,))
+        for custom in body.custom_items:
+            cur.execute(
+                """
+                INSERT INTO public.custom_items (tmdb_id, profile_id, payload, added_at)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+                SET payload = EXCLUDED.payload,
+                    added_at = EXCLUDED.added_at
+                """,
+                (
+                    custom.id,
+                    profile_id,
+                    Jsonb(custom.model_dump(exclude_none=True)),
+                    _ms_to_dt(custom.added_at),
+                ),
+            )
+
+        # 6. Sync addons
+        cur.execute("DELETE FROM public.profile_addons WHERE profile_id = %s", (profile_id,))
+        seen_keys: set[str] = set()
+        for addon in body.addons:
+            label = addon.strip()[:80]
+            if not label:
+                continue
+            key = _slugify(label, "addon")
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            cur.execute(
+                """
+                INSERT INTO public.profile_addons (profile_id, addon_key, addon_label, addon_value)
+                VALUES (%s, %s, %s, '')
+                ON CONFLICT (profile_id, addon_key) DO UPDATE SET addon_label = EXCLUDED.addon_label, updated_at = now()
+                """,
+                (profile_id, key, label),
+            )
+
+        cur.execute(
+            "UPDATE public.profiles SET last_synced_at = now() WHERE id = %s",
+            (profile_id,),
+        )
+        invalidate_profile_recommendations(cur, profile_id)
+        conn.commit()
+        state = _read_profile_state(cur, profile_id)
+
+    schedule_profile_retrain(
+        background_tasks,
+        profile_id,
+        new_events=1,
+        has_rating_change=bool(body.ratings),
+    )
+    return state

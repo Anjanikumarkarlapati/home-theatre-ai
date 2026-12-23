@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { withBasePath } from "@/lib/apiClient";
-import { mintPairingCode } from "@/lib/authClient";
+import { isApiBaseConfigured, mintPairingCode } from "@/lib/authClient";
+import { generateQrMatrix, qrMatrixToSvgPath } from "@/lib/qrSvg";
 import { trapFocusInContainer } from "@/lib/spatialNav";
 import { hasNativeVoiceSearch, newPairCode, startNativeVoiceSearch } from "@/lib/tvBridge";
 
@@ -30,8 +31,7 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
     setCopied(false);
     setCode(newPairCode());
     let cancelled = false;
-    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-    if (apiBase) {
+    if (isApiBaseConfigured()) {
       void mintPairingCode()
         .then((res) => {
           if (!cancelled && res?.code) {
@@ -60,15 +60,25 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
     };
   }, [open]);
 
-  if (!open) return null;
-
   const remoteHref = withBasePath(`/remote/?code=${encodeURIComponent(code)}`);
+  const fullRemoteUrl =
+    typeof window !== "undefined" ? `${window.location.origin}${remoteHref}` : remoteHref;
+
+  const qrSvgData = useMemo(() => {
+    if (!open || !code) return null;
+    const matrix = generateQrMatrix(fullRemoteUrl);
+    const quietZone = 2;
+    return {
+      viewBox: `0 0 ${matrix.size + quietZone * 2} ${matrix.size + quietZone * 2}`,
+      path: qrMatrixToSvgPath(matrix, quietZone),
+    };
+  }, [open, code, fullRemoteUrl]);
+
+  if (!open) return null;
 
   const handleCopy = async () => {
     try {
-      const fullUrl =
-        typeof window !== "undefined" ? `${window.location.origin}${remoteHref}` : remoteHref;
-      await navigator.clipboard.writeText(fullUrl);
+      await navigator.clipboard.writeText(fullRemoteUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2500);
     } catch {
@@ -85,14 +95,14 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/92 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#141414]/92 p-0 sm:items-center sm:p-4"
     >
       <div
         ref={panelRef}
-        className="w-full max-w-md rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 pb-[calc(24px+env(safe-area-inset-bottom))] text-center text-[#f0ebe1] sm:rounded-2xl sm:pb-6"
+        className="w-full max-w-md rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] p-6 pb-[calc(24px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:pb-6"
       >
         <div className="mb-2 flex justify-center sm:hidden">
-          <span className="h-1 w-10 rounded-full bg-[#f0ebe1]/25" aria-hidden="true" />
+          <span className="h-1 w-10 rounded-full bg-[#FFFFFF]/25" aria-hidden="true" />
         </div>
 
         <div className="mb-2 flex items-center justify-between">
@@ -101,21 +111,39 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
             type="button"
             onClick={onClose}
             aria-label="Close pairing dialog"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b] text-lg"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414] text-lg"
           >
             ×
           </button>
         </div>
 
-        <p className="text-xs leading-relaxed text-[#b5ada0]">
+        <p className="text-xs leading-relaxed text-[#B3B3B3]">
           {isTv
-            ? "Use your phone as a voice remote for this TV. Open the companion page on your phone and enter this pairing code."
-            : "Open the Phone Mic Remote on your mobile device and enter this Web Crypto pairing code to relay voice searches to your TV."}
+            ? "Scan the QR code with your phone or enter this pairing code to approve remote voice searches and share links to your TV."
+            : "Scan the QR code or open the Phone Remote on your mobile device and approve this pairing code to relay voice searches and links to your TV."}
         </p>
+
+        {qrSvgData && (
+          <div className="mt-4 flex justify-center">
+            <div className="rounded-2xl bg-white p-2.5 shadow-lg">
+              <svg
+                id="ht-pair-qr"
+                viewBox={qrSvgData.viewBox}
+                role="img"
+                aria-label={`QR code to pair phone with TV code ${code}`}
+                className="h-36 w-36"
+                shapeRendering="crispEdges"
+              >
+                <rect width="100%" height="100%" fill="#FFFFFF" />
+                <path d={qrSvgData.path} fill="#141414" />
+              </svg>
+            </div>
+          </div>
+        )}
 
         <div
           id="ht-pair-code"
-          className="my-5 rounded-2xl border border-[#c9a461]/40 bg-[#0e0d0b] py-4 text-4xl font-bold tracking-[0.35em] text-[#c9a461]"
+          className="my-4 rounded-2xl border border-[#F5C518]/40 bg-[#141414] py-3.5 text-4xl font-bold tracking-[0.35em] text-[#F5C518]"
         >
           {code}
         </div>
@@ -123,7 +151,7 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
         <div className="flex flex-col gap-2.5">
           <a
             href={remoteHref}
-            className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] hover:bg-[#f07e5d]"
+            className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
           >
             Open Phone Remote
           </a>
@@ -131,7 +159,7 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#141210] px-4 text-xs font-semibold text-[#f0ebe1] hover:border-[#c9a461]"
+            className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#FFFFFF] hover:border-[#F5C518]"
           >
             {copied ? "Copied Remote Link ✓" : "Copy Remote Link"}
           </button>
@@ -143,7 +171,7 @@ export function PairPhoneModal({ open, isTv = false, onClose }: PairPhoneModalPr
                 onClose();
                 startNativeVoiceSearch();
               }}
-              className="min-h-[44px] w-full rounded-xl border border-[#63b58b]/40 bg-[#141210] px-4 text-xs font-semibold text-[#63b58b]"
+              className="min-h-[44px] w-full rounded-xl border border-[#46D369]/40 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#46D369]"
             >
               Use Android TV Remote Mic
             </button>

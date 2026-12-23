@@ -44,7 +44,7 @@ export function OttLogo({ platform, size = 18, className = "" }: OttLogoProps) {
             x="12"
             y="12.5"
             textAnchor="middle"
-            fill="#F0EBE1"
+            fill="#FFFFFF"
             fontSize="7.4"
             fontWeight="800"
             fontFamily="ui-sans-serif, system-ui, sans-serif"
@@ -107,7 +107,7 @@ export function OttLogo({ platform, size = 18, className = "" }: OttLogoProps) {
             x="12"
             y="15.2"
             textAnchor="middle"
-            fill="#F0EBE1"
+            fill="#FFFFFF"
             fontSize="9.2"
             fontWeight="800"
             fontFamily="ui-sans-serif, system-ui, sans-serif"
@@ -153,13 +153,13 @@ export function OttLogo({ platform, size = 18, className = "" }: OttLogoProps) {
     case "appletv":
       return (
         <svg {...common}>
-          <rect width="24" height="24" rx="5" fill="#1E1D1B" />
-          <rect x="2" y="2" width="20" height="20" rx="4" stroke="#F0EBE1" strokeOpacity="0.3" strokeWidth="1.2" />
+          <rect width="24" height="24" rx="5" fill="#181818" />
+          <rect x="2" y="2" width="20" height="20" rx="4" stroke="#FFFFFF" strokeOpacity="0.3" strokeWidth="1.2" />
           <text
             x="12"
             y="15.3"
             textAnchor="middle"
-            fill="#F0EBE1"
+            fill="#FFFFFF"
             fontSize="9.5"
             fontWeight="700"
             fontFamily="ui-sans-serif, system-ui, sans-serif"
@@ -181,12 +181,12 @@ export function OttLogo({ platform, size = 18, className = "" }: OttLogoProps) {
       return (
         <svg {...common}>
           <rect width="24" height="24" rx="5" fill="#0B1938" />
-          <circle cx="7.5" cy="9" r="1.9" fill="#F0EBE1" />
-          <circle cx="12" cy="9" r="1.9" fill="#F0EBE1" />
+          <circle cx="7.5" cy="9" r="1.9" fill="#FFFFFF" />
+          <circle cx="12" cy="9" r="1.9" fill="#FFFFFF" />
           <circle cx="16.5" cy="9" r="1.9" fill="#3B82F6" />
-          <circle cx="7.5" cy="15" r="1.9" fill="#F0EBE1" />
-          <circle cx="12" cy="15" r="1.9" fill="#F0EBE1" />
-          <circle cx="16.5" cy="15" r="1.9" fill="#F0EBE1" />
+          <circle cx="7.5" cy="15" r="1.9" fill="#FFFFFF" />
+          <circle cx="12" cy="15" r="1.9" fill="#FFFFFF" />
+          <circle cx="16.5" cy="15" r="1.9" fill="#FFFFFF" />
         </svg>
       );
 
@@ -239,12 +239,12 @@ export function OttLogo({ platform, size = 18, className = "" }: OttLogoProps) {
       const initial = (platform || "O").trim().charAt(0).toUpperCase();
       return (
         <svg {...common}>
-          <rect width="24" height="24" rx="5" fill="#25221d" />
+          <rect width="24" height="24" rx="5" fill="#232323" />
           <text
             x="12"
             y="15.5"
             textAnchor="middle"
-            fill={meta?.brandColor || "#e66c49"}
+            fill={meta?.brandColor || "#E50914"}
             fontSize="10.5"
             fontWeight="800"
             fontFamily="ui-sans-serif, system-ui, sans-serif"

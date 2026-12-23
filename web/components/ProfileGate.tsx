@@ -3,27 +3,32 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
-import { AuthError, loginProfile } from "@/lib/authClient";
+import { AuthError, isApiBaseConfigured, loginProfile } from "@/lib/authClient";
 import {
   isNeonAuthConfigured,
   PENDING_GUEST_TRANSFER_KEY,
   signInWithGoogle,
 } from "@/lib/neonAuth";
 import {
+  createGuestProfile,
   createProfile,
+  isGuestProfile,
   toggleProfileListId,
   updateProfileRating,
 } from "@/lib/profileStore";
 import { ApiError, setProfilePasswordRemote, withBasePath } from "@/lib/apiClient";
+import { useCardParallax } from "@/lib/useApplePhysics";
 import type { Movie, Profile } from "@/lib/types";
 
 interface ProfileGateProps {
   profiles: Profile[];
   catalogMovies?: Movie[];
+  isTv?: boolean;
   onUnlock: (profile: Profile) => void;
   onAddProfile: (profile: Profile) => void;
   onUpdateProfile?: (profile: Profile) => void;
   onSelectPrimaryLang?: (lang: "all" | "te" | "hi" | "en") => void;
+  onOpenTvCode?: () => void;
 }
 
 const ONBOARD_LANGS: Array<{ key: "te" | "hi" | "en"; label: string }> = [
@@ -32,26 +37,35 @@ const ONBOARD_LANGS: Array<{ key: "te" | "hi" | "en"; label: string }> = [
   { key: "en", label: "English" },
 ];
 
+const AVATAR_SURFACES = [
+  "from-[#E50914] to-[#8A050C]",
+  "from-[#2C2C2E] to-[#181818]",
+  "from-[#1D4ED8] to-[#0F265C]",
+  "from-[#0F766E] to-[#0A3A36]",
+  "from-[#6D28D9] to-[#2E1065]",
+];
+
 export function ProfileGate({
   profiles,
   catalogMovies = [],
+  isTv = false,
   onUnlock,
   onAddProfile,
   onUpdateProfile,
   onSelectPrimaryLang,
+  onOpenTvCode,
 }: ProfileGateProps) {
   const [selected, setSelected] = useState<Profile | null>(null);
+  const avatarParallax = useCardParallax<HTMLButtonElement>(4.5);
   const [password, setPassword] = useState("");
   const [showUnlockPw, setShowUnlockPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
-  const [showGoogleTransfer, setShowGoogleTransfer] = useState(false);
-  const [transferSourceId, setTransferSourceId] = useState(profiles[0]?.id || "");
   const neonGoogleEnabled = isNeonAuthConfigured();
 
-  // Set password for an open existing profile (e.g., Anjani)
+  // Set password for an open existing profile (promotes it to Household Account)
   const [settingPwFor, setSettingPwFor] = useState<Profile | null>(null);
   const [existingNewPw, setExistingNewPw] = useState("");
   const [existingConfirmPw, setExistingConfirmPw] = useState("");
@@ -79,6 +93,20 @@ export function ProfileGate({
       pwInputRef.current.focus();
     }
   }, [selected]);
+
+  // Separate Signed-In Accounts (Google & password-locked Household) from Guest profiles
+  const { accountProfiles, guestProfiles } = useMemo(() => {
+    const accounts: Profile[] = [];
+    const guests: Profile[] = [];
+    for (const p of profiles) {
+      if (isGuestProfile(p)) {
+        guests.push(p);
+      } else {
+        accounts.push(p);
+      }
+    }
+    return { accountProfiles: accounts, guestProfiles: guests };
+  }, [profiles]);
 
   const onboardCandidates = useMemo(() => {
     const langSet = new Set(selectedLangs.length > 0 ? selectedLangs : ["te", "hi", "en"]);
@@ -125,6 +153,16 @@ export function ProfileGate({
     setSelected(p);
   };
 
+  const handleContinueAsGuest = () => {
+    if (guestProfiles.length > 0) {
+      handleSelectProfile(guestProfiles[0]);
+      return;
+    }
+    const guest = createGuestProfile("Guest");
+    onAddProfile(guest);
+    onUnlock(guest);
+  };
+
   const handleVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected || !selected.passwordHash) return;
@@ -135,8 +173,7 @@ export function ProfileGate({
     setBusy(true);
     setError(null);
     try {
-      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-      if (apiBase) {
+      if (isApiBaseConfigured()) {
         try {
           await loginProfile(selected.id, password);
           onUnlock(selected);
@@ -155,7 +192,6 @@ export function ProfileGate({
               return;
             }
           }
-          // Network/offline/5xx: fall back cleanly to local PBKDF2 check
         }
       }
       const ok = await verifyPassword(password, selected.passwordHash);
@@ -174,22 +210,18 @@ export function ProfileGate({
   const existingPwCheck = validateNewPasswordPair(existingNewPw, existingConfirmPw, { optional: false });
   const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass, { optional: true });
 
-  const startGoogleSignIn = async (transferProfileId: string | null) => {
+  // Direct Google OAuth launch — never interrupts with a "Continue as Anjani" guest prompt
+  const startGoogleSignIn = async () => {
     setGoogleError(null);
     setGoogleBusy(true);
     try {
-      if (transferProfileId) {
-        window.sessionStorage.setItem(PENDING_GUEST_TRANSFER_KEY, transferProfileId);
-      } else {
-        window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
-      }
-      await signInWithGoogle();
-    } catch (err) {
       try {
         window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
       } catch {
-        // Session storage is optional when Google sign-in itself is unavailable.
+        // Session storage optional
       }
+      await signInWithGoogle();
+    } catch (err) {
       setGoogleError(err instanceof Error ? err.message : "Could not start Google sign-in.");
       setGoogleBusy(false);
     }
@@ -205,8 +237,7 @@ export function ProfileGate({
     setBusy(true);
     setSetPwError(null);
     try {
-      const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-      if (apiBase) {
+      if (isApiBaseConfigured()) {
         try {
           await setProfilePasswordRemote(settingPwFor.id, existingNewPw, undefined, existingConfirmPw);
         } catch (err) {
@@ -215,12 +246,7 @@ export function ProfileGate({
               setSetPwError("Too many attempts. Please wait and try again.");
               return;
             }
-            if (
-              err.status === 400 ||
-              err.status === 401 ||
-              err.status === 403 ||
-              err.status === 422
-            ) {
+            if (err.status === 400 || err.status === 401 || err.status === 403 || err.status === 422) {
               setSetPwError(
                 err.status === 401 || err.status === 403
                   ? "Sign in to this profile on the server before setting a password."
@@ -229,11 +255,14 @@ export function ProfileGate({
               return;
             }
           }
-          // Network/offline/5xx: persist locally so offline household UX still completes
         }
       }
       const hash = await hashPassword(existingNewPw);
-      const updated = { ...settingPwFor, passwordHash: hash };
+      const updated: Profile = {
+        ...settingPwFor,
+        accountType: "household",
+        passwordHash: hash,
+      };
       onUpdateProfile(updated);
       setExistingNewPw("");
       setExistingConfirmPw("");
@@ -309,240 +338,273 @@ export function ProfileGate({
     }
   };
 
+  const renderProfileAvatar = (p: Profile, idx: number, compact = false) => {
+    const grad = AVATAR_SURFACES[idx % AVATAR_SURFACES.length];
+    const isGoogle = p.accountType === "google" || p.id.startsWith("google-");
+    const sizeClass = compact
+      ? "h-11 w-11 text-base"
+      : isTv
+        ? "h-36 w-36 text-5xl"
+        : "h-28 w-28 sm:h-32 sm:w-32 text-4xl";
+
+    return (
+      <span className={`relative flex items-center justify-center rounded-full ${sizeClass}`}>
+        <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full">
+          {p.avatarUrl ? (
+            <img
+              src={p.avatarUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span
+              className={`flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br font-semibold text-white ${grad}`}
+            >
+              {p.name.charAt(0).toUpperCase()}
+            </span>
+          )}
+          {!compact && <span aria-hidden="true" className="ht-card-sheen" />}
+        </span>
+        {p.passwordHash && !compact && (
+          <span
+            title="Password locked"
+            aria-label="Password locked"
+            className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#181818] text-white ring-2 ring-[#000000]"
+          >
+            <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4" aria-hidden="true">
+              <rect x="4.5" y="9" width="11" height="8" rx="2" stroke="currentColor" strokeWidth="1.8" />
+              <path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+          </span>
+        )}
+        {isGoogle && !compact && (
+          <span
+            title="Google Account"
+            aria-label="Google Account"
+            className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#141414] ring-2 ring-[#000000]"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+              <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
+              <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
+              <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
+              <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z" />
+            </svg>
+          </span>
+        )}
+      </span>
+    );
+  };
+
   return (
     <div
       id="ht-profile-gate"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ht-gate-title"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto bg-[#0e0d0b] px-4 py-8 text-[#f0ebe1]"
+      className="ht-gate-canvas fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto px-5 py-10 text-white"
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col items-center text-center">
-        <div className="mb-6 flex items-center gap-3">
+      <div className="mx-auto flex w-full max-w-4xl flex-col items-center text-center">
+        {/* Minimal Apple TV brand lockup */}
+        <div className="mb-8 flex items-center gap-3">
           <img
             src={withBasePath("/logo.svg")}
             alt="Home Theatre AI"
-            className="h-10 w-10 rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] p-1"
+            className="h-10 w-10 rounded-[10px]"
           />
-          <span className="text-lg font-semibold tracking-tight text-[#f0ebe1]">
-            Home Theatre AI
+          <span className="text-[19px] font-bold tracking-[-0.02em] text-white">
+            Home Theatre
           </span>
         </div>
 
         <h1
           id="ht-gate-title"
-          className="text-3xl font-semibold tracking-tight text-[#f0ebe1] sm:text-4xl"
+          className="font-bold tracking-[-0.03em] text-white"
+          style={{ fontSize: "clamp(2rem, 4.4vw, 3.25rem)", lineHeight: 1.08, textWrap: "balance" }}
         >
-          {showAdd && addStep === 2 ? "Pick your taste" : "Who's watching?"}
+          {showAdd && addStep === 2 ? "Pick your taste" : "Who’s watching?"}
         </h1>
-        <p className="mt-2 max-w-md text-sm text-[#b5ada0]">
+        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-[#B3B3B3] sm:text-base">
           {showAdd && addStep === 2
-            ? "Choose languages and favorite movies so your first recommendations are ready right away"
-            : "Each profile keeps its own Taste Home, personal recommendations, and ratings"}
+            ? "Choose languages and favorites so your first recommendations are ready right away."
+            : "Sign in with Google for synced personal profiles, choose a household account, or browse as Guest."}
         </p>
 
+        {/* Main View: Primary Sign-In + Accounts + Separated Guest Footer */}
         {!selected && !showAdd && !settingPwFor && (
-          <div className="mt-8 grid w-full grid-cols-2 gap-4 sm:flex sm:flex-wrap sm:justify-center">
-            {profiles.map((p) => (
-              <div key={p.id} className="flex flex-col items-center gap-2">
-                <button
-                  type="button"
-                  data-profile-id={p.id}
-                  onClick={() => handleSelectProfile(p)}
-                  className="group flex min-h-[132px] min-w-[132px] flex-col items-center justify-center gap-3 rounded-2xl border border-[#f0ebe1]/12 bg-[#1b1916] px-5 py-5 transition-colors hover:border-[#e66c49] hover:bg-[#25221d]"
-                >
-                  <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[#25221d] text-2xl font-semibold text-[#f0ebe1] ring-2 ring-[#f0ebe1]/15 group-hover:ring-[#e66c49]">
-                    {p.name.charAt(0).toUpperCase()}
-                    {p.passwordHash && (
-                      <span
-                        title="Password locked"
-                        aria-label="Password locked"
-                        className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0e0d0b] bg-[#c9a461] text-[#0e0d0b]"
-                      >
-                        <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
-                          <rect x="4.5" y="9" width="11" height="8" rx="2" stroke="currentColor" strokeWidth="1.8" />
-                          <path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                        </svg>
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-col items-center">
-                    <span className="text-base font-semibold text-[#f0ebe1]">{p.name}</span>
-                    {p.isPrimary && (
-                      <span className="text-xs font-medium text-[#c9a461]">
-                        Primary
-                      </span>
-                    )}
-                    {p.id.startsWith("google-") && (
-                      <span className="text-xs font-medium text-[#63b58b]">
-                        Google account
-                      </span>
-                    )}
-                  </div>
-                </button>
-                {!p.passwordHash && !p.id.startsWith("google-") && onUpdateProfile && (
+          <>
+            {/* Primary Sign-In Bar (Google direct OAuth on browser, Phone Code on TV) */}
+            {(neonGoogleEnabled || onOpenTvCode) && (
+              <div className="mt-8 flex w-full max-w-sm flex-col items-center gap-2.5">
+                {neonGoogleEnabled && !isTv && (
                   <button
                     type="button"
-                    data-set-pw-profile={p.id}
-                    onClick={() => {
-                      setSettingPwFor(p);
-                      setExistingNewPw("");
-                      setExistingConfirmPw("");
-                      setShowExistingPw(false);
-                      setShowExistingConfirmPw(false);
-                      setSetPwError(null);
-                    }}
-                    className="min-h-[32px] rounded-lg px-2.5 text-xs font-medium text-[#8f877b] transition-colors hover:text-[#c9a461]"
+                    id="ht-gate-google-btn"
+                    disabled={googleBusy}
+                    onClick={() => void startGoogleSignIn()}
+                    className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Set password
+                    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
+                      <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
+                      <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
+                      <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z" />
+                    </svg>
+                    <span>{googleBusy ? "Connecting to Google..." : "Continue with Google"}</span>
+                  </button>
+                )}
+
+                {neonGoogleEnabled && isTv && (
+                  <p className="max-w-xs text-xs text-[#B3B3B3]">
+                    For security, sign in with Google on your phone browser or pair using a TV code.
+                  </p>
+                )}
+
+                {onOpenTvCode && (
+                  <button
+                    type="button"
+                    id="ht-gate-tv-code-btn"
+                    onClick={onOpenTvCode}
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-5 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white/[0.14]"
+                  >
+                    Use Phone / TV Code
+                  </button>
+                )}
+
+                {googleError && (
+                  <p role="alert" className="text-xs text-[#F40612]">
+                    {googleError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Signed-In Accounts & Household Profiles Picker */}
+            <div className="mt-10 grid w-full grid-cols-2 justify-items-center gap-6 sm:flex sm:flex-wrap sm:justify-center sm:gap-9">
+              {accountProfiles.map((p, idx) => (
+                <div key={p.id} className="flex flex-col items-center">
+                  <button
+                    type="button"
+                    data-profile-id={p.id}
+                    onClick={() => handleSelectProfile(p)}
+                    onPointerEnter={avatarParallax.onPointerEnter}
+                    onPointerMove={avatarParallax.onPointerMove}
+                    onPointerLeave={avatarParallax.onPointerLeave}
+                    className="ht-avatar-card group relative flex flex-col items-center justify-center rounded-full shadow-[0_16px_38px_rgba(0,0,0,0.68)] ring-1 ring-white/15"
+                  >
+                    {renderProfileAvatar(p, idx)}
+                  </button>
+                  <div className="mt-4 flex flex-col items-center">
+                    <span className="text-base font-semibold text-white sm:text-lg">{p.name}</span>
+                    <span className="mt-0.5 max-w-[160px] truncate text-xs text-[#B3B3B3]">
+                      {p.accountType === "google" || p.id.startsWith("google-")
+                        ? p.email || "Google Account"
+                        : "Household Account"}
+                    </span>
+                  </div>
+                </div>
+              ))}
+
+              <div className="flex flex-col items-center">
+                <button
+                  type="button"
+                  id="ht-gate-add-btn"
+                  onClick={() => {
+                    setShowAdd(true);
+                    setAddStep(1);
+                    setSelected(null);
+                    setSettingPwFor(null);
+                    setAddError(null);
+                  }}
+                  aria-label="Add profile"
+                  className={`ht-avatar-card flex items-center justify-center rounded-full border border-dashed border-white/28 bg-[#181818] text-4xl font-light text-[#B3B3B3] transition-colors hover:border-white/60 hover:text-white ${
+                    isTv ? "h-36 w-36" : "h-28 w-28 sm:h-32 sm:w-32"
+                  }`}
+                >
+                  +
+                </button>
+                <span className="mt-4 text-base font-medium text-[#B3B3B3] sm:text-lg">
+                  Add profile
+                </span>
+              </div>
+            </div>
+
+            {/* Distinct, Subtly Separated Guest Access Section */}
+            <div
+              id="ht-gate-guest-section"
+              className="mt-10 w-full max-w-xl border-t border-white/[0.08] pt-7"
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8C8C8C]">
+                Guest Access · Saved only in this browser
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                {guestProfiles.map((p, idx) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center gap-2 rounded-2xl border border-white/[0.1] bg-[#181818]/90 p-2 pr-3"
+                  >
+                    <button
+                      type="button"
+                      data-profile-id={p.id}
+                      onClick={() => handleSelectProfile(p)}
+                      className="flex min-h-[44px] items-center gap-3 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06]"
+                    >
+                      {renderProfileAvatar(p, idx + 1, true)}
+                      <div>
+                        <div className="text-sm font-semibold text-white">{p.name}</div>
+                        <div className="text-xs text-[#8C8C8C]">Guest · Local only</div>
+                      </div>
+                    </button>
+                    {!p.passwordHash && onUpdateProfile && (
+                      <button
+                        type="button"
+                        data-set-pw-profile={p.id}
+                        onClick={() => {
+                          setSettingPwFor(p);
+                          setExistingNewPw("");
+                          setExistingConfirmPw("");
+                          setShowExistingPw(false);
+                          setShowExistingConfirmPw(false);
+                          setSetPwError(null);
+                        }}
+                        className="min-h-[38px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white"
+                      >
+                        Set password
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {guestProfiles.length === 0 && (
+                  <button
+                    type="button"
+                    id="ht-gate-guest-btn"
+                    onClick={handleContinueAsGuest}
+                    className="min-h-[46px] rounded-xl border border-white/[0.14] bg-white/[0.05] px-5 text-sm font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white"
+                  >
+                    Continue as Guest
                   </button>
                 )}
               </div>
-            ))}
-
-            <button
-              type="button"
-              id="ht-gate-add-btn"
-              onClick={() => {
-                setShowAdd(true);
-                setAddStep(1);
-                setSelected(null);
-                setSettingPwFor(null);
-                setAddError(null);
-              }}
-              className="flex min-h-[132px] min-w-[132px] flex-col items-center justify-center gap-3 self-start rounded-2xl border border-dashed border-[#f0ebe1]/25 bg-[#141210] px-5 py-5 text-[#b5ada0] transition-colors hover:border-[#f0ebe1]/60 hover:text-[#f0ebe1]"
-            >
-              <span className="flex h-16 w-16 items-center justify-center rounded-full border border-[#f0ebe1]/20 text-3xl font-light">
-                +
-              </span>
-              <span className="text-sm font-medium">Add profile</span>
-            </button>
-          </div>
-        )}
-
-        {!selected && !showAdd && !settingPwFor && neonGoogleEnabled && (
-          <div className="mt-6 flex w-full max-w-xs flex-col items-center gap-2">
-            <div className="flex w-full items-center gap-3 text-xs text-[#8f877b]">
-              <span className="h-px flex-1 bg-[#f0ebe1]/12" />
-              <span>or</span>
-              <span className="h-px flex-1 bg-[#f0ebe1]/12" />
             </div>
-            <button
-              type="button"
-              id="ht-gate-google-btn"
-              disabled={googleBusy}
-              onClick={async () => {
-                if (profiles.length > 0) {
-                  setTransferSourceId(profiles.find((profile) => !profile.id.startsWith("google-"))?.id || "");
-                  setShowGoogleTransfer(true);
-                  return;
-                }
-                await startGoogleSignIn(null);
-              }}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl border border-[#f0ebe1]/20 bg-[#1b1916] px-4 text-sm font-medium text-[#f0ebe1] transition-colors hover:border-[#e66c49] hover:bg-[#25221d] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z"
-                />
-              </svg>
-              <span>{googleBusy ? "Connecting to Google..." : "Continue with Google"}</span>
-            </button>
-            {googleError && (
-              <p role="alert" className="text-xs text-[#e66c49]">
-                {googleError}
-              </p>
-            )}
-          </div>
+          </>
         )}
 
-        {showGoogleTransfer && (
-          <div
-            id="ht-google-transfer-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ht-google-transfer-title"
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 px-4 py-8"
-          >
-            <section className="w-full max-w-md rounded-2xl border border-[#f0ebe1]/20 bg-[#181613] p-6 text-left">
-              <h2 id="ht-google-transfer-title" className="text-xl font-semibold text-[#f0ebe1]">
-                Keep your guest data?
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-[#b5ada0]">
-                You can copy one local profile’s ratings, lists, and history into the profile linked to your Google sign-in. Your guest profile stays here as a recovery copy. This copy stays in this browser and is not uploaded or synced by this action.
-              </p>
-              {profiles.some((profile) => !profile.id.startsWith("google-")) && (
-                <label htmlFor="ht-google-transfer-source" className="mt-5 block text-sm font-medium text-[#f0ebe1]">
-                  Profile to copy
-                  <select
-                    id="ht-google-transfer-source"
-                    value={transferSourceId}
-                    onChange={(event) => setTransferSourceId(event.target.value)}
-                    className="mt-2 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-3 text-base text-[#f0ebe1]"
-                  >
-                    {profiles.filter((profile) => !profile.id.startsWith("google-")).map((profile) => (
-                      <option key={profile.id} value={profile.id}>{profile.name}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <div className="mt-6 grid gap-2">
-                <button
-                  type="button"
-                  disabled={googleBusy || !transferSourceId}
-                  onClick={() => void startGoogleSignIn(transferSourceId || null)}
-                  className="min-h-[48px] rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] disabled:opacity-60"
-                >
-                  {googleBusy ? "Connecting to Google..." : "Continue with Google and copy data"}
-                </button>
-                <button
-                  type="button"
-                  disabled={googleBusy}
-                  onClick={() => void startGoogleSignIn(null)}
-                  className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] disabled:opacity-60"
-                >
-                  Continue without copying
-                </button>
-                <button
-                  type="button"
-                  disabled={googleBusy}
-                  onClick={() => setShowGoogleTransfer(false)}
-                  className="min-h-[44px] rounded-lg px-4 text-sm text-[#b5ada0] hover:text-[#f0ebe1]"
-                >
-                  Cancel
-                </button>
-              </div>
-              {googleError && <p role="alert" className="mt-3 text-sm text-[#e66c49]">{googleError}</p>}
-            </section>
-          </div>
-        )}
-
+        {/* Set password form (promotes an open guest profile to a protected household account) */}
         {settingPwFor && (
           <form
             id="ht-gate-set-pw-form"
             onSubmit={handleSetExistingPassword}
-            className="mt-8 w-full max-w-sm rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-left"
+            className="mt-10 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-6 text-left shadow-2xl"
           >
-            <h2 className="text-lg font-semibold text-[#f0ebe1]">
+            <h2 className="text-lg font-semibold text-white">
               Set password for {settingPwFor.name}
             </h2>
-            <p className="mt-1 text-xs text-[#8f877b]">
-              Protected with Argon2id on server · PBKDF2-SHA256 locally
+            <p className="mt-1 text-xs text-[#8C8C8C]">
+              Argon2id on server · PBKDF2-SHA256 locally
             </p>
-            <label htmlFor="ht-existing-pw-input" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+            <label htmlFor="ht-existing-pw-input" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
               New password
             </label>
             <div className="relative mt-1.5">
@@ -559,13 +621,13 @@ export function ProfileGate({
                 maxLength={128}
                 autoFocus
                 aria-invalid={Boolean(existingNewPw.length > 0 && existingPwCheck.error)}
-                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                className="min-h-[48px] w-full rounded-xl border border-white/18 bg-[#141414] px-4 pr-16 text-base text-white placeholder:text-[#8C8C8C]"
               />
               <button
                 type="button"
                 aria-label={showExistingPw ? "Hide new password" : "Show new password"}
                 onClick={() => setShowExistingPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showExistingPw ? "Hide" : "Show"}
               </button>
@@ -575,18 +637,18 @@ export function ProfileGate({
                 <span
                   className={
                     existingPwCheck.strength.level === "strong"
-                      ? "font-medium text-[#63b58b]"
+                      ? "font-medium text-[#46D369]"
                       : existingPwCheck.strength.level === "fair"
-                        ? "font-medium text-[#c9a461]"
-                        : "font-medium text-[#f07e5d]"
+                        ? "font-medium text-[#F5C518]"
+                        : "font-medium text-[#F40612]"
                   }
                 >
                   Strength: {existingPwCheck.strength.label}
                 </span>
-                <span className="text-[#8f877b]">{existingPwCheck.strength.hint}</span>
+                <span className="text-[#8C8C8C]">{existingPwCheck.strength.hint}</span>
               </div>
             )}
-            <label htmlFor="ht-existing-pw-confirm-input" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+            <label htmlFor="ht-existing-pw-confirm-input" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
               Confirm password
             </label>
             <div className="relative mt-1.5">
@@ -603,13 +665,13 @@ export function ProfileGate({
                 maxLength={128}
                 aria-invalid={Boolean(existingConfirmPw.length > 0 && !existingPwCheck.matches)}
                 aria-describedby="ht-existing-pw-match"
-                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                className="min-h-[48px] w-full rounded-xl border border-white/18 bg-[#141414] px-4 pr-16 text-base text-white placeholder:text-[#8C8C8C]"
               />
               <button
                 type="button"
                 aria-label={showExistingConfirmPw ? "Hide confirm password" : "Show confirm password"}
                 onClick={() => setShowExistingConfirmPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showExistingConfirmPw ? "Hide" : "Show"}
               </button>
@@ -619,10 +681,10 @@ export function ProfileGate({
                 id="ht-existing-pw-match"
                 className={`mt-1.5 text-xs ${
                   existingPwCheck.matches
-                    ? "text-[#63b58b]"
+                    ? "text-[#46D369]"
                     : existingConfirmPw.length > 0
-                      ? "text-[#f07e5d]"
-                      : "text-[#8f877b]"
+                      ? "text-[#F40612]"
+                      : "text-[#8C8C8C]"
                 }`}
               >
                 {existingPwCheck.matches
@@ -633,15 +695,15 @@ export function ProfileGate({
               </p>
             )}
             {setPwError && (
-              <p role="alert" className="mt-2 text-sm font-medium text-[#f07e5d]">
+              <p role="alert" className="mt-2 text-sm font-medium text-[#F40612]">
                 {setPwError}
               </p>
             )}
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-6 flex items-center gap-3">
               <button
                 type="submit"
                 disabled={busy || !existingPwCheck.valid}
-                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-50"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-50"
               >
                 {busy ? "Saving" : "Save and enter"}
               </button>
@@ -655,7 +717,7 @@ export function ProfileGate({
                   setShowExistingConfirmPw(false);
                   setSetPwError(null);
                 }}
-                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
+                className="min-h-[48px] rounded-xl bg-[#232323] px-4 text-sm font-medium text-white hover:bg-[#2d2d2d]"
               >
                 Cancel
               </button>
@@ -663,28 +725,28 @@ export function ProfileGate({
           </form>
         )}
 
+        {/* Unlock password form */}
         {selected && (
           <form
             id="ht-gate-password-form"
             onSubmit={handleVerifySubmit}
-            className="mt-8 w-full max-w-sm rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-left"
+            className="mt-10 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-6 text-left shadow-2xl"
           >
-            <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#25221d] text-lg font-semibold text-[#c9a461]">
+            <div className="mb-5 flex items-center gap-3.5">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-[#E50914] to-[#8A050C] text-lg font-semibold text-white">
                 {selected.name.charAt(0).toUpperCase()}
               </div>
               <div>
-                <div className="text-base font-semibold text-[#f0ebe1]">{selected.name}</div>
-                <div className="text-xs text-[#8f877b]">
-                  {(process.env.NEXT_PUBLIC_API_BASE_URL || "").trim() ||
-                  selected.passwordHash?.startsWith("$argon2")
-                    ? "Protected with Argon2id on server · PBKDF2-SHA256 locally"
+                <div className="text-base font-semibold text-white">{selected.name}</div>
+                <div className="text-xs text-[#8C8C8C]">
+                  {isApiBaseConfigured() || selected.passwordHash?.startsWith("$argon2")
+                    ? "Argon2id on server · PBKDF2 locally"
                     : "Locked locally with PBKDF2-SHA256"}
                 </div>
               </div>
             </div>
 
-            <label htmlFor="ht-gate-pw-input" className="block text-xs font-medium text-[#b5ada0]">
+            <label htmlFor="ht-gate-pw-input" className="block text-xs font-medium text-[#B3B3B3]">
               Password
             </label>
             <div className="relative mt-1.5">
@@ -697,33 +759,29 @@ export function ProfileGate({
                 placeholder="Enter password"
                 autoComplete="current-password"
                 maxLength={128}
-                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                className="min-h-[48px] w-full rounded-xl border border-white/18 bg-[#141414] px-4 pr-16 text-base text-white placeholder:text-[#8C8C8C]"
               />
               <button
                 type="button"
                 aria-label={showUnlockPw ? "Hide password" : "Show password"}
                 onClick={() => setShowUnlockPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showUnlockPw ? "Hide" : "Show"}
               </button>
             </div>
 
             {error && (
-              <p
-                id="ht-gate-error"
-                role="alert"
-                className="mt-2.5 text-sm font-medium text-[#f07e5d]"
-              >
+              <p id="ht-gate-error" role="alert" className="mt-2.5 text-sm font-medium text-[#F40612]">
                 {error}
               </p>
             )}
 
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-6 flex items-center gap-3">
               <button
                 type="submit"
                 disabled={busy}
-                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-60"
               >
                 {busy ? "Unlocking" : "Unlock"}
               </button>
@@ -735,7 +793,7 @@ export function ProfileGate({
                   setShowUnlockPw(false);
                   setError(null);
                 }}
-                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1] hover:border-[#f0ebe1]/45"
+                className="min-h-[48px] rounded-xl bg-[#232323] px-4 text-sm font-medium text-white hover:bg-[#2d2d2d]"
               >
                 Back
               </button>
@@ -743,17 +801,16 @@ export function ProfileGate({
           </form>
         )}
 
+        {/* Create profile Step 1 */}
         {showAdd && addStep === 1 && (
           <form
             id="ht-gate-add-form"
             onSubmit={handleStep1Next}
-            className="mt-8 w-full max-w-sm rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-left"
+            className="mt-10 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-6 text-left shadow-2xl"
           >
-            <div className="mb-1 text-xs font-medium text-[#c9a461] tabular-nums">
-              Step 1 of 2
-            </div>
-            <h2 className="text-lg font-semibold text-[#f0ebe1]">Create profile</h2>
-            <label htmlFor="ht-new-profile-name" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+            <div className="mb-1 text-xs font-medium text-[#E50914] tabular-nums">Step 1 of 2</div>
+            <h2 className="text-lg font-semibold text-white">Create profile</h2>
+            <label htmlFor="ht-new-profile-name" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
               Profile name
             </label>
             <input
@@ -764,10 +821,10 @@ export function ProfileGate({
               placeholder="e.g. Kids, Mom, Guest"
               maxLength={40}
               autoFocus
-              className="mt-1.5 min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 text-base text-[#f0ebe1] placeholder:text-[#8f877b]"
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-white/18 bg-[#141414] px-4 text-base text-white placeholder:text-[#8C8C8C]"
             />
 
-            <label htmlFor="ht-new-profile-pw" className="mt-4 block text-xs font-medium text-[#b5ada0]">
+            <label htmlFor="ht-new-profile-pw" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
               Password
             </label>
             <div className="relative mt-1.5">
@@ -785,101 +842,99 @@ export function ProfileGate({
                 autoComplete="new-password"
                 required={newPass.length > 0}
                 maxLength={128}
-                className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
+                className="min-h-[48px] w-full rounded-xl border border-white/18 bg-[#141414] px-4 pr-16 text-base text-white placeholder:text-[#8C8C8C]"
               />
               {newPass.length > 0 && (
                 <button
                   type="button"
                   aria-label={showNewPw ? "Hide new password" : "Show new password"}
                   onClick={() => setShowNewPw((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
                 >
                   {showNewPw ? "Hide" : "Show"}
                 </button>
               )}
             </div>
-            <p className="mt-2 text-xs leading-5 text-[#8f877b]">
+            <p className="mt-2 text-xs leading-5 text-[#8C8C8C]">
               {newPass
-                ? "Use 8–128 characters. This password locks this browser’s guest profile; it is not your Google password."
-                : "Optional. Leave blank to keep this guest profile unlocked on this device."}
+                ? "Creates a password-protected Household Account on this device."
+                : "Optional. Leave blank to create a browser-local Guest profile."}
             </p>
 
-            <>
-                {newPwCheck.strength && (
-                  <div className="mt-2 flex items-center justify-between text-xs">
-                    <span
-                      className={
-                        newPwCheck.strength.level === "strong"
-                          ? "font-medium text-[#63b58b]"
-                          : newPwCheck.strength.level === "fair"
-                            ? "font-medium text-[#c9a461]"
-                            : "font-medium text-[#f07e5d]"
-                      }
-                    >
-                      Strength: {newPwCheck.strength.label}
-                    </span>
-                    <span className="text-[#8f877b]">{newPwCheck.strength.hint}</span>
-                  </div>
-                )}
-
-                <label htmlFor="ht-new-profile-pw-confirm" className="mt-4 block text-xs font-medium text-[#b5ada0]">
-                  Confirm password
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    id="ht-new-profile-pw-confirm"
-                    type={showNewConfirmPw ? "text" : "password"}
-                    value={newConfirmPass}
-                    onChange={(e) => {
-                      setNewConfirmPass(e.target.value);
-                      setAddError(null);
-                    }}
-                    placeholder="Re-enter password"
-                    autoComplete="new-password"
-                    required={newPass.length > 0}
-                    maxLength={128}
-                    aria-invalid={Boolean(newConfirmPass.length > 0 && !newPwCheck.matches)}
-                    aria-describedby="ht-new-pw-match"
-                    className="min-h-[48px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-4 pr-16 text-base text-[#f0ebe1] placeholder:text-[#8f877b] focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
-                  />
-                  <button
-                    type="button"
-                    aria-label={showNewConfirmPw ? "Hide confirm password" : "Show confirm password"}
-                    onClick={() => setShowNewConfirmPw((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1] focus:outline-none focus:ring-2 focus:ring-[#e66c49]"
-                  >
-                    {showNewConfirmPw ? "Hide" : "Show"}
-                  </button>
-                </div>
-                <p
-                  id="ht-new-pw-match"
-                  className={`mt-1.5 text-xs ${
-                    newPwCheck.matches
-                      ? "text-[#63b58b]"
-                      : newConfirmPass.length > 0
-                        ? "text-[#f07e5d]"
-                        : "text-[#8f877b]"
-                  }`}
+            {newPwCheck.strength && (
+              <div className="mt-2 flex items-center justify-between text-xs">
+                <span
+                  className={
+                    newPwCheck.strength.level === "strong"
+                      ? "font-medium text-[#46D369]"
+                      : newPwCheck.strength.level === "fair"
+                        ? "font-medium text-[#F5C518]"
+                        : "font-medium text-[#F40612]"
+                  }
                 >
-                  {newPwCheck.matches
-                    ? "Passwords match."
-                    : newConfirmPass.length > 0
-                      ? "Passwords do not match."
-                      : "Re-enter the same password to confirm."}
-                </p>
-            </>
+                  Strength: {newPwCheck.strength.label}
+                </span>
+                <span className="text-[#8C8C8C]">{newPwCheck.strength.hint}</span>
+              </div>
+            )}
+
+            <label htmlFor="ht-new-profile-pw-confirm" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
+              Confirm password
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                id="ht-new-profile-pw-confirm"
+                type={showNewConfirmPw ? "text" : "password"}
+                value={newConfirmPass}
+                onChange={(e) => {
+                  setNewConfirmPass(e.target.value);
+                  setAddError(null);
+                }}
+                placeholder="Re-enter password"
+                autoComplete="new-password"
+                required={newPass.length > 0}
+                maxLength={128}
+                aria-invalid={Boolean(newConfirmPass.length > 0 && !newPwCheck.matches)}
+                aria-describedby="ht-new-pw-match"
+                className="min-h-[48px] w-full rounded-xl border border-white/18 bg-[#141414] px-4 pr-16 text-base text-white placeholder:text-[#8C8C8C]"
+              />
+              <button
+                type="button"
+                aria-label={showNewConfirmPw ? "Hide confirm password" : "Show confirm password"}
+                onClick={() => setShowNewConfirmPw((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+              >
+                {showNewConfirmPw ? "Hide" : "Show"}
+              </button>
+            </div>
+            <p
+              id="ht-new-pw-match"
+              className={`mt-1.5 text-xs ${
+                newPwCheck.matches
+                  ? "text-[#46D369]"
+                  : newConfirmPass.length > 0
+                    ? "text-[#F40612]"
+                    : "text-[#8C8C8C]"
+              }`}
+            >
+              {newPwCheck.matches
+                ? "Passwords match."
+                : newConfirmPass.length > 0
+                  ? "Passwords do not match."
+                  : "Re-enter the same password to confirm."}
+            </p>
 
             {addError && (
-              <p role="alert" className="mt-2.5 text-sm font-medium text-[#f07e5d]">
+              <p role="alert" className="mt-2.5 text-sm font-medium text-[#F40612]">
                 {addError}
               </p>
             )}
 
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-6 flex items-center gap-3">
               <button
                 type="submit"
                 disabled={busy || !newPwCheck.valid}
-                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-4 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-50"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-50"
               >
                 {catalogMovies.length > 0 ? "Next: Taste setup" : busy ? "Creating" : "Create and enter"}
               </button>
@@ -894,7 +949,7 @@ export function ProfileGate({
                   setShowNewConfirmPw(false);
                   setAddError(null);
                 }}
-                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#f0ebe1]"
+                className="min-h-[48px] rounded-xl bg-[#232323] px-4 text-sm font-medium text-white hover:bg-[#2d2d2d]"
               >
                 Cancel
               </button>
@@ -902,34 +957,32 @@ export function ProfileGate({
           </form>
         )}
 
+        {/* Create profile Step 2: Taste onboarding */}
         {showAdd && addStep === 2 && (
           <div
             id="ht-gate-onboard-form"
-            className="mt-8 w-full max-w-2xl rounded-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-5 text-left sm:p-6"
+            className="mt-10 w-full max-w-2xl rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-medium text-[#c9a461] tabular-nums">
+                <div className="text-xs font-medium text-[#E50914] tabular-nums">
                   Step 2 of 2 · {favMovieIds.length} selected
                 </div>
-                <h2 className="text-lg font-semibold text-[#f0ebe1]">
-                  Languages and favorite movies for {newName.trim()}
+                <h2 className="mt-0.5 text-lg font-semibold text-white">
+                  Languages and favorites for {newName.trim()}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setAddStep(1)}
-                className="min-h-[36px] rounded-lg border border-[#f0ebe1]/15 bg-[#141210] px-3 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+                className="min-h-[40px] rounded-xl bg-[#232323] px-3.5 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 Back
               </button>
             </div>
 
-            {/* 3 Language Picker */}
             <div className="mt-4">
-              <div className="mb-2 text-xs font-medium text-[#b5ada0]">
-                Languages you watch
-              </div>
+              <div className="mb-2 text-xs font-medium text-[#B3B3B3]">Languages you watch</div>
               <div className="grid grid-cols-3 gap-2">
                 {ONBOARD_LANGS.map((lang) => {
                   const active = selectedLangs.includes(lang.key);
@@ -939,10 +992,10 @@ export function ProfileGate({
                       type="button"
                       aria-pressed={active}
                       onClick={() => toggleLang(lang.key)}
-                      className={`min-h-[44px] rounded-lg border px-3 text-sm font-medium transition-colors ${
+                      className={`min-h-[44px] rounded-xl px-3 text-sm font-semibold transition-colors ${
                         active
-                          ? "border-[#e66c49] bg-[#e66c49] text-[#0e0d0b]"
-                          : "border-[#f0ebe1]/15 bg-[#141210] text-[#b5ada0] hover:text-[#f0ebe1]"
+                          ? "bg-[#E50914] text-white"
+                          : "bg-[#141414] text-[#B3B3B3] hover:bg-[#232323] hover:text-white"
                       }`}
                     >
                       {lang.label}
@@ -952,12 +1005,9 @@ export function ProfileGate({
               </div>
             </div>
 
-            {/* Favorite Movie Picker */}
             <div className="mt-5">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#b5ada0]">
-                  Pick 3 or more movies you love (saves as 5-star likes)
-                </span>
+              <div className="mb-2 text-xs font-medium text-[#B3B3B3]">
+                Pick 3 or more movies you love (saves as 5-star likes)
               </div>
               <input
                 type="search"
@@ -965,7 +1015,7 @@ export function ProfileGate({
                 onChange={(e) => setFavQuery(e.target.value)}
                 placeholder="Search favorite movies"
                 aria-label="Search favorite movies"
-                className="mb-3 min-h-[44px] w-full rounded-lg border border-[#f0ebe1]/20 bg-[#0e0d0b] px-3 text-sm text-[#f0ebe1] placeholder:text-[#8f877b]"
+                className="mb-3 min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3.5 text-sm text-white placeholder:text-[#8C8C8C]"
               />
               <div className="grid max-h-[260px] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
                 {onboardCandidates.map((mv) => {
@@ -976,14 +1026,14 @@ export function ProfileGate({
                       type="button"
                       aria-pressed={picked}
                       onClick={() => toggleFavMovie(mv.id)}
-                      className={`flex min-h-[56px] flex-col justify-center rounded-lg border p-2.5 text-left transition-colors ${
+                      className={`flex min-h-[58px] flex-col justify-center rounded-xl border p-3 text-left transition-colors ${
                         picked
-                          ? "border-[#c9a461] bg-[#c9a461]/15 text-[#f0ebe1]"
-                          : "border-[#f0ebe1]/10 bg-[#141210] text-[#f0ebe1] hover:border-[#f0ebe1]/35"
+                          ? "border-[#E50914] bg-[#E50914]/15 text-white"
+                          : "border-white/10 bg-[#141414] text-white hover:border-white/30"
                       }`}
                     >
                       <span className="line-clamp-1 text-xs font-semibold">{mv.title}</span>
-                      <span className="mt-0.5 text-xs tabular-nums text-[#8f877b]">
+                      <span className="mt-0.5 text-xs tabular-nums text-[#8C8C8C]">
                         {mv.year} · {mv.lang_code.toUpperCase()}
                         {picked ? " · Selected" : ""}
                       </span>
@@ -994,17 +1044,17 @@ export function ProfileGate({
             </div>
 
             {addError && (
-              <p role="alert" className="mt-3 text-sm font-medium text-[#f07e5d]">
+              <p role="alert" className="mt-3 text-sm font-medium text-[#F40612]">
                 {addError}
               </p>
             )}
 
-            <div className="mt-5 flex flex-wrap items-center gap-3">
+            <div className="mt-6 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void finalizeNewProfile(favMovieIds)}
-                className="min-h-[48px] flex-1 rounded-lg bg-[#e66c49] px-5 text-sm font-semibold text-[#0e0d0b] transition-colors hover:bg-[#f07e5d] disabled:opacity-60"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-60"
               >
                 {busy
                   ? "Creating profile"
@@ -1016,7 +1066,7 @@ export function ProfileGate({
                 type="button"
                 disabled={busy}
                 onClick={() => void finalizeNewProfile([])}
-                className="min-h-[48px] rounded-lg border border-[#f0ebe1]/20 bg-[#25221d] px-4 text-sm font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+                className="min-h-[48px] rounded-xl bg-[#232323] px-4 text-sm font-medium text-[#B3B3B3] hover:text-white"
               >
                 Skip for now
               </button>

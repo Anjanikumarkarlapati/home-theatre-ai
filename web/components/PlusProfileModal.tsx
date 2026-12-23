@@ -4,24 +4,55 @@ import React, { useEffect, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
 import { ApiError, setProfilePasswordRemote } from "@/lib/apiClient";
+import { isApiBaseConfigured } from "@/lib/authClient";
+import { isNeonAuthConfigured } from "@/lib/neonAuth";
 import {
   addCustomItem,
   exportProfileJson,
   importProfileJson,
+  isGuestProfile,
   parseRatingsCsv,
   updateProfileRating,
 } from "@/lib/profileStore";
 import { trapFocusInContainer } from "@/lib/spatialNav";
+import type { TvOverrideMode } from "@/lib/deviceProfile";
 import type { SyncState } from "@/lib/syncStateMachine";
 import type { Movie, Profile } from "@/lib/types";
+import {
+  DEFAULT_PINNED_OTTS,
+  DEFAULT_UI_PREFERENCES,
+  type ContinueWatchingArtStyle,
+  type NavLayoutMode,
+  type TextScaleMode,
+  type UiPreferences,
+} from "@/lib/uiPreferences";
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+const ALL_PINNABLE_OTTS = [
+  "Netflix",
+  "Prime Video",
+  "JioHotstar",
+  "Aha",
+  "Zee5",
+  "SonyLIV",
+  "Sun NXT",
+  "ETV Win",
+];
 
 interface PlusProfileModalProps {
   open: boolean;
   profile: Profile;
   allMovies: Movie[];
   syncState?: SyncState;
+  uiPrefs?: UiPreferences;
+  onUpdateUiPrefs?: (next: UiPreferences) => void;
+  tvOverride?: TvOverrideMode;
+  onChangeTvOverride?: (next: TvOverrideMode) => void;
+  isTv?: boolean;
+  guestMergeCandidate?: Profile | null;
+  onMergeGuestHistory?: (guestId: string) => void;
+  onResetGuestData?: () => void;
+  onSignInGoogle?: () => void;
   onToggleSyncOptIn?: (enabled: boolean) => void;
   onClose: () => void;
   onUpdateProfile: (next: Profile) => void;
@@ -33,12 +64,26 @@ export function PlusProfileModal({
   profile,
   allMovies,
   syncState,
+  uiPrefs = DEFAULT_UI_PREFERENCES,
+  onUpdateUiPrefs,
+  tvOverride = "auto",
+  onChangeTvOverride,
+  isTv = false,
+  guestMergeCandidate = null,
+  onMergeGuestHistory,
+  onResetGuestData,
+  onSignInGoogle,
   onToggleSyncOptIn,
   onClose,
   onUpdateProfile,
   onLockSwitch,
 }: PlusProfileModalProps) {
-  const [tab, setTab] = useState<"add" | "io" | "security">("add");
+  const isGuest = isGuestProfile(profile);
+  const isGoogle = profile.accountType === "google" || profile.id.startsWith("google-");
+
+  const [tab, setTab] = useState<"display" | "library" | "security">("display");
+  const [confirmGuestReset, setConfirmGuestReset] = useState(false);
+
   const [customTitle, setCustomTitle] = useState("");
   const [customYear, setCustomYear] = useState("2025");
   const [customLang, setCustomLang] = useState("te");
@@ -59,8 +104,14 @@ export function PlusProfileModal({
   }, [onClose]);
 
   useEffect(() => {
-    if (!open) return;
-    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!open) {
+      setConfirmGuestReset(false);
+      setStatus(null);
+      return;
+    }
+    if (isGuest) setTab("display");
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const cleanup = trapFocusInContainer(panelRef.current);
     const first = panelRef.current?.querySelector<HTMLElement>("button, input");
     first?.focus();
@@ -76,9 +127,21 @@ export function PlusProfileModal({
       window.removeEventListener("keydown", onKeyDown);
       restoreFocusRef.current?.focus();
     };
-  }, [open]);
+  }, [open, isGuest]);
 
   if (!open) return null;
+
+  const updatePref = <K extends keyof UiPreferences>(key: K, value: UiPreferences[K]) => {
+    onUpdateUiPrefs?.({ ...uiPrefs, [key]: value });
+  };
+
+  const togglePinnedOtt = (ott: string) => {
+    const exists = uiPrefs.pinnedOtts.includes(ott);
+    const next = exists
+      ? uiPrefs.pinnedOtts.filter((o) => o !== ott)
+      : [...uiPrefs.pinnedOtts, ott];
+    updatePref("pinnedOtts", next.length > 0 ? next : [...DEFAULT_PINNED_OTTS]);
+  };
 
   const handleAddCustom = (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,7 +155,7 @@ export function PlusProfileModal({
     });
     onUpdateProfile(next);
     setCustomTitle("");
-    setStatus({ kind: "ok", text: "Saved custom title to profile." });
+    setStatus({ kind: "ok", text: "Saved custom title to your library." });
   };
 
   const handleExport = () => {
@@ -174,8 +237,7 @@ export function PlusProfileModal({
       }
     }
     let syncedRemote = false;
-    const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-    if (apiBase && syncState?.optInEnabled) {
+    if (isApiBaseConfigured() && syncState?.optInEnabled) {
       try {
         await setProfilePasswordRemote(
           profile.id,
@@ -209,7 +271,7 @@ export function PlusProfileModal({
       }
     }
     const hash = await hashPassword(newPass);
-    onUpdateProfile({ ...profile, passwordHash: hash });
+    onUpdateProfile({ ...profile, accountType: "household", passwordHash: hash });
     setCurrentPass("");
     setNewPass("");
     setConfirmPass("");
@@ -223,295 +285,714 @@ export function PlusProfileModal({
   };
 
   const syncOptIn = Boolean(syncState?.optInEnabled);
+  const ratedCount = Object.keys(profile.data.ratings || {}).length;
+  const watchedCount = profile.data.watched?.length || 0;
+  const watchlistCount = profile.data.watchlist?.length || 0;
+  const guestCandidateCount = guestMergeCandidate
+    ? Object.keys(guestMergeCandidate.data.ratings || {}).length +
+      (guestMergeCandidate.data.watchlist?.length || 0) +
+      (guestMergeCandidate.data.likes?.length || 0)
+    : 0;
+
+  const renderDisplayAndNavSettings = () => (
+    <div className="space-y-4">
+      {/* Navigation Layout */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+        <div className="text-xs font-semibold text-white">Navigation Bar Style</div>
+        <p className="mt-0.5 text-xs text-[#8C8C8C]">
+          Choose the Apple TV top bar or add a collapsible slide-over drawer.
+        </p>
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { key: "auto", label: "Auto" },
+              { key: "top", label: "Top Bar" },
+              { key: "drawer", label: "Top + Drawer" },
+            ] as Array<{ key: NavLayoutMode; label: string }>
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={uiPrefs.navLayout === opt.key}
+              onClick={() => updatePref("navLayout", opt.key)}
+              className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                uiPrefs.navLayout === opt.key
+                  ? "bg-white text-black"
+                  : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Continue Watching Artwork Segregation */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+        <div className="text-xs font-semibold text-white">Continue Watching Artwork</div>
+        <p className="mt-0.5 text-xs text-[#8C8C8C]">
+          Apple TV uses 16:9 Still Frames by default, or switch to 2:3 Poster Art.
+        </p>
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          {(
+            [
+              { key: "still", label: "16:9 Still Frame" },
+              { key: "poster", label: "2:3 Poster Art" },
+            ] as Array<{ key: ContinueWatchingArtStyle; label: string }>
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={uiPrefs.continueWatchingArt === opt.key}
+              onClick={() => updatePref("continueWatchingArt", opt.key)}
+              className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+                uiPrefs.continueWatchingArt === opt.key
+                  ? "bg-white text-black"
+                  : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Typography & Readability */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+        <div className="text-xs font-semibold text-white">Text Size &amp; Readability</div>
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { key: "standard", label: "Standard" },
+              { key: "large", label: "Large" },
+              { key: "easy", label: "Easy Mode" },
+            ] as Array<{ key: TextScaleMode; label: string }>
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={uiPrefs.textScale === opt.key}
+              onClick={() => updatePref("textScale", opt.key)}
+              className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                uiPrefs.textScale === opt.key
+                  ? "bg-white text-black"
+                  : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Festival & Seasonal Home Row Override (Asia/Kolkata) */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+        <label
+          htmlFor="ht-seasonal-override"
+          className="block text-xs font-semibold text-white"
+        >
+          Seasonal &amp; Festival Home Row (IST)
+        </label>
+        <p className="mt-0.5 text-xs text-[#8C8C8C]">
+          Auto-detects Global &amp; Indian festival windows in Asia/Kolkata, or pick a season manually.
+        </p>
+        <select
+          id="ht-seasonal-override"
+          value={uiPrefs.seasonalOverride || "auto"}
+          onChange={(e) => updatePref("seasonalOverride", e.target.value)}
+          className="mt-2.5 min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs font-semibold text-white focus:border-[#E50914] focus:outline-none"
+        >
+          <option value="auto">Auto (IST Calendar Window)</option>
+          <option value="christmas">Christmas &amp; Holiday Movies (Dec 18–26)</option>
+          <option value="sankranthi">Sankranthi &amp; Pongal (Jan 12–16)</option>
+          <option value="diwali">Diwali Blockbusters (Lunar Window)</option>
+          <option value="holi">Holi Colors &amp; Rom-Coms (Lunar Window)</option>
+          <option value="ugadi">Ugadi New Year (Lunar Window)</option>
+          <option value="eid">Eid Festive Cinema (Lunar Window)</option>
+          <option value="halloween">Halloween Thrills &amp; Chills (Oct 24–31)</option>
+          <option value="summer">Summer Blockbusters (Apr–Jun)</option>
+          <option value="monsoon">Monsoon Cozy Picks (Jun–Sep)</option>
+          <option value="off">Off (Hide Seasonal Row)</option>
+        </select>
+      </div>
+
+      {/* Motion, Glass & Hero Switches */}
+      <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#141414]">
+        {[
+          {
+            key: "autoMinimizeBar" as const,
+            title: "Auto-Minimize Top Bar on Scroll",
+            desc: "Subtly tucks the top bar when scrolling deep into movie rails",
+            value: uiPrefs.autoMinimizeBar,
+          },
+          {
+            key: "autoPlayHero" as const,
+            title: "Auto-Rotate Hero Spotlight",
+            desc: "Cycles featured titles gently every 8 seconds",
+            value: uiPrefs.autoPlayHero,
+          },
+          {
+            key: "reduceTransparency" as const,
+            title: "Reduce Transparency (High Contrast)",
+            desc: "Uses solid matte dark surfaces instead of translucent Liquid Glass",
+            value: uiPrefs.reduceTransparency,
+          },
+          {
+            key: "reduceMotion" as const,
+            title: "Reduce Motion",
+            desc: "Disables 3D tilt, specular glare, and spring transitions",
+            value: uiPrefs.reduceMotion,
+          },
+        ].map((item) => (
+          <div key={item.key} className="flex items-center justify-between gap-3 p-3.5">
+            <div>
+              <div className="text-xs font-semibold text-white">{item.title}</div>
+              <div className="mt-0.5 text-xs text-[#8C8C8C]">{item.desc}</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={item.value}
+              aria-label={item.title}
+              onClick={() => updatePref(item.key, !item.value)}
+              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+                item.value ? "bg-[#46D369]" : "bg-[#2C2C2E]"
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                  item.value ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {/* Pinned Indian OTT Apps */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+        <div className="text-xs font-semibold text-white">Pinned Streaming Apps</div>
+        <p className="mt-0.5 text-xs text-[#8C8C8C]">
+          Apps shown in your quick-filter bar and navigation drawer.
+        </p>
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {ALL_PINNABLE_OTTS.map((ott) => {
+            const active = uiPrefs.pinnedOtts.includes(ott);
+            return (
+              <button
+                key={ott}
+                type="button"
+                aria-pressed={active}
+                onClick={() => togglePinnedOtt(ott)}
+                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                  active
+                    ? "bg-[#E50914] text-white"
+                    : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+                }`}
+              >
+                {ott}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Smart TV Mode Override */}
+      {onChangeTvOverride && (
+        <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-white">10-Foot Smart TV Mode</span>
+            <span className="text-xs text-[#8C8C8C]">{isTv ? "Active" : "Standard"}</span>
+          </div>
+          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { key: "auto", label: "Auto Detect" },
+                { key: "force-on", label: "Force TV" },
+                { key: "force-off", label: "Off" },
+              ] as Array<{ key: TvOverrideMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={tvOverride === opt.key}
+                onClick={() => onChangeTvOverride(opt.key)}
+                className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                  tvOverride === opt.key
+                    ? "bg-white text-black"
+                    : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div
+      id="ht-account-modal"
       role="dialog"
       aria-modal="true"
-      aria-label={`Profile and Data for ${profile.name}`}
+      aria-label={`Account & Settings for ${profile.name}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0e0d0b]/92 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/82 p-0 sm:items-center sm:p-4"
     >
       <div
         ref={panelRef}
-        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[#f0ebe1]/15 bg-[#1b1916] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-[#f0ebe1] sm:rounded-2xl sm:pb-5"
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-white/15 bg-[#181818] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-white shadow-2xl sm:rounded-2xl sm:pb-5"
       >
         <div className="mb-2 flex justify-center sm:hidden">
-          <span className="h-1 w-10 rounded-full bg-[#f0ebe1]/25" aria-hidden="true" />
+          <span className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
         </div>
 
+        {/* Header */}
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-bold">Profile &amp; Data · {profile.name}</h2>
+          <h2 className="text-lg font-bold tracking-[-0.015em]">
+            {isGuest ? "Guest Settings" : "Account & Settings"}
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#f0ebe1]/20 bg-[#0e0d0b] text-lg"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/18 bg-[#141414] text-lg text-white hover:bg-white/10"
           >
             ×
           </button>
         </div>
 
-        <div className="mb-4 grid grid-cols-3 gap-2">
-          {(["add", "io", "security"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setTab(t);
-                setStatus(null);
-              }}
-              className={`min-h-[44px] rounded-xl text-xs font-semibold ${
-                tab === t
-                  ? "bg-[#e66c49] text-[#0e0d0b]"
-                  : "border border-[#f0ebe1]/12 bg-[#141210] text-[#b5ada0]"
+        {/* Account Identity Summary Card */}
+        <div className="mb-4 flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#141414] p-3.5">
+          {profile.avatarUrl ? (
+            <img
+              src={profile.avatarUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="h-12 w-12 shrink-0 rounded-full object-cover"
+            />
+          ) : (
+            <div
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold text-white ${
+                isGuest ? "bg-[#2C2C2E]" : "bg-[#E50914]"
               }`}
             >
-              {t === "add" ? "Add Title" : t === "io" ? "Import / Export" : "Security & Sync"}
-            </button>
-          ))}
+              {profile.name.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="truncate text-[15px] font-semibold text-white">{profile.name}</span>
+              <span
+                className={`text-xs font-semibold ${
+                  isGoogle ? "text-[#46D369]" : isGuest ? "text-[#F5C518]" : "text-[#B3B3B3]"
+                }`}
+              >
+                {isGoogle ? "Google Account" : isGuest ? "Guest Session" : "Household Account"}
+              </span>
+            </div>
+            {profile.email && (
+              <p className="truncate text-xs text-[#8C8C8C]">{profile.email}</p>
+            )}
+            <p className="ht-tabular mt-1 text-xs text-[#B3B3B3]">
+              {ratedCount} rated · {watchedCount} watched · {watchlistCount} in My List
+            </p>
+          </div>
         </div>
 
-        {tab === "add" && (
-          <form onSubmit={handleAddCustom} className="space-y-3">
-            <input
-              type="text"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              placeholder="Movie title"
-              className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
-            />
-            <div className="grid grid-cols-3 gap-2">
-              <input
-                type="text"
-                value={customYear}
-                onChange={(e) => setCustomYear(e.target.value)}
-                placeholder="Year"
-                className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 text-sm"
-              />
-              <select
-                value={customLang}
-                onChange={(e) => setCustomLang(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-2 text-sm"
-              >
-                <option value="te">Telugu</option>
-                <option value="hi">Hindi</option>
-                <option value="en">English</option>
-              </select>
-              <select
-                value={customStars}
-                onChange={(e) => setCustomStars(Number(e.target.value))}
-                className="min-h-[44px] rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-2 text-sm"
-              >
-                {[5, 4, 3, 2, 1].map((s) => (
-                  <option key={s} value={s}>
-                    {s} ★
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              type="submit"
-              className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
-            >
-              Save to Profile
-            </button>
-          </form>
-        )}
-
-        {tab === "io" && (
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={handleExport}
-              className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b]"
-            >
-              Export JSON Backup
-            </button>
-            <label className="flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-[#f0ebe1]/25 bg-[#141210] text-sm font-medium text-[#f0ebe1]">
-              Import JSON / IMDb / Letterboxd CSV
-              <input
-                type="file"
-                accept=".json,.csv"
-                onChange={handleImportFile}
-                className="hidden"
-              />
-            </label>
-          </div>
-        )}
-
-        {tab === "security" && (
-          <div className="space-y-4">
-            {onToggleSyncOptIn && (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#f0ebe1]/12 bg-[#141210] p-3">
-                <div>
-                  <div className="text-xs font-semibold text-[#f0ebe1]">Sync to Cloud Server</div>
-                  <div className="mt-0.5 text-xs text-[#8f877b]">
-                    {syncState?.mode === "ONLINE_SYNCED"
-                      ? "Connected and syncing ratings across devices"
-                      : syncOptIn
-                        ? "Offline — changes saved locally until connected"
-                        : "Off — stays local on this device"}
-                  </div>
-                </div>
+        {/* GUEST-SCOPED VIEW */}
+        {isGuest ? (
+          <div id="ht-guest-settings-panel" className="space-y-4">
+            <div className="rounded-xl border border-[#F5C518]/30 bg-[#F5C518]/[0.06] p-3.5">
+              <div className="text-xs font-semibold text-[#F5C518]">
+                Browsing as Guest ({profile.name})
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#B3B3B3]">
+                Your ratings, My List, and display settings are stored only in this browser. Cloud
+                sync, password management, and cross-profile tools are hidden in Guest mode.
+              </p>
+              {isNeonAuthConfigured() && !isTv && onSignInGoogle && (
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={syncOptIn}
-                  aria-label="Sync to Cloud Server"
-                  onClick={() => onToggleSyncOptIn(!syncOptIn)}
-                  className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
-                    syncOptIn ? "bg-[#63b58b]" : "bg-[#25221d]"
+                  id="ht-guest-upgrade-google-btn"
+                  onClick={onSignInGoogle}
+                  className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#141414] hover:bg-[#E5E5E5]"
+                >
+                  Sign in with Google
+                </button>
+              )}
+            </div>
+
+            {renderDisplayAndNavSettings()}
+
+            <div className="space-y-2.5 border-t border-white/10 pt-4">
+              {onResetGuestData && (
+                <>
+                  {!confirmGuestReset ? (
+                    <button
+                      type="button"
+                      id="ht-guest-reset-btn"
+                      onClick={() => setConfirmGuestReset(true)}
+                      className="min-h-[44px] w-full rounded-xl border border-white/12 bg-[#141414] text-xs font-semibold text-[#B3B3B3] hover:border-[#F40612]/50 hover:text-white"
+                    >
+                      Reset Guest Watch History &amp; Ratings
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 rounded-xl border border-[#F40612]/40 bg-[#F40612]/10 p-2.5">
+                      <span className="flex-1 text-xs text-white">Clear all local guest data?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetGuestData();
+                          setConfirmGuestReset(false);
+                          setStatus({ kind: "ok", text: "Guest ratings and lists cleared." });
+                        }}
+                        className="min-h-[36px] rounded-lg bg-[#E50914] px-3 text-xs font-semibold text-white"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmGuestReset(false)}
+                        className="min-h-[36px] rounded-lg bg-white/10 px-3 text-xs font-medium text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              <button
+                type="button"
+                id="ht-guest-exit-btn"
+                onClick={onLockSwitch}
+                className="min-h-[48px] w-full rounded-xl border border-white/18 bg-[#232323] text-sm font-semibold text-white hover:bg-[#2d2d2d]"
+              >
+                Exit Guest &amp; Switch Account
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* SIGNED-IN GOOGLE OR PASSWORD-PROTECTED HOUSEHOLD ACCOUNT VIEW */
+          <>
+            <div className="mb-4 grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: "display", label: "Display & Nav" },
+                  { key: "library", label: "Library & Backup" },
+                  { key: "security", label: "Security & Sync" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => {
+                    setTab(t.key);
+                    setStatus(null);
+                  }}
+                  className={`min-h-[42px] rounded-xl text-xs font-semibold transition-colors ${
+                    tab === t.key
+                      ? "bg-[#E50914] text-white"
+                      : "border border-white/12 bg-[#141414] text-[#B3B3B3] hover:text-white"
                   }`}
                 >
-                  <span
-                    className={`inline-block h-6 w-6 transform rounded-full bg-[#f0ebe1] transition-transform ${
-                      syncOptIn ? "translate-x-7" : "translate-x-1"
-                    }`}
-                  />
+                  {t.label}
                 </button>
+              ))}
+            </div>
+
+            {tab === "display" && renderDisplayAndNavSettings()}
+
+            {tab === "library" && (
+              <div className="space-y-4">
+                {/* Optional post-login Guest Merge card (replaces annoying pre-login popup) */}
+                {isGoogle && guestMergeCandidate && guestCandidateCount > 0 && onMergeGuestHistory && (
+                  <div className="rounded-xl border border-[#46D369]/30 bg-[#46D369]/[0.06] p-3.5">
+                    <div className="text-xs font-semibold text-[#46D369]">
+                      Local guest history available
+                    </div>
+                    <p className="mt-1 text-xs text-[#B3B3B3]">
+                      Merge {guestCandidateCount} saved items from &ldquo;{guestMergeCandidate.name}
+                      &rdquo; into your Google account ({profile.name}). Your Google name and email
+                      stay unchanged.
+                    </p>
+                    <button
+                      type="button"
+                      id="ht-merge-guest-btn"
+                      onClick={() => {
+                        onMergeGuestHistory(guestMergeCandidate.id);
+                        setStatus({
+                          kind: "ok",
+                          text: `Merged local history from ${guestMergeCandidate.name}.`,
+                        });
+                      }}
+                      className="mt-2.5 min-h-[40px] rounded-lg bg-[#46D369] px-3.5 text-xs font-semibold text-black hover:opacity-90"
+                    >
+                      Merge Local Guest History
+                    </button>
+                  </div>
+                )}
+
+                <form onSubmit={handleAddCustom} className="space-y-3 rounded-xl border border-white/10 bg-[#141414] p-3.5">
+                  <div className="text-xs font-semibold text-white">Add Custom Movie</div>
+                  <input
+                    type="text"
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    placeholder="Movie title"
+                    className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#181818] px-3 text-sm text-white"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={customYear}
+                      onChange={(e) => setCustomYear(e.target.value)}
+                      placeholder="Year"
+                      className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#181818] px-3 text-sm text-white"
+                    />
+                    <select
+                      value={customLang}
+                      onChange={(e) => setCustomLang(e.target.value)}
+                      className="min-h-[44px] rounded-xl border border-white/15 bg-[#181818] px-2 text-sm text-white"
+                    >
+                      <option value="te">Telugu</option>
+                      <option value="hi">Hindi</option>
+                      <option value="en">English</option>
+                      <option value="ml">Malayalam</option>
+                      <option value="ta">Tamil</option>
+                    </select>
+                    <select
+                      value={customStars}
+                      onChange={(e) => setCustomStars(Number(e.target.value))}
+                      className="min-h-[44px] rounded-xl border border-white/15 bg-[#181818] px-2 text-sm text-white"
+                    >
+                      {[5, 4, 3, 2, 1].map((s) => (
+                        <option key={s} value={s}>
+                          {s} ★
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    className="min-h-[44px] w-full rounded-xl bg-[#E50914] text-sm font-semibold text-white"
+                  >
+                    Save to Library
+                  </button>
+                </form>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={handleExport}
+                    className="min-h-[46px] w-full rounded-xl bg-white/[0.1] text-sm font-semibold text-white hover:bg-white/[0.16]"
+                  >
+                    Export JSON Backup
+                  </button>
+                  <label className="flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-white/25 bg-[#141414] text-sm font-medium text-white hover:border-white/40">
+                    Import JSON / IMDb / Letterboxd CSV
+                    <input
+                      type="file"
+                      accept=".json,.csv"
+                      onChange={handleImportFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
             )}
 
-            <form onSubmit={handleChangePassword} className="space-y-2.5">
-              <label className="block text-xs font-medium text-[#b5ada0]">
-                {profile.passwordHash ? "Change profile password" : "Set profile password"}
-              </label>
-              {profile.passwordHash && (
-                <div className="relative">
-                  <input
-                    id="ht-modal-current-pw"
-                    type={showCurrentPass ? "text" : "password"}
-                    value={currentPass}
-                    onChange={(e) => {
-                      setCurrentPass(e.target.value);
-                      setStatus(null);
-                    }}
-                    autoComplete="current-password"
-                    maxLength={128}
-                    placeholder="Current password"
-                    className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
-                  />
+            {tab === "security" && (
+              <div className="space-y-4">
+                {isGoogle && (
+                  <div className="rounded-xl border border-[#46D369]/30 bg-[#141414] p-3.5 text-xs text-[#B3B3B3]">
+                    <div className="font-semibold text-[#46D369]">Signed in with Google</div>
+                    <p className="mt-1">
+                      {profile.email ? `${profile.email} · ` : ""}
+                      Authentication is managed securely by Google.
+                    </p>
+                  </div>
+                )}
+
+                {onToggleSyncOptIn && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-[#141414] p-3.5">
+                    <div>
+                      <div className="text-xs font-semibold text-white">Sync to Cloud Server</div>
+                      <div className="mt-0.5 text-xs text-[#8C8C8C]">
+                        {!isApiBaseConfigured()
+                          ? "Local-catalog mode — backend API not configured"
+                          : syncState?.mode === "ONLINE_SYNCED"
+                            ? "Connected and syncing ratings across devices"
+                            : syncOptIn
+                              ? "Offline — changes saved locally until connected"
+                              : "Off — stays local on this device"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={syncOptIn}
+                      aria-label="Sync to Cloud Server"
+                      onClick={() => onToggleSyncOptIn(!syncOptIn)}
+                      className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
+                        syncOptIn ? "bg-[#46D369]" : "bg-[#232323]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-6 w-6 transform rounded-full bg-white transition-transform ${
+                          syncOptIn ? "translate-x-7" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
+
+                {!isGoogle && (
+                  <form onSubmit={handleChangePassword} className="space-y-2.5">
+                    <label className="block text-xs font-medium text-[#B3B3B3]">
+                      {profile.passwordHash ? "Change profile password" : "Set profile password"}
+                    </label>
+                    {profile.passwordHash && (
+                      <div className="relative">
+                        <input
+                          id="ht-modal-current-pw"
+                          type={showCurrentPass ? "text" : "password"}
+                          value={currentPass}
+                          onChange={(e) => {
+                            setCurrentPass(e.target.value);
+                            setStatus(null);
+                          }}
+                          autoComplete="current-password"
+                          maxLength={128}
+                          placeholder="Current password"
+                          className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-[#E50914] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showCurrentPass ? "Hide current password" : "Show current password"}
+                          onClick={() => setShowCurrentPass((v) => !v)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                        >
+                          {showCurrentPass ? "Hide" : "Show"}
+                        </button>
+                      </div>
+                    )}
+                    <div className="relative">
+                      <input
+                        id="ht-modal-new-pw"
+                        type={showNewPass ? "text" : "password"}
+                        value={newPass}
+                        onChange={(e) => {
+                          setNewPass(e.target.value);
+                          setStatus(null);
+                        }}
+                        autoComplete="new-password"
+                        maxLength={128}
+                        placeholder="New password (8–128 chars)"
+                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-[#E50914] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showNewPass ? "Hide new password" : "Show new password"}
+                        onClick={() => setShowNewPass((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                      >
+                        {showNewPass ? "Hide" : "Show"}
+                      </button>
+                    </div>
+                    {pwCheck.strength && (
+                      <div className="flex items-center justify-between text-xs">
+                        <span
+                          className={
+                            pwCheck.strength.level === "strong"
+                              ? "font-medium text-[#46D369]"
+                              : pwCheck.strength.level === "fair"
+                                ? "font-medium text-[#F5C518]"
+                                : "font-medium text-[#F40612]"
+                          }
+                        >
+                          Strength: {pwCheck.strength.label}
+                        </span>
+                        <span className="text-[#8C8C8C]">{pwCheck.strength.hint}</span>
+                      </div>
+                    )}
+                    <div className="relative">
+                      <input
+                        id="ht-modal-confirm-pw"
+                        type={showConfirmPass ? "text" : "password"}
+                        value={confirmPass}
+                        onChange={(e) => {
+                          setConfirmPass(e.target.value);
+                          setStatus(null);
+                        }}
+                        autoComplete="new-password"
+                        maxLength={128}
+                        placeholder="Confirm new password"
+                        aria-invalid={Boolean(confirmPass.length > 0 && !pwCheck.matches)}
+                        aria-describedby="ht-modal-pw-match"
+                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-[#E50914] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showConfirmPass ? "Hide confirm password" : "Show confirm password"}
+                        onClick={() => setShowConfirmPass((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                      >
+                        {showConfirmPass ? "Hide" : "Show"}
+                      </button>
+                    </div>
+                    {(newPass.length > 0 || confirmPass.length > 0) && (
+                      <p
+                        id="ht-modal-pw-match"
+                        className={`text-xs ${
+                          pwCheck.matches
+                            ? "text-[#46D369]"
+                            : confirmPass.length > 0
+                              ? "text-[#F40612]"
+                              : "text-[#8C8C8C]"
+                        }`}
+                      >
+                        {pwCheck.matches
+                          ? "Passwords match."
+                          : confirmPass.length > 0
+                            ? "Passwords do not match."
+                            : "Re-enter the new password to confirm."}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={!pwCheck.valid || (Boolean(profile.passwordHash) && !currentPass)}
+                      className="min-h-[48px] w-full rounded-xl bg-[#E50914] text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      Update Password
+                    </button>
+                  </form>
+                )}
+
+                <div className="border-t border-white/10 pt-3">
                   <button
                     type="button"
-                    aria-label={showCurrentPass ? "Hide current password" : "Show current password"}
-                    onClick={() => setShowCurrentPass((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
+                    onClick={onLockSwitch}
+                    className="min-h-[48px] w-full rounded-xl border border-white/20 bg-[#232323] text-sm font-semibold text-white hover:bg-[#2d2d2d]"
                   >
-                    {showCurrentPass ? "Hide" : "Show"}
+                    {isGoogle ? "Sign Out & Switch Account" : "Lock & Switch Account"}
                   </button>
                 </div>
-              )}
-              <div className="relative">
-                <input
-                  id="ht-modal-new-pw"
-                  type={showNewPass ? "text" : "password"}
-                  value={newPass}
-                  onChange={(e) => {
-                    setNewPass(e.target.value);
-                    setStatus(null);
-                  }}
-                  autoComplete="new-password"
-                  maxLength={128}
-                  placeholder="New password (1–128 chars)"
-                  className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
-                />
-                <button
-                  type="button"
-                  aria-label={showNewPass ? "Hide new password" : "Show new password"}
-                  onClick={() => setShowNewPass((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
-                >
-                  {showNewPass ? "Hide" : "Show"}
-                </button>
               </div>
-              {pwCheck.strength && (
-                <div className="flex items-center justify-between text-xs">
-                  <span
-                    className={
-                      pwCheck.strength.level === "strong"
-                        ? "font-medium text-[#63b58b]"
-                        : pwCheck.strength.level === "fair"
-                          ? "font-medium text-[#c9a461]"
-                          : "font-medium text-[#f07e5d]"
-                    }
-                  >
-                    Strength: {pwCheck.strength.label}
-                  </span>
-                  <span className="text-[#8f877b]">{pwCheck.strength.hint}</span>
-                </div>
-              )}
-              <div className="relative">
-                <input
-                  id="ht-modal-confirm-pw"
-                  type={showConfirmPass ? "text" : "password"}
-                  value={confirmPass}
-                  onChange={(e) => {
-                    setConfirmPass(e.target.value);
-                    setStatus(null);
-                  }}
-                  autoComplete="new-password"
-                  maxLength={128}
-                  placeholder="Confirm new password"
-                  aria-invalid={Boolean(confirmPass.length > 0 && !pwCheck.matches)}
-                  aria-describedby="ht-modal-pw-match"
-                  className="min-h-[44px] w-full rounded-xl border border-[#f0ebe1]/15 bg-[#0e0d0b] px-3 pr-16 text-sm focus:border-[#e66c49] focus:outline-none focus:ring-2 focus:ring-[#e66c49]/40"
-                />
-                <button
-                  type="button"
-                  aria-label={showConfirmPass ? "Hide confirm password" : "Show confirm password"}
-                  onClick={() => setShowConfirmPass((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0ebe1]"
-                >
-                  {showConfirmPass ? "Hide" : "Show"}
-                </button>
-              </div>
-              {(newPass.length > 0 || confirmPass.length > 0) && (
-                <p
-                  id="ht-modal-pw-match"
-                  className={`text-xs ${
-                    pwCheck.matches
-                      ? "text-[#63b58b]"
-                      : confirmPass.length > 0
-                        ? "text-[#f07e5d]"
-                        : "text-[#8f877b]"
-                  }`}
-                >
-                  {pwCheck.matches
-                    ? "Passwords match."
-                    : confirmPass.length > 0
-                      ? "Passwords do not match."
-                      : "Re-enter the new password to confirm."}
-                </p>
-              )}
-              <button
-                type="submit"
-                disabled={!pwCheck.valid || (Boolean(profile.passwordHash) && !currentPass)}
-                className="min-h-[48px] w-full rounded-xl bg-[#e66c49] text-sm font-semibold text-[#0e0d0b] disabled:opacity-50"
-              >
-                Update Password
-              </button>
-            </form>
-
-            <div className="border-t border-[#f0ebe1]/10 pt-3">
-              <button
-                type="button"
-                onClick={onLockSwitch}
-                className="min-h-[48px] w-full rounded-xl border border-[#f0ebe1]/20 bg-[#25221d] text-sm font-semibold text-[#f0ebe1]"
-              >
-                Lock &amp; Switch Profile
-              </button>
-            </div>
-          </div>
+            )}
+          </>
         )}
 
         {status && (
           <p
             role={status.kind === "error" ? "alert" : "status"}
-            className={`mt-3 rounded-lg bg-[#141210] px-3 py-2 text-xs ${
-              status.kind === "error" ? "text-[#f07e5d]" : "text-[#63b58b]"
+            className={`mt-3 rounded-lg bg-[#0D0D0D] px-3 py-2 text-xs ${
+              status.kind === "error" ? "text-[#F40612]" : "text-[#46D369]"
             }`}
           >
             {status.text}

@@ -6,6 +6,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from psycopg.conninfo import conninfo_to_dict
 
@@ -48,6 +49,21 @@ def _validate_database_tls(database_url: str, env: str) -> None:
         )
 
 
+def _normalize_auth_service_url(raw: str, env: str) -> str:
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.username or parsed.password or not parsed.netloc:
+        return ""
+    scheme = parsed.scheme.lower()
+    if scheme == "https":
+        return cleaned
+    if scheme == "http" and env in ("local", "test") and parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+        return cleaned
+    return ""
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -62,6 +78,8 @@ class Settings:
     refresh_token_ttl_days: int = 30
     refresh_grace_seconds: int = 5
     pairing_code_ttl_seconds: int = 300
+    neon_auth_url: str = ""
+    neon_auth_jwks_url: str = ""
     redis_url: str = ""
     gemini_model: str = "gemini-3.8-flash"
     tmdb_api_key: str = ""
@@ -107,6 +125,15 @@ class Settings:
         raw_gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
         gemini_model = raw_gemini_model if _GEMINI_MODEL_RE.fullmatch(raw_gemini_model) else "gemini-3.8-flash"
 
+        neon_auth_url = _normalize_auth_service_url(
+            os.getenv("NEON_AUTH_URL", "") or os.getenv("NEXT_PUBLIC_NEON_AUTH_URL", ""),
+            env,
+        )
+        explicit_jwks = _normalize_auth_service_url(os.getenv("NEON_AUTH_JWKS_URL", ""), env)
+        neon_auth_jwks_url = explicit_jwks or (
+            f"{neon_auth_url}/.well-known/jwks.json" if neon_auth_url else ""
+        )
+
         return cls(
             database_url=database_url,
             cors_origins=origins,
@@ -115,6 +142,8 @@ class Settings:
             cookie_secure=cookie_secure,
             jwt_issuer=os.getenv("HT_JWT_ISSUER", "home-theatre-ai").strip() or "home-theatre-ai",
             jwt_audience=os.getenv("HT_JWT_AUDIENCE", "home-theatre-ai-clients").strip() or "home-theatre-ai-clients",
+            neon_auth_url=neon_auth_url,
+            neon_auth_jwks_url=neon_auth_jwks_url,
             redis_url=os.getenv("REDIS_URL", "").strip(),
             gemini_model=gemini_model,
             tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from jwt import InvalidTokenError
 
 from backend.auth_deps import (
     Principal,
     _ensure_utc,
     extract_client_ip,
+    google_auth_rate_limiter,
     login_ip_rate_limiter,
     login_rate_limiter,
     logout_rate_limiter,
@@ -31,11 +34,13 @@ from backend.auth_tokens import (
     generate_refresh_token,
     hash_token,
     mint_access_token,
+    verify_neon_auth_jwt,
 )
 from backend.config import Settings, get_settings
 from backend.db import get_conn
 from backend.schemas import (
     AuthTokenResponse,
+    GoogleAuthExchangeRequest,
     LoginRequest,
     PairExchangeRequest,
     PairingCodeResponse,
@@ -185,6 +190,122 @@ def login_profile(
     return payload
 
 
+def _build_google_profile_id(google_sub: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", google_sub.strip().lower()).strip("-")[:48]
+    return f"google-{cleaned or 'user'}"
+
+
+def _google_initials(display_name: str) -> str:
+    parts = [p for p in display_name.strip().split() if p]
+    if not parts:
+        return "G"
+    if len(parts) == 1:
+        return parts[0][0].upper()
+    return (parts[0][0] + parts[1][0]).upper()
+
+
+@router.post("/google", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])
+def exchange_google_session(
+    body: GoogleAuthExchangeRequest,
+    request: Request,
+    response: Response,
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Verify a Neon Auth Google JWT, upsert the central Neon profile, and issue an RFC 8725 session."""
+    cfg = get_settings()
+    ip = _client_ip(request)
+    google_auth_rate_limiter.hit_db(conn, ip, "google")
+
+    try:
+        claims = verify_neon_auth_jwt(body.neon_token, settings=cfg)
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Google sign-in token.",
+        ) from exc
+
+    google_sub = claims["sub"]
+    email = claims.get("email") or None
+    avatar_url = claims.get("avatar_url")
+    fallback_name = (email.split("@")[0] if email and "@" in email else "Viewer")[:40]
+    display_name = (claims.get("name") or fallback_name).strip()[:60] or "Viewer"
+    profile_id = _build_google_profile_id(google_sub)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, display_name, COALESCE(token_version, 1) AS token_version
+            FROM public.profiles
+            WHERE google_user_id = %s OR id = %s
+            LIMIT 1
+            """,
+            (google_sub, profile_id),
+        )
+        existing = cur.fetchone()
+        if existing:
+            resolved_id = str(existing["id"])
+            token_version = int(existing.get("token_version") or 1)
+            resolved_name = str(existing.get("display_name") or display_name)
+            cur.execute(
+                """
+                UPDATE public.profiles
+                SET account_type = 'google',
+                    auth_provider = 'google',
+                    google_user_id = %s,
+                    google_email = COALESCE(%s, google_email),
+                    avatar_url = COALESCE(%s, avatar_url),
+                    google_linked_at = COALESCE(google_linked_at, now()),
+                    last_synced_at = now()
+                WHERE id = %s
+                """,
+                (google_sub, email, avatar_url, resolved_id),
+            )
+        else:
+            resolved_id = profile_id
+            token_version = 1
+            resolved_name = display_name
+            cur.execute(
+                """
+                INSERT INTO public.profiles (
+                  id, display_name, avatar_initials, avatar_color,
+                  account_type, auth_provider, google_user_id, google_email,
+                  avatar_url, google_linked_at, last_synced_at, is_primary, sort_order
+                )
+                VALUES (%s, %s, %s, '#e66c49', 'google', 'google', %s, %s, %s, now(), now(), FALSE, 50)
+                """,
+                (
+                    resolved_id,
+                    resolved_name,
+                    _google_initials(resolved_name),
+                    google_sub,
+                    email,
+                    avatar_url,
+                ),
+            )
+
+        payload = _issue_session(
+            cur,
+            response,
+            resolved_id,
+            token_version,
+            body.device_label,
+            cfg,
+            scopes=DEFAULT_SCOPES,
+            auth_level="google",
+        )
+        conn.commit()
+
+    payload.update(
+        {
+            "account_type": "google",
+            "email": email,
+            "display_name": resolved_name,
+            "avatar_url": avatar_url,
+        }
+    )
+    return payload
+
+
 @router.post("/refresh", response_model=AuthTokenResponse, dependencies=[Depends(require_csrf)])
 def refresh_session(
     request: Request,
@@ -208,6 +329,7 @@ def refresh_session(
             SELECT s.id, s.family_id, s.profile_id, s.refresh_token_hash, s.previous_token_hash,
                    s.rotated_at, s.revoked_at, s.expires_at, s.created_at,
                    COALESCE(p.token_version, 1) AS token_version,
+                   COALESCE(p.account_type, 'household') AS account_type,
                    (p.password_hash IS NOT NULL AND p.password_hash <> '') AS has_password,
                    p.password_updated_at
             FROM public.profile_sessions s
@@ -228,6 +350,7 @@ def refresh_session(
             _clear_refresh_cookie(response, cfg)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired or revoked.")
 
+        account_type = str(sess.get("account_type") or "household")
         has_pw = bool(sess.get("has_password"))
         pw_updated_at = sess.get("password_updated_at")
         sess_created_at = sess.get("created_at")
@@ -244,8 +367,12 @@ def refresh_session(
                     detail="Session invalidated by password change.",
                 )
 
-        scopes = DEFAULT_SCOPES if has_pw else OPEN_PROFILE_SCOPES
-        auth_level = "password" if has_pw else "open"
+        if account_type == "google":
+            scopes = DEFAULT_SCOPES
+            auth_level = "google"
+        else:
+            scopes = DEFAULT_SCOPES if has_pw else OPEN_PROFILE_SCOPES
+            auth_level = "password" if has_pw else "open"
 
         # Replay detection vs. 5-second concurrent grace window
         if sess["refresh_token_hash"] != token_hash and sess.get("previous_token_hash") == token_hash:

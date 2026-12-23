@@ -75,50 +75,41 @@ export function SearchResultsStage({
     <section
       id="section-smart-search"
       aria-label="Search results and nearby movies"
-      className="mb-7 rounded-2xl border border-[#e66c49]/35 bg-[#141210] p-4 sm:p-5"
+      className="mb-7 rounded-2xl border border-[#E50914]/35 bg-[#0D0D0D] p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-bold tracking-tight text-[#f0ebe1] sm:text-xl">
-              Search Results for &ldquo;{result.query}&rdquo;
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 className="ht-section-title font-semibold text-white">
+              Results for &ldquo;{result.query}&rdquo;
             </h2>
-            <span className="rounded-lg border border-[#f0ebe1]/15 bg-[#1b1916] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#c9a461]">
+            <span className="text-xs font-medium tabular-nums text-[#B3B3B3]">
               {result.totalDirectCount} direct · {nearbyMovies.length} nearby
             </span>
           </div>
           {result.didYouMean && (
-            <p className="mt-1 text-xs text-[#b5ada0]">
+            <p className="mt-1 text-xs text-[#B3B3B3]">
               Showing close spelling matches for{" "}
               <button
                 type="button"
                 onClick={() => onApplyQuery(result.didYouMean!)}
-                className="font-semibold text-[#c9a461] underline decoration-[#c9a461]/50 underline-offset-2 hover:text-[#f0ebe1]"
+                className="font-semibold text-[#F5C518] underline decoration-[#F5C518]/50 underline-offset-2 hover:text-white"
               >
                 {result.didYouMean}
               </button>
             </p>
           )}
           {intentTags.length > 0 && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-semibold uppercase tracking-widest text-[#8f877b]">
-                Detected:
-              </span>
-              {intentTags.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded-md border border-[#f0ebe1]/12 bg-[#1b1916] px-2 py-0.5 text-xs font-medium text-[#b5ada0]"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
+            <p className="mt-1.5 text-xs text-[#B3B3B3]">
+              <span className="text-[#8C8C8C]">Parsed filters: </span>
+              <span className="font-medium text-white/90">{intentTags.join(" · ")}</span>
+            </p>
           )}
         </div>
         <button
           type="button"
           onClick={onClearSearch}
-          className="min-h-[40px] rounded-xl border border-[#f0ebe1]/15 bg-[#1b1916] px-3.5 text-xs font-semibold text-[#f0ebe1] hover:border-[#e66c49]"
+          className="min-h-[44px] rounded-xl bg-[#232323] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#2d2d2d]"
         >
           Clear search
         </button>
@@ -164,7 +155,7 @@ export function SearchResultsStage({
       )}
 
       {remoteLoading && (
-        <p className="mt-2 text-xs text-[#c9a461]" role="status">
+        <p className="mt-2 text-xs text-[#F5C518]" role="status">
           Searching full database, Gemini AI &amp; internet…
         </p>
       )}
@@ -176,10 +167,10 @@ export function SearchResultsStage({
           <div id="section-search-online" className="mt-5">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-[#c9a461]">
+                <h3 className="text-sm font-bold text-[#F5C518]">
                   Found Online ({remoteSearch.external_items.length})
                 </h3>
-                <p className="text-xs text-[#b5ada0]">
+                <p className="text-xs text-[#B3B3B3]">
                   Not in your local catalog yet — fetched via AI &amp; TMDB internet search
                 </p>
               </div>
@@ -198,7 +189,7 @@ export function SearchResultsStage({
                     key={`ext-${item.tmdb_id}`}
                     type="button"
                     onClick={() => launchOttDeepLink(primaryPlat, undefined, undefined, ottUrl)}
-                    className="flex items-center gap-3 rounded-xl border border-[#c9a461]/30 bg-[#1b1916] p-2.5 text-left hover:border-[#c9a461]"
+                    className="flex items-center gap-3 rounded-xl border border-[#F5C518]/30 bg-[#181818] p-2.5 text-left hover:border-[#F5C518]"
                   >
                     {posterUrl ? (
                       <img
@@ -207,20 +198,20 @@ export function SearchResultsStage({
                         className="h-16 w-11 shrink-0 rounded-md object-cover"
                       />
                     ) : (
-                      <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-md bg-[#25221d] text-xs text-[#8f877b]">
+                      <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs text-[#8C8C8C]">
                         Film
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-bold text-[#f0ebe1]">
+                      <p className="truncate text-xs font-bold text-[#FFFFFF]">
                         {item.title} {item.year ? `(${item.year})` : ""}
                       </p>
-                      <p className="mt-0.5 truncate text-xs text-[#c9a461]">
+                      <p className="mt-0.5 truncate text-xs text-[#F5C518]">
                         {item.platforms.length > 0
                           ? `India OTT: ${item.platforms.join(", ")}`
                           : "Search on streaming apps"}
                       </p>
-                      <span className="mt-1 inline-block rounded bg-[#c9a461]/15 px-1.5 py-0.5 text-xs font-semibold text-[#c9a461]">
+                      <span className="mt-1 inline-block rounded bg-[#F5C518]/15 px-1.5 py-0.5 text-xs font-semibold text-[#F5C518]">
                         Found online
                       </span>
                     </div>
@@ -234,8 +225,8 @@ export function SearchResultsStage({
       {directMovies.length === 0 &&
         nearbyMovies.length === 0 &&
         (!remoteSearch || remoteSearch.external_items.length === 0) && (
-          <div className="mt-4 rounded-xl border border-dashed border-[#f0ebe1]/15 bg-[#1b1916] p-6 text-center">
-            <p className="text-sm text-[#f2d08a]">
+          <div className="mt-4 rounded-xl border border-dashed border-[#FFFFFF]/15 bg-[#181818] p-6 text-center">
+            <p className="text-sm text-[#F5C518]">
               {remoteSearch && !remoteSearch.found && remoteSearch.message
                 ? remoteSearch.message
                 : `No movie with the name "${result.query}" or a similar title could be found in your current catalog.`}
@@ -245,7 +236,7 @@ export function SearchResultsStage({
                 <button
                   type="button"
                   onClick={onOpenAssistant}
-                  className="min-h-[44px] rounded-xl border border-[#c9a461]/45 bg-[#141210] px-4 text-xs font-semibold text-[#c9a461] hover:border-[#c9a461]"
+                  className="min-h-[44px] rounded-xl border border-[#F5C518]/45 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#F5C518] hover:border-[#F5C518]"
                 >
                   Ask Gemini Assistant
                 </button>
@@ -253,7 +244,7 @@ export function SearchResultsStage({
               <button
                 type="button"
                 onClick={onClearSearch}
-                className="min-h-[44px] rounded-xl bg-[#e66c49] px-5 text-xs font-semibold text-[#0e0d0b]"
+                className="min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white"
               >
                 Reset search
               </button>

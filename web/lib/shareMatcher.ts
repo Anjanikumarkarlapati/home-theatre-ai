@@ -679,3 +679,191 @@ export function matchSharePayloadToCatalog(
     payload,
   };
 }
+
+export interface VisionMovieExtraction {
+  movie_title: string;
+  year: string;
+  language: string;
+  actors: string[];
+  confidence: number;
+  evidence: string;
+}
+
+export interface ConfidenceCombineInput {
+  visionConfidence: number;
+  catalogConfidence: number;
+  hasYearMatch?: boolean;
+  hasActorMatch?: boolean;
+  hasTmdbMatch?: boolean;
+}
+
+/**
+ * Conservatively combines Gemini Vision confidence with local catalog/TMDB match confidence.
+ *
+ * High-confidence auto-add (>= 0.80) is ONLY allowed when BOTH visual extraction AND
+ * catalog matching strongly agree, preventing false auto-adds on ambiguous thumbnails.
+ */
+export function combineResolutionConfidence(input: ConfidenceCombineInput): number {
+  const v = Math.max(0, Math.min(1, Number.isFinite(input.visionConfidence) ? input.visionConfidence : 0));
+  const c = Math.max(0, Math.min(1, Number.isFinite(input.catalogConfidence) ? input.catalogConfidence : 0));
+  if (v <= 0 || c <= 0) return 0;
+
+  // Very weak vision signal stays in pending tier
+  if (v < 0.35 || c < 0.35) {
+    return Number(Math.min(0.38, v * 0.5 + c * 0.5).toFixed(3));
+  }
+
+  let combined = v * 0.52 + c * 0.48;
+
+  // Require BOTH vision and catalog to be strong before permitting auto-add (>= 0.80)
+  const bothStrong = v >= 0.72 && c >= 0.75;
+  if (!bothStrong) {
+    combined = Math.min(combined, 0.76);
+  } else {
+    if (input.hasYearMatch) combined += 0.04;
+    if (input.hasActorMatch) combined += 0.03;
+    if (input.hasTmdbMatch) combined += 0.03;
+  }
+
+  return Number(Math.max(0, Math.min(0.97, combined)).toFixed(3));
+}
+
+function movieMatchesVisionActors(movie: Movie, actors: string[]): boolean {
+  if (!actors || actors.length === 0) return false;
+  const hay = `${movie.cast || ""} ${movie.director || ""}`.toLowerCase();
+  if (!hay.trim()) return false;
+  return actors.some((actor) => {
+    const clean = actor.trim().toLowerCase();
+    return clean.length >= 4 && hay.includes(clean);
+  });
+}
+
+/**
+ * Matches a structured Gemini Vision extraction against the local catalog and applies
+ * conservative combined confidence thresholds (auto_add >= 0.80, confirm 0.40..0.79, pending < 0.40).
+ */
+export function resolveVisionExtractionToCatalog(
+  vision: VisionMovieExtraction,
+  payload: ValidatedSharePayload,
+  catalog: Movie[],
+  options?: {
+    sourceLabel?: string;
+    tmdbMatchTitle?: string | null;
+    tmdbMatchYear?: string | null;
+  }
+): ShareMatchResolution {
+  const cleanTitle = (vision.movie_title || "").trim();
+  const cleanYear = /^\d{4}$/.test((vision.year || "").trim()) ? vision.year.trim() : "";
+  const cleanActors = Array.isArray(vision.actors)
+    ? vision.actors.map((a) => String(a || "").trim()).filter((a) => a.length >= 3).slice(0, 3)
+    : [];
+  const sourceLabel = options?.sourceLabel || "Image analysis";
+
+  if (!cleanTitle) {
+    return {
+      tier: "pending",
+      extractedQuery: "",
+      bestConfidence: 0,
+      topMatch: null,
+      candidates: [],
+      payload,
+    };
+  }
+
+  const clueParts = [cleanTitle];
+  if (cleanYear) clueParts.push(cleanYear);
+  if (cleanTitle.length <= 4 && cleanActors.length > 0) {
+    clueParts.push(cleanActors[0]);
+  }
+  const primaryClue = clueParts.join(" ").trim();
+
+  // Pass through catalog matcher using explicit clue so short-form bare URL isn't blocked
+  const rawMatch = matchSharePayloadToCatalog(payload, catalog, primaryClue);
+
+  // Also check TMDB-normalized title if provided and different
+  let candidatePool = rawMatch.candidates;
+  const tmdbTitle = (options?.tmdbMatchTitle || "").trim();
+  const tmdbYear = /^\d{4}$/.test((options?.tmdbMatchYear || "").trim())
+    ? String(options?.tmdbMatchYear).trim()
+    : "";
+  if (tmdbTitle && tmdbTitle.toLowerCase() !== cleanTitle.toLowerCase()) {
+    const tmdbMatch = matchSharePayloadToCatalog(
+      payload,
+      catalog,
+      tmdbYear ? `${tmdbTitle} ${tmdbYear}` : tmdbTitle
+    );
+    const mergedById = new Map<number, ShareMatchCandidate>();
+    for (const cand of [...rawMatch.candidates, ...tmdbMatch.candidates]) {
+      const prev = mergedById.get(cand.movie.id);
+      if (!prev || cand.confidence > prev.confidence) {
+        mergedById.set(cand.movie.id, cand);
+      }
+    }
+    candidatePool = Array.from(mergedById.values());
+  }
+
+  const rescored: ShareMatchCandidate[] = [];
+  for (const cand of candidatePool) {
+    const hasYearMatch = Boolean(
+      (cleanYear && cand.movie.year === cleanYear) ||
+      (tmdbYear && cand.movie.year === tmdbYear)
+    );
+    const hasActorMatch = movieMatchesVisionActors(cand.movie, cleanActors);
+    const hasTmdbMatch = Boolean(
+      tmdbTitle &&
+      cand.movie.title.toLowerCase().trim() === tmdbTitle.toLowerCase().trim()
+    );
+    const combined = combineResolutionConfidence({
+      visionConfidence: vision.confidence,
+      catalogConfidence: cand.confidence,
+      hasYearMatch,
+      hasActorMatch,
+      hasTmdbMatch,
+    });
+    if (combined < 0.25) continue;
+
+    const evidenceNote = vision.evidence?.trim()
+      ? `${sourceLabel}: ${vision.evidence.trim().slice(0, 72)}`
+      : sourceLabel;
+
+    rescored.push({
+      movie: cand.movie,
+      confidence: combined,
+      reason: evidenceNote,
+    });
+  }
+
+  rescored.sort(
+    (a, b) =>
+      b.confidence - a.confidence ||
+      (b.movie.bayesian_quality || 0) - (a.movie.bayesian_quality || 0) ||
+      a.movie.id - b.movie.id
+  );
+
+  const topCandidates = rescored.slice(0, 5);
+  const topMatch = topCandidates[0] || null;
+  const second = topCandidates[1] || null;
+  let bestConfidence = topMatch ? topMatch.confidence : 0;
+
+  // Ambiguity guard: close top-2 candidates must confirm rather than auto-add
+  if (topMatch && second && bestConfidence >= AUTO_ADD_THRESHOLD && bestConfidence - second.confidence < 0.04) {
+    bestConfidence = 0.74;
+  }
+
+  const tier: ShareMatchResolution["tier"] =
+    bestConfidence >= AUTO_ADD_THRESHOLD
+      ? "auto_add"
+      : bestConfidence >= CONFIRM_THRESHOLD
+        ? "confirm"
+        : "pending";
+
+  return {
+    tier,
+    extractedQuery: cleanTitle,
+    bestConfidence: Number(bestConfidence.toFixed(3)),
+    topMatch,
+    candidates: topCandidates,
+    payload,
+  };
+}
+

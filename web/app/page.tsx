@@ -108,8 +108,10 @@ import { getActiveFestival, selectFestivalMovies } from "@/lib/seasonalCalendar"
 import {
   extractAndValidateSharePayload,
   matchSharePayloadToCatalog,
+  resolveVisionExtractionToCatalog,
   type RawSharePayload,
   type ShareMatchResolution,
+  type VisionMovieExtraction,
 } from "@/lib/shareMatcher";
 import {
   buildLocalGroundedNlgSummary,
@@ -141,7 +143,7 @@ import {
   normalizeTvKey,
   registerAndroidCallbacks,
 } from "@/lib/tvBridge";
-import type { CatalogMeta, Movie, Profile, QueuedImpression } from "@/lib/types";
+import type { CatalogMeta, Movie, PendingShareItem, Profile, QueuedImpression } from "@/lib/types";
 import {
   applyUiPreferencesToDocument,
   DEFAULT_UI_PREFERENCES,
@@ -214,8 +216,12 @@ export default function HomePage() {
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareConfirm, setShareConfirm] = useState<ShareMatchResolution | null>(null);
   const [shareConfirmSearch, setShareConfirmSearch] = useState("");
+  const [pendingShareConfirmId, setPendingShareConfirmId] = useState<string | null>(null);
   const [pendingResolveId, setPendingResolveId] = useState<string | null>(null);
   const [pendingResolveQuery, setPendingResolveQuery] = useState("");
+  const [pendingScreenshotBusy, setPendingScreenshotBusy] = useState(false);
+  const [pendingScreenshotHint, setPendingScreenshotHint] = useState<string | null>(null);
+  const pendingScreenshotInputRef = useRef<HTMLInputElement | null>(null);
   const [decisionRerankedIds, setDecisionRerankedIds] = useState<number[] | null>(null);
   const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
@@ -961,6 +967,9 @@ export default function HomePage() {
         );
 
         let finalRes: ShareMatchResolution = localRes;
+        let serverResolvedReason: string | undefined;
+        let serverResolvedMetaNote: string | undefined;
+        let serverResolvedTitleCandidate: string | undefined;
 
         // Immediately reject clearly non-movie Instagram Reels / YouTube Shorts / viral boilerplate
         if (localRes.tier === "rejected_non_movie") {
@@ -971,20 +980,112 @@ export default function HomePage() {
           return;
         }
 
-        // If user is signed in and there are text clues (not already a 0.96 exact match),
+        // Signal #2 & #3: When share payload text did not already produce a high-confidence match
+        // (e.g. bare Instagram Reel, YouTube, or X/Twitter URL without caption/clue),
+        // resolve server-side via OG tags, YouTube/X oEmbed, and Gemini Vision thumbnail analysis.
+        if (
+          finalRes.tier !== "auto_add" &&
+          ((!validated.clueText && !noteText) || finalRes.tier === "pending" || finalRes.bestConfidence < 0.72)
+        ) {
+          try {
+            const resolveRes = await fetch(withBasePath("/api/resolve-shared-link/"), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                url: validated.url,
+                text: validated.rawText,
+                title: validated.title,
+                note: noteText,
+              }),
+            });
+
+            if (resolveRes.ok) {
+              const resolved = (await resolveRes.json()) as {
+                ok?: boolean;
+                mode?: "text_signals" | "vision" | "pending";
+                tier?: "pending";
+                source?: string;
+                missingGeminiKey?: boolean;
+                extractedText?: string;
+                vision?: VisionMovieExtraction | null;
+                tmdbSuggestions?: Array<{ title: string; year: string }>;
+                reason?: string;
+              };
+
+              const primaryTmdb = resolved.tmdbSuggestions?.[0];
+
+              if (resolved.mode === "text_signals" && resolved.extractedText) {
+                const combinedText = [resolved.extractedText, noteText].filter(Boolean).join(" ").trim();
+                let textRes = matchSharePayloadToCatalog(validated, activeCatalog, combinedText);
+                if (primaryTmdb?.title && textRes.bestConfidence < 0.8) {
+                  const tmdbTextRes = matchSharePayloadToCatalog(
+                    validated,
+                    activeCatalog,
+                    [primaryTmdb.title, primaryTmdb.year].filter(Boolean).join(" ")
+                  );
+                  if (tmdbTextRes.tier !== "rejected_non_movie" && tmdbTextRes.bestConfidence > textRes.bestConfidence) {
+                    textRes = tmdbTextRes;
+                  }
+                }
+                if (textRes.tier === "rejected_non_movie") {
+                  setShareError(
+                    textRes.rejectionReason ||
+                      "No movie reference detected in this shared Reel or clip. Enter a movie title clue if it references a film."
+                  );
+                  return;
+                }
+                if (textRes.bestConfidence > finalRes.bestConfidence) {
+                  finalRes = textRes;
+                }
+                if (!finalRes.extractedQuery && resolved.extractedText) {
+                  serverResolvedTitleCandidate = primaryTmdb?.title || resolved.extractedText.slice(0, 80);
+                }
+              } else if (resolved.mode === "vision" && resolved.vision) {
+                const visionRes = resolveVisionExtractionToCatalog(
+                  resolved.vision,
+                  validated,
+                  activeCatalog,
+                  {
+                    sourceLabel: "Thumbnail vision",
+                    tmdbMatchTitle: primaryTmdb?.title || null,
+                    tmdbMatchYear: primaryTmdb?.year || null,
+                  }
+                );
+                if (visionRes.bestConfidence > finalRes.bestConfidence) {
+                  finalRes = visionRes;
+                }
+                if (resolved.vision.movie_title) {
+                  serverResolvedTitleCandidate = resolved.vision.movie_title;
+                  serverResolvedMetaNote = `Vision (${Math.round(resolved.vision.confidence * 100)}% · ${resolved.source || "thumbnail"}): ${resolved.vision.movie_title}${resolved.vision.year ? ` (${resolved.vision.year})` : ""}`;
+                } else if (resolved.vision.evidence) {
+                  serverResolvedReason = `No movie confirmed in thumbnail (${resolved.vision.evidence}). Upload a screenshot or type a title.`;
+                }
+              } else if (resolved.mode === "pending" && resolved.reason) {
+                serverResolvedReason = resolved.reason;
+                serverResolvedMetaNote = resolved.missingGeminiKey
+                  ? "Thumbnail vision unavailable (GEMINI_API_KEY not configured on server)."
+                  : resolved.reason.slice(0, 140);
+              }
+            }
+          } catch {
+            // Fall back cleanly to local deterministic match / Pending Share Inbox
+          }
+        }
+
+        // If user is signed in and there are text clues (not already a 0.95 exact match),
         // calibrate with server Gemini + Decisions API (/api/share/match) including is_movie_reference gate
         if (
           !isGuestProfile(current) &&
-          (validated.clueText || noteText) &&
-          localRes.bestConfidence < 0.95
+          (validated.clueText || noteText || finalRes.extractedQuery) &&
+          finalRes.bestConfidence < 0.95
         ) {
           try {
             const candidatePool =
-              localRes.candidates.length > 0
-                ? localRes.candidates.map((c) => c.movie)
+              finalRes.candidates.length > 0
+                ? finalRes.candidates.map((c) => c.movie)
                 : searchMoviesWithNearby(
                     activeCatalog,
-                    noteText || validated.clueText,
+                    noteText || validated.clueText || finalRes.extractedQuery,
                     { activeLang: "all", directLimit: 6, nearbyLimit: 0 }
                   ).directMatches.map((d) => d.movie);
 
@@ -993,7 +1094,7 @@ export default function HomePage() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 title: validated.title,
-                text: validated.rawText,
+                text: validated.rawText || finalRes.extractedQuery,
                 url: validated.url,
                 note: noteText,
                 candidates: candidatePool.slice(0, 6).map((m) => ({
@@ -1033,18 +1134,18 @@ export default function HomePage() {
                       confidence: serverData.confidence,
                       reason: "Verified via Gemini Decisions API",
                     },
-                    ...localRes.candidates.filter((c) => c.movie.id !== hit.id),
+                    ...finalRes.candidates.filter((c) => c.movie.id !== hit.id),
                   ].slice(0, 5);
                   finalRes = {
-                    ...localRes,
-                    tier: serverData.tier || localRes.tier,
+                    ...finalRes,
+                    tier: serverData.tier || finalRes.tier,
                     bestConfidence: serverData.confidence,
                     topMatch: boostedCandidates[0],
                     candidates: boostedCandidates,
                     extractedQuery:
                       serverData.extractedTitles?.[0] ||
                       serverData.extractedClues ||
-                      localRes.extractedQuery,
+                      finalRes.extractedQuery,
                   };
                 }
               } else if (serverData.extractedTitles && serverData.extractedTitles.length > 0) {
@@ -1085,6 +1186,7 @@ export default function HomePage() {
         }
 
         if (finalRes.tier === "confirm" && finalRes.candidates.length > 0) {
+          setPendingShareConfirmId(null);
           setShareConfirm(finalRes);
           setShareConfirmSearch(finalRes.extractedQuery || "");
           setShareInput("");
@@ -1092,28 +1194,157 @@ export default function HomePage() {
           return;
         }
 
-        // Bare link with no caption/clue -> save to Pending Share Inbox
+        // Low confidence or unresolvable bare link -> save ONLY metadata (never images) to Pending Share Inbox
         const updatedPending = addPendingShare(current, {
           url: validated.url,
           sourceHost: validated.sourceHost,
           rawText: validated.rawText || undefined,
           title: validated.title || undefined,
-          extractedCandidate: finalRes.extractedQuery || undefined,
-          note: noteText || undefined,
+          extractedCandidate: finalRes.extractedQuery || serverResolvedTitleCandidate || undefined,
+          note: noteText || serverResolvedMetaNote || undefined,
         });
         handleUpdateProfileRef.current(updatedPending);
         setShareInput("");
         setShareNoteInput("");
         setActiveDestination("list");
         showVoiceToast(
-          `Saved link to Pending Share Inbox (${validated.sourceHost}${guestTag}). Add a title or search to match.`,
-          4800
+          serverResolvedReason ||
+            `Saved link to Pending Share Inbox (${validated.sourceHost}${guestTag}). Add a title or upload a screenshot to match.`,
+          5600
         );
       } finally {
         setShareBusy(false);
       }
     },
     [activeCatalog, moviesById, showVoiceToast]
+  );
+
+  // Screenshot fallback inside Pending Share Inbox (upload or Ctrl+V paste -> Gemini Vision -> existing Undo / Confirm UI)
+  const handlePendingScreenshotFile = useCallback(
+    async (file: File, item: PendingShareItem) => {
+      const current = activeProfileRef.current;
+      if (!current || pendingScreenshotBusy) return;
+
+      const allowedTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+      const mimeType = file.type.toLowerCase();
+      if (!allowedTypes.has(mimeType)) {
+        setPendingScreenshotHint("Please upload or paste a PNG, JPEG, WEBP, or GIF screenshot.");
+        return;
+      }
+      if (file.size > 4 * 1024 * 1024) {
+        setPendingScreenshotHint("Screenshot is too large (max 4 MB).");
+        return;
+      }
+
+      setPendingScreenshotBusy(true);
+      setPendingScreenshotHint("Analyzing screenshot…");
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Could not read image file."));
+          reader.readAsDataURL(file);
+        });
+
+        const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] || "" : dataUrl;
+        const apiRes = await fetch(withBasePath("/api/resolve-shared-link/"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "screenshot",
+            imageBase64: base64,
+            mimeType,
+            url: item.url,
+            note: item.note,
+          }),
+        });
+
+        const data = (await apiRes.json()) as {
+          ok?: boolean;
+          mode?: "vision" | "pending";
+          missingGeminiKey?: boolean;
+          vision?: VisionMovieExtraction | null;
+          tmdbSuggestions?: Array<{ title: string; year: string }>;
+          reason?: string;
+        };
+
+        if (data.missingGeminiKey || data.mode !== "vision" || !data.vision) {
+          setPendingScreenshotHint(
+            data.reason || "Could not identify a movie from that screenshot. Type the title above."
+          );
+          return;
+        }
+
+        const validated = extractAndValidateSharePayload({ url: item.url });
+        const payload = validated.ok
+          ? validated
+          : {
+              ok: true,
+              url: item.url,
+              sourceHost: item.sourceHost,
+              sourcePlatform: "instagram" as const,
+              isShortFormUrl: true,
+              title: item.title || "",
+              clueText: "",
+              rawText: item.rawText || "",
+            };
+
+        const primaryTmdb = data.tmdbSuggestions?.[0];
+        const visionRes = resolveVisionExtractionToCatalog(data.vision, payload, activeCatalog, {
+          sourceLabel: "Screenshot vision",
+          tmdbMatchTitle: primaryTmdb?.title || null,
+          tmdbMatchYear: primaryTmdb?.year || null,
+        });
+
+        const guestTag = isGuestProfile(current) ? " · Saved locally (Guest)" : " · Synced to My List";
+
+        if (visionRes.tier === "auto_add" && visionRes.topMatch) {
+          const matchedMovie = visionRes.topMatch.movie;
+          const updated = resolvePendingShareToWatchlist(current, item.id, matchedMovie.id);
+          handleUpdateProfileRef.current(updated);
+          setPendingResolveId(null);
+          setPendingResolveQuery("");
+          setPendingScreenshotHint(null);
+          setUndoDismiss({
+            movie: matchedMovie,
+            kind: "share_add",
+            note: `Added "${matchedMovie.title}" from screenshot${guestTag}`,
+          });
+          if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
+          return;
+        }
+
+        if (visionRes.tier === "confirm" && visionRes.candidates.length > 0) {
+          setPendingShareConfirmId(item.id);
+          setShareConfirm(visionRes);
+          setShareConfirmSearch(visionRes.extractedQuery || "");
+          setPendingScreenshotHint(null);
+          return;
+        }
+
+        if (data.vision.movie_title) {
+          setPendingResolveQuery(data.vision.movie_title);
+          setPendingScreenshotHint(
+            `Detected "${data.vision.movie_title}" (${Math.round(data.vision.confidence * 100)}%) — pick a match below or adjust the title.`
+          );
+        } else {
+          setPendingScreenshotHint(
+            data.vision.evidence
+              ? `No movie confirmed (${data.vision.evidence}). Type the movie title above.`
+              : "Could not identify a movie in that screenshot. Type the title above."
+          );
+        }
+      } catch {
+        setPendingScreenshotHint("Could not analyze screenshot right now. Type the movie title above.");
+      } finally {
+        setPendingScreenshotBusy(false);
+        if (pendingScreenshotInputRef.current) {
+          pendingScreenshotInputRef.current.value = "";
+        }
+      }
+    },
+    [activeCatalog, pendingScreenshotBusy]
   );
 
   // Consume incoming PWA Web Share Target handoff (?incomingShare=1) once hydrated & catalog ready
@@ -2260,13 +2491,19 @@ export default function HomePage() {
                                 {item.extractedCandidate ? ` · "${item.extractedCandidate}"` : ""}
                               </p>
                               <p className="truncate text-[11px] text-[#8C8C8C]">{item.url}</p>
+                              {item.note && (
+                                <p className="mt-0.5 truncate text-[11px] text-[#B3B3B3]">
+                                  {item.note}
+                                </p>
+                              )}
                             </div>
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setPendingResolveId(resolving ? null : item.id);
-                                  setPendingResolveQuery(item.extractedCandidate || item.note || "");
+                                  setPendingResolveQuery(item.extractedCandidate || "");
+                                  setPendingScreenshotHint(null);
                                 }}
                                 className="min-h-[36px] rounded-lg bg-white/[0.08] px-3 text-xs font-semibold text-white hover:bg-white/[0.15]"
                               >
@@ -2284,14 +2521,52 @@ export default function HomePage() {
                             </div>
                           </div>
                           {resolving && (
-                            <div className="mt-2.5 space-y-2 border-t border-white/[0.08] pt-2.5">
+                            <div
+                              onPaste={(e) => {
+                                const imgItem = Array.from(e.clipboardData?.items || []).find((ci) =>
+                                  ci.type.startsWith("image/")
+                                );
+                                const file = imgItem?.getAsFile();
+                                if (file) {
+                                  e.preventDefault();
+                                  void handlePendingScreenshotFile(file, item);
+                                }
+                              }}
+                              className="mt-2.5 space-y-2 border-t border-white/[0.08] pt-2.5"
+                            >
                               <input
                                 type="text"
                                 value={pendingResolveQuery}
                                 onChange={(e) => setPendingResolveQuery(e.target.value)}
-                                placeholder="Type the movie name from this Reel/post…"
+                                placeholder="Type the movie name from this Reel/post or paste a screenshot…"
                                 className="min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
                               />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  ref={pendingScreenshotInputRef}
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/gif"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) void handlePendingScreenshotFile(file, item);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={pendingScreenshotBusy}
+                                  onClick={() => pendingScreenshotInputRef.current?.click()}
+                                  className="min-h-[36px] rounded-lg bg-white/[0.08] px-3 text-xs font-semibold text-white hover:bg-white/[0.15] disabled:opacity-45"
+                                >
+                                  {pendingScreenshotBusy ? "Analyzing screenshot…" : "Upload Screenshot"}
+                                </button>
+                                <span className="text-[11px] text-[#8C8C8C]">
+                                  or paste screenshot (Ctrl+V) · image is never stored
+                                </span>
+                              </div>
+                              {pendingScreenshotHint && (
+                                <p className="text-[11px] text-[#F5C518]">{pendingScreenshotHint}</p>
+                              )}
                               {quickHits.length > 0 && (
                                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                                   {quickHits.map(({ movie }) => (
@@ -2308,6 +2583,7 @@ export default function HomePage() {
                                         );
                                         setPendingResolveId(null);
                                         setPendingResolveQuery("");
+                                        setPendingScreenshotHint(null);
                                         showVoiceToast(`Added "${movie.title}" to My List.`, 2800);
                                       }}
                                       className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.1] bg-[#0D0D0D] px-3 py-2 text-left text-xs hover:border-[#46D369]"
@@ -2956,14 +3232,21 @@ export default function HomePage() {
                   key={movie.id}
                   type="button"
                   onClick={() => {
-                    const { profile: updated } = ensureWatchlistContains(
-                      activeProfile,
-                      movie.id,
-                      Date.now(),
-                      { source: "social_share_confirm", host: shareConfirm.payload.sourceHost }
-                    );
+                    const updated = pendingShareConfirmId
+                      ? resolvePendingShareToWatchlist(activeProfile, pendingShareConfirmId, movie.id)
+                      : ensureWatchlistContains(
+                          activeProfile,
+                          movie.id,
+                          Date.now(),
+                          { source: "social_share_confirm", host: shareConfirm.payload.sourceHost }
+                        ).profile;
                     handleUpdateProfile(updated);
                     setShareConfirm(null);
+                    setPendingShareConfirmId(null);
+                    if (pendingShareConfirmId) {
+                      setPendingResolveId(null);
+                      setPendingResolveQuery("");
+                    }
                     setUndoDismiss({
                       movie,
                       kind: "share_add",
@@ -3007,14 +3290,21 @@ export default function HomePage() {
                       key={`s-${movie.id}`}
                       type="button"
                       onClick={() => {
-                        const { profile: updated } = ensureWatchlistContains(
-                          activeProfile,
-                          movie.id,
-                          Date.now(),
-                          { source: "social_share_search" }
-                        );
+                        const updated = pendingShareConfirmId
+                          ? resolvePendingShareToWatchlist(activeProfile, pendingShareConfirmId, movie.id)
+                          : ensureWatchlistContains(
+                              activeProfile,
+                              movie.id,
+                              Date.now(),
+                              { source: "social_share_search" }
+                            ).profile;
                         handleUpdateProfile(updated);
                         setShareConfirm(null);
+                        setPendingShareConfirmId(null);
+                        if (pendingShareConfirmId) {
+                          setPendingResolveId(null);
+                          setPendingResolveQuery("");
+                        }
                         showVoiceToast(`Added "${movie.title}" to My List.`, 3000);
                       }}
                       className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2 text-left text-xs hover:border-[#E50914]"
@@ -3030,20 +3320,25 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => {
-                  const updated = addPendingShare(activeProfile, {
-                    url: shareConfirm.payload.url,
-                    sourceHost: shareConfirm.payload.sourceHost,
-                    rawText: shareConfirm.payload.rawText || undefined,
-                    extractedCandidate: shareConfirm.extractedQuery || undefined,
-                  });
-                  handleUpdateProfile(updated);
+                  if (!pendingShareConfirmId) {
+                    const updated = addPendingShare(activeProfile, {
+                      url: shareConfirm.payload.url,
+                      sourceHost: shareConfirm.payload.sourceHost,
+                      rawText: shareConfirm.payload.rawText || undefined,
+                      extractedCandidate: shareConfirm.extractedQuery || undefined,
+                    });
+                    handleUpdateProfile(updated);
+                    showVoiceToast("Saved link to Pending Share Inbox.", 3000);
+                  }
                   setShareConfirm(null);
+                  setPendingShareConfirmId(null);
                   setActiveDestination("list");
-                  showVoiceToast("Saved link to Pending Share Inbox.", 3000);
                 }}
                 className="mt-3 min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] text-xs font-semibold text-[#B3B3B3] hover:text-white"
               >
-                None of these — Save to Pending Share Inbox
+                {pendingShareConfirmId
+                  ? "Keep in Pending Share Inbox"
+                  : "None of these — Save to Pending Share Inbox"}
               </button>
             </div>
           </div>

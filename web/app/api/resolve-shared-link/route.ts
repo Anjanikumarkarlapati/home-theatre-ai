@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractAndValidateSharePayload } from "@/lib/shareMatcher";
+import { getClientIp } from "@/lib/server/rateLimit";
 import {
   checkSharedLinkRateLimit,
   isAllowedShareTargetUrl,
@@ -9,19 +10,9 @@ import {
 
 export const runtime = "nodejs";
 
-function getClientKey(req: NextRequest): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) {
-    const first = fwd.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  return realIp || "local";
-}
-
 export async function POST(req: NextRequest) {
   try {
-    const rate = checkSharedLinkRateLimit(getClientKey(req));
+    const rate = checkSharedLinkRateLimit(getClientIp(req.headers));
     if (!rate.allowed) {
       return NextResponse.json(
         {

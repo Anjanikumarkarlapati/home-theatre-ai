@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { HOME_RAIL_ORDER_CONFIG, isBedtimeMovie } from "@/lib/categoryRails";
 import { buildPersonaSummary } from "@/lib/decisionClient";
 import { createEmptyProfileData, getProfileStorageMode } from "@/lib/profileStore";
+import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 import { extractAndValidateSharePayload } from "@/lib/shareMatcher";
 import { searchMoviesWithNearby } from "@/lib/smartSearch";
 import { flushSyncQueue } from "@/lib/syncQueue";
@@ -36,13 +37,51 @@ const SAMPLE_CATALOG: Movie[] = [
     bayesian_quality: 7.7,
     lang_code: "te",
     original_language: "te",
-    genres: ["Thriller", "Crime", "Mystery"],
+    genres: ["Action", "Thriller", "Crime"],
     moods: ["intense", "thriller"],
     categories: ["thriller"],
     platforms: ["Prime Video"],
     overview: "A sharp detective investigates a mysterious disappearance with twist endings.",
     score: "7.8",
     runtime: 124,
+    actions: [],
+    social: {},
+    classifier: {},
+  },
+  {
+    id: 103,
+    title: "RRR",
+    year: "2022",
+    is_released: true,
+    bayesian_quality: 8.4,
+    lang_code: "te",
+    original_language: "te",
+    genres: ["Action", "Thriller", "Drama"],
+    moods: ["intense", "thriller"],
+    categories: ["action"],
+    platforms: ["Netflix"],
+    overview: "Two revolutionaries fight against colonial oppression with high-octane action.",
+    score: "8.5",
+    runtime: 187,
+    actions: [],
+    social: {},
+    classifier: {},
+  },
+  {
+    id: 104,
+    title: "Agent",
+    year: "2023",
+    is_released: true,
+    bayesian_quality: 7.9,
+    lang_code: "te",
+    original_language: "te",
+    genres: ["Action", "Thriller"],
+    moods: ["intense", "thriller"],
+    categories: ["action"],
+    platforms: ["SonyLIV"],
+    overview: "An undercover operative goes rogue on a high-stakes mission.",
+    score: "8.0",
+    runtime: 156,
     actions: [],
     social: {},
     classifier: {},
@@ -86,6 +125,25 @@ const SAMPLE_CATALOG: Movie[] = [
     classifier: {},
   },
   {
+    id: 203,
+    title: "Zindagi Na Milegi Dobara",
+    year: "2011",
+    is_released: true,
+    bayesian_quality: 8.2,
+    lang_code: "hi",
+    original_language: "hi",
+    genres: ["Drama", "Family"],
+    moods: ["feel-good", "warm", "light"],
+    categories: ["drama"],
+    platforms: ["Netflix"],
+    overview: "Three friends take a heartfelt road trip across Spain.",
+    score: "8.3",
+    runtime: 155,
+    actions: [],
+    social: {},
+    classifier: {},
+  },
+  {
     id: 301,
     title: "Chef",
     year: "2014",
@@ -123,6 +181,44 @@ const SAMPLE_CATALOG: Movie[] = [
     social: {},
     classifier: {},
   },
+  {
+    id: 303,
+    title: "Interstellar",
+    year: "2014",
+    is_released: true,
+    bayesian_quality: 8.6,
+    lang_code: "en",
+    original_language: "en",
+    genres: ["Sci-Fi", "Mystery", "Drama"],
+    moods: ["intense", "thriller"],
+    categories: ["scifi"],
+    platforms: ["Prime Video"],
+    overview: "Explorers travel through a wormhole to ensure humanity's survival.",
+    score: "8.7",
+    runtime: 169,
+    actions: [],
+    social: {},
+    classifier: {},
+  },
+  {
+    id: 304,
+    title: "Arrival",
+    year: "2016",
+    is_released: true,
+    bayesian_quality: 8.0,
+    lang_code: "en",
+    original_language: "en",
+    genres: ["Sci-Fi", "Mystery"],
+    moods: ["intense", "thriller"],
+    categories: ["scifi"],
+    platforms: ["Netflix"],
+    overview: "A linguist races to decode alien communications before global conflict erupts.",
+    score: "8.1",
+    runtime: 116,
+    actions: [],
+    social: {},
+    classifier: {},
+  },
 ];
 
 function makeGuestPersona(id: string, name: string, liked: number[], disliked: number[]): Profile {
@@ -152,12 +248,36 @@ function makeGuestPersona(id: string, name: string, liked: number[], disliked: n
 
 describe("3-Persona Guest Isolation & Core Fixes", () => {
   const personas = [
-    { name: "Telugu Guest (Aarav)", lang: "te" as const, liked: [101], disliked: [102], id: "guest_te_01" },
-    { name: "Hindi Guest (Priya)", lang: "hi" as const, liked: [201], disliked: [202], id: "guest_hi_02" },
-    { name: "English Guest (Daniel)", lang: "en" as const, liked: [301], disliked: [302], id: "guest_en_03" },
+    {
+      name: "Telugu Action/Thriller Guest (Aarav)",
+      lang: "te" as const,
+      genres: ["Action", "Thriller"],
+      liked: [103],
+      expectedTopId: 102,
+      disliked: [104],
+      id: "guest_te_01",
+    },
+    {
+      name: "Hindi Feel-Good/Drama Guest (Priya)",
+      lang: "hi" as const,
+      genres: ["Drama"],
+      liked: [201],
+      expectedTopId: 203,
+      disliked: [202],
+      id: "guest_hi_02",
+    },
+    {
+      name: "English Sci-Fi/Mystery Guest (Daniel)",
+      lang: "en" as const,
+      genres: ["Sci-Fi", "Mystery"],
+      liked: [303],
+      expectedTopId: 304,
+      disliked: [302],
+      id: "guest_en_03",
+    },
   ];
 
-  it("keeps all 3 language guest personas strictly device-local with zero central DB calls", async () => {
+  it("keeps all 3 language+genre guest personas strictly device-local with zero central DB calls", async () => {
     const sendEvents = vi.fn(async () => ({ acked_ids: [] }));
     const sendImpressions = vi.fn(async () => ({ acked_ids: [] }));
 
@@ -179,7 +299,7 @@ describe("3-Persona Guest Isolation & Core Fixes", () => {
     }
   });
 
-  it("adapts recommendations per persona language and excludes disliked movies", () => {
+  it("ranks matching language+genre movies first and strictly suppresses disliked movies per persona", () => {
     const byId = new Map(SAMPLE_CATALOG.map((m) => [m.id, m]));
     const dailyKey = tasteDailyKey(new Date("2026-12-24T12:00:00Z"));
 
@@ -191,10 +311,17 @@ describe("3-Persona Guest Isolation & Core Fixes", () => {
         activeMood: "ALL",
         activePlatform: "ALL",
       });
+      expect(recs.length).toBeGreaterThan(0);
+      expect(recs[0]?.id).toBe(p.expectedTopId);
+      expect(recs[0]?.original_language).toBe(p.lang);
+      const topGenres = recs[0]?.genres ?? [];
+      expect(p.genres.some((g) => topGenres.includes(g))).toBe(true);
+
       const recIds = new Set(recs.map((m) => m.id));
       for (const badId of p.disliked) {
         expect(recIds.has(badId)).toBe(false);
       }
+
       const summary = buildPersonaSummary(model, {
         preferredLang: p.lang,
         dislikedGenres: ["Horror"],
@@ -203,6 +330,44 @@ describe("3-Persona Guest Isolation & Core Fixes", () => {
       expect(summary).toContain(`Preferred Language: ${p.lang}`);
       expect(summary).toContain("Avoid Genres: Horror");
     }
+  });
+
+  it("enforces shared per-IP rate limiting and header precedence cleanly", () => {
+    const limiter = createRateLimiter({ windowMs: 60_000, maxRequests: 2 });
+    expect(limiter.check("203.0.113.10")).toEqual({ allowed: true, retryAfterSec: 0 });
+    expect(limiter.check("203.0.113.10")).toEqual({ allowed: true, retryAfterSec: 0 });
+
+    const blocked = limiter.check("203.0.113.10");
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSec).toBeGreaterThanOrEqual(1);
+
+    // Separate IP remains allowed
+    expect(limiter.check("203.0.113.11")).toEqual({ allowed: true, retryAfterSec: 0 });
+
+    limiter.clear();
+    expect(limiter.check("203.0.113.10")).toEqual({ allowed: true, retryAfterSec: 0 });
+
+    expect(
+      getClientIp(
+        new Headers({
+          "x-vercel-forwarded-for": "198.51.100.1, 10.0.0.1",
+          "x-real-ip": "198.51.100.2",
+          "x-forwarded-for": "198.51.100.3",
+        })
+      )
+    ).toBe("198.51.100.1");
+    expect(
+      getClientIp(
+        new Headers({
+          "x-real-ip": "198.51.100.2",
+          "x-forwarded-for": "198.51.100.3",
+        })
+      )
+    ).toBe("198.51.100.2");
+    expect(
+      getClientIp(new Headers({ "x-forwarded-for": "198.51.100.3, 198.51.100.4" }))
+    ).toBe("198.51.100.3");
+    expect(getClientIp(new Headers())).toBe("local");
   });
 
   it("supports search across all 3 personas and validates Instagram reel share payloads", () => {

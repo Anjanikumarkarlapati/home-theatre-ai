@@ -53,9 +53,23 @@ jobs:
       - name: Build static export for GitHub Pages
         working-directory: web
         env:
+          HT_STATIC_EXPORT: "1"
           NEXT_PUBLIC_BASE_PATH: /home-theatre-ai
           NEXT_PUBLIC_NEON_AUTH_URL: ${{ vars.NEXT_PUBLIC_NEON_AUTH_URL }}
-        run: npm run build
+        run: |
+          API_BACKUP=""
+          restore_api() {
+            if [ -n "$API_BACKUP" ] && [ -d "$API_BACKUP/api" ]; then
+              mv "$API_BACKUP/api" app/api
+              rm -rf "$API_BACKUP"
+            fi
+          }
+          trap restore_api EXIT
+          if [ -d app/api ]; then
+            API_BACKUP="$(mktemp -d)"
+            mv app/api "$API_BACKUP/api"
+          fi
+          npm run build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

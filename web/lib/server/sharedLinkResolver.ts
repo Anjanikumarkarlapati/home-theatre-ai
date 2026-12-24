@@ -17,6 +17,7 @@ import {
   type VisionMovieExtraction,
 } from "../shareMatcher";
 import { GEMINI_TEXT_MODEL, getGeminiClients } from "./geminiServer";
+import { createRateLimiter } from "./rateLimit";
 
 export const MAX_HTML_BYTES = 300 * 1024; // 300 KB
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
@@ -270,32 +271,18 @@ export function clearShortcodeCache(): void {
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 25;
 const MAX_TRACKED_IPS = 500;
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const sharedLinkRateLimiter = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxRequests: RATE_LIMIT_MAX_REQUESTS,
+  maxTrackedIps: MAX_TRACKED_IPS,
+});
 
 export function checkSharedLinkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
-  const now = Date.now();
-  const key = (clientKey || "unknown").slice(0, 128);
-  const existing = rateBuckets.get(key);
-  if (!existing || now >= existing.resetAt) {
-    if (rateBuckets.size >= MAX_TRACKED_IPS) {
-      const oldest = rateBuckets.keys().next().value;
-      if (oldest) rateBuckets.delete(oldest);
-    }
-    rateBuckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-    return { allowed: true, retryAfterSec: 0 };
-  }
-  if (existing.count >= RATE_LIMIT_MAX_REQUESTS) {
-    return {
-      allowed: false,
-      retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
-    };
-  }
-  existing.count += 1;
-  return { allowed: true, retryAfterSec: 0 };
+  return sharedLinkRateLimiter.check(clientKey);
 }
 
 export function clearRateLimitBuckets(): void {
-  rateBuckets.clear();
+  sharedLinkRateLimiter.clear();
 }
 
 // ---------------------------------------------------------------------------

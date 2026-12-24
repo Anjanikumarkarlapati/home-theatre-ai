@@ -6,9 +6,15 @@ import {
   MAX_AUDIO_BYTES,
   normalizeAudioMime,
 } from "@/lib/server/geminiServer";
+import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const transcribeRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 15,
+});
 
 const LANG_HINT_MAP: Record<string, string> = {
   auto: "auto-detect between English, Telugu, and Hindi",
@@ -18,6 +24,13 @@ const LANG_HINT_MAP: Record<string, string> = {
 };
 
 export async function POST(request: NextRequest) {
+  const rate = transcribeRateLimiter.check(getClientIp(request.headers));
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before transcribing again.` },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+    );
+  }
   const startedAt = Date.now();
   try {
     const contentType = request.headers.get("content-type") || "";

@@ -4,9 +4,15 @@ import {
   GEMINI_DECISION_MODEL,
   getGeminiClients,
 } from "@/lib/server/geminiServer";
+import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const rerankRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+});
 
 interface CandidateInput {
   id: number;
@@ -54,6 +60,13 @@ function sanitizeCandidate(raw: unknown): CandidateInput | null {
  * Returns calibrated probability-weighted rerank scores without generating any text tokens.
  */
 export async function POST(request: NextRequest) {
+  const rate = rerankRateLimiter.check(getClientIp(request.headers));
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before reranking again.` },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+    );
+  }
   const startedAt = Date.now();
   try {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;

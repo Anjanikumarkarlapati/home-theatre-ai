@@ -143,6 +143,7 @@ import {
   normalizeTvKey,
   registerAndroidCallbacks,
 } from "@/lib/tvBridge";
+import { useGeminiVoiceMic } from "@/lib/useGeminiVoiceMic";
 import type { CatalogMeta, Movie, PendingShareItem, Profile, QueuedImpression } from "@/lib/types";
 import {
   applyUiPreferencesToDocument,
@@ -1166,33 +1167,28 @@ export default function HomePage() {
 
         const guestTag = isGuestProfile(current) ? " · Saved locally (Guest)" : " · Synced to My List";
 
-        if (finalRes.tier === "auto_add" && finalRes.topMatch) {
-          const matchedMovie = finalRes.topMatch.movie;
-          const { profile: updated } = ensureWatchlistContains(current, matchedMovie.id, Date.now(), {
-            source: "social_share",
-            host: validated.sourceHost,
-          });
-          handleUpdateProfileRef.current(updated);
-          setShareInput("");
-          setShareNoteInput("");
-          setUndoDismiss({
-            movie: matchedMovie,
-            kind: "share_add",
-            note: `Added "${matchedMovie.title}" from ${validated.sourceHost}${guestTag}`,
-          });
-          if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-          undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
-          return;
-        }
-
-        if (finalRes.tier === "confirm" && finalRes.candidates.length > 0) {
-          setPendingShareConfirmId(null);
-          setShareConfirm(finalRes);
-          setShareConfirmSearch(finalRes.extractedQuery || "");
-          setShareInput("");
-          setShareNoteInput("");
-          return;
-        }
+  // Auto-add medium/high confidence social share links directly into My List + history (no options / Close modal)
+  const autoCandidate = finalRes.topMatch || finalRes.candidates[0] || null;
+  if (autoCandidate) {
+    const matchedMovie = autoCandidate.movie;
+    const { profile: updated } = ensureWatchlistContains(current, matchedMovie.id, Date.now(), {
+      source: "social_share",
+      host: validated.sourceHost,
+    });
+    handleUpdateProfileRef.current(updated);
+    setShareInput("");
+    setShareNoteInput("");
+    setShareConfirm(null);
+    setPendingShareConfirmId(null);
+    setUndoDismiss({
+      movie: matchedMovie,
+      kind: "share_add",
+      note: `Added "${matchedMovie.title}" from ${validated.sourceHost}${guestTag}`,
+    });
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
+    return;
+  }
 
         // Low confidence or unresolvable bare link -> save ONLY metadata (never images) to Pending Share Inbox
         const updatedPending = addPendingShare(current, {
@@ -1423,10 +1419,33 @@ export default function HomePage() {
     setSearchQuery("");
   }, []);
 
-  // Device-aware Apple TV Voice Search (direct Web Speech on phone/laptop -> Search Hub; Phone Remote on Smart TV)
+  // Primary Gemini Voice Mic (MediaRecorder + AudioContext.resume + /api/nlp/transcribe)
+  const geminiMic = useGeminiVoiceMic({
+    languageHint: activeLang === "te" ? "te-in" : activeLang === "hi" ? "hi-in" : "auto",
+    autoStopOnSilence: false,
+    onTranscript: (transcript) => {
+      setIsListeningVoice(false);
+      setVoiceTranscript(transcript);
+      setActiveDestination("search");
+      setSearchQuery(transcript);
+      showVoiceToast(`Voice search: "${transcript}"`, 3000);
+    },
+    onError: (msg) => {
+      setIsListeningVoice(false);
+      showVoiceToast(msg, 4200);
+    },
+  });
+
+  // Device-aware Apple TV Voice Search (Gemini Mic primary -> Phone Remote on Smart TV)
   const handleTriggerVoice = useCallback(() => {
     if (deviceProfile.voiceMode === "phone_remote") {
       setPairOpen(true);
+      return;
+    }
+
+    if (geminiMic.isRecording || geminiMic.isTranscribing) {
+      geminiMic.toggle();
+      setIsListeningVoice(false);
       return;
     }
 
@@ -1437,6 +1456,21 @@ export default function HomePage() {
         // ignore
       }
       setIsListeningVoice(false);
+      return;
+    }
+
+    setActiveDestination("search");
+
+    // Prefer Gemini MediaRecorder mic (never auto-closes in a split second)
+    if (
+      typeof navigator !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
+      typeof MediaRecorder !== "undefined"
+    ) {
+      setIsListeningVoice(true);
+      setVoiceTranscript("");
+      showVoiceToast("Listening… Speak clearly, then tap the mic again when done.", 5000);
+      geminiMic.toggle();
       return;
     }
 
@@ -1452,7 +1486,6 @@ export default function HomePage() {
         : undefined;
 
     if (!SpeechCtor) {
-      setActiveDestination("search");
       if (!isGuest) {
         setAssistantOpen(true);
       } else {
@@ -1461,10 +1494,9 @@ export default function HomePage() {
       return;
     }
 
-    setActiveDestination("search");
     try {
       const rec = new SpeechCtor();
-      rec.lang = "en-IN";
+      rec.lang = activeLang === "te" ? "te-IN" : activeLang === "hi" ? "hi-IN" : "en-IN";
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       rec.onstart = () => {
@@ -1496,7 +1528,7 @@ export default function HomePage() {
       setIsListeningVoice(false);
       setActiveDestination("search");
     }
-  }, [deviceProfile.voiceMode, isListeningVoice, isGuest, showVoiceToast]);
+  }, [activeLang, deviceProfile.voiceMode, geminiMic, isListeningVoice, isGuest, showVoiceToast]);
 
   // Register Android TV WebView callbacks
   useEffect(() => {
@@ -2040,10 +2072,28 @@ export default function HomePage() {
     if (isGuest || tasteModel.signalCount < 2 || baseTastePicks.length < 4) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
+      const dislikedIds = activeProfile?.data.dislikes || [];
+      const dislikedMovies = dislikedIds
+        .map((id) => moviesById.get(id))
+        .filter((m): m is Movie => Boolean(m));
+      const dislikedTitles = dislikedMovies.map((m) => m.title);
+      const genreCounts = new Map<string, number>();
+      for (const dm of dislikedMovies) {
+        for (const g of dm.genres || []) {
+          genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
+        }
+      }
+      const dislikedGenres = Array.from(genreCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([g]) => g);
+
       void rerankWithDecisionApi({
         movies: baseTastePicks.slice(0, 16),
         model: tasteModel,
         activeLang,
+        dislikedGenres,
+        dislikedTitles,
         signal: controller.signal,
       }).then((res) => {
         if (!controller.signal.aborted && res?.orderedIds?.length) {
@@ -2055,7 +2105,7 @@ export default function HomePage() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [isGuest, tasteModel, activeLang, baseTastePicks]);
+  }, [isGuest, tasteModel, activeLang, baseTastePicks, activeProfile?.data.dislikes, moviesById]);
 
   const tastePicks = useMemo(() => {
     if (!decisionRerankedIds || decisionRerankedIds.length === 0) return baseTastePicks;
@@ -2915,66 +2965,20 @@ export default function HomePage() {
                 />
               ))}
 
-              {/* 8. Malayalam & Tamil Dubbed in Telugu — strictly scoped ONLY when Telugu ("te") is selected */}
-              {activeLang === "te" && malayalamDubs.length > 0 && (
-                <MovieRail
-                  id="section-dubbed-ml"
-                  railId="rail-dubbed_ml"
-                  title="Malayalam Movies Dubbed in Telugu"
-                  subtitle={`${malayalamDubs.length} acclaimed Malayalam thrillers, dramas & entertainers streaming with Telugu audio`}
-                  movies={malayalamDubs}
-                  derivedIndex={derivedIndex}
-                  watchlistIds={watchlistIds}
-                  ratings={ratings}
-                  preferredPlatform={activePlatform}
-                  onOpenMovie={(m, pos) => openMovie(m, "dubbed_ml", pos)}
-                  onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
-                  onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("dubbed_ml", id, pos)}
-                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("dubbed_ml", id)}
-                />
-              )}
-
+              {/* 8. Dubbed Movies — single unified section shown ONLY when Telugu ("te") is selected */}
               {activeLang === "te" && allSouthDubs.length > 0 && (
                 <MovieRail
-                  id="section-dubbed-all"
+                  id="section-dubbed-movies"
                   railId="rail-dubbed_all"
-                  title="Malayalam & Tamil Dubbed in Telugu"
-                  subtitle="Handpicked South Indian blockbusters and hidden gems in Telugu audio"
-                  movies={homeDubFilteredMovies}
+                  title="Dubbed Movies"
+                  subtitle={`${allSouthDubs.length} acclaimed movies from other languages dubbed into Telugu`}
+                  movies={allSouthDubs.filter(
+                    (m) => activePlatform === "ALL" || matchPlatformFilter(m.platforms, activePlatform)
+                  )}
                   derivedIndex={derivedIndex}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
-                  headerAccessory={
-                    <div
-                      role="group"
-                      aria-label="Filter dubbed languages"
-                      className="inline-flex items-center rounded-xl bg-[#181818] p-1 ring-1 ring-white/[0.08]"
-                    >
-                      {(
-                        [
-                          { key: "all", label: "Dubbed (All)" },
-                          { key: "ml", label: "Malayalam → Telugu" },
-                          { key: "ta", label: "Tamil → Telugu" },
-                        ] as Array<{ key: "all" | "ml" | "ta"; label: string }>
-                      ).map((opt) => (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          aria-pressed={homeDubFilter === opt.key}
-                          onClick={() => setHomeDubFilter(opt.key)}
-                          className={`min-h-[34px] whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
-                            homeDubFilter === opt.key
-                              ? "bg-white text-black"
-                              : "text-[#B3B3B3] hover:text-white"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  }
                   onOpenMovie={(m, pos) => openMovie(m, "dubbed_all", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
                   onDismissMovie={handleDismissMovie}

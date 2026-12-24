@@ -61,7 +61,7 @@ function saveRecentSearch(query: string): string[] {
 const VOICE_PROMPTS = [
   "Comedy without dark trauma",
   "Telugu thriller with plot twist",
-  "Malayalam thriller dubbed in Telugu",
+  "Dubbed movies in Telugu",
   "Girls night out rom-com under 2 hours",
   "Like Drishyam on Prime Video",
   "Top Hindi movies on Netflix",
@@ -74,15 +74,15 @@ const BROWSE_CATEGORIES: Array<{
   gradient: string;
 }> = [
   {
-    label: "Malayalam → Telugu",
-    subtitle: "Dubbed Thrillers & Dramas",
-    query: "malayalam",
+    label: "Dubbed Movies",
+    subtitle: "Acclaimed Films in Telugu Audio",
+    query: "dubbed",
     gradient: "from-[#E50914]/35 via-[#2A1215] to-[#181818]",
   },
   {
-    label: "Tamil → Telugu",
-    subtitle: "Blockbusters in Telugu Audio",
-    query: "tamil",
+    label: "Bedtime & Wind-Down",
+    subtitle: "Calm, Warm Late-Night Watches",
+    query: "feel-good",
     gradient: "from-[#F5C518]/28 via-[#262012] to-[#181818]",
   },
   {
@@ -291,7 +291,7 @@ export function AppleSearchView({
           type="search"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          placeholder="Movies, actors, directors, Malayalam/Tamil dubs, OTT apps…"
+          placeholder="Movies, actors, directors, dubbed movies, OTT apps…"
           aria-label="Search movies, cast, director, dubbed films, or streaming app"
           autoComplete="off"
           className="min-h-[44px] w-full bg-transparent text-base font-medium text-white placeholder:text-[#8C8C8C] focus:outline-none sm:text-lg"

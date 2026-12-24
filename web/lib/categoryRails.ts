@@ -65,7 +65,7 @@ export const HOME_RAIL_ORDER_CONFIG: readonly HomeRailOrderEntry[] = [
   { slot: "because_you_watched", label: "Because You Watched", inspiration: "hybrid" },
   { slot: "new_arrivals", label: "Just Added", inspiration: "prime" },
   { slot: "category_rails", label: "Plot-Exception Genre Categories", inspiration: "hybrid" },
-  { slot: "telugu_dubbed", label: "Malayalam & Tamil Dubbed in Telugu", inspiration: "prime" },
+  { slot: "telugu_dubbed", label: "Dubbed Movies", inspiration: "prime" },
   { slot: "watchlist", label: "My List", inspiration: "netflix" },
   { slot: "weeknight_sub2h", label: "Weeknight Under 2h", inspiration: "prime" },
   { slot: "muse", label: "Cross-Language Muse", inspiration: "hybrid" },
@@ -211,6 +211,26 @@ export function isRomanceMovie(movie: Movie): boolean {
   return hasAnyMood(movie, ["romance"]) && hasAnyGenre(movie, ["drama", "comedy"]);
 }
 
+const BEDTIME_BLOCKED_RE =
+  /\b(horror|slasher|gore|gory|serial killer|torture|massacre|zombie|cannibal|cartel|genocide|nightmare|haunted|exorcism|war|trauma|suicide|abuse|brutal)\b/i;
+
+/**
+ * Bedtime & Wind-Down predicate:
+ * Calm, warm, feel-good, slice-of-life, light comedy, or gentle romance/drama picks
+ * suitable for winding down before sleep (strictly excludes horror, gore, war, heavy trauma).
+ */
+export function isBedtimeMovie(movie: Movie): boolean {
+  if (hasAnyGenre(movie, ["horror", "war", "crime"])) return false;
+  if (hasAnyMood(movie, ["dark", "gritty", "intense", "edge_of_seat"])) return false;
+  if (textMatches(movie, BEDTIME_BLOCKED_RE)) return false;
+  const runtime = Number(movie.runtime || 0);
+  if (runtime > 155) return false;
+  return (
+    hasAnyMood(movie, ["feel-good", "light", "warm", "cozy", "heartwarming", "nostalgic", "comedy"]) ||
+    hasAnyGenre(movie, ["family", "animation", "romance", "music"])
+  );
+}
+
 /**
  * Plot-Exception "Feel-Good & Girls' Night Out" predicate:
  * Upbeat, fun, heartfelt rom-coms, comedies, musicals, friendship & feel-good favorites.
@@ -285,6 +305,17 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
         (hasAnyGenre(m, ["romance"]) ? 0.16 : 0) +
         (hasAnyMood(m, ["romance", "feel-good"]) ? 0.1 : 0),
     },
+    {
+      id: "all-bedtime",
+      lang: "all",
+      title: "Bedtime & Wind-Down",
+      eyebrow: "Refreshed Daily",
+      subtitle: "Calm, warm, easy-going films for winding down before sleep — zero horror or gore",
+      predicate: isBedtimeMovie,
+      categoryRelevance: (m) =>
+        (hasAnyMood(m, ["feel-good", "warm", "cozy", "light"]) ? 0.18 : 0) +
+        (hasAnyGenre(m, ["family", "romance", "animation"]) ? 0.1 : 0),
+    },
   ],
   te: [
     {
@@ -303,7 +334,7 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
       lang: "te",
       title: "Telugu Thrillers with Plot",
       eyebrow: "Edge of Seat · Telugu & Dubbed",
-      subtitle: "Twist-packed Telugu, Malayalam-dubbed, and Tamil-dubbed mysteries and crime thrillers",
+      subtitle: "Twist-packed Telugu and Telugu-dubbed mysteries and crime thrillers",
       predicate: isPlotThriller,
       categoryRelevance: (m) =>
         (hasAnyGenre(m, ["mystery"]) ? 0.14 : 0) +
@@ -314,11 +345,22 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
       lang: "te",
       title: "Telugu Romance",
       eyebrow: "Love Stories · Telugu",
-      subtitle: "Heartfelt Telugu love stories and breezy South Indian romantic favorites",
+      subtitle: "Heartfelt Telugu love stories and breezy romantic favorites",
       predicate: isRomanceMovie,
       categoryRelevance: (m) =>
         (hasAnyGenre(m, ["romance"]) ? 0.18 : 0) +
         (hasAnyMood(m, ["romance", "feel-good"]) ? 0.1 : 0),
+    },
+    {
+      id: "te-bedtime",
+      lang: "te",
+      title: "Bedtime & Wind-Down",
+      eyebrow: "Refreshed Daily · Telugu",
+      subtitle: "Calm, warm Telugu & Telugu-dubbed movies to unwind before sleep",
+      predicate: isBedtimeMovie,
+      categoryRelevance: (m) =>
+        (hasAnyMood(m, ["feel-good", "warm", "cozy", "light"]) ? 0.18 : 0) +
+        (hasAnyGenre(m, ["family", "romance", "animation"]) ? 0.1 : 0),
     },
     {
       id: "te-girls-night",
@@ -388,6 +430,17 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
       subtitle: "Hard-hitting social dramas, biopics, and prestige Hindi storytelling",
       predicate: (m) =>
         hasAnyGenre(m, ["drama", "crime", "history"]) && !hasAnyGenre(m, ["horror"]),
+    },
+    {
+      id: "hi-bedtime",
+      lang: "hi",
+      title: "Bedtime & Wind-Down",
+      eyebrow: "Refreshed Daily · Hindi",
+      subtitle: "Warm, light Hindi comfort watches to unwind before sleep",
+      predicate: isBedtimeMovie,
+      categoryRelevance: (m) =>
+        (hasAnyMood(m, ["feel-good", "warm", "cozy", "light"]) ? 0.18 : 0) +
+        (hasAnyGenre(m, ["family", "romance", "animation"]) ? 0.1 : 0),
     },
     {
       id: "hi-2000s",

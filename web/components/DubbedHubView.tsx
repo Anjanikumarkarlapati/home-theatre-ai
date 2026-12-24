@@ -99,13 +99,13 @@ export function DubbedHubView({
       {/* Editorial Hub Header */}
       <div className="mb-7 rounded-[20px] border border-white/[0.08] bg-[#181818] p-5 sm:p-7">
         <p className="text-xs font-semibold uppercase tracking-wider text-[#E50914]">
-          South Cinema in Telugu Audio
+          Telugu Audio Collection
         </p>
         <h1 className="ht-hero-title mt-1.5 font-bold text-white">
-          Malayalam &amp; Tamil Dubbed in Telugu
+          Dubbed Movies
         </h1>
         <p className="mt-2 max-w-[65ch] text-sm text-[#B3B3B3] sm:text-[15px]">
-          Acclaimed Malayalam thrillers, feel-good dramas, and Tamil blockbusters streaming with Telugu audio across Indian OTT apps.
+          Acclaimed movies from other languages dubbed into Telugu and streaming across Indian OTT apps.
         </p>
 
         {/* Inline Apple Segmented Language Filter */}
@@ -116,9 +116,7 @@ export function DubbedHubView({
           aria-label="Filter dubbed original language"
         >
           {[
-            { key: "all" as const, label: `All Dubbed (${allDubbed.length})` },
-            { key: "ml" as const, label: `Malayalam → Telugu (${malayalamDubs.length})` },
-            { key: "ta" as const, label: `Tamil → Telugu (${tamilDubs.length})` },
+            { key: "all" as const, label: `All Dubbed Movies (${allDubbed.length})` },
           ].map((opt) => {
             const active = langFilter === opt.key;
             return (

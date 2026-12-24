@@ -26,14 +26,31 @@ export interface DecisionRerankResult {
   latencyMs: number;
 }
 
-export function buildPersonaSummary(model: TasteModel): string {
+export function buildPersonaSummary(
+  model: TasteModel,
+  opts?: {
+    preferredLang?: string;
+    dislikedGenres?: string[];
+    dislikedTitles?: string[];
+  }
+): string {
   const parts: string[] = [];
   if (model.dnaTags.length > 0) parts.push(`Taste DNA: ${model.dnaTags.join(", ")}`);
   if (model.dominantGenre) parts.push(`Top Genre: ${model.dominantGenre}`);
   if (model.dominantMood) parts.push(`Top Mood: ${model.dominantMood}`);
-  if (model.dominantLang) parts.push(`Preferred Language: ${model.dominantLang}`);
-  if (model.anchorMovie) parts.push(`Favorite Anchor: ${model.anchorMovie.title} (${model.anchorMovie.year})`);
+  if (model.dominantLang || opts?.preferredLang) {
+    parts.push(`Preferred Language: ${opts?.preferredLang || model.dominantLang}`);
+  }
+  if (model.anchorMovie) {
+    parts.push(`Favorite Anchor: ${model.anchorMovie.title} (${model.anchorMovie.year})`);
+  }
   if (model.dominantPlatform) parts.push(`Favorite OTT: ${model.dominantPlatform}`);
+  if (opts?.dislikedGenres && opts.dislikedGenres.length > 0) {
+    parts.push(`Avoid Genres: ${opts.dislikedGenres.slice(0, 4).join(", ")}`);
+  }
+  if (opts?.dislikedTitles && opts.dislikedTitles.length > 0) {
+    parts.push(`Disliked Examples: ${opts.dislikedTitles.slice(0, 4).join(", ")}`);
+  }
   parts.push(`Signals: ${model.ratedCount} star ratings, ${model.signalCount} total interactions`);
   return parts.join(" · ");
 }
@@ -43,6 +60,8 @@ export async function rerankWithDecisionApi(params: {
   model: TasteModel;
   activeLang: "all" | "te" | "hi" | "en";
   categoryLabel?: string;
+  dislikedGenres?: string[];
+  dislikedTitles?: string[];
   signal?: AbortSignal;
 }): Promise<DecisionRerankResult | null> {
   if (params.movies.length < 2) return null;
@@ -52,7 +71,11 @@ export async function rerankWithDecisionApi(params: {
       headers: { "Content-Type": "application/json" },
       signal: params.signal,
       body: JSON.stringify({
-        personaSummary: buildPersonaSummary(params.model),
+        personaSummary: buildPersonaSummary(params.model, {
+          preferredLang: params.activeLang !== "all" ? params.activeLang : undefined,
+          dislikedGenres: params.dislikedGenres,
+          dislikedTitles: params.dislikedTitles,
+        }),
         activeLang: params.activeLang,
         categoryLabel: params.categoryLabel || "",
         candidates: params.movies.slice(0, 18).map((m, idx) => ({

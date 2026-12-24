@@ -9,6 +9,7 @@ export interface UseGeminiVoiceMicOptions {
   languageHint?: string;
   maxDurationMs?: number;
   silenceStopMs?: number;
+  autoStopOnSilence?: boolean;
   onTranscript: (transcript: string, latencyMs: number) => void;
   onError?: (message: string) => void;
 }
@@ -31,8 +32,9 @@ function pickSupportedRecorderMime(): string {
 
 export function useGeminiVoiceMic({
   languageHint = "auto",
-  maxDurationMs = 12_000,
-  silenceStopMs = 1_250,
+  maxDurationMs = 15_000,
+  silenceStopMs = 2_200,
+  autoStopOnSilence = false,
   onTranscript,
   onError,
 }: UseGeminiVoiceMicOptions) {
@@ -149,11 +151,30 @@ export function useGeminiVoiceMic({
 
       streamRef.current = stream;
       const mimeType = pickSupportedRecorderMime();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32_000 })
-        : new MediaRecorder(stream);
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32_000 })
+          : new MediaRecorder(stream);
+      } catch {
+        try {
+          recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        } catch {
+          recorder = new MediaRecorder(stream);
+        }
+      }
 
       recorderRef.current = recorder;
+
+      // Guard against OS/driver unexpectedly ending the mic track mid-session
+      const primaryTrack = stream.getAudioTracks()[0];
+      if (primaryTrack) {
+        primaryTrack.onended = () => {
+          if (recorderRef.current && recorderRef.current.state === "recording") {
+            stopRecording();
+          }
+        };
+      }
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
@@ -217,7 +238,8 @@ export function useGeminiVoiceMic({
         }
       };
 
-      // Live audio-level meter + automatic silence detection (VAD) for millisecond turn handoff
+      // Live audio-level meter + hardened silence detection (VAD) with AudioContext.resume()
+      // and zero-gain sink so Chromium/WebKit never freeze the AnalyserNode at zero.
       try {
         const AudioCtx =
           window.AudioContext ||
@@ -225,15 +247,28 @@ export function useGeminiVoiceMic({
         if (AudioCtx) {
           const ctx = new AudioCtx();
           audioCtxRef.current = ctx;
+          if (ctx.state === "suspended") {
+            await ctx.resume().catch(() => undefined);
+          }
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
+          analyser.fftSize = 1024;
           src.connect(analyser);
+
+          // Keep the Web Audio graph pulled without playing mic audio back to speakers.
+          const silentSink = ctx.createGain();
+          silentSink.gain.value = 0;
+          analyser.connect(silentSink);
+          silentSink.connect(ctx.destination);
 
           const data = new Uint8Array(analyser.fftSize);
           let hasSpoken = false;
+          let consecutiveSpeechFrames = 0;
           let silenceStart = 0;
           const startedAt = performance.now();
+          const WARMUP_MS = 900;
+          const SPEECH_ONSET_RMS = 0.04;
+          const SPEECH_CONTINUE_RMS = 0.02;
 
           const sampleLoop = () => {
             if (!recorderRef.current || recorderRef.current.state !== "recording") return;
@@ -247,16 +282,27 @@ export function useGeminiVoiceMic({
             const normalizedLevel = Math.min(1, rms * 6.5);
             setAudioLevel(normalizedLevel);
 
-            const now = performance.now();
-            if (rms > 0.025) {
-              hasSpoken = true;
-              silenceStart = 0;
-            } else if (hasSpoken && now - startedAt > 750) {
-              if (!silenceStart) {
-                silenceStart = now;
-              } else if (now - silenceStart >= silenceStopMs) {
-                stopRecording();
-                return;
+            if (autoStopOnSilence) {
+              const now = performance.now();
+              if (now - startedAt > WARMUP_MS) {
+                if (!hasSpoken) {
+                  if (rms >= SPEECH_ONSET_RMS) {
+                    consecutiveSpeechFrames += 1;
+                    if (consecutiveSpeechFrames >= 3) {
+                      hasSpoken = true;
+                      silenceStart = 0;
+                    }
+                  } else {
+                    consecutiveSpeechFrames = 0;
+                  }
+                } else if (rms >= SPEECH_CONTINUE_RMS) {
+                  silenceStart = 0;
+                } else if (!silenceStart) {
+                  silenceStart = now;
+                } else if (now - silenceStart >= silenceStopMs) {
+                  stopRecording();
+                  return;
+                }
               }
             }
             rafRef.current = requestAnimationFrame(sampleLoop);
@@ -267,7 +313,7 @@ export function useGeminiVoiceMic({
         // VAD is progressive enhancement; manual stop and maxDurationMs still work
       }
 
-      recorder.start(120);
+      recorder.start(250);
       setStatus("recording");
       maxTimerRef.current = setTimeout(() => {
         stopRecording();
@@ -283,7 +329,7 @@ export function useGeminiVoiceMic({
       setStatus("error");
       onErrorRef.current?.(msg);
     }
-  }, [cleanupCaptureResources, maxDurationMs, silenceStopMs, stopRecording]);
+  }, [autoStopOnSilence, cleanupCaptureResources, maxDurationMs, silenceStopMs, stopRecording]);
 
   const toggle = useCallback(() => {
     if (status === "recording") {

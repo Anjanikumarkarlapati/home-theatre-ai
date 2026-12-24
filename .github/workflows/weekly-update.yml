@@ -116,6 +116,25 @@ jobs:
           python tools/export_web_catalog.py
           python -m pytest tests/test_web_catalog_export.py -q
 
+      - name: Refresh daily weekly-ranking and bedtime-movies metadata
+        run: |
+          python - <<'PY'
+          import datetime, json, pathlib
+
+          meta_path = pathlib.Path("web/public/data/meta.json")
+          if meta_path.exists():
+              meta = json.loads(meta_path.read_text(encoding="utf-8"))
+              now_utc = datetime.datetime.now(datetime.timezone.utc)
+              iso_year, iso_week, _ = now_utc.isocalendar()
+              meta["daily_refresh_at"] = now_utc.isoformat()
+              meta["weekly_ranking_key"] = f"{iso_year}-W{iso_week:02d}"
+              meta["bedtime_movies_updated_at"] = now_utc.date().isoformat()
+              meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              print(f"Updated meta.json: week={meta['weekly_ranking_key']} bedtime={meta['bedtime_movies_updated_at']}")
+          else:
+              print("web/public/data/meta.json not found; skipping metadata stamp.")
+          PY
+
       - name: Year-floor gate (all languages >= 2000)
         run: |
           python - <<'PY'

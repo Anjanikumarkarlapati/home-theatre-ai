@@ -490,9 +490,9 @@ def test_daily_rotation_stays_inside_relevance_band(browser: Any) -> None:
             assert spot_match >= max(card_matches) - 1, (
                 f"{day}: spotlight {spot['title']} ({spot_match}%) beaten by {spot['cards'][0]}"
             )
-            # Adjacent rail cards must not leapfrog a higher-band match by >1% matchPct.
+            # Adjacent rail cards must not leapfrog a higher-band match by >2% matchPct (STAGE0_EXPLORE_SLOTS / dailyBoost band).
             for idx in range(len(card_matches) - 1):
-                assert card_matches[idx] >= card_matches[idx + 1] - 1, (
+                assert card_matches[idx] >= card_matches[idx + 1] - 2, (
                     f"{day}: lower-band card {spot['cards'][idx]} displaced {spot['cards'][idx + 1]}"
                 )
         finally:

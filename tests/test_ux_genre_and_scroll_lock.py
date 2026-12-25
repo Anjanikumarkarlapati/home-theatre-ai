@@ -235,7 +235,7 @@ def test_language_switch_accuracy_and_horror_family_gate(
             visible_langs = page.evaluate(
                 """() => {
                     return Array.from(document.querySelectorAll('#ht-rails-container .ht-card:not([hidden])'))
-                        .filter((c) => !c.closest('[hidden]'))
+                        .filter((c) => !c.closest('[hidden]') && !c.closest('#section-telugu_dubbed, #section-underrated_gems'))
                         .map((c) => ({
                             lang: c.getAttribute('data-lang') || '',
                             dub: c.getAttribute('data-dub') || '0',

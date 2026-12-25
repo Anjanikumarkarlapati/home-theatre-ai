@@ -29,6 +29,23 @@
           "value": "same-origin"
         },
         {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains; preload"
+        },
+        {
+          "key": "X-DNS-Prefetch-Control",
+          "value": "off"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests"
+        }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
           "key": "Access-Control-Allow-Origin",
           "value": "https://home-theatre-ai.vercel.app"
         },
@@ -41,16 +58,8 @@
           "value": "Authorization, Content-Type, X-Requested-With"
         },
         {
-          "key": "Strict-Transport-Security",
-          "value": "max-age=63072000; includeSubDomains; preload"
-        },
-        {
-          "key": "X-DNS-Prefetch-Control",
-          "value": "off"
-        },
-        {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests"
+          "key": "Vary",
+          "value": "Origin"
         }
       ]
     }

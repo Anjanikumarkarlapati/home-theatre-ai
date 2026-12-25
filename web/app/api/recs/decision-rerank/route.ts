@@ -119,6 +119,10 @@ export async function POST(request: NextRequest) {
           instructions: string;
         };
 
+    const hasDislikeContext =
+      personaSummary.toLowerCase().includes("avoid genres:") ||
+      personaSummary.toLowerCase().includes("disliked examples:");
+
     const questions: Record<string, DecisionQuestion> = {};
     for (const c of candidates) {
       questions[`fit_${c.id}`] = {
@@ -136,6 +140,12 @@ export async function POST(request: NextRequest) {
         questions[`cat_${c.id}`] = {
           type: "noul",
           instructions: `Does movie "${c.title}" (id=${c.id}) accurately belong in the "${categoryLabel}" category without tonal mismatch?`,
+        };
+      }
+      if (hasDislikeContext) {
+        questions[`veto_${c.id}`] = {
+          type: "noul",
+          instructions: `Should movie "${c.title}" (id=${c.id}) be suppressed because its tone or theme closely mirrors the user's disliked examples or avoided genres?`,
         };
       }
     }
@@ -183,10 +193,14 @@ export async function POST(request: NextRequest) {
         }
 
         const categoryFit = typeof cat?.noul === "number" ? cat.noul : 1.0;
+        const vetoProb =
+          hasDislikeContext && typeof answers[`veto_${c.id}`]?.noul === "number"
+            ? Math.max(0, Math.min(1, answers[`veto_${c.id}`].noul!))
+            : 0.0;
         const base = typeof c.baseScore === "number" ? c.baseScore : 0.5;
-        const combinedScore = Number(
-          (base * 0.45 + rubricNorm * 0.45 + categoryFit * 0.1).toFixed(5)
-        );
+        const rawCombined = base * 0.45 + rubricNorm * 0.45 + categoryFit * 0.1;
+        // Soft-veto factor smoothly suppresses disliked-vibe matches without breaking list length
+        const combinedScore = Number((rawCombined * (1 - 0.55 * vetoProb)).toFixed(5));
 
         return {
           id: c.id,
@@ -195,6 +209,7 @@ export async function POST(request: NextRequest) {
           rubricNorm: Number(rubricNorm.toFixed(4)),
           fitConfidence: fit?.confidence ?? null,
           categoryFit: categoryLabel ? Number(categoryFit.toFixed(4)) : null,
+          vetoProb: hasDislikeContext ? Number(vetoProb.toFixed(4)) : null,
         };
       })
       .sort((a, b) => b.combinedScore - a.combinedScore || a.id - b.id);

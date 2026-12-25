@@ -14,6 +14,7 @@
 import {
   ALLOWED_SHARE_HOSTS,
   classifySourcePlatform,
+  type SharePlatform,
   type VisionMovieExtraction,
 } from "../shareMatcher";
 import { GEMINI_TEXT_MODEL, getGeminiClients } from "./geminiServer";
@@ -47,13 +48,19 @@ const ALLOWED_THUMBNAIL_EXACT_HOSTS = new Set([
 const ALLOWED_THUMBNAIL_SUFFIXES = [
   ".cdninstagram.com",
   ".fbcdn.net",
+  ".threads.net",
   ".twimg.com",
   ".ytimg.com",
+  ".tiktokcdn.com",
+  ".tiktokcdn-us.com",
 ];
 
 const ALLOWED_OEMBED_HOSTS = new Set([
   "www.youtube.com",
   "publish.twitter.com",
+  "www.tiktok.com",
+  "graph.threads.net",
+  "graph.facebook.com",
 ]);
 
 const IP_LITERAL_RE = /^(\d{1,3}\.){3}\d{1,3}$|^\[?[0-9a-f:]+\]?$/i;
@@ -81,7 +88,7 @@ export interface ParsedOpenGraph {
 }
 
 export interface PlatformOEmbedResult {
-  platform: "youtube" | "x";
+  platform: SharePlatform;
   title: string;
   authorName: string;
   text: string;
@@ -203,6 +210,18 @@ export function extractShareShortcode(rawUrl: string): string | null {
   if (host.includes("x.com") || host.includes("twitter.com")) {
     const m = path.match(/\/status\/(\d{6,25})/i);
     return m ? `x:${m[1]}` : null;
+  }
+  if (host.includes("threads.net") || host.includes("threads.com")) {
+    const m = path.match(/\/post\/([A-Za-z0-9_-]{5,32})/i);
+    return m ? `threads:${m[1]}` : null;
+  }
+  if (host.includes("tiktok.com")) {
+    const m = path.match(/\/video\/(\d{6,25})/i) || path.match(/^\/([A-Za-z0-9_-]{5,24})\/?$/);
+    return m ? `tt:${m[1]}` : null;
+  }
+  if (host.includes("facebook.com") || host === "fb.watch") {
+    const m = path.match(/\/(?:posts|videos|reel|watch)\/?([A-Za-z0-9_.-]{5,32})/i) || path.match(/^\/([A-Za-z0-9_-]{5,24})\/?$/);
+    return m ? `fb:${m[1]}` : null;
   }
   return null;
 }
@@ -342,6 +361,7 @@ export async function fetchWithSafeRedirects(
   allowlistFn: (url: string) => boolean,
   options?: {
     accept?: string;
+    headers?: Record<string, string>;
     maxBytes?: number;
     timeoutMs?: number;
     fetchImpl?: FetchLike;
@@ -370,6 +390,7 @@ export async function fetchWithSafeRedirects(
             "Mozilla/5.0 (compatible; HomeTheatreAI/1.0; +https://hometheatre.local) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
           Accept: options?.accept || "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5",
           "Accept-Language": "en-US,en;q=0.9",
+          ...(options?.headers || {}),
         },
       });
 
@@ -512,16 +533,36 @@ export function extractTextFromOEmbedHtml(html: string): string {
 
 export async function fetchPlatformOEmbed(
   targetUrl: string,
-  platform: "instagram" | "x" | "youtube",
+  platform: SharePlatform,
   fetchImpl?: FetchLike
 ): Promise<PlatformOEmbedResult | null> {
-  // Instagram oEmbed returns embed HTML only (no caption/author/thumbnail since Nov 2025)
-  if (platform === "instagram") return null;
+  let endpoint = "";
+  const extraHeaders: Record<string, string> = {};
 
-  const endpoint =
-    platform === "youtube"
-      ? `https://www.youtube.com/oembed?url=${encodeURIComponent(targetUrl)}&format=json`
-      : `https://publish.twitter.com/oembed?url=${encodeURIComponent(targetUrl)}&omit_script=true`;
+  if (platform === "youtube") {
+    endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(targetUrl)}&format=json`;
+  } else if (platform === "x") {
+    endpoint = `https://publish.twitter.com/oembed?url=${encodeURIComponent(targetUrl)}&omit_script=true`;
+  } else if (platform === "tiktok") {
+    endpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl)}`;
+  } else if (platform === "threads") {
+    endpoint = `https://graph.threads.net/oembed?url=${encodeURIComponent(targetUrl)}`;
+  } else if (platform === "instagram" || platform === "facebook") {
+    // Only call Meta Graph oEmbed when a server-side META_OEMBED_TOKEN is configured
+    // or tokenless public mode is explicitly enabled via META_OEMBED_TOKENLESS=1.
+    const metaToken = process.env.META_OEMBED_TOKEN?.trim();
+    const allowTokenless = process.env.META_OEMBED_TOKENLESS === "1";
+    if (!metaToken && !allowTokenless) return null;
+    endpoint =
+      platform === "instagram"
+        ? `https://graph.facebook.com/v25.0/instagram_oembed?url=${encodeURIComponent(targetUrl)}`
+        : `https://graph.facebook.com/v25.0/oembed_post?url=${encodeURIComponent(targetUrl)}`;
+    if (metaToken) {
+      extraHeaders.Authorization = `Bearer ${metaToken}`;
+    }
+  } else {
+    return null;
+  }
 
   try {
     const fetched = await fetchWithSafeRedirects(endpoint, isAllowedOEmbedUrl, {
@@ -529,6 +570,7 @@ export async function fetchPlatformOEmbed(
       maxBytes: 120 * 1024,
       timeoutMs: 3500,
       fetchImpl,
+      ...(Object.keys(extraHeaders).length > 0 ? { headers: extraHeaders } : {}),
     });
     if (!fetched) return null;
     const jsonText = new TextDecoder("utf-8").decode(fetched.bytes);
@@ -537,26 +579,27 @@ export async function fetchPlatformOEmbed(
       author_name?: string;
       html?: string;
     };
-    if (platform === "youtube") {
-      const title = cleanMetaValue(String(data.title || ""));
-      const authorName = cleanMetaValue(String(data.author_name || ""));
+    const title = cleanMetaValue(String(data.title || ""));
+    const authorName = cleanMetaValue(String(data.author_name || ""));
+
+    if (platform === "youtube" || platform === "tiktok") {
       if (!title) return null;
       return {
-        platform: "youtube",
+        platform,
         title,
         authorName,
         text: title,
       };
     }
 
-    const tweetText = extractTextFromOEmbedHtml(String(data.html || ""));
-    const authorName = cleanMetaValue(String(data.author_name || ""));
-    if (!tweetText) return null;
+    const embedText = extractTextFromOEmbedHtml(String(data.html || ""));
+    const resolvedText = title || embedText;
+    if (!resolvedText) return null;
     return {
-      platform: "x",
-      title: "",
+      platform,
+      title,
       authorName,
-      text: tweetText,
+      text: resolvedText,
     };
   } catch {
     return null;
@@ -570,7 +613,7 @@ export async function fetchPlatformOEmbed(
 export function buildMeaningfulTextSignals(
   og: ParsedOpenGraph,
   oembed: PlatformOEmbedResult | null,
-  platform: "instagram" | "x" | "youtube"
+  platform: SharePlatform
 ): string {
   const parts: string[] = [];
 
@@ -848,7 +891,7 @@ export async function resolveSharedLinkServer(params: {
       mode: "pending",
       tier: "pending",
       source: "no_public_signals",
-      reason: "Only https:// links from Instagram, X/Twitter, and YouTube are supported.",
+      reason: "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, and TikTok are supported.",
     };
   }
 

@@ -18,6 +18,7 @@
 - When a UI test fails on `generate_feed.py` / `index.html`, verify whether the test is stale against an intentional UX contract (e.g., `applyFilters()` auto-resetting `activePlatform = "ALL"` when a pill hides, `cand.is_dub && !seedIsDub`).
 
 ## Local Tooling Quirks (Windows PowerShell 5.1)
+- **NotebookLM Default Workspace**: By default, route all NotebookLM (`gemini-notebook` MCP) reads and source uploads in this project to the **`Research`** notebook (`notebooks/c378d730-701a-4956-9f96-d109304d1b64`). Note `ask_notebook` is currently gated behind Google early access.
 - Wrap `Select-String` patterns in single quotes instead of escaped `\"` double quotes.
 - `rea-agents@7.2.0` fails under Node `v24.13.1` (requires `^22.23.4 || ^24.22.1 || >=26.12.1`); fall back to read-only Python `zipfile`/AXML/X.509/HTML/JS analysis for APK audits.
 - `agent-reach 1.6.1`: `youtube` needs `ffmpeg` (`subtitle` works without it); `reddit` needs `agent-reach add reddit` + login (`--backend public-web` returns `UPSTREAM_BROKEN`); `bilibili` needs `bili-cli`.

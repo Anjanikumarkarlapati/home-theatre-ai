@@ -1082,8 +1082,7 @@ def save_profile_state(
         if not prof:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
 
-        # 1. Sync ratings
-        cur.execute("DELETE FROM public.profile_ratings WHERE profile_id = %s", (profile_id,))
+        # 1. Non-destructive upsert for ratings (never wipe existing central Google ratings on empty/stale sync)
         for tmdb_key, stars in body.ratings.items():
             tmdb_id = int(tmdb_key)
             rated_dt = _ms_to_dt(body.rating_ts.get(tmdb_key))
@@ -1091,18 +1090,16 @@ def save_profile_state(
                 """
                 INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, stars, source, rated_at, updated_at)
                 VALUES (%s, %s, 'movie', %s, 'google_sync', %s, %s)
+                ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+                SET stars = EXCLUDED.stars,
+                    rated_at = GREATEST(public.profile_ratings.rated_at, EXCLUDED.rated_at),
+                    updated_at = now()
+                WHERE EXCLUDED.rated_at >= public.profile_ratings.rated_at
                 """,
                 (profile_id, tmdb_id, int(stars), rated_dt, rated_dt),
             )
 
-        # 2. Sync movie lists (preserve recommendation notes separately)
-        cur.execute(
-            """
-            DELETE FROM public.profile_movie_lists
-            WHERE profile_id = %s AND list_type IN ('like', 'dislike', 'ignored', 'watched', 'watchlist')
-            """,
-            (profile_id,),
-        )
+        # 2. Non-destructive union upsert for movie lists (explicit single-item DELETE uses DELETE /lists/{type}/{id})
         list_batches = (
             ("like", body.likes),
             ("dislike", body.dislikes),
@@ -1121,8 +1118,7 @@ def save_profile_state(
                     (profile_id, int(tmdb_id), list_type),
                 )
 
-        # 3. Sync Continue Watching (in_progress)
-        cur.execute("DELETE FROM public.profile_in_progress WHERE profile_id = %s", (profile_id,))
+        # 3. Non-destructive upsert for Continue Watching (in_progress)
         for item in body.in_progress:
             cur.execute(
                 """

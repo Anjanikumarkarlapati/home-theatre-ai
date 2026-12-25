@@ -50,7 +50,15 @@ class RequestBodyLimitMiddleware:
         try:
             await self.app(scope, bounded_receive, send)
         except _RequestBodyTooLarge:
-            response = JSONResponse(status_code=413, content={"detail": "Request payload is too large."})
+            response = JSONResponse(
+                status_code=413,
+                content={"detail": "Request payload is too large."},
+                headers={
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                },
+            )
             await response(scope, receive, send)
 
 
@@ -114,6 +122,11 @@ def create_app() -> FastAPI:
                 return JSONResponse(
                     status_code=413,
                     content={"detail": "Request payload is too large."},
+                    headers={
+                        "X-Content-Type-Options": "nosniff",
+                        "Cache-Control": "no-store",
+                        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                    },
                 )
 
         response = await call_next(request)
@@ -138,13 +151,14 @@ def create_app() -> FastAPI:
             or path.startswith("/api/v1/events")
             or path.startswith("/api/v1/impressions")
             or path.startswith("/api/v1/assistant")
+            or path.startswith("/api/v1/catalog/hybrid-search")
             or path.endswith("/export")
         ):
             response.headers["Cache-Control"] = "no-store"
             response.headers.setdefault("Pragma", "no-cache")
         if cfg.cookie_secure:
             response.headers.setdefault(
-                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+                "Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload"
             )
         return response
 

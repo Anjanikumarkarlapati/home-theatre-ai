@@ -700,16 +700,21 @@ export default function HomePage() {
           (profileSnapshot.data.pendingShares?.length || 0) > 0 ||
           (profileSnapshot.data.addons?.length || 0) > 0;
 
+        // Always merge remote + local state for Google accounts so updates, new builds,
+        // or switching devices NEVER silently wipe locally saved ratings, likes, or watchlist items.
+        const remoteBase = applyRemoteProfileState(profileSnapshot, remote);
+        const mergedData = mergeProfileData(remoteBase.data, profileSnapshot.data);
+        const mergedSig = serializeCentralProfileState({ ...profileSnapshot, data: mergedData });
+        const remoteSig = serializeCentralProfileState(remoteBase);
+
         let resolvedProfile: Profile;
-        if (googleTransferredRef.current || (!remoteHasData && localHasData)) {
-          const remoteBase = applyRemoteProfileState(profileSnapshot, remote);
-          const mergedData = mergeProfileData(remoteBase.data, profileSnapshot.data);
+        if (googleTransferredRef.current || (!remoteHasData && localHasData) || (localHasData && mergedSig !== remoteSig)) {
           const saved = await saveNeonProfileState(profileSnapshot.id, mergedData);
           if (cancelled) return;
           googleTransferredRef.current = false;
           resolvedProfile = applyRemoteProfileState(profileSnapshot, saved);
         } else {
-          resolvedProfile = applyRemoteProfileState(profileSnapshot, remote);
+          resolvedProfile = { ...remoteBase, data: mergedData };
         }
 
         lastSavedStateSigRef.current = serializeCentralProfileState(resolvedProfile);

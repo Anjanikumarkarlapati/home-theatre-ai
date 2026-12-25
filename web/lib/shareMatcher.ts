@@ -22,10 +22,26 @@ export const MAX_SHARE_PAYLOAD_CHARS = 1000;
 export const AUTO_ADD_THRESHOLD = 0.8;
 export const CONFIRM_THRESHOLD = 0.4;
 
+export type SharePlatform =
+  | "instagram"
+  | "threads"
+  | "facebook"
+  | "x"
+  | "youtube"
+  | "tiktok";
+
 export const ALLOWED_SHARE_HOSTS = new Set([
   "instagram.com",
   "www.instagram.com",
   "m.instagram.com",
+  "threads.net",
+  "www.threads.net",
+  "threads.com",
+  "www.threads.com",
+  "facebook.com",
+  "www.facebook.com",
+  "m.facebook.com",
+  "fb.watch",
   "x.com",
   "www.x.com",
   "twitter.com",
@@ -35,7 +51,44 @@ export const ALLOWED_SHARE_HOSTS = new Set([
   "www.youtube.com",
   "m.youtube.com",
   "youtu.be",
+  "tiktok.com",
+  "www.tiktok.com",
+  "m.tiktok.com",
+  "vm.tiktok.com",
+  "vt.tiktok.com",
 ]);
+
+const TRACKING_QUERY_PARAMS = new Set([
+  "igsh",
+  "igshid",
+  "si",
+  "s",
+  "t",
+  "fbclid",
+  "tt_from",
+  "is_from_webapp",
+  "sender_device",
+  "feature",
+  "ref",
+  "ref_src",
+  "ref_url",
+]);
+
+export function canonicalizeShareUrl(input: URL | string): string {
+  const u = typeof input === "string" ? new URL(input) : new URL(input.toString());
+  const keysToDelete: string[] = [];
+  u.searchParams.forEach((_, key) => {
+    const lower = key.toLowerCase();
+    if (lower.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(lower)) {
+      keysToDelete.push(key);
+    }
+  });
+  for (const key of keysToDelete) {
+    u.searchParams.delete(key);
+  }
+  u.hash = "";
+  return u.toString();
+}
 
 export interface RawSharePayload {
   title?: string | null;
@@ -48,7 +101,7 @@ export interface ValidatedSharePayload {
   error?: string;
   url: string;
   sourceHost: string;
-  sourcePlatform: "instagram" | "x" | "youtube";
+  sourcePlatform: SharePlatform;
   isShortFormUrl: boolean;
   title: string;
   clueText: string;
@@ -78,12 +131,15 @@ function normalizeHost(hostname: string): string {
   return hostname.trim().toLowerCase();
 }
 
-export function classifySourcePlatform(hostname: string): "instagram" | "x" | "youtube" | null {
+export function classifySourcePlatform(hostname: string): SharePlatform | null {
   const host = normalizeHost(hostname);
   if (!ALLOWED_SHARE_HOSTS.has(host)) return null;
   if (host.includes("instagram.com")) return "instagram";
+  if (host.includes("threads.net") || host.includes("threads.com")) return "threads";
+  if (host.includes("facebook.com") || host === "fb.watch") return "facebook";
   if (host.includes("x.com") || host.includes("twitter.com")) return "x";
   if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
+  if (host.includes("tiktok.com")) return "tiktok";
   return null;
 }
 
@@ -142,7 +198,7 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
   if (foundUrls.length === 0) {
     return {
       ok: false,
-      error: "No supported link found. Share an https:// link from Instagram, X/Twitter, or YouTube.",
+      error: "No supported link found. Share an https:// link from Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok.",
       url: "",
       sourceHost: "",
       sourcePlatform: "instagram",
@@ -154,7 +210,7 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
   }
 
   let validParsed: URL | null = null;
-  let sourcePlatform: "instagram" | "x" | "youtube" | null = null;
+  let sourcePlatform: SharePlatform | null = null;
   for (const cand of foundUrls) {
     try {
       const u = new URL(cand);
@@ -174,7 +230,7 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
     return {
       ok: false,
       error:
-        "Only HTTPS links from Instagram (instagram.com), X/Twitter (x.com, twitter.com), or YouTube (youtube.com, youtu.be) are supported.",
+        "Only HTTPS links from Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok are supported.",
       url: "",
       sourceHost: "",
       sourcePlatform: "instagram",
@@ -190,14 +246,14 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
   const cleanTitle = stripUrls(rawTitle);
   const cleanText = stripUrls(rawText);
   const clueText = [cleanTitle, cleanText].filter(Boolean).join(" ").trim();
-  const normalizedUrl = validParsed.toString();
+  const normalizedUrl = canonicalizeShareUrl(validParsed);
 
   return {
     ok: true,
     url: normalizedUrl,
     sourceHost: normalizeHost(validParsed.hostname),
     sourcePlatform,
-    isShortFormUrl: SHORT_FORM_URL_RE.test(validParsed.pathname),
+    isShortFormUrl: SHORT_FORM_URL_RE.test(validParsed.pathname) || sourcePlatform === "tiktok",
     title: cleanTitle,
     clueText,
     rawText: [rawTitle, rawText].filter(Boolean).join(" ").trim().slice(0, 600),

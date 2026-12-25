@@ -83,7 +83,7 @@ export async function POST(req: NextRequest) {
           source: "no_public_signals",
           reason:
             validated.error ||
-            "Only https:// links from Instagram, X/Twitter, and YouTube are supported.",
+            "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, and TikTok are supported.",
         },
         { status: 400 }
       );

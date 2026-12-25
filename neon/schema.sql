@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS public.impressions (
   is_explore BOOLEAN NOT NULL DEFAULT FALSE,
   clicked BOOLEAN NOT NULL DEFAULT FALSE,
   dwell_ms INT NOT NULL DEFAULT 0 CHECK (dwell_ms >= 0),
+  propensity DOUBLE PRECISION CHECK (propensity IS NULL OR (propensity > 0 AND propensity <= 1)),
   client_impression_id TEXT,
   shown_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -388,6 +389,9 @@ CREATE TABLE IF NOT EXISTS public.catalog_movies (
   vote_count INT NOT NULL DEFAULT 0 CHECK (vote_count >= 0),
   poster_path TEXT NOT NULL DEFAULT '',
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_dubbed BOOLEAN NOT NULL DEFAULT FALSE,
+  audio_languages TEXT[] NOT NULL DEFAULT '{}'::text[],
+  search_tsv tsvector,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

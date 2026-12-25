@@ -54,7 +54,7 @@ jobs:
       - name: Install backend and pipeline test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-backend.txt -r backend/requirements-pipeline.txt pytest
+          pip install -r requirements-backend.txt -r backend/requirements-pipeline.txt pytest numpy scikit-learn
       - name: Run auth, contract, and backend tests
         env:
           HT_ENV: test
@@ -72,6 +72,7 @@ jobs:
             tests/test_trending_velocity.py \
             tests/test_surface_rankers.py \
             tests/test_docs_canonical_frontend.py \
+            tests/test_nlp_router.py \
             -q
 
   https-deploy-gate:

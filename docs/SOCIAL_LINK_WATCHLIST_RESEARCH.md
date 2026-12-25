@@ -65,15 +65,16 @@ flowchart TD
 
 ---
 
-## 5. Specific Code Deltas for `home-theatre-ai`
+## 5. Specific Code Deltas for `home-theatre-ai` (Updated 2026-12-25 — Implemented)
 
-| File | Current State (`c978b42`) | Recommended Upgrade |
+> Full 2026 library comparison (`open-graph-scraper-lite`), 6-tier extraction ladder, and Neon L2 cache architecture are documented in [REEL_DETECTION_SCALE_RESEARCH.md](REEL_DETECTION_SCALE_RESEARCH.md).
+
+| File | Current State (`c978b42`) | Implemented Upgrade (`2026-12-25`) |
 | --- | --- | --- |
-| `web/lib/server/sharedLinkResolver.ts` | `ALLOWED_OEMBED_HOSTS` only contains `www.youtube.com` and `publish.twitter.com`. | Add `graph.facebook.com`, `graph.threads.net`, and `www.tiktok.com` to `ALLOWED_OEMBED_HOSTS` and implement URL builders for Instagram, Threads, Facebook, and TikTok tokenless oEmbed. |
-| `web/lib/shareMatcher.ts` | Classifies Instagram, X, and YouTube hosts. | Extend `ALLOWED_SHARE_HOSTS` and `classifySourcePlatform` to include `threads.net` / `www.threads.net`, `threads.com`, `tiktok.com` / `vm.tiktok.com`, and strip tracking params (`igsh`, `si`, `utm_*`) in canonicalization. |
-| `web/app/manifest.ts` + `web/public/sw.js` | `GET` text/url `share_target` only. | Support `POST` `multipart/form-data` image sharing (`image/jpeg`, `image/png`, `image/webp`) in `sw.js` → `/share/` so Android screenshot shares open directly into Gemini resolution. |
-| **iOS Share Flow** | No OS share-sheet receiver on Safari PWA. | Ship an **Apple Shortcuts** action ("Send to Home Theatre AI") calling `https://<host>/share/?url=...` immediately; follow with a **Capacitor v8+ Swift Share Extension** using App Groups. |
-| **Neon Persistence** (`007_google_central_vs_local_guest.sql`) | `profile_pending_shares` already enforces `UNIQUE (profile_id, url)`. | Store canonicalized (tracking-param-stripped) URLs before insert so duplicate shares from different apps collapse cleanly. |
+| `web/lib/server/sharedLinkResolver.ts` | `ALLOWED_OEMBED_HOSTS` only contains `www.youtube.com` and `publish.twitter.com`. | Added `graph.facebook.com`, `graph.threads.net`, `www.tiktok.com`, `www.reddit.com`, `open-graph-scraper-lite`, JSON-LD `VideoObject`, TikTok hydration JSON, oEmbed `thumbnailUrl`, 2-pass link-preview UA retry, per-hop DNS/private-IP SSRF guard, and Neon L2 `shared_link_cache`. |
+| `web/lib/shareMatcher.ts` | Classifies Instagram, X, and YouTube hosts. | Expanded to **7 platforms** (Instagram/`instagr.am`, Threads, Facebook/`fb.watch`/`fb.com`, X/Twitter, YouTube/`music.youtube.com`/`youtube-nocookie.com`, TikTok, Reddit/`redd.it`), broader Reel short-form detection, and tracking-param stripping. |
+| `neon/migrations/012_shared_link_cache.sql` | L1 in-memory cache only. | Added persistent Neon L2 `public.shared_link_cache` (24h TTL, metadata-only, zero PII/images). |
+| `web/app/manifest.ts` + `web/public/sw.js` | `GET` text/url `share_target` only. | Future enhancement: `POST` `multipart/form-data` image sharing into `/share/`. |
 
 ---
 

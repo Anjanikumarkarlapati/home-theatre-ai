@@ -12,9 +12,11 @@ import {
   clearRateLimitBuckets,
   clearShortcodeCache,
   extractShareShortcode,
+  extractStructuredMetadataFromHtml,
   extractTextFromOEmbedHtml,
   fetchPlatformOEmbed,
   fetchWithSafeRedirects,
+  hasStrongTextSignal,
   isAllowedShareTargetUrl,
   isAllowedThumbnailUrl,
   parseOpenGraphTags,
@@ -481,5 +483,165 @@ describe("resolveSharedLinkServer & resolveScreenshotServer — mocked Gemini Vi
     // Validation rejects non-image MIME types cleanly
     const badMime = validateBase64Image(VALID_FAKE_PNG_BASE64, "application/pdf");
     expect(badMime.ok).toBe(false);
+  });
+
+  it("supports all 7 platforms, Reel short-form aliases, JSON-LD VideoObject, TikTok hydration, oEmbed thumbnailUrl & 2-pass link-preview UA", async () => {
+    // 1. All 7 platforms + short-form hosts & canonical cache keys
+    expect(isAllowedShareTargetUrl("https://instagr.am/reel/AbCd12345/")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://www.instagram.com/share/reel/AbCd12345/")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://fb.watch/xyz98765/")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://www.facebook.com/share/r/fbReel12345/")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://music.youtube.com/watch?v=abcDEF12345")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://www.youtube-nocookie.com/embed/abcDEF12345")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://redd.it/1a2b3c4")).toBe(true);
+    expect(isAllowedShareTargetUrl("https://old.reddit.com/r/tollywood/comments/1a2b3c4/hi_nanna/")).toBe(true);
+    expect(isAllowedThumbnailUrl("https://i.redd.it/poster123.jpg")).toBe(true);
+    expect(isAllowedThumbnailUrl("https://p16-sign-sg.tiktokcdn-eu.com/cover.jpeg")).toBe(true);
+
+    expect(extractShareShortcode("https://instagr.am/reel/AbCd12345/")).toBe("ig:AbCd12345");
+    expect(extractShareShortcode("https://www.facebook.com/share/r/fbReel12345/")).toBe("fb:fbReel12345");
+    expect(extractShareShortcode("https://vm.tiktok.com/ZM9abc123/")).toBe("tt:ZM9abc123");
+    expect(extractShareShortcode("https://redd.it/1a2b3c4")).toBe("rd:1a2b3c4");
+    expect(extractShareShortcode("https://www.reddit.com/r/tollywood/comments/1a2b3c4/hi_nanna/")).toBe("rd:1a2b3c4");
+
+    // 2. Weak short-form hashtag-only filler detection
+    expect(hasStrongTextSignal("#reels #viral #fyp @cinema")).toBe(false);
+    expect(hasStrongTextSignal("Kalki 2898 AD Prabhas trailer")).toBe(true);
+
+    // 3. JSON-LD VideoObject + open-graph-scraper-lite extraction
+    const ldHtml = `
+      <html><head>
+        <title>TikTok - Make Your Day</title>
+        <script type="application/ld+json">
+          {"@context":"https://schema.org","@type":"VideoObject","name":"Manjummel Boys (2024) survival scene","description":"Must watch Malayalam thriller dubbed in Telugu","thumbnailUrl":"https://p16-sign-sg.tiktokcdn.com/obj/cover.jpg"}
+        </script>
+      </head><body></body></html>
+    `;
+    const ldMeta = await extractStructuredMetadataFromHtml(ldHtml);
+    expect(ldMeta.title).toBe("Manjummel Boys (2024) survival scene");
+    expect(ldMeta.description).toContain("Malayalam thriller");
+    expect(ldMeta.image).toBe("https://p16-sign-sg.tiktokcdn.com/obj/cover.jpg");
+
+    // 4. TikTok __UNIVERSAL_DATA_FOR_REHYDRATION__ hydration JSON extraction
+    const hydrationHtml = `
+      <html><head><title>TikTok</title></head><body>
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+          {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"desc":"Hi Nanna Nani emotional climax edit","video":{"cover":"https://p16-sign-sg.tiktokcdn.com/hi-nanna.jpg"}}}}}}
+        </script>
+      </body></html>
+    `;
+    const ttMeta = parseOpenGraphTags(hydrationHtml);
+    expect(ttMeta.description).toBe("Hi Nanna Nani emotional climax edit");
+    expect(ttMeta.image).toBe("https://p16-sign-sg.tiktokcdn.com/hi-nanna.jpg");
+
+    // 5. TikTok & Reddit oEmbed preserve allowlisted thumbnailUrl
+    const oembedFetch = vi.fn(async (url: string | URL | Request) => {
+      const s = String(url);
+      if (s.includes("tiktok.com/oembed")) {
+        return new Response(
+          JSON.stringify({
+            title: "#reels #viral #fyp",
+            author_name: "cineclip",
+            thumbnail_url: "https://p16-sign-sg.tiktokcdn.com/tt-thumb.jpg",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (s.includes("reddit.com/oembed")) {
+        return new Response(
+          JSON.stringify({
+            title: "Just watched Kalki 2898 AD in IMAX",
+            author_name: "u/telugucine",
+            thumbnail_url: "https://i.redd.it/kalki_poster.jpg",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("<html><head><title>TikTok - Make Your Day</title></head></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }) as unknown as typeof fetch;
+
+    const rdOembed = await fetchPlatformOEmbed(
+      "https://www.reddit.com/r/tollywood/comments/1a2b3c4/kalki/",
+      "reddit",
+      oembedFetch
+    );
+    expect(rdOembed?.thumbnailUrl).toBe("https://i.redd.it/kalki_poster.jpg");
+
+    // 6. Hashtag-only TikTok oEmbed triggers Gemini Vision via oEmbed thumbnailUrl AND strips thumbnailUrl from output
+    const fakePng = Buffer.from(VALID_FAKE_PNG_BASE64, "base64");
+    const visionFetch = vi.fn(async (url: string | URL | Request) => {
+      const s = String(url);
+      if (s.includes("tiktok.com/oembed")) {
+        return new Response(
+          JSON.stringify({
+            title: "#reels #viral #fyp",
+            author_name: "cineclip",
+            thumbnail_url: "https://p16-sign-sg.tiktokcdn.com/tt-thumb.jpg",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (s.includes("tiktokcdn.com")) {
+        return new Response(fakePng, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      return new Response("<html><head><title>TikTok</title></head></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }) as unknown as typeof fetch;
+
+    const visionAi: GeminiInteractionsClientLike = {
+      interactions: {
+        create: vi.fn(async () => ({
+          output_text: JSON.stringify({
+            movie_title: "RRR",
+            year: "2022",
+            language: "Telugu",
+            actors: ["Ram Charan"],
+            confidence: 0.91,
+            evidence: "RRR poster frame visible in video thumbnail",
+          }),
+        })),
+      },
+    };
+
+    const ttRes = await resolveSharedLinkServer({
+      url: "https://www.tiktok.com/@cineclip/video/745678901234567890",
+      fetchImpl: visionFetch,
+      aiClient: visionAi,
+      bypassCache: true,
+    });
+    expect(ttRes.mode).toBe("vision");
+    expect(ttRes.vision?.movie_title).toBe("RRR");
+    expect(JSON.stringify(ttRes)).not.toContain("tt-thumb.jpg");
+
+    // 7. 2-pass link-preview UA retry recovers OG tags when Pass 1 returns empty shell
+    let htmlCalls = 0;
+    const uaRetryFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      htmlCalls += 1;
+      const ua = (init?.headers as Record<string, string> | undefined)?.["User-Agent"] || "";
+      if (ua.includes("WhatsApp")) {
+        return new Response(
+          `<html><head><meta property="og:title" content="Kalki 2898 AD Reel" /></head></html>`,
+          { status: 200, headers: { "content-type": "text/html" } }
+        );
+      }
+      return new Response("<html><head><title>Instagram</title></head></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }) as unknown as typeof fetch;
+
+    const retryRes = await resolveSharedLinkServer({
+      url: "https://www.instagram.com/reel/RetryUaReel77/",
+      fetchImpl: uaRetryFetch,
+      bypassCache: true,
+    });
+    expect(htmlCalls).toBe(2);
+    expect(retryRes.mode).toBe("text_signals");
+    expect(retryRes.extractedText).toContain("Kalki 2898 AD");
   });
 });

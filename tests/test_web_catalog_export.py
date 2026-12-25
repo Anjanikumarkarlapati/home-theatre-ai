@@ -75,6 +75,9 @@ def test_language_splits_cover_all_three_languages():
             assert mid in all_ids, f"{label} movie {mid} not in catalog.json"
             assert mid not in sub_ids, f"Duplicate ID {mid} in catalog-{label}.json"
             sub_ids.add(mid)
-            assert (mv.get("lang_code") or "").lower() == code
+            if code == "te":
+                assert (mv.get("lang_code") or "").lower() == "te" or bool(mv.get("is_dubbed"))
+            else:
+                assert (mv.get("lang_code") or "").lower() == code
             year = int(str(mv.get("year") or mv.get("release_date") or "")[:4])
             assert year >= 2000

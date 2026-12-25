@@ -178,12 +178,12 @@ export default function RemotePage() {
     const urlMatch = clean.match(/https?:\/\/[^\s"'<>]+/i);
     const shareUrl = urlMatch ? urlMatch[0] : clean;
     if (
-      !/^https:\/\/(www\.|m\.|mobile\.|vm\.|vt\.)?(instagram\.com|threads\.net|threads\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|youtube\.com|youtu\.be|tiktok\.com)\b/i.test(
+      !/^https:\/\/(www\.|m\.|mobile\.|old\.|music\.|vm\.|vt\.)?(instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|fb\.com|x\.com|twitter\.com|youtube\.com|youtube-nocookie\.com|youtu\.be|tiktok\.com|reddit\.com|redd\.it)\b/i.test(
         shareUrl
       )
     ) {
       setStatus(
-        "Only HTTPS Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok links can be sent to your TV."
+        "Only HTTPS Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, or Reddit links can be sent to your TV."
       );
       return;
     }

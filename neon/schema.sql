@@ -532,3 +532,22 @@ CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_window
 --   DELETE FROM public.profile_sessions WHERE expires_at < now() OR (revoked_at IS NOT NULL AND revoked_at < now() - INTERVAL '7 days');
 --   DELETE FROM public.pairing_codes WHERE expires_at < now() - INTERVAL '1 hour' OR consumed_at IS NOT NULL;
 --   DELETE FROM public.auth_rate_limits WHERE window_start < now() - INTERVAL '1 day';
+
+-- Shared L2 metadata cache for cross-platform social Reel/post resolution (metadata only, zero PII/images)
+CREATE TABLE IF NOT EXISTS public.shared_link_cache (
+  canonical_key TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  source TEXT NOT NULL,
+  extracted_text TEXT NOT NULL DEFAULT '',
+  og_json JSONB,
+  oembed_json JSONB,
+  vision_json JSONB,
+  tmdb_suggestions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  reason TEXT NOT NULL DEFAULT '',
+  resolved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_shared_link_cache_expires_at
+  ON public.shared_link_cache (expires_at);

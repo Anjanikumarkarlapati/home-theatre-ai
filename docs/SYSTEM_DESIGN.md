@@ -7,6 +7,7 @@
 - [DEEP_RESEARCH_AND_ROADMAP.md](DEEP_RESEARCH_AND_ROADMAP.md)
 - [CROSS_PLATFORM_DEVICE_RESEARCH.md](CROSS_PLATFORM_DEVICE_RESEARCH.md)
 - [SOCIAL_LINK_WATCHLIST_RESEARCH.md](SOCIAL_LINK_WATCHLIST_RESEARCH.md)
+- [REEL_DETECTION_SCALE_RESEARCH.md](REEL_DETECTION_SCALE_RESEARCH.md)
 - [RECSYS_ARCHITECTURE.md](RECSYS_ARCHITECTURE.md)
 
 > **NotebookLM Grounding Status:** The `Research` notebook (`notebooks/c378d730-701a-4956-9f96-d109304d1b64`) contains `7` `ACTIVE` sources (5 official docs + both research reports). Live `ask_notebook` Q&A returned `"Asking notebooks is currently available only to early-access users."`, so this design synthesizes those ingested markdown/source documents directly alongside live repository verification.
@@ -30,7 +31,7 @@ flowchart TD
         SW["public/sw.js v2\n(catalog JSON SWR + offline shell)"]
         HLC["hlcSync.ts\n(HLC + LWW-Element-Set CRDT)"]
         BC["BroadcastChannel\n(0 ms same-origin tabs)"]
-        SM["shareMatcher.ts\n(6 platforms + tracking strip)"]
+        SM["shareMatcher.ts\n(7 platforms + Reel patterns + tracking strip)"]
     end
 
     subgraph Server["Server APIs & RecSys (Vercel + FastAPI)"]
@@ -87,18 +88,21 @@ flowchart TD
 - Same-origin tabs synchronize immediately through `createCrossTabSyncChannel()` (`BroadcastChannel`).
 - Guest accounts (`^guest[-_]`) remain strictly **device-local** and are blocked from central Neon writes both in client (`getProfileStorageMode`) and database (`chk_profiles_no_guest_id` in migration `007`).
 
-### 2.3 Multi-Platform Social Link → Watchlist (`web/lib/shareMatcher.ts` + `web/lib/server/sharedLinkResolver.ts`)
-- Expanded strict HTTPS allowlist to **6 platforms**:
-  - **Instagram** (`instagram.com`, `www.instagram.com`, `m.instagram.com`)
+### 2.3 Multi-Platform Social Reel & Link → Watchlist (`web/lib/shareMatcher.ts` + `web/lib/server/sharedLinkResolver.ts`)
+- Upgraded strict HTTPS allowlist to **7 platforms** (full design in [REEL_DETECTION_SCALE_RESEARCH.md](REEL_DETECTION_SCALE_RESEARCH.md)):
+  - **Instagram** (`instagram.com`, `www.instagram.com`, `m.instagram.com`, `instagr.am`)
   - **Threads** (`threads.net`, `www.threads.net`, `threads.com`, `www.threads.com`)
-  - **Facebook** (`facebook.com`, `www.facebook.com`, `m.facebook.com`, `fb.watch`)
+  - **Facebook** (`facebook.com`, `www.facebook.com`, `m.facebook.com`, `fb.watch`, `fb.com`, `www.fb.com`)
   - **X / Twitter** (`x.com`, `www.x.com`, `twitter.com`, `www.twitter.com`, `mobile.twitter.com`)
-  - **YouTube** (`youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be`)
+  - **YouTube & Shorts** (`youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtube-nocookie.com`, `www.youtube-nocookie.com`, `youtu.be`)
   - **TikTok** (`tiktok.com`, `www.tiktok.com`, `m.tiktok.com`, `vm.tiktok.com`, `vt.tiktok.com`)
+  - **Reddit** (`reddit.com`, `www.reddit.com`, `old.reddit.com`, `m.reddit.com`, `redd.it`)
+- Added **`open-graph-scraper-lite`** HTML parsing (OpenGraph, Twitter Cards, **JSON-LD `VideoObject`/`SocialMediaPosting`/`Movie`**), TikTok public hydration JSON (`__UNIVERSAL_DATA_FOR_REHYDRATION__` / `SIGI_STATE`), allowlisted oEmbed discovery links, **2-pass link-preview User-Agent retry** (`WhatsApp/2.23.20.0`), and **`oembed.thumbnailUrl`** preservation for Gemini Vision fallback when short-form text is missing or generic filler.
+- Added **Neon L2 persistent metadata cache** (`public.shared_link_cache`, migration `012_shared_link_cache.sql`, 24h TTL, fail-open to L1 in-memory cache; strictly public metadata only — zero PII, zero cookies, zero raw image bytes).
 - Added `canonicalizeShareUrl()` stripping tracking query parameters (`igsh`, `igshid`, `si`, `s`, `t`, `fbclid`, `tt_from`, `is_from_webapp`, `sender_device`, `feature`, `ref*`, `utm_*`) while preserving meaningful params (e.g., YouTube `v`).
-- Expanded `ALLOWED_OEMBED_HOSTS` to `www.youtube.com`, `publish.twitter.com`, `www.tiktok.com`, `graph.threads.net`, and `graph.facebook.com`, plus shortcode cache prefixes (`ig:`, `threads:`, `fb:`, `x:`, `yt:`, `tt:`).
-- **Meta oEmbed Reconciliation:** `ARCHITECTURE_PLAN`/`DEEP_RESEARCH` noted Meta's token/field removals, while 2026 sources note tokenless public single-post endpoints. `fetchPlatformOEmbed()` handles **both** safely: it calls `graph.facebook.com/v25.0/{instagram_oembed,oembed_post}` **only** when `META_OEMBED_TOKEN` (sent via `Authorization: Bearer` header) is set or `META_OEMBED_TOKENLESS=1` is explicitly enabled — avoiding unsolicited Graph API calls by default while keeping YouTube, X, TikTok, and Threads open and tokenless. On any refusal it degrades cleanly to Open Graph + Gemini Vision + Pending Share Inbox.
-- **Security Invariants:** Strict HTTPS-only allowlists, no IP literals, manual redirect hop re-validation, `credentials: "omit"`, bounded response sizes (`300 KB` HTML / `4 MB` images), metadata-only caching, per-IP rate limiting, and non-fatal `tier: "pending"` degradation when `GEMINI_API_KEY` is absent.
+- Expanded `ALLOWED_OEMBED_HOSTS` to `www.youtube.com`, `publish.twitter.com`, `www.tiktok.com`, `graph.threads.net`, `graph.facebook.com`, and `www.reddit.com`, plus canonical cache keys (`ig:`, `threads:`, `fb:`, `x:`, `yt:`, `tt:`, `rd:`).
+- **Meta oEmbed Reconciliation:** `fetchPlatformOEmbed()` calls `graph.facebook.com/v25.0/{instagram_oembed,oembed_post}` **only** when `META_OEMBED_TOKEN` (sent via `Authorization: Bearer` header) is set or `META_OEMBED_TOKENLESS=1` is explicitly enabled — avoiding unsolicited Graph API calls by default while keeping YouTube, X, TikTok, Threads, and Reddit open and tokenless. On any refusal it degrades cleanly to link-preview OG/JSON-LD + Gemini Vision + Pending Share Inbox.
+- **Security Invariants:** Strict HTTPS-only allowlists, no IP literals, per-hop DNS/private-IP SSRF guard (`assertPublicDns` / `isPrivateOrReservedIp`), manual redirect hop re-validation, `credentials: "omit"`, bounded response sizes (`300 KB` HTML / `4 MB` images), metadata-only L1+L2 caching, per-IP rate limiting, and non-fatal `tier: "pending"` degradation when `GEMINI_API_KEY` is absent.
 
 ### 2.4 Direct `/api/profile/state` Neon Sync, Neon Realtime & Database Schema (`neon/migrations/007`–`011`)
 - `007_google_central_vs_local_guest.sql`: enforces Google identity uniqueness, `chk_profiles_no_guest_id`, `ignored` movie list type, `profile_in_progress`, and `profile_pending_shares`.

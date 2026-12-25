@@ -28,12 +28,14 @@ export type SharePlatform =
   | "facebook"
   | "x"
   | "youtube"
-  | "tiktok";
+  | "tiktok"
+  | "reddit";
 
 export const ALLOWED_SHARE_HOSTS = new Set([
   "instagram.com",
   "www.instagram.com",
   "m.instagram.com",
+  "instagr.am",
   "threads.net",
   "www.threads.net",
   "threads.com",
@@ -42,6 +44,8 @@ export const ALLOWED_SHARE_HOSTS = new Set([
   "www.facebook.com",
   "m.facebook.com",
   "fb.watch",
+  "fb.com",
+  "www.fb.com",
   "x.com",
   "www.x.com",
   "twitter.com",
@@ -50,12 +54,20 @@ export const ALLOWED_SHARE_HOSTS = new Set([
   "youtube.com",
   "www.youtube.com",
   "m.youtube.com",
+  "music.youtube.com",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
   "youtu.be",
   "tiktok.com",
   "www.tiktok.com",
   "m.tiktok.com",
   "vm.tiktok.com",
   "vt.tiktok.com",
+  "reddit.com",
+  "www.reddit.com",
+  "old.reddit.com",
+  "m.reddit.com",
+  "redd.it",
 ]);
 
 const TRACKING_QUERY_PARAMS = new Set([
@@ -125,7 +137,8 @@ export interface ShareMatchResolution {
 }
 
 const URL_EXTRACT_RE = /https?:\/\/[^\s"'<>()]+/gi;
-const SHORT_FORM_URL_RE = /\/(reel|reels|shorts)\b/i;
+const SHORT_FORM_URL_RE =
+  /\/(reel|reels|share\/reel|share\/r|share\/v|shorts|tv|watch|post|status|video|t)\b/i;
 
 function normalizeHost(hostname: string): string {
   return hostname.trim().toLowerCase();
@@ -134,12 +147,13 @@ function normalizeHost(hostname: string): string {
 export function classifySourcePlatform(hostname: string): SharePlatform | null {
   const host = normalizeHost(hostname);
   if (!ALLOWED_SHARE_HOSTS.has(host)) return null;
-  if (host.includes("instagram.com")) return "instagram";
+  if (host.includes("instagram.com") || host === "instagr.am") return "instagram";
   if (host.includes("threads.net") || host.includes("threads.com")) return "threads";
-  if (host.includes("facebook.com") || host === "fb.watch") return "facebook";
+  if (host.includes("facebook.com") || host === "fb.watch" || host === "fb.com" || host === "www.fb.com") return "facebook";
   if (host.includes("x.com") || host.includes("twitter.com")) return "x";
-  if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
+  if (host.includes("youtube.com") || host.includes("youtube-nocookie.com") || host === "youtu.be") return "youtube";
   if (host.includes("tiktok.com")) return "tiktok";
+  if (host.includes("reddit.com") || host === "redd.it") return "reddit";
   return null;
 }
 
@@ -198,7 +212,7 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
   if (foundUrls.length === 0) {
     return {
       ok: false,
-      error: "No supported link found. Share an https:// link from Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok.",
+      error: "No supported link found. Share an https:// link from Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, or Reddit.",
       url: "",
       sourceHost: "",
       sourcePlatform: "instagram",
@@ -230,7 +244,7 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
     return {
       ok: false,
       error:
-        "Only HTTPS links from Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok are supported.",
+        "Only HTTPS links from Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, or Reddit are supported.",
       url: "",
       sourceHost: "",
       sourcePlatform: "instagram",
@@ -253,7 +267,12 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
     url: normalizedUrl,
     sourceHost: normalizeHost(validParsed.hostname),
     sourcePlatform,
-    isShortFormUrl: SHORT_FORM_URL_RE.test(validParsed.pathname) || sourcePlatform === "tiktok",
+    isShortFormUrl:
+      SHORT_FORM_URL_RE.test(validParsed.pathname) ||
+      sourcePlatform === "tiktok" ||
+      normalizeHost(validParsed.hostname) === "fb.watch" ||
+      normalizeHost(validParsed.hostname) === "vm.tiktok.com" ||
+      normalizeHost(validParsed.hostname) === "vt.tiktok.com",
     title: cleanTitle,
     clueText,
     rawText: [rawTitle, rawText].filter(Boolean).join(" ").trim().slice(0, 600),

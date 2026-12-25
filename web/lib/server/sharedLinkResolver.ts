@@ -13,6 +13,8 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { neon } from "@neondatabase/serverless";
+import ogs from "open-graph-scraper-lite";
 import {
   ALLOWED_SHARE_HOSTS,
   classifySourcePlatform,
@@ -49,6 +51,9 @@ const ALLOWED_THUMBNAIL_EXACT_HOSTS = new Set([
   "pbs.twimg.com",
   "instagram.com",
   "www.instagram.com",
+  "i.redd.it",
+  "preview.redd.it",
+  "external-preview.redd.it",
 ]);
 
 const ALLOWED_THUMBNAIL_SUFFIXES = [
@@ -59,6 +64,7 @@ const ALLOWED_THUMBNAIL_SUFFIXES = [
   ".ytimg.com",
   ".tiktokcdn.com",
   ".tiktokcdn-us.com",
+  ".tiktokcdn-eu.com",
 ];
 
 const ALLOWED_OEMBED_HOSTS = new Set([
@@ -67,7 +73,11 @@ const ALLOWED_OEMBED_HOSTS = new Set([
   "www.tiktok.com",
   "graph.threads.net",
   "graph.facebook.com",
+  "www.reddit.com",
 ]);
+
+const LINK_PREVIEW_USER_AGENT = "WhatsApp/2.23.20.0";
+const L2_CACHE_TTL_HOURS = 24;
 
 const IP_LITERAL_RE = /^(\d{1,3}\.){3}\d{1,3}$|^\[?[0-9a-f:]+\]?$/i;
 
@@ -81,6 +91,13 @@ const GENERIC_PAGE_TITLES = new Set([
   "youtube",
   "- youtube",
   "home / x",
+  "tiktok",
+  "tiktok - make your day",
+  "facebook",
+  "log in or sign up to view",
+  "threads",
+  "reddit",
+  "reddit - dive into anything",
 ]);
 
 export interface ParsedOpenGraph {
@@ -91,6 +108,7 @@ export interface ParsedOpenGraph {
   type: string;
   siteName: string;
   pageTitle: string;
+  oembedDiscoveryUrl?: string;
 }
 
 export interface PlatformOEmbedResult {
@@ -98,6 +116,7 @@ export interface PlatformOEmbedResult {
   title: string;
   authorName: string;
   text: string;
+  thumbnailUrl?: string;
 }
 
 export interface TmdbMovieSuggestion {
@@ -357,15 +376,15 @@ export function extractShareShortcode(rawUrl: string): string | null {
   const host = parsed.hostname.toLowerCase();
   const path = parsed.pathname;
 
-  if (host.includes("instagram.com")) {
-    const m = path.match(/\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]{5,32})/i);
+  if (host.includes("instagram.com") || host === "instagr.am") {
+    const m = path.match(/\/(?:reel|reels|share\/reel|p|tv)\/([A-Za-z0-9_-]{5,32})/i);
     return m ? `ig:${m[1]}` : null;
   }
   if (host === "youtu.be") {
     const m = path.match(/^\/([A-Za-z0-9_-]{8,16})/);
     return m ? `yt:${m[1]}` : null;
   }
-  if (host.includes("youtube.com")) {
+  if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
     const v = parsed.searchParams.get("v");
     if (v && /^[A-Za-z0-9_-]{8,16}$/.test(v)) return `yt:${v}`;
     const m = path.match(/\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{8,16})/i);
@@ -380,14 +399,137 @@ export function extractShareShortcode(rawUrl: string): string | null {
     return m ? `threads:${m[1]}` : null;
   }
   if (host.includes("tiktok.com")) {
-    const m = path.match(/\/video\/(\d{6,25})/i) || path.match(/^\/([A-Za-z0-9_-]{5,24})\/?$/);
+    const m =
+      path.match(/\/video\/(\d{6,25})/i) ||
+      path.match(/\/t\/([A-Za-z0-9_-]{5,24})/i) ||
+      path.match(/^\/([A-Za-z0-9_-]{5,24})\/?$/);
     return m ? `tt:${m[1]}` : null;
   }
-  if (host.includes("facebook.com") || host === "fb.watch") {
-    const m = path.match(/\/(?:posts|videos|reel|watch)\/?([A-Za-z0-9_.-]{5,32})/i) || path.match(/^\/([A-Za-z0-9_-]{5,24})\/?$/);
+  if (host.includes("facebook.com") || host === "fb.watch" || host === "fb.com" || host === "www.fb.com") {
+    const m =
+      path.match(/\/(?:posts|videos|reel|reels|share\/r|share\/v|watch)\/?([A-Za-z0-9_.-]{5,32})/i) ||
+      path.match(/^\/([A-Za-z0-9_-]{5,24})\/?$/);
     return m ? `fb:${m[1]}` : null;
   }
+  if (host.includes("reddit.com") || host === "redd.it") {
+    const m =
+      path.match(/\/comments\/([A-Za-z0-9]{5,12})/i) ||
+      path.match(/^\/([A-Za-z0-9]{5,12})\/?$/);
+    return m ? `rd:${m[1]}` : null;
+  }
   return null;
+}
+
+export async function readNeonSharedLinkCache(
+  canonicalKey: string
+): Promise<ResolveSharedLinkResponse | null> {
+  const dbUrl = (process.env.DATABASE_URL || "").trim();
+  if (!dbUrl || !canonicalKey) return null;
+  try {
+    const sql = neon(dbUrl);
+    const rows = (await sql`
+      SELECT mode, source, extracted_text, og_json, oembed_json, vision_json, tmdb_suggestions, reason
+      FROM public.shared_link_cache
+      WHERE canonical_key = ${canonicalKey}
+        AND expires_at > NOW()
+      LIMIT 1
+    `) as Array<Record<string, unknown>>;
+    const row = rows[0];
+    if (!row) return null;
+    const rawOembed = (row.oembed_json as PlatformOEmbedResult | null) ?? null;
+    // Strip any thumbnailUrl when hydrating L2 cache defensively
+    const safeOembed = rawOembed
+      ? {
+          platform: rawOembed.platform,
+          title: rawOembed.title,
+          authorName: rawOembed.authorName,
+          text: rawOembed.text,
+        }
+      : null;
+    return {
+      ok: true,
+      mode: (row.mode as SharedLinkResolutionMode) || "pending",
+      source: (row.source as ResolveSharedLinkResponse["source"]) || "cache",
+      cached: true,
+      extractedText: typeof row.extracted_text === "string" && row.extracted_text ? row.extracted_text : undefined,
+      og: (row.og_json as ResolveSharedLinkResponse["og"]) ?? undefined,
+      oembed: safeOembed,
+      vision: (row.vision_json as VisionMovieExtraction | null) ?? null,
+      tmdbSuggestions: Array.isArray(row.tmdb_suggestions)
+        ? (row.tmdb_suggestions as TmdbMovieSuggestion[])
+        : undefined,
+      reason: typeof row.reason === "string" && row.reason ? row.reason : undefined,
+    };
+  } catch {
+    // Fail open to L1 cache / live resolution when DB is unreachable
+    return null;
+  }
+}
+
+export async function writeNeonSharedLinkCache(
+  canonicalKey: string,
+  platform: SharePlatform,
+  response: ResolveSharedLinkResponse
+): Promise<void> {
+  const dbUrl = (process.env.DATABASE_URL || "").trim();
+  if (!dbUrl || !canonicalKey || response.missingGeminiKey || response.mode === "pending") return;
+  try {
+    const sql = neon(dbUrl);
+    const safeOg = response.og
+      ? {
+          title: response.og.title,
+          description: response.og.description,
+          url: response.og.url,
+          type: response.og.type,
+          siteName: response.og.siteName,
+          hasImage: response.og.hasImage,
+        }
+      : null;
+    // NEVER store image bytes or signed CDN thumbnail URLs in L2 Neon cache
+    const safeOembed = response.oembed
+      ? {
+          platform: response.oembed.platform,
+          title: response.oembed.title,
+          authorName: response.oembed.authorName,
+          text: response.oembed.text,
+        }
+      : null;
+    await sql`
+      INSERT INTO public.shared_link_cache (
+        canonical_key, platform, mode, source, extracted_text,
+        og_json, oembed_json, vision_json, tmdb_suggestions, reason,
+        resolved_at, expires_at
+      )
+      VALUES (
+        ${canonicalKey},
+        ${platform},
+        ${response.mode},
+        ${response.source},
+        ${response.extractedText || ""},
+        ${safeOg ? JSON.stringify(safeOg) : null}::jsonb,
+        ${safeOembed ? JSON.stringify(safeOembed) : null}::jsonb,
+        ${response.vision ? JSON.stringify(response.vision) : null}::jsonb,
+        ${JSON.stringify(response.tmdbSuggestions || [])}::jsonb,
+        ${response.reason || ""},
+        NOW(),
+        NOW() + make_interval(hours => ${L2_CACHE_TTL_HOURS})
+      )
+      ON CONFLICT (canonical_key) DO UPDATE SET
+        platform = EXCLUDED.platform,
+        mode = EXCLUDED.mode,
+        source = EXCLUDED.source,
+        extracted_text = EXCLUDED.extracted_text,
+        og_json = EXCLUDED.og_json,
+        oembed_json = EXCLUDED.oembed_json,
+        vision_json = EXCLUDED.vision_json,
+        tmdb_suggestions = EXCLUDED.tmdb_suggestions,
+        reason = EXCLUDED.reason,
+        resolved_at = NOW(),
+        expires_at = EXCLUDED.expires_at
+    `;
+  } catch {
+    // Non-blocking best-effort cache write
+  }
 }
 
 interface ShortcodeCacheEntry {
@@ -420,7 +562,15 @@ export function setCachedShortcodeResolution(
     const oldestKey = shortcodeCache.keys().next().value;
     if (oldestKey) shortcodeCache.delete(oldestKey);
   }
-  // Explicitly strip any image fields (already absent by type, reinforced defensively)
+  // Explicitly strip any image fields and transient CDN URLs defensively
+  const sanitizedOembed = response.oembed
+    ? {
+        platform: response.oembed.platform,
+        title: response.oembed.title,
+        authorName: response.oembed.authorName,
+        text: response.oembed.text,
+      }
+    : null;
   const sanitized: ResolveSharedLinkResponse = {
     ok: response.ok,
     mode: response.mode,
@@ -436,7 +586,7 @@ export function setCachedShortcodeResolution(
           hasImage: response.og.hasImage,
         }
       : undefined,
-    oembed: response.oembed ?? null,
+    oembed: sanitizedOembed,
     vision: response.vision ?? null,
     tmdbSuggestions: response.tmdbSuggestions,
     reason: response.reason,
@@ -683,7 +833,141 @@ export function parseOpenGraphTags(html: string): ParsedOpenGraph {
   result.siteName = map.get("og:site_name") || "";
   result.pageTitle = isGenericBoilerplateTitle(rawPageTitle) ? "" : rawPageTitle;
 
+  // Enrich from JSON-LD (VideoObject / SocialMediaPosting / Movie)
+  const ldRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]{1,120000}?)<\/script>/gi;
+  let ldMatch: RegExpExecArray | null;
+  let ldCount = 0;
+  while ((ldMatch = ldRe.exec(html)) !== null && ldCount < 6) {
+    ldCount += 1;
+    try {
+      const parsed = JSON.parse(ldMatch[1].trim()) as unknown;
+      const nodes: Array<Record<string, unknown>> = [];
+      const collect = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          for (const item of node.slice(0, 12)) collect(item);
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+        nodes.push(rec);
+        if (Array.isArray(rec["@graph"])) collect(rec["@graph"]);
+      };
+      collect(parsed);
+      for (const node of nodes) {
+        const typeStr = String(node["@type"] || "").toLowerCase();
+        if (
+          typeStr.includes("videoobject") ||
+          typeStr.includes("movie") ||
+          typeStr.includes("socialmediaposting") ||
+          typeStr.includes("creativework")
+        ) {
+          const ldTitle = cleanMetaValue(String(node.headline || node.name || ""));
+          const ldDesc = cleanMetaValue(String(node.description || node.caption || ""));
+          const ldThumbRaw = Array.isArray(node.thumbnailUrl)
+            ? node.thumbnailUrl[0]
+            : node.thumbnailUrl || node.image;
+          const ldThumb =
+            typeof ldThumbRaw === "string"
+              ? ldThumbRaw.trim()
+              : typeof ldThumbRaw === "object" && ldThumbRaw && "url" in ldThumbRaw
+                ? String((ldThumbRaw as { url?: unknown }).url || "").trim()
+                : "";
+          if (!result.title && ldTitle && !isGenericBoilerplateTitle(ldTitle)) {
+            result.title = ldTitle;
+          }
+          if (!result.description && ldDesc && !isGenericBoilerplateTitle(ldDesc)) {
+            result.description = ldDesc;
+          }
+          if (!result.image && ldThumb) {
+            result.image = ldThumb;
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  // Enrich from TikTok public hydration JSON if present (zero cookies/bypass)
+  if (!result.description || !result.image) {
+    const ttRehydration = html.match(
+      /<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]{1,180000}?)<\/script>/i
+    );
+    const sigiState = html.match(
+      /<script[^>]+id=["']SIGI_STATE["'][^>]*>([\s\S]{1,180000}?)<\/script>/i
+    );
+    const rawHydration = ttRehydration?.[1] || sigiState?.[1] || "";
+    if (rawHydration) {
+      try {
+        const payload = JSON.parse(rawHydration.trim()) as Record<string, unknown>;
+        const defaultScope = payload.__DEFAULT_SCOPE__ as Record<string, unknown> | undefined;
+        const videoDetail = defaultScope?.["webapp.video-detail"] as Record<string, unknown> | undefined;
+        const itemInfo = videoDetail?.itemInfo as Record<string, unknown> | undefined;
+        const itemStruct = itemInfo?.itemStruct as Record<string, unknown> | undefined;
+        const desc = cleanMetaValue(String(itemStruct?.desc || ""));
+        const videoObj = itemStruct?.video as Record<string, unknown> | undefined;
+        const cover = typeof videoObj?.cover === "string" ? videoObj.cover.trim() : "";
+        if (!result.description && desc && !isGenericBoilerplateTitle(desc)) {
+          result.description = desc;
+        }
+        if (!result.image && cover) {
+          result.image = cover;
+        }
+      } catch {
+        // Ignore malformed hydration payload
+      }
+    }
+  }
+
+  // Detect allowlisted <link rel="alternate" type="application/json+oembed" href="...">
+  const oembedLinkRe = /<link\b[^>]{1,1000}>/gi;
+  let linkMatch: RegExpExecArray | null;
+  let linkCount = 0;
+  while ((linkMatch = oembedLinkRe.exec(html)) !== null && linkCount < 60) {
+    linkCount += 1;
+    const tag = linkMatch[0];
+    if (!/application\/json\+oembed/i.test(tag)) continue;
+    const hrefMatch = tag.match(/href\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const candidateHref = decodeHtmlEntities(hrefMatch?.[1] || hrefMatch?.[2] || "").trim();
+    if (candidateHref && isAllowedOEmbedUrl(candidateHref)) {
+      result.oembedDiscoveryUrl = candidateHref;
+      break;
+    }
+  }
+
   return result;
+}
+
+/**
+ * Extracts structured metadata using `open-graph-scraper-lite` (OpenGraph, Twitter Cards,
+ * JSON-LD, HTML fallbacks) merged with our hardened regex/hydration/oEmbed-discovery parser.
+ * Never performs outbound network requests (preserving `fetchWithSafeRedirects` SSRF guards).
+ */
+export async function extractStructuredMetadataFromHtml(html: string): Promise<ParsedOpenGraph> {
+  const base = parseOpenGraphTags(html);
+  if (!html || typeof html !== "string") return base;
+  try {
+    const out = await ogs({
+      html: html.slice(0, MAX_HTML_BYTES),
+      jsonLDOptions: { throwOnJSONParseError: false, logOnJSONParseError: false },
+    });
+    if (!out.error && out.result) {
+      const r = out.result;
+      const ogsTitle = cleanMetaValue(String(r.ogTitle || r.twitterTitle || ""));
+      const ogsDesc = cleanMetaValue(String(r.ogDescription || r.twitterDescription || ""));
+      const ogsImgRaw = r.ogImage?.[0]?.url || r.twitterImage?.[0]?.url || "";
+      const ogsImg = typeof ogsImgRaw === "string" ? cleanMetaValue(ogsImgRaw) : "";
+      if (!base.title && ogsTitle && !isGenericBoilerplateTitle(ogsTitle)) base.title = ogsTitle;
+      if (!base.description && ogsDesc && !isGenericBoilerplateTitle(ogsDesc)) base.description = ogsDesc;
+      if (!base.image && ogsImg) base.image = ogsImg;
+      if (!base.url && r.ogUrl) base.url = cleanMetaValue(String(r.ogUrl));
+      if (!base.type && r.ogType) base.type = cleanMetaValue(String(r.ogType));
+      if (!base.siteName && r.ogSiteName) base.siteName = cleanMetaValue(String(r.ogSiteName));
+    }
+  } catch {
+    // Graceful fallback to `base` regex/JSON-LD parser
+  }
+  return base;
 }
 
 export function extractTextFromOEmbedHtml(html: string): string {
@@ -717,6 +1001,8 @@ export async function fetchPlatformOEmbed(
     endpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl)}`;
   } else if (platform === "threads") {
     endpoint = `https://graph.threads.net/oembed?url=${encodeURIComponent(targetUrl)}`;
+  } else if (platform === "reddit") {
+    endpoint = `https://www.reddit.com/oembed?url=${encodeURIComponent(targetUrl)}`;
   } else if (platform === "instagram" || platform === "facebook") {
     // Only call Meta Graph oEmbed when a server-side META_OEMBED_TOKEN is configured
     // or tokenless public mode is explicitly enabled via META_OEMBED_TOKENLESS=1.
@@ -748,28 +1034,33 @@ export async function fetchPlatformOEmbed(
       title?: string;
       author_name?: string;
       html?: string;
+      thumbnail_url?: string;
     };
     const title = cleanMetaValue(String(data.title || ""));
     const authorName = cleanMetaValue(String(data.author_name || ""));
+    const rawThumb = typeof data.thumbnail_url === "string" ? data.thumbnail_url.trim() : "";
+    const thumbnailUrl = rawThumb && isAllowedThumbnailUrl(rawThumb) ? rawThumb : undefined;
 
-    if (platform === "youtube" || platform === "tiktok") {
-      if (!title) return null;
+    if (platform === "youtube" || platform === "tiktok" || platform === "reddit") {
+      if (!title && !thumbnailUrl) return null;
       return {
         platform,
         title,
         authorName,
         text: title,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
       };
     }
 
     const embedText = extractTextFromOEmbedHtml(String(data.html || ""));
     const resolvedText = title || embedText;
-    if (!resolvedText) return null;
+    if (!resolvedText && !thumbnailUrl) return null;
     return {
       platform,
       title,
       authorName,
       text: resolvedText,
+      ...(thumbnailUrl ? { thumbnailUrl } : {}),
     };
   } catch {
     return null;
@@ -1052,6 +1343,17 @@ export async function searchTmdbMovieSuggestion(
 // Top-Level Link & Screenshot Resolvers
 // ---------------------------------------------------------------------------
 
+export function hasStrongTextSignal(extractedText: string): boolean {
+  const withoutTagsAndUrls = String(extractedText || "")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/#[A-Za-z0-9_]+/g, " ")
+    .replace(/@[A-Za-z0-9_.]+/g, " ")
+    .replace(/\b(reels?|shorts?|viral|trending|fyp|foryou|explore|audio|original|edit|status|follow|like|share|comment|watch|link in bio)\b/gi, " ")
+    .replace(/[^A-Za-z0-9\u0900-\u097F\u0C00-\u0C7F]+/g, " ")
+    .trim();
+  return withoutTagsAndUrls.length >= 6;
+}
+
 export async function resolveSharedLinkServer(params: {
   url: string;
   note?: string;
@@ -1065,7 +1367,8 @@ export async function resolveSharedLinkServer(params: {
       mode: "pending",
       tier: "pending",
       source: "no_public_signals",
-      reason: "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, and TikTok are supported.",
+      reason:
+        "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, and Reddit are supported.",
     };
   }
 
@@ -1083,12 +1386,20 @@ export async function resolveSharedLinkServer(params: {
 
   const shortcode = extractShareShortcode(params.url);
   if (shortcode && !params.bypassCache) {
-    const cached = getCachedShortcodeResolution(shortcode);
-    if (cached) return cached;
+    const cachedL1 = getCachedShortcodeResolution(shortcode);
+    if (cachedL1) return cachedL1;
+    // Only query L2 Neon cache during real live requests (never pollute/slow mocked unit tests)
+    if (!params.fetchImpl) {
+      const cachedL2 = await readNeonSharedLinkCache(shortcode);
+      if (cachedL2) {
+        setCachedShortcodeResolution(shortcode, cachedL2);
+        return cachedL2;
+      }
+    }
   }
 
-  // Fetch page HTML (OG tags) and platform oEmbed (YouTube/X only) in parallel
-  const [pageFetch, oembed] = await Promise.all([
+  // Pass 1: Fetch page HTML (OG + JSON-LD + hydration) and platform oEmbed in parallel
+  const [pageFetch, initialOembed] = await Promise.all([
     fetchWithSafeRedirects(params.url, isAllowedShareTargetUrl, {
       accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
       maxBytes: MAX_HTML_BYTES,
@@ -1098,9 +1409,87 @@ export async function resolveSharedLinkServer(params: {
     fetchPlatformOEmbed(params.url, platform, params.fetchImpl),
   ]);
 
-  const html = pageFetch ? new TextDecoder("utf-8").decode(pageFetch.bytes) : "";
-  const og = parseOpenGraphTags(html);
-  const extractedText = buildMeaningfulTextSignals(og, oembed, platform);
+  let oembed = initialOembed;
+  let html = pageFetch ? new TextDecoder("utf-8").decode(pageFetch.bytes) : "";
+  let og = await extractStructuredMetadataFromHtml(html);
+  let extractedText = buildMeaningfulTextSignals(og, oembed, platform);
+
+  // Pass 2: Link-preview User-Agent retry for social hosts that return empty shells on generic UAs
+  const isRetryableSocial =
+    platform === "instagram" ||
+    platform === "facebook" ||
+    platform === "threads" ||
+    platform === "tiktok" ||
+    platform === "x" ||
+    platform === "reddit";
+
+  if (isRetryableSocial && !hasStrongTextSignal(extractedText) && !og.image) {
+    const previewFetch = await fetchWithSafeRedirects(params.url, isAllowedShareTargetUrl, {
+      accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+      headers: { "User-Agent": LINK_PREVIEW_USER_AGENT },
+      maxBytes: MAX_HTML_BYTES,
+      timeoutMs: FETCH_TIMEOUT_MS,
+      fetchImpl: params.fetchImpl,
+    }).catch(() => null);
+    if (previewFetch) {
+      const previewHtml = new TextDecoder("utf-8").decode(previewFetch.bytes);
+      const previewOg = await extractStructuredMetadataFromHtml(previewHtml);
+      const previewText = buildMeaningfulTextSignals(previewOg, oembed, platform);
+      if (previewText.length > extractedText.length || (!og.image && previewOg.image)) {
+        og = previewOg;
+        extractedText = previewText;
+      }
+    }
+  }
+
+  // Optional oEmbed discovery fallback (strictly restricted to ALLOWED_OEMBED_HOSTS)
+  if (!oembed && og.oembedDiscoveryUrl && isAllowedOEmbedUrl(og.oembedDiscoveryUrl)) {
+    const discovered = await fetchWithSafeRedirects(og.oembedDiscoveryUrl, isAllowedOEmbedUrl, {
+      accept: "application/json",
+      maxBytes: 120 * 1024,
+      timeoutMs: 3000,
+      fetchImpl: params.fetchImpl,
+    }).catch(() => null);
+    if (discovered) {
+      try {
+        const dJson = JSON.parse(new TextDecoder("utf-8").decode(discovered.bytes)) as {
+          title?: string;
+          author_name?: string;
+          html?: string;
+          thumbnail_url?: string;
+        };
+        const dTitle = cleanMetaValue(String(dJson.title || ""));
+        const dText = dTitle || extractTextFromOEmbedHtml(String(dJson.html || ""));
+        const rawThumb = typeof dJson.thumbnail_url === "string" ? dJson.thumbnail_url.trim() : "";
+        const dThumb = rawThumb && isAllowedThumbnailUrl(rawThumb) ? rawThumb : undefined;
+        if (dText || dThumb) {
+          oembed = {
+            platform,
+            title: dTitle,
+            authorName: cleanMetaValue(String(dJson.author_name || "")),
+            text: dText,
+            ...(dThumb ? { thumbnailUrl: dThumb } : {}),
+          };
+          extractedText = buildMeaningfulTextSignals(og, oembed, platform);
+        }
+      } catch {
+        // Ignore invalid discovery JSON
+      }
+    }
+  }
+
+  const candidateThumbUrl =
+    (og.image && isAllowedThumbnailUrl(og.image) ? og.image : "") ||
+    (oembed?.thumbnailUrl && isAllowedThumbnailUrl(oembed.thumbnailUrl) ? oembed.thumbnailUrl : "");
+
+  const safeOembedSummary = oembed
+    ? {
+        platform: oembed.platform,
+        title: oembed.title,
+        authorName: oembed.authorName,
+        text: oembed.text,
+      }
+    : null;
 
   const safeOgSummary = {
     title: og.title,
@@ -1108,11 +1497,11 @@ export async function resolveSharedLinkServer(params: {
     url: og.url,
     type: og.type,
     siteName: og.siteName,
-    hasImage: Boolean(og.image && isAllowedThumbnailUrl(og.image)),
+    hasImage: Boolean(candidateThumbUrl),
   };
 
-  // Signal #2: Server-extracted text signals (OG title/desc or YouTube/X oEmbed)
-  if (extractedText.length >= 3) {
+  // Signal #2: Server-extracted strong text signals (OG/JSON-LD/hydration or oEmbed)
+  if (extractedText.length >= 3 && (hasStrongTextSignal(extractedText) || !candidateThumbUrl)) {
     const tmdbSuggestions = await searchTmdbMovieSuggestion(
       oembed?.title || og.title || extractedText.slice(0, 80),
       undefined,
@@ -1130,15 +1519,18 @@ export async function resolveSharedLinkServer(params: {
       source,
       extractedText,
       og: safeOgSummary,
-      oembed,
+      oembed: safeOembedSummary,
       tmdbSuggestions,
     };
-    if (shortcode) setCachedShortcodeResolution(shortcode, result);
+    if (shortcode) {
+      setCachedShortcodeResolution(shortcode, result);
+      if (!params.fetchImpl) void writeNeonSharedLinkCache(shortcode, platform, result);
+    }
     return result;
   }
 
-  // Signal #3: Thumbnail Vision fallback (Instagram Reel og:image-only case)
-  if (og.image && isAllowedThumbnailUrl(og.image)) {
+  // Signal #3: Thumbnail Vision fallback (og:image / JSON-LD thumbnail / oEmbed thumbnail_url)
+  if (candidateThumbUrl) {
     const apiKeyPresent = Boolean(params.aiClient || hasAnyGeminiKey());
     if (!apiKeyPresent) {
       return {
@@ -1148,13 +1540,14 @@ export async function resolveSharedLinkServer(params: {
         source: "og_image_no_key",
         missingGeminiKey: true,
         og: safeOgSummary,
-        oembed,
+        oembed: safeOembedSummary,
+        ...(extractedText ? { extractedText } : {}),
         reason:
           "This link exposed only a thumbnail image, and GEMINI_API_KEY is not configured on this server. Saved to Pending Share Inbox — add a movie clue or upload a screenshot once GEMINI_API_KEY is set.",
       };
     }
 
-    const thumbFetch = await fetchWithSafeRedirects(og.image, isAllowedThumbnailUrl, {
+    const thumbFetch = await fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
       accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
       maxBytes: MAX_IMAGE_BYTES,
       timeoutMs: FETCH_TIMEOUT_MS,
@@ -1167,7 +1560,7 @@ export async function resolveSharedLinkServer(params: {
       const visionCall = await identifyMovieFromImageWithGemini({
         imageBase64,
         mimeType,
-        contextHint: [og.url || params.url, params.note || ""].filter(Boolean).join(" · "),
+        contextHint: [og.url || params.url, extractedText, params.note || ""].filter(Boolean).join(" · "),
         aiClient: params.aiClient,
       });
 
@@ -1179,6 +1572,7 @@ export async function resolveSharedLinkServer(params: {
           source: "og_image_no_key",
           missingGeminiKey: true,
           og: safeOgSummary,
+          oembed: safeOembedSummary,
           reason: visionCall.reason,
         };
       }
@@ -1195,13 +1589,15 @@ export async function resolveSharedLinkServer(params: {
           ok: true,
           mode: "vision",
           source: "gemini_vision_thumbnail",
+          ...(extractedText ? { extractedText } : {}),
           og: safeOgSummary,
-          oembed,
+          oembed: safeOembedSummary,
           vision: visionCall.vision,
           tmdbSuggestions,
         };
         if (shortcode && visionCall.vision.movie_title) {
           setCachedShortcodeResolution(shortcode, result);
+          if (!params.fetchImpl) void writeNeonSharedLinkCache(shortcode, platform, result);
         }
         return result;
       }
@@ -1212,11 +1608,24 @@ export async function resolveSharedLinkServer(params: {
         tier: "pending",
         source: "no_public_signals",
         og: safeOgSummary,
+        oembed: safeOembedSummary,
         reason:
           visionCall.reason ||
           "Could not identify a movie from the thumbnail. Saved to Pending Share Inbox — upload a screenshot or type a clue.",
       };
     }
+  }
+
+  // Fallback: if we got weak extractedText (e.g. hashtags) but no usable thumbnail, still return it cleanly
+  if (extractedText.length >= 3) {
+    return {
+      ok: true,
+      mode: "text_signals",
+      source: oembed ? "oembed" : "og_tags",
+      extractedText,
+      og: safeOgSummary,
+      oembed: safeOembedSummary,
+    };
   }
 
   return {
@@ -1225,7 +1634,7 @@ export async function resolveSharedLinkServer(params: {
     tier: "pending",
     source: "no_public_signals",
     og: safeOgSummary,
-    oembed,
+    oembed: safeOembedSummary,
     reason:
       "No public caption, title, or readable thumbnail was available for this link. Saved to Pending Share Inbox — upload/paste a screenshot or type a movie clue.",
   };

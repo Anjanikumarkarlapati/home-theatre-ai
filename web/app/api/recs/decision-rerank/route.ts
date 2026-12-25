@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  applyCorsHeaders,
+  handleCorsPreflight,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "@/lib/server/cors";
+import {
   formatGeminiError,
   GEMINI_DECISION_MODEL,
-  getGeminiClients,
+  withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
 import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
@@ -13,6 +19,10 @@ const rerankRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 30,
 });
+
+export function OPTIONS(request: NextRequest) {
+  return handleCorsPreflight(request);
+}
 
 interface CandidateInput {
   id: number;
@@ -60,18 +70,27 @@ function sanitizeCandidate(raw: unknown): CandidateInput | null {
  * Returns calibrated probability-weighted rerank scores without generating any text tokens.
  */
 export async function POST(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
   const rate = rerankRateLimiter.check(getClientIp(request.headers));
   if (!rate.allowed) {
-    return NextResponse.json(
-      { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before reranking again.` },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+    return applyCorsHeaders(
+      request,
+      NextResponse.json(
+        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before reranking again.` },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      )
     );
   }
   const startedAt = Date.now();
   try {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || !Array.isArray(body.candidates)) {
-      return NextResponse.json({ error: "Missing candidates array." }, { status: 400 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: "Missing candidates array." }, { status: 400 })
+      );
     }
 
     const candidates = body.candidates
@@ -80,7 +99,10 @@ export async function POST(request: NextRequest) {
       .filter((c): c is CandidateInput => c !== null);
 
     if (candidates.length === 0) {
-      return NextResponse.json({ error: "No valid movie candidates supplied." }, { status: 400 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: "No valid movie candidates supplied." }, { status: 400 })
+      );
     }
 
     const personaSummary =
@@ -150,12 +172,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const { decisionsAi } = getGeminiClients();
-    const res = await decisionsAi.decisions.create({
-      model: GEMINI_DECISION_MODEL,
-      input: inputText,
-      questions,
-    });
+    const res = await withGeminiKeyFailover(
+      "ranking",
+      (decisionsAi) =>
+        decisionsAi.decisions.create({
+          model: GEMINI_DECISION_MODEL,
+          input: inputText,
+          questions,
+        }),
+      { apiVersion: "v1beta" }
+    );
 
     const answers = (res.answers ?? {}) as Record<
       string,
@@ -214,15 +240,21 @@ export async function POST(request: NextRequest) {
       })
       .sort((a, b) => b.combinedScore - a.combinedScore || a.id - b.id);
 
-    return NextResponse.json({
-      model: GEMINI_DECISION_MODEL,
-      ranked,
-      orderedIds: ranked.map((r) => r.id),
-      latencyMs: Date.now() - startedAt,
-      usage: res.usage ?? null,
-    });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({
+        model: GEMINI_DECISION_MODEL,
+        ranked,
+        orderedIds: ranked.map((r) => r.id),
+        latencyMs: Date.now() - startedAt,
+        usage: res.usage ?? null,
+      })
+    );
   } catch (err) {
     const formatted = formatGeminiError(err);
-    return NextResponse.json({ error: formatted.message }, { status: formatted.status });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+    );
   }
 }

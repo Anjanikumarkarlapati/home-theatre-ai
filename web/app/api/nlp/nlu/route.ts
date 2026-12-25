@@ -6,14 +6,30 @@ import {
   type NluConstraints,
 } from "@/lib/nlpTypes";
 import {
+  applyCorsHeaders,
+  handleCorsPreflight,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "@/lib/server/cors";
+import {
   formatGeminiError,
   GEMINI_TEXT_MODEL,
-  getGeminiClients,
   MAX_QUERY_CHARS,
+  withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
+import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const nluRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+});
+
+export function OPTIONS(request: NextRequest) {
+  return handleCorsPreflight(request);
+}
 
 const NLU_RESPONSE_SCHEMA = {
   type: "object",
@@ -139,17 +155,36 @@ const NLU_SYSTEM_INSTRUCTION =
   "- Keep cleanedQuery concise and helpful for catalog matching.";
 
 export async function POST(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
+  const rate = nluRateLimiter.check(getClientIp(request.headers));
+  if (!rate.allowed) {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json(
+        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before searching again.` },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      )
+    );
+  }
   const startedAt = Date.now();
   try {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || typeof body.query !== "string") {
-      return NextResponse.json({ error: "Missing search query." }, { status: 400 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: "Missing search query." }, { status: 400 })
+      );
     }
     const query = body.query.trim();
     if (!query || query.length > MAX_QUERY_CHARS) {
-      return NextResponse.json(
-        { error: `Query must be between 1 and ${MAX_QUERY_CHARS} characters.` },
-        { status: 400 }
+      return applyCorsHeaders(
+        request,
+        NextResponse.json(
+          { error: `Query must be between 1 and ${MAX_QUERY_CHARS} characters.` },
+          { status: 400 }
+        )
       );
     }
 
@@ -179,21 +214,22 @@ export async function POST(request: NextRequest) {
           : "")
       : "\nActive previous search constraints: none (this is a fresh search).";
 
-    const { ai } = getGeminiClients();
-    const interaction = await ai.interactions.create({
-      model: GEMINI_TEXT_MODEL,
-      system_instruction: NLU_SYSTEM_INSTRUCTION,
-      input: `User query: "${query}"${contextBlock}`,
-      generation_config: {
-        thinking_level: "minimal",
-      },
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: NLU_RESPONSE_SCHEMA,
-      },
-      store: false,
-    });
+    const interaction = await withGeminiKeyFailover("interactive", (ai) =>
+      ai.interactions.create({
+        model: GEMINI_TEXT_MODEL,
+        system_instruction: NLU_SYSTEM_INSTRUCTION,
+        input: `User query: "${query}"${contextBlock}`,
+        generation_config: {
+          thinking_level: "minimal",
+        },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: NLU_RESPONSE_SCHEMA,
+        },
+        store: false,
+      })
+    );
 
     const jsonText = (interaction.output_text ?? "").trim();
     let parsedRaw: unknown = null;
@@ -210,14 +246,20 @@ export async function POST(request: NextRequest) {
 
     const mergedConstraints = mergeNluConstraints(previousConstraints, nlu);
 
-    return NextResponse.json({
-      nlu,
-      mergedConstraints,
-      latencyMs: Date.now() - startedAt,
-      model: GEMINI_TEXT_MODEL,
-    });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({
+        nlu,
+        mergedConstraints,
+        latencyMs: Date.now() - startedAt,
+        model: GEMINI_TEXT_MODEL,
+      })
+    );
   } catch (err) {
     const formatted = formatGeminiError(err);
-    return NextResponse.json({ error: formatted.message }, { status: formatted.status });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+    );
   }
 }

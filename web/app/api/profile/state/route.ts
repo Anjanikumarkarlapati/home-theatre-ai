@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  applyCorsHeaders,
+  handleCorsPreflight,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "@/lib/server/cors";
 import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 import {
   ensureGoogleProfileRow,
@@ -22,79 +28,111 @@ const SECURITY_HEADERS = {
   Vary: "Origin",
 } as const;
 
-function errorResponse(status: number, message: string, extraHeaders?: Record<string, string>) {
-  return NextResponse.json(
-    { error: message },
-    {
-      status,
-      headers: {
-        ...SECURITY_HEADERS,
-        ...(extraHeaders || {}),
-      },
-    }
+function errorResponse(
+  request: NextRequest,
+  status: number,
+  message: string,
+  extraHeaders?: Record<string, string>
+) {
+  return applyCorsHeaders(
+    request,
+    NextResponse.json(
+      { error: message },
+      {
+        status,
+        headers: {
+          ...SECURITY_HEADERS,
+          ...(extraHeaders || {}),
+        },
+      }
+    )
   );
 }
 
+export function OPTIONS(request: NextRequest) {
+  return handleCorsPreflight(request);
+}
+
 export async function GET(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
   const rate = stateRateLimiter.check(getClientIp(request.headers));
   if (!rate.allowed) {
-    return errorResponse(429, "Rate limit reached. Please retry shortly.", {
+    return errorResponse(request, 429, "Rate limit reached. Please retry shortly.", {
       "Retry-After": String(rate.retryAfterSec),
     });
   }
 
   const identity = await verifyNeonAuthBearerToken(request.headers.get("authorization"));
   if (!identity) {
-    return errorResponse(401, "Valid Google session token required.");
+    return errorResponse(request, 401, "Valid Google session token required.");
   }
 
   try {
     const profileId = await ensureGoogleProfileRow(identity);
     const state = await readCentralProfileState(profileId);
-    return NextResponse.json(state, { status: 200, headers: SECURITY_HEADERS });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json(state, { status: 200, headers: SECURITY_HEADERS })
+    );
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
         ? (err as { status: number }).status
         : 500;
-    return errorResponse(status, status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not load profile state.");
+    return errorResponse(
+      request,
+      status,
+      status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not load profile state."
+    );
   }
 }
 
 export async function PUT(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
   const rate = stateRateLimiter.check(getClientIp(request.headers));
   if (!rate.allowed) {
-    return errorResponse(429, "Rate limit reached. Please retry shortly.", {
+    return errorResponse(request, 429, "Rate limit reached. Please retry shortly.", {
       "Retry-After": String(rate.retryAfterSec),
     });
   }
 
   const identity = await verifyNeonAuthBearerToken(request.headers.get("authorization"));
   if (!identity) {
-    return errorResponse(401, "Valid Google session token required.");
+    return errorResponse(request, 401, "Valid Google session token required.");
   }
 
   let rawBody: unknown;
   try {
     const text = await request.text();
     if (text.length > 512 * 1024) {
-      return errorResponse(413, "Profile state payload is too large.");
+      return errorResponse(request, 413, "Profile state payload is too large.");
     }
     rawBody = text ? JSON.parse(text) : {};
   } catch {
-    return errorResponse(400, "Invalid JSON payload.");
+    return errorResponse(request, 400, "Invalid JSON payload.");
   }
 
   try {
     const profileId = await ensureGoogleProfileRow(identity);
     const sanitized = sanitizeProfileStatePayload(rawBody);
     const updated = await mergeCentralProfileState(profileId, sanitized);
-    return NextResponse.json(updated, { status: 200, headers: SECURITY_HEADERS });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json(updated, { status: 200, headers: SECURITY_HEADERS })
+    );
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
         ? (err as { status: number }).status
         : 500;
-    return errorResponse(status, status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not save profile state.");
+    return errorResponse(
+      request,
+      status,
+      status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not save profile state."
+    );
   }
 }

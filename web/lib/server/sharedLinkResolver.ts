@@ -11,13 +11,19 @@
  * - Graceful degradation when `GEMINI_API_KEY` is absent (returns `tier: "pending"` + clear reason, never HTTP 500).
  */
 
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import {
   ALLOWED_SHARE_HOSTS,
   classifySourcePlatform,
   type SharePlatform,
   type VisionMovieExtraction,
 } from "../shareMatcher";
-import { GEMINI_TEXT_MODEL, getGeminiClients } from "./geminiServer";
+import {
+  GEMINI_TEXT_MODEL,
+  hasAnyGeminiKey,
+  withGeminiKeyFailover,
+} from "./geminiServer";
 import { createRateLimiter } from "./rateLimit";
 
 export const MAX_HTML_BYTES = 300 * 1024; // 300 KB
@@ -181,6 +187,164 @@ export function isAllowedOEmbedUrl(rawUrl: string): boolean {
   const parsed = parseSafeHttpsUrl(rawUrl);
   if (!parsed) return false;
   return ALLOWED_OEMBED_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+export type DnsLookupLike = (
+  hostname: string,
+  options: { all: true; verbatim?: boolean }
+) => Promise<Array<{ address: string; family: number }>>;
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((p) => Number.parseInt(p, 10));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0) return true; // 0.0.0.0/8 (this-host)
+  if (a === 10) return true; // 10.0.0.0/8 (RFC1918)
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a === 127) return true; // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF protocol)
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC1918)
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmarking)
+  if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+  return false;
+}
+
+function expandIpv6ToHextets(ip: string): number[] | null {
+  const cleaned = ip.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] || "";
+  if (!cleaned) return null;
+
+  // Normalize trailing dotted IPv4 inside IPv6 (e.g. ::ffff:127.0.0.1)
+  let ipv6Part = cleaned;
+  const lastColon = cleaned.lastIndexOf(":");
+  if (lastColon !== -1 && cleaned.includes(".")) {
+    const tail = cleaned.slice(lastColon + 1);
+    if (isIP(tail) !== 4) return null;
+    const octets = tail.split(".").map((n) => Number.parseInt(n, 10));
+    const h1 = ((octets[0] << 8) | octets[1]).toString(16);
+    const h2 = ((octets[2] << 8) | octets[3]).toString(16);
+    ipv6Part = `${cleaned.slice(0, lastColon + 1)}${h1}:${h2}`;
+  }
+
+  const halves = ipv6Part.split("::");
+  if (halves.length > 2) return null;
+
+  const parseGroups = (seg: string): number[] | null => {
+    if (!seg) return [];
+    const groups = seg.split(":");
+    const out: number[] = [];
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+
+  const left = parseGroups(halves[0]);
+  if (!left) return null;
+
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+
+  const right = parseGroups(halves[1] || "");
+  if (!right) return null;
+  const fillCount = 8 - left.length - right.length;
+  if (fillCount < 1) return null;
+  return [...left, ...new Array<number>(fillCount).fill(0), ...right];
+}
+
+/**
+ * Returns true if the IP address is loopback, private, link-local, metadata,
+ * multicast, unspecified, reserved, IPv4-mapped private IPv6, or unparseable (fail-closed).
+ */
+export function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = String(rawIp || "").trim().replace(/^\[|\]$/g, "").split("%")[0] || "";
+  const version = isIP(ip);
+  if (version === 4) {
+    return isPrivateOrReservedIpv4(ip);
+  }
+  if (version === 6) {
+    const hextets = expandIpv6ToHextets(ip);
+    if (!hextets) return true;
+
+    const allZeroPrefix = hextets.slice(0, 5).every((h) => h === 0);
+    // Unspecified (::) or Loopback (::1)
+    if (allZeroPrefix && hextets[5] === 0 && hextets[6] === 0 && (hextets[7] === 0 || hextets[7] === 1)) {
+      return true;
+    }
+    // IPv4-mapped IPv6 (::ffff:0:0/96)
+    if (allZeroPrefix && hextets[5] === 0xffff) {
+      const a = (hextets[6] >> 8) & 0xff;
+      const b = hextets[6] & 0xff;
+      const c = (hextets[7] >> 8) & 0xff;
+      const d = hextets[7] & 0xff;
+      return isPrivateOrReservedIpv4(`${a}.${b}.${c}.${d}`);
+    }
+    // IPv4-compatible IPv6 (::0:0/96)
+    if (allZeroPrefix && hextets[5] === 0) {
+      return true;
+    }
+    // NAT64 well-known prefix (64:ff9b::/96)
+    if (
+      hextets[0] === 0x0064 &&
+      hextets[1] === 0xff9b &&
+      hextets.slice(2, 6).every((h) => h === 0)
+    ) {
+      return true;
+    }
+    // 6to4 (2002::/16)
+    if (hextets[0] === 0x2002) {
+      return true;
+    }
+    // Unique local addresses (fc00::/7)
+    if ((hextets[0] & 0xfe00) === 0xfc00) {
+      return true;
+    }
+    // Link-local unicast (fe80::/10)
+    if ((hextets[0] & 0xffc0) === 0xfe80) {
+      return true;
+    }
+    // Multicast (ff00::/8)
+    if ((hextets[0] & 0xff00) === 0xff00) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Resolves `hostname` via `dns.promises.lookup({ all: true })` and rejects
+ * any private, loopback, link-local, metadata, or reserved IP before outbound fetch.
+ */
+export async function assertPublicDns(
+  hostname: string,
+  lookupImpl?: DnsLookupLike
+): Promise<void> {
+  const cleanHost = hostname.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  if (!cleanHost) {
+    throw new Error("Blocked empty outbound hostname.");
+  }
+  if (isIP(cleanHost) !== 0) {
+    if (isPrivateOrReservedIp(cleanHost)) {
+      throw new Error("Blocked private or reserved IP address.");
+    }
+    return;
+  }
+  const resolver = lookupImpl ?? (dnsLookup as unknown as DnsLookupLike);
+  const records = await resolver(cleanHost, { all: true, verbatim: true });
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new Error("Could not resolve hostname to a public IP address.");
+  }
+  for (const record of records) {
+    if (!record?.address || isPrivateOrReservedIp(record.address)) {
+      throw new Error("Blocked outbound fetch resolving to a private or reserved IP address.");
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +529,7 @@ export async function fetchWithSafeRedirects(
     maxBytes?: number;
     timeoutMs?: number;
     fetchImpl?: FetchLike;
+    dnsLookupImpl?: DnsLookupLike;
   }
 ): Promise<{ bytes: Uint8Array; contentType: string; finalUrl: string; status: number } | null> {
   if (!allowlistFn(initialUrl)) {
@@ -372,11 +537,16 @@ export async function fetchWithSafeRedirects(
   }
 
   const fetchFn = options?.fetchImpl ?? fetch;
+  const shouldCheckDns = Boolean(options?.dnsLookupImpl) || !options?.fetchImpl;
   const maxBytes = options?.maxBytes ?? MAX_HTML_BYTES;
   const timeoutMs = options?.timeoutMs ?? FETCH_TIMEOUT_MS;
 
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (shouldCheckDns) {
+      const targetHost = new URL(currentUrl).hostname;
+      await assertPublicDns(targetHost, options?.dnsLookupImpl);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -734,8 +904,7 @@ export async function identifyMovieFromImageWithGemini(params: {
   contextHint?: string;
   aiClient?: GeminiInteractionsClientLike;
 }): Promise<VisionCallResult> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!params.aiClient && !apiKey) {
+  if (!params.aiClient && !hasAnyGeminiKey()) {
     return {
       ok: false,
       missingGeminiKey: true,
@@ -745,12 +914,11 @@ export async function identifyMovieFromImageWithGemini(params: {
   }
 
   try {
-    const ai = params.aiClient ?? (getGeminiClients().ai as unknown as GeminiInteractionsClientLike);
     const contextText = params.contextHint?.trim()
       ? `Context hint (URL/host/note): ${params.contextHint.trim().slice(0, 240)}`
       : "No text caption was available; inspect only the visual content.";
 
-    const interaction = await ai.interactions.create({
+    const requestPayload = {
       model: GEMINI_TEXT_MODEL,
       system_instruction: [
         "You identify movies or TV shows shown in social media video thumbnails, posters, or screenshots (Indian cinema including Telugu/Hindi/Malayalam/Tamil/Kannada as well as international/English films).",
@@ -778,7 +946,13 @@ export async function identifyMovieFromImageWithGemini(params: {
         schema: VISION_MOVIE_SCHEMA,
       },
       store: false,
-    });
+    };
+
+    const interaction = params.aiClient
+      ? await params.aiClient.interactions.create(requestPayload)
+      : await withGeminiKeyFailover("ranking", (ai) =>
+          (ai as unknown as GeminiInteractionsClientLike).interactions.create(requestPayload)
+        );
 
     const rawText = (interaction.output_text || "").trim();
     if (!rawText) {
@@ -965,7 +1139,7 @@ export async function resolveSharedLinkServer(params: {
 
   // Signal #3: Thumbnail Vision fallback (Instagram Reel og:image-only case)
   if (og.image && isAllowedThumbnailUrl(og.image)) {
-    const apiKeyPresent = Boolean(params.aiClient || process.env.GEMINI_API_KEY?.trim());
+    const apiKeyPresent = Boolean(params.aiClient || hasAnyGeminiKey());
     if (!apiKeyPresent) {
       return {
         ok: true,

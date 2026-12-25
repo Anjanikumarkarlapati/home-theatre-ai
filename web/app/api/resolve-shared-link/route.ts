@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractAndValidateSharePayload } from "@/lib/shareMatcher";
+import {
+  applyCorsHeaders,
+  handleCorsPreflight,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "@/lib/server/cors";
 import { getClientIp } from "@/lib/server/rateLimit";
 import {
   checkSharedLinkRateLimit,
@@ -10,22 +16,32 @@ import {
 
 export const runtime = "nodejs";
 
+export function OPTIONS(req: NextRequest) {
+  return handleCorsPreflight(req);
+}
+
 export async function POST(req: NextRequest) {
+  if (!isAllowedOrigin(req)) {
+    return rejectDisallowedOrigin(req);
+  }
   try {
     const rate = checkSharedLinkRateLimit(getClientIp(req.headers));
     if (!rate.allowed) {
-      return NextResponse.json(
-        {
-          ok: false,
-          mode: "pending",
-          tier: "pending",
-          source: "no_public_signals",
-          reason: `Rate limit reached. Please wait ${rate.retryAfterSec}s before resolving more links.`,
-        },
-        {
-          status: 429,
-          headers: { "Retry-After": String(rate.retryAfterSec) },
-        }
+      return applyCorsHeaders(
+        req,
+        NextResponse.json(
+          {
+            ok: false,
+            mode: "pending",
+            tier: "pending",
+            source: "no_public_signals",
+            reason: `Rate limit reached. Please wait ${rate.retryAfterSec}s before resolving more links.`,
+          },
+          {
+            status: 429,
+            headers: { "Retry-After": String(rate.retryAfterSec) },
+          }
+        )
       );
     }
 
@@ -42,15 +58,18 @@ export async function POST(req: NextRequest) {
     // Screenshot fallback mode (from Pending Share Inbox upload / paste)
     if (body?.mode === "screenshot") {
       if (typeof body.imageBase64 !== "string" || !body.imageBase64.trim()) {
-        return NextResponse.json(
-          {
-            ok: false,
-            mode: "pending",
-            tier: "pending",
-            source: "no_public_signals",
-            reason: "Please attach or paste a screenshot image.",
-          },
-          { status: 400 }
+        return applyCorsHeaders(
+          req,
+          NextResponse.json(
+            {
+              ok: false,
+              mode: "pending",
+              tier: "pending",
+              source: "no_public_signals",
+              reason: "Please attach or paste a screenshot image.",
+            },
+            { status: 400 }
+          )
         );
       }
 
@@ -64,7 +83,7 @@ export async function POST(req: NextRequest) {
         note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
       });
 
-      return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+      return applyCorsHeaders(req, NextResponse.json(result, { status: result.ok ? 200 : 400 }));
     }
 
     // Shared social link resolution mode (OG tags + YouTube/X oEmbed + Instagram og:image Vision)
@@ -75,17 +94,20 @@ export async function POST(req: NextRequest) {
     });
 
     if (!validated.ok || !isAllowedShareTargetUrl(validated.url)) {
-      return NextResponse.json(
-        {
-          ok: false,
-          mode: "pending",
-          tier: "pending",
-          source: "no_public_signals",
-          reason:
-            validated.error ||
-            "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, and TikTok are supported.",
-        },
-        { status: 400 }
+      return applyCorsHeaders(
+        req,
+        NextResponse.json(
+          {
+            ok: false,
+            mode: "pending",
+            tier: "pending",
+            source: "no_public_signals",
+            reason:
+              validated.error ||
+              "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, and TikTok are supported.",
+          },
+          { status: 400 }
+        )
       );
     }
 
@@ -94,18 +116,21 @@ export async function POST(req: NextRequest) {
       note: typeof body?.note === "string" ? body.note.slice(0, 200) : undefined,
     });
 
-    return NextResponse.json(result, { status: 200 });
+    return applyCorsHeaders(req, NextResponse.json(result, { status: 200 }));
   } catch {
-    return NextResponse.json(
-      {
-        ok: true,
-        mode: "pending",
-        tier: "pending",
-        source: "no_public_signals",
-        reason:
-          "Could not resolve this link right now. Saved to Pending Share Inbox — upload a screenshot or type a movie clue.",
-      },
-      { status: 200 }
+    return applyCorsHeaders(
+      req,
+      NextResponse.json(
+        {
+          ok: true,
+          mode: "pending",
+          tier: "pending",
+          source: "no_public_signals",
+          reason:
+            "Could not resolve this link right now. Saved to Pending Share Inbox — upload a screenshot or type a movie clue.",
+        },
+        { status: 200 }
+      )
     );
   }
 }

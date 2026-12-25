@@ -2,14 +2,30 @@ import { NextRequest, NextResponse } from "next/server";
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "@/lib/outlierDetector";
 import type { NlgMovieContext, NluConstraints } from "@/lib/nlpTypes";
 import {
+  applyCorsHeaders,
+  handleCorsPreflight,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "@/lib/server/cors";
+import {
   formatGeminiError,
   GEMINI_TEXT_MODEL,
-  getGeminiClients,
   MAX_QUERY_CHARS,
+  withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
+import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const nlgRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+});
+
+export function OPTIONS(request: NextRequest) {
+  return handleCorsPreflight(request);
+}
 
 const NLG_SYSTEM_INSTRUCTION =
   "You are Home Theatre AI's editorial movie concierge. Answer the user's movie search in 2 concise, natural sentences (maximum 60 words).\n" +
@@ -56,17 +72,36 @@ function sanitizeMovieContextList(raw: unknown, maxItems: number): NlgMovieConte
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
+  const rate = nlgRateLimiter.check(getClientIp(request.headers));
+  if (!rate.allowed) {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json(
+        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before retrying.` },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      )
+    );
+  }
   const startedAt = Date.now();
   try {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || typeof body.query !== "string") {
-      return NextResponse.json({ error: "Missing search query." }, { status: 400 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: "Missing search query." }, { status: 400 })
+      );
     }
     const query = body.query.trim();
     if (!query || query.length > MAX_QUERY_CHARS) {
-      return NextResponse.json(
-        { error: `Query must be between 1 and ${MAX_QUERY_CHARS} characters.` },
-        { status: 400 }
+      return applyCorsHeaders(
+        request,
+        NextResponse.json(
+          { error: `Query must be between 1 and ${MAX_QUERY_CHARS} characters.` },
+          { status: 400 }
+        )
       );
     }
 
@@ -98,35 +133,40 @@ export async function POST(request: NextRequest) {
       `Top direct catalog matches: ${JSON.stringify(matches)}\n` +
       `Nearby catalog matches: ${JSON.stringify(nearbyMatches)}`;
 
-    const { ai } = getGeminiClients();
-
     if (!wantStream) {
-      const interaction = await ai.interactions.create({
+      const interaction = await withGeminiKeyFailover("interactive", (ai) =>
+        ai.interactions.create({
+          model: GEMINI_TEXT_MODEL,
+          system_instruction: NLG_SYSTEM_INSTRUCTION,
+          input: prompt,
+          generation_config: {
+            thinking_level: "minimal",
+          },
+          store: false,
+        })
+      );
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({
+          reply: (interaction.output_text ?? "").trim(),
+          latencyMs: Date.now() - startedAt,
+          model: GEMINI_TEXT_MODEL,
+        })
+      );
+    }
+
+    const stream = await withGeminiKeyFailover("interactive", (ai) =>
+      ai.interactions.create({
         model: GEMINI_TEXT_MODEL,
         system_instruction: NLG_SYSTEM_INSTRUCTION,
         input: prompt,
         generation_config: {
           thinking_level: "minimal",
         },
+        stream: true,
         store: false,
-      });
-      return NextResponse.json({
-        reply: (interaction.output_text ?? "").trim(),
-        latencyMs: Date.now() - startedAt,
-        model: GEMINI_TEXT_MODEL,
-      });
-    }
-
-    const stream = await ai.interactions.create({
-      model: GEMINI_TEXT_MODEL,
-      system_instruction: NLG_SYSTEM_INSTRUCTION,
-      input: prompt,
-      generation_config: {
-        thinking_level: "minimal",
-      },
-      stream: true,
-      store: false,
-    });
+      })
+    );
 
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
@@ -154,16 +194,22 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return new Response(readable, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      },
-    });
+    return applyCorsHeaders(
+      request,
+      new Response(readable, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      })
+    );
   } catch (err) {
     const formatted = formatGeminiError(err);
-    return NextResponse.json({ error: formatted.message }, { status: formatted.status });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+    );
   }
 }

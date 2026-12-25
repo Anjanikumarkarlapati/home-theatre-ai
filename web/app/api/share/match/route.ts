@@ -6,14 +6,30 @@ import {
   extractAndValidateSharePayload,
 } from "@/lib/shareMatcher";
 import {
+  applyCorsHeaders,
+  handleCorsPreflight,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "@/lib/server/cors";
+import {
   formatGeminiError,
   GEMINI_DECISION_MODEL,
   GEMINI_TEXT_MODEL,
-  getGeminiClients,
+  withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
+import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const shareMatchRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+});
+
+export function OPTIONS(request: NextRequest) {
+  return handleCorsPreflight(request);
+}
 
 const MOVIE_REFERENCE_NOUL_THRESHOLD = 0.55;
 
@@ -59,11 +75,27 @@ const EXTRACT_SCHEMA = {
  *   Gemini Decisions API binary `is_movie_reference` (`noul`) gate before calibrating catalog candidates.
  */
 export async function POST(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
+  const rate = shareMatchRateLimiter.check(getClientIp(request.headers));
+  if (!rate.allowed) {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json(
+        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before matching more links.` },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      )
+    );
+  }
   const startedAt = Date.now();
   try {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) {
-      return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: "Invalid request body." }, { status: 400 })
+      );
     }
 
     const validated = extractAndValidateSharePayload({
@@ -72,7 +104,10 @@ export async function POST(request: NextRequest) {
       url: typeof body.url === "string" ? body.url : "",
     });
     if (!validated.ok) {
-      return NextResponse.json({ error: validated.error }, { status: 400 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: validated.error }, { status: 400 })
+      );
     }
 
     const userNote = typeof body.note === "string" ? body.note.trim().slice(0, 300) : "";
@@ -101,54 +136,60 @@ export async function POST(request: NextRequest) {
 
     // Bare link with zero text/caption/note cannot be scraped; route straight to pending inbox
     if (!combinedClue) {
-      return NextResponse.json({
-        tier: "pending",
-        extractedTitles: [],
-        extractedClues: "",
-        verifiedMatchId: null,
-        confidence: 0,
-        reason:
-          "No caption or title text was included in this share link. Saved to Pending Share Inbox so you can add a clue or search.",
-        latencyMs: Date.now() - startedAt,
-      });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({
+          tier: "pending",
+          extractedTitles: [],
+          extractedClues: "",
+          verifiedMatchId: null,
+          confidence: 0,
+          reason:
+            "No caption or title text was included in this share link. Saved to Pending Share Inbox so you can add a clue or search.",
+          latencyMs: Date.now() - startedAt,
+        })
+      );
     }
 
     // Fast deterministic non-movie Reel/Short rejection before invoking Gemini
     const nonMoviePrecheck = assessNonMovieReelRisk(validated, userNote || undefined);
     if (nonMoviePrecheck.isNonMovie) {
-      return NextResponse.json({
-        tier: "rejected_non_movie",
-        extractedTitles: [],
-        extractedClues: "",
-        verifiedMatchId: null,
-        confidence: 0,
-        reason:
-          nonMoviePrecheck.reason ||
-          "No movie reference detected in this Instagram Reel or short-form clip.",
-        latencyMs: Date.now() - startedAt,
-      });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({
+          tier: "rejected_non_movie",
+          extractedTitles: [],
+          extractedClues: "",
+          verifiedMatchId: null,
+          confidence: 0,
+          reason:
+            nonMoviePrecheck.reason ||
+            "No movie reference detected in this Instagram Reel or short-form clip.",
+          latencyMs: Date.now() - startedAt,
+        })
+      );
     }
 
-    const { ai, decisionsAi } = getGeminiClients();
-
     // Step 1: Extract candidate movie title(s) & verify movie intent using gemini-helium
-    const extractRes = await ai.interactions.create({
-      model: GEMINI_TEXT_MODEL,
-      system_instruction:
-        "You inspect user-shared social post text/captions (Instagram Reels/Posts, X/Twitter, YouTube) and extract specific movie references. " +
-        "Set isMovieReference=false and candidateTitles=[] for generic Instagram Reels, viral clips, memes, recipes, dance videos, workouts, vlogs, news, sports, or posts with no clear film reference. " +
-        "Never guess random movies. Return strict JSON.",
-      input:
-        `Shared platform: ${validated.sourcePlatform}${validated.isShortFormUrl ? " (short-form Reel/Short)" : ""}\n` +
-        `Shared text/caption: "${combinedClue}"`,
-      generation_config: { thinking_level: "minimal" },
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: EXTRACT_SCHEMA,
-      },
-      store: false,
-    });
+    const extractRes = await withGeminiKeyFailover("interactive", (ai) =>
+      ai.interactions.create({
+        model: GEMINI_TEXT_MODEL,
+        system_instruction:
+          "You inspect user-shared social post text/captions (Instagram Reels/Posts, X/Twitter, YouTube) and extract specific movie references. " +
+          "Set isMovieReference=false and candidateTitles=[] for generic Instagram Reels, viral clips, memes, recipes, dance videos, workouts, vlogs, news, sports, or posts with no clear film reference. " +
+          "Never guess random movies. Return strict JSON.",
+        input:
+          `Shared platform: ${validated.sourcePlatform}${validated.isShortFormUrl ? " (short-form Reel/Short)" : ""}\n` +
+          `Shared text/caption: "${combinedClue}"`,
+        generation_config: { thinking_level: "minimal" },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: EXTRACT_SCHEMA,
+        },
+        store: false,
+      })
+    );
 
     let extractedIsMovie = true;
     let extractedTitles: string[] = [];
@@ -176,17 +217,20 @@ export async function POST(request: NextRequest) {
     }
 
     if (!extractedIsMovie && extractedTitles.length === 0 && !userNote) {
-      return NextResponse.json({
-        model: GEMINI_TEXT_MODEL,
-        tier: "rejected_non_movie",
-        extractedTitles: [],
-        extractedClues: "",
-        verifiedMatchId: null,
-        confidence: 0,
-        reason:
-          "This shared Reel or post does not appear to reference a specific movie. Add a movie title clue if you meant a specific film.",
-        latencyMs: Date.now() - startedAt,
-      });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({
+          model: GEMINI_TEXT_MODEL,
+          tier: "rejected_non_movie",
+          extractedTitles: [],
+          extractedClues: "",
+          verifiedMatchId: null,
+          confidence: 0,
+          reason:
+            "This shared Reel or post does not appear to reference a specific movie. Add a movie title clue if you meant a specific film.",
+          latencyMs: Date.now() - startedAt,
+        })
+      );
     }
 
     // Step 2: Optional TMDB search lookup (server-side only if TMDB_API_KEY env var is present)
@@ -278,15 +322,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const decisionRes = await decisionsAi.decisions.create({
-      model: GEMINI_DECISION_MODEL,
-      input:
-        `Shared Platform: ${validated.sourcePlatform}${validated.isShortFormUrl ? " (short-form Reel/Short)" : ""}\n` +
-        `Shared Social Text: "${combinedClue}"\n` +
-        `Extracted Movie Clues: ${extractedTitles.join(", ") || extractedClues || "none"}\n\n` +
-        (candidateLines ? `Catalog Candidates:\n${candidateLines}` : "Catalog Candidates: none"),
-      questions,
-    });
+    const decisionRes = await withGeminiKeyFailover(
+      "ranking",
+      (decisionsAi) =>
+        decisionsAi.decisions.create({
+          model: GEMINI_DECISION_MODEL,
+          input:
+            `Shared Platform: ${validated.sourcePlatform}${validated.isShortFormUrl ? " (short-form Reel/Short)" : ""}\n` +
+            `Shared Social Text: "${combinedClue}"\n` +
+            `Extracted Movie Clues: ${extractedTitles.join(", ") || extractedClues || "none"}\n\n` +
+            (candidateLines ? `Catalog Candidates:\n${candidateLines}` : "Catalog Candidates: none"),
+          questions,
+        }),
+      { apiVersion: "v1beta" }
+    );
 
     const answers = (decisionRes.answers ?? {}) as Record<
       string,
@@ -305,17 +354,20 @@ export async function POST(request: NextRequest) {
 
     // Hard reject non-movie Reels/posts when calibrated probability falls below gate
     if (isMovieReferenceProb < MOVIE_REFERENCE_NOUL_THRESHOLD) {
-      return NextResponse.json({
-        model: GEMINI_DECISION_MODEL,
-        tier: "rejected_non_movie",
-        extractedTitles: [],
-        extractedClues: "",
-        verifiedMatchId: null,
-        confidence: Number(isMovieReferenceProb.toFixed(3)),
-        reason:
-          "No movie reference detected in this shared Reel or post. Paste a specific movie title clue if it recommends a film.",
-        latencyMs: Date.now() - startedAt,
-      });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({
+          model: GEMINI_DECISION_MODEL,
+          tier: "rejected_non_movie",
+          extractedTitles: [],
+          extractedClues: "",
+          verifiedMatchId: null,
+          confidence: Number(isMovieReferenceProb.toFixed(3)),
+          reason:
+            "No movie reference detected in this shared Reel or post. Paste a specific movie title clue if it recommends a film.",
+          latencyMs: Date.now() - startedAt,
+        })
+      );
     }
 
     const pickAns = answers["pick"];
@@ -337,19 +389,25 @@ export async function POST(request: NextRequest) {
           ? "confirm"
           : "pending";
 
-    return NextResponse.json({
-      model: GEMINI_DECISION_MODEL,
-      tier,
-      extractedTitles,
-      extractedClues,
-      verifiedMatchId,
-      confidence: calibratedConfidence,
-      isMovieReferenceProb: Number(isMovieReferenceProb.toFixed(3)),
-      tmdbSuggestions,
-      latencyMs: Date.now() - startedAt,
-    });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({
+        model: GEMINI_DECISION_MODEL,
+        tier,
+        extractedTitles,
+        extractedClues,
+        verifiedMatchId,
+        confidence: calibratedConfidence,
+        isMovieReferenceProb: Number(isMovieReferenceProb.toFixed(3)),
+        tmdbSuggestions,
+        latencyMs: Date.now() - startedAt,
+      })
+    );
   } catch (err) {
     const formatted = formatGeminiError(err);
-    return NextResponse.json({ error: formatted.message }, { status: formatted.status });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+    );
   }
 }

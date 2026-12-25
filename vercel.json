@@ -46,8 +46,8 @@
       "source": "/api/(.*)",
       "headers": [
         {
-          "key": "Access-Control-Allow-Origin",
-          "value": "https://home-theatre-ai.vercel.app"
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
         },
         {
           "key": "Access-Control-Allow-Methods",
@@ -56,6 +56,10 @@
         {
           "key": "Access-Control-Allow-Headers",
           "value": "Authorization, Content-Type, X-Requested-With"
+        },
+        {
+          "key": "Access-Control-Expose-Headers",
+          "value": "Retry-After"
         },
         {
           "key": "Vary",

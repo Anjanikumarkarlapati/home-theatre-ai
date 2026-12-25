@@ -84,7 +84,7 @@ export async function transcribeAudioViaApi(
 
   let res: Response;
   try {
-    res = await fetch(apiUrl("/api/nlp/transcribe"), {
+    res = await fetch(apiUrl("/api/nlp/transcribe/"), {
       method: "POST",
       ...corsFetchInit(),
       body: formData,
@@ -111,7 +111,7 @@ export async function parseQueryNluViaApi(
   },
   signal?: AbortSignal
 ): Promise<NluApiResponse> {
-  const res = await fetch(apiUrl("/api/nlp/nlu"), {
+  const res = await fetch(apiUrl("/api/nlp/nlu/"), {
     method: "POST",
     ...corsFetchInit(),
     headers: { "Content-Type": "application/json" },
@@ -198,7 +198,7 @@ export async function streamNlgReplyViaApi(
   },
   signal?: AbortSignal
 ): Promise<string> {
-  const res = await fetch(apiUrl("/api/nlp/nlg"), {
+  const res = await fetch(apiUrl("/api/nlp/nlg/"), {
     method: "POST",
     ...corsFetchInit(),
     headers: { "Content-Type": "application/json" },
@@ -276,7 +276,7 @@ export async function synthesizeSpeechViaApi(
   options?: { language?: string; voice?: string },
   signal?: AbortSignal
 ): Promise<TtsApiResponse> {
-  const res = await fetch(apiUrl("/api/nlp/tts"), {
+  const res = await fetch(apiUrl("/api/nlp/tts/"), {
     method: "POST",
     ...corsFetchInit(),
     headers: { "Content-Type": "application/json" },

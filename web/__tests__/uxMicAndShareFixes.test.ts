@@ -181,8 +181,8 @@ describe("Cross-origin Vercel API base routing for GitHub Pages", () => {
     delete process.env.NEXT_PUBLIC_VERCEL_API_URL;
     expect(getWebApiBase()).toBe(DEFAULT_VERCEL_API_URL);
     expect(isCrossOriginWebApi()).toBe(true);
-    expect(getWebApiUrl("/api/nlp/transcribe")).toBe(
-      `${DEFAULT_VERCEL_API_URL}/api/nlp/transcribe`
+    expect(getWebApiUrl("/api/nlp/transcribe/")).toBe(
+      `${DEFAULT_VERCEL_API_URL}/api/nlp/transcribe/`
     );
 
     process.env.NEXT_PUBLIC_VERCEL_API_URL = "https://home-theatre-preview.vercel.app/";
@@ -198,7 +198,7 @@ describe("Cross-origin Vercel API base routing for GitHub Pages", () => {
     };
     expect(getWebApiBase()).toBe("");
     expect(isCrossOriginWebApi()).toBe(false);
-    expect(getWebApiUrl("/api/nlp/transcribe")).toContain("/api/nlp/transcribe");
+    expect(getWebApiUrl("/api/nlp/transcribe/")).toContain("/api/nlp/transcribe/");
   });
 });
 

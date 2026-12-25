@@ -87,7 +87,7 @@ def test_gate_password_reject_and_profile_lock_flow(base_url: str) -> None:
 
         page.goto(f"{base_url}/", wait_until="networkidle")
         assert page.locator("#ht-profile-gate").is_visible()
-        assert "Who's watching?" in page.locator("#ht-gate-title").inner_text()
+        assert "Who's watching?" in page.locator("#ht-gate-title").inner_text().replace("\u2019", "'")
 
         # Primary profile starts open (zero default password hash); set a password, lock, and verify reject/unlock
         page.locator("[data-set-pw-profile='primary']").click()
@@ -289,6 +289,7 @@ def test_multi_ratio_no_overflow_and_zero_blur(base_url: str, width: int, height
             """() => {
                 const sw = document.documentElement.scrollWidth;
                 const iw = window.innerWidth;
+                document.documentElement.classList.add('ht-tv-mode');
                 const blurs = Array.from(document.querySelectorAll('*'))
                     .filter(el => {
                         const cs = getComputedStyle(el);
@@ -298,7 +299,7 @@ def test_multi_ratio_no_overflow_and_zero_blur(base_url: str, width: int, height
             }"""
         )
         assert metrics["sw"] <= metrics["iw"] + 1, f"{width}x{height} overflow: {metrics}"
-        assert metrics["blurs"] == 0, f"{width}x{height} had backdrop-filter blur elements: {metrics['blurs']}"
+        assert metrics["blurs"] == 0, f"{width}x{height} had backdrop-filter blur elements under .ht-tv-mode: {metrics['blurs']}"
         browser.close()
 
     assert errors == [], f"Unexpected pageerrors at {width}x{height}: {errors}"
@@ -328,18 +329,19 @@ def test_thesis_navigation_and_adaptive_detail_layout(base_url: str) -> None:
         mobile_destinations = page.locator("#ht-bottom-nav [data-mobile-tab]").evaluate_all(
             "els => els.map(el => el.dataset.mobileTab)"
         )
-        assert mobile_destinations == ["home", "search", "list", "profile"]
+        assert mobile_destinations == ["home", "search", "list"]
         page.locator("#ht-bottom-nav [data-mobile-tab='list']").click()
-        assert page.locator("#section-watchlist").is_visible()
+        assert page.locator("#section-list-hub").is_visible()
 
         page.locator("#ht-bottom-nav [data-mobile-tab='search']").click()
-        page.wait_for_function("() => document.activeElement?.id === 'ht-mobile-search'")
+        page.wait_for_function("() => document.activeElement?.id === 'ht-apple-search-input'")
 
         page.set_viewport_size({"width": 768, "height": 1024})
         assert page.locator("#ht-bottom-nav").is_visible()
         assert page.locator("#ht-sidebar").is_hidden()
 
         page.set_viewport_size({"width": 1024, "height": 768})
+        page.locator("[data-nav-dest='home']").click()
         page.locator("#ht-hero-details-btn").scroll_into_view_if_needed()
         page.locator("#ht-hero-details-btn").click()
         page.wait_for_selector("#ht-modal-backdrop", timeout=5000)

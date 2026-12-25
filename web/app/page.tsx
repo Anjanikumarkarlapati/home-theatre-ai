@@ -1589,8 +1589,10 @@ export default function HomePage() {
     setSelectedMovie(null);
     const targetId = lastFocusedCardRef.current;
     if (targetId !== null && Number.isInteger(targetId) && typeof window !== "undefined") {
+      const selector = `[data-movie-id="${targetId}"]`;
+      document.querySelector<HTMLElement>(selector)?.focus();
       window.requestAnimationFrame(() => {
-        const el = document.querySelector<HTMLElement>(`[data-movie-id="${targetId}"]`);
+        const el = document.querySelector<HTMLElement>(selector);
         el?.focus();
       });
     }

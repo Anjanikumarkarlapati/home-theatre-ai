@@ -486,6 +486,7 @@ export function ProfileGate({
                   <button
                     type="button"
                     data-profile-id={p.id}
+                    aria-label={p.name}
                     onClick={() => handleSelectProfile(p)}
                     onPointerEnter={avatarParallax.onPointerEnter}
                     onPointerMove={avatarParallax.onPointerMove}
@@ -493,6 +494,7 @@ export function ProfileGate({
                     className="ht-avatar-card group relative flex flex-col items-center justify-center rounded-full shadow-[0_16px_38px_rgba(0,0,0,0.68)] ring-1 ring-white/15"
                   >
                     {renderProfileAvatar(p, idx)}
+                    <span className="sr-only">{p.name}</span>
                   </button>
                   <div className="mt-4 flex flex-col items-center">
                     <span className="text-base font-semibold text-white sm:text-lg">{p.name}</span>

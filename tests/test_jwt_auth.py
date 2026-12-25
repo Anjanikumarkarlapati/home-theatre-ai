@@ -103,7 +103,7 @@ def test_csrf_fails_closed_without_origin_in_production(monkeypatch: pytest.Monk
     assert res.headers.get("x-content-type-options") == "nosniff"
     assert res.headers.get("x-frame-options") == "DENY"
     assert res.headers.get("cache-control") == "no-store"
-    assert "max-age=31536000" in (res.headers.get("strict-transport-security") or "")
+    assert "max-age=63072000; includeSubDomains; preload" in (res.headers.get("strict-transport-security") or "")
 
 
 def test_bounded_rate_limiter_enforces_429_and_evicts_old_keys() -> None:

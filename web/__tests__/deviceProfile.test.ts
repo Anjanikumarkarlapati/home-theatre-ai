@@ -5,6 +5,7 @@ import {
   parseTvQueryOverride,
   parseTvQueryTriState,
 } from "../lib/deviceProfile";
+import { detectDevicePlatform, getPlatformCapabilities } from "../lib/platformAdapter";
 
 describe("deviceProfile multi-ecosystem detection & voiceMode routing", () => {
   it("classifies Smart TV ecosystems and routes voice through phone_remote", () => {
@@ -161,5 +162,20 @@ describe("deviceProfile multi-ecosystem detection & voiceMode routing", () => {
     expect(isDedicatedTvRemoteKeyEvent("Unidentified", 461)).toBe(true); // webOS Back
     expect(isDedicatedTvRemoteKeyEvent("ArrowDown", 40)).toBe(false); // Normal desktop arrow shouldn't false-trigger
     expect(isDedicatedTvRemoteKeyEvent("Enter", 13)).toBe(false);
+  });
+
+  it("keeps platformAdapter in parity across Roku, VIDAA, consoles, HarmonyOS, and iPadOS desktop UA", () => {
+    expect(detectDevicePlatform("Roku/DVP-12.5")).toBe("roku_tv");
+    expect(getPlatformCapabilities({ userAgent: "Roku/DVP-12.5" }).isTenFootTv).toBe(true);
+    expect(detectDevicePlatform("Mozilla/5.0 (Linux; VIDAA 6.0; Hisense)")).toBe("vidaa_tv");
+    expect(detectDevicePlatform("Mozilla/5.0 (PlayStation 5/8.0)")).toBe("smart_tv");
+    expect(getPlatformCapabilities({ userAgent: "Mozilla/5.0 (Xbox; Xbox One)" }).isTenFootTv).toBe(true);
+    expect(detectDevicePlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", { maxTouchPoints: 5 })).toBe("ios");
+    expect(getPlatformCapabilities({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 5 }).recommendedShareFlow).toBe("ios_shortcut_or_native");
+    expect(detectDevicePlatform("Mozilla/5.0 (Linux; HarmonyOS 4.0; HUAWEI)")).toBe("android");
+
+    const surface = detectDeviceProfile("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", 1440, 960, { maxTouchPoints: 10 });
+    expect(surface.isTouch).toBe(true);
+    expect(surface.voiceMode).toBe("built_in_mic");
   });
 });

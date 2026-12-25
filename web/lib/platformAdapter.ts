@@ -18,6 +18,9 @@ export type DevicePlatform =
   | "webos"
   | "fire_tv"
   | "tvos"
+  | "roku_tv"
+  | "vidaa_tv"
+  | "smart_tv"
   | "desktop"
   | "web";
 
@@ -33,32 +36,51 @@ export interface PlatformCapabilities {
   recommendedShareFlow: ShareEntryFlow;
 }
 
-export function detectDevicePlatform(userAgent?: string): DevicePlatform {
+export function detectDevicePlatform(
+  userAgent?: string,
+  opts?: { maxTouchPoints?: number }
+): DevicePlatform {
   const ua = (
     userAgent ??
     (typeof navigator !== "undefined" ? navigator.userAgent : "")
   ).toLowerCase();
+  const maxTouchPoints =
+    opts?.maxTouchPoints ??
+    (typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0);
 
   if (!ua) return "web";
-  if (ua.includes("tizen") || ua.includes("smart-tv") || ua.includes("samsungbrowser") && ua.includes("tv")) {
+  if (ua.includes("tizen") || (ua.includes("samsungbrowser") && ua.includes("tv")) || ua.includes("maple")) {
     return "tizen";
   }
-  if (ua.includes("webos") || ua.includes("web0s") || ua.includes("netcast")) {
+  if (ua.includes("webos") || ua.includes("web0s") || ua.includes("netcast") || ua.includes("lgtv")) {
     return "webos";
   }
-  if (ua.includes("aft") || ua.includes("firetv") || ua.includes("vegaos") || ua.includes("silk") && ua.includes("tv")) {
+  if (ua.includes("aft") || ua.includes("firetv") || ua.includes("fire tv") || ua.includes("vegaos") || (ua.includes("silk") && ua.includes("tv"))) {
     return "fire_tv";
   }
-  if (ua.includes("appletv") || ua.includes("tvos")) {
+  if (ua.includes("appletv") || ua.includes("apple tv") || ua.includes("tvos")) {
     return "tvos";
   }
-  if (ua.includes("android") && (ua.includes("tv") || ua.includes("googletv") || ua.includes("bravia") || ua.includes("shield"))) {
+  if (ua.includes("roku")) {
+    return "roku_tv";
+  }
+  if (ua.includes("vidaa") || ua.includes("hisense")) {
+    return "vidaa_tv";
+  }
+  if (
+    /android.*tv|androidtv|googletv|chromecast|bravia|shield|mibox|mi\s*box|mitv|oneplus\s*tv|realmetv|vu\s*tv|tcl.*android/.test(
+      ua
+    )
+  ) {
     return "android_tv";
   }
-  if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod")) {
+  if (/smart-tv|smarttv|hbbtv|vizio|smartcast|vewd|opera\s*tv|playstation|xbox|settopbox|\bstb\b/.test(ua)) {
+    return "smart_tv";
+  }
+  if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod") || (ua.includes("macintosh") && maxTouchPoints > 1)) {
     return "ios";
   }
-  if (ua.includes("android")) {
+  if (ua.includes("android") || ua.includes("harmonyos")) {
     return "android";
   }
   if (ua.includes("windows") || ua.includes("macintosh") || ua.includes("linux") || ua.includes("cros")) {
@@ -71,14 +93,18 @@ export function getPlatformCapabilities(opts?: {
   userAgent?: string;
   hasNavigatorShare?: boolean;
   hasBroadcastChannel?: boolean;
+  maxTouchPoints?: number;
 }): PlatformCapabilities {
-  const platform = detectDevicePlatform(opts?.userAgent);
+  const platform = detectDevicePlatform(opts?.userAgent, { maxTouchPoints: opts?.maxTouchPoints });
   const isTenFootTv =
     platform === "android_tv" ||
     platform === "tizen" ||
     platform === "webos" ||
     platform === "fire_tv" ||
-    platform === "tvos";
+    platform === "tvos" ||
+    platform === "roku_tv" ||
+    platform === "vidaa_tv" ||
+    platform === "smart_tv";
   const isMobile = platform === "ios" || platform === "android";
 
   const supportsWebShareApi =

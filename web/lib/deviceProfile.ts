@@ -245,7 +245,7 @@ export function detectDeviceProfile(
   }
 
   if (isTv && ecosystem === "unknown") {
-    ecosystem = opts.hasAndroidBridge ? "android-tv" : "android-tv";
+    ecosystem = opts.hasAndroidBridge ? "android-tv" : "smart-tv";
     label = opts.hasAndroidBridge ? "Android TV" : "Smart TV Mode";
   }
 
@@ -310,6 +310,7 @@ export function detectDeviceProfile(
   const isTouch =
     !isTv &&
     (Boolean(opts.pointerCoarse) ||
+      maxTouchPoints > 0 ||
       formFactor === "mobile" ||
       formFactor === "tablet" ||
       formFactor === "foldable" ||

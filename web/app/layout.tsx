@@ -12,6 +12,11 @@ export const metadata: Metadata = {
     title: "HomeTheatre",
     statusBarStyle: "black-translucent",
   },
+  formatDetection: {
+    telephone: false,
+    address: false,
+    email: false,
+  },
   icons: {
     icon: [
       { url: `${basePath}/logo.svg`, type: "image/svg+xml" },
@@ -26,6 +31,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: "#141414",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({

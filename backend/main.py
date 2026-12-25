@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from backend.config import get_settings
+from backend.config import DEFAULT_CORS_ORIGINS, get_settings
 from backend.routers import assistant, auth, catalog, events, health, nlp, profiles, recommendations
 
 logger = logging.getLogger("home_theatre_api")
@@ -92,9 +92,10 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if is_dev else None,
     )
     app.add_middleware(RequestBodyLimitMiddleware)
+    cors_origins = list(cfg.cors_origins) if cfg.cors_origins else list(DEFAULT_CORS_ORIGINS)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=cfg.cors_origins,
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Requested-With"],

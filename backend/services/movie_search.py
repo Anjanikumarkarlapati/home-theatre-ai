@@ -683,6 +683,106 @@ def search_tmdb_internet(
         return [], False
 
 
+def hybrid_search_catalog(
+    conn: Any,
+    query: str,
+    *,
+    profile_id: str | None = None,
+    lang: str | None = None,
+    limit: int = 20,
+    excluded_ids: set[int] | None = None,
+) -> dict[str, Any]:
+    """Run Postgres ``search_tsv`` lexical + pgvector ``halfvec(768)`` hybrid search via RRF."""
+    from backend.services.hybrid_rag import (
+        AgenticSelfCritic,
+        compute_user_taste_centroid,
+        retrieve_hybrid_candidates,
+    )
+
+    cleaned_query = strip_control_chars(str(query or "")).strip()[:200]
+    lang_scope = (lang or "all").strip().lower()
+    if lang_scope not in ("all", "te", "hi", "en"):
+        lang_scope = "all"
+    capped_limit = max(1, min(int(limit), 50))
+
+    disliked_ids: set[int] = set(excluded_ids or ())
+    centroid = None
+    if profile_id:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SAVEPOINT sp_hybrid_search_centroid")
+                try:
+                    centroid = compute_user_taste_centroid(conn, profile_id)
+                    cur.execute("RELEASE SAVEPOINT sp_hybrid_search_centroid")
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_search_centroid")
+                    cur.execute("RELEASE SAVEPOINT sp_hybrid_search_centroid")
+                    centroid = None
+        except Exception:
+            centroid = None
+
+        if excluded_ids is None:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT sp_hybrid_search_dislikes")
+                    try:
+                        cur.execute(
+                            """
+                            SELECT tmdb_id FROM public.profile_movie_lists
+                            WHERE profile_id = %s AND list_type IN ('dislike', 'ignored')
+                            UNION
+                            SELECT tmdb_id FROM public.profile_ratings
+                            WHERE profile_id = %s AND stars <= 2
+                            """,
+                            (profile_id, profile_id),
+                        )
+                        for row in cur.fetchall():
+                            mid = row.get("tmdb_id") if isinstance(row, dict) else row[0]
+                            if mid:
+                                disliked_ids.add(int(mid))
+                        cur.execute("RELEASE SAVEPOINT sp_hybrid_search_dislikes")
+                    except Exception:
+                        cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_search_dislikes")
+                        cur.execute("RELEASE SAVEPOINT sp_hybrid_search_dislikes")
+            except Exception as exc:
+                logger.warning("Hybrid search dislike lookup skipped (%s).", type(exc).__name__)
+
+    try:
+        candidates = retrieve_hybrid_candidates(
+            conn,
+            query_text=cleaned_query,
+            query_embedding=centroid,
+            lang_scope=lang_scope,
+            excluded_ids=sorted(disliked_ids),
+            top_k=min(50, capped_limit * 2),
+        )
+    except Exception as exc:
+        logger.warning("Hybrid catalog search fallback (%s).", type(exc).__name__)
+        return {
+            "query": cleaned_query,
+            "lang": lang_scope,
+            "has_taste_centroid": centroid is not None,
+            "count": 0,
+            "items": [],
+        }
+
+    valid_ids = {int(c["tmdb_id"]) for c in candidates}
+    items = AgenticSelfCritic.verify_and_filter(
+        candidates,
+        valid_catalog_ids=valid_ids,
+        disliked_ids=disliked_ids,
+        lang_scope=lang_scope,
+        top_k=capped_limit,
+    )
+    return {
+        "query": cleaned_query,
+        "lang": lang_scope,
+        "has_taste_centroid": centroid is not None,
+        "count": len(items),
+        "items": items,
+    }
+
+
 def run_smart_movie_search(
     query: str,
     catalog: list[dict[str, Any]],
@@ -692,8 +792,10 @@ def run_smart_movie_search(
     use_llm: bool = True,
     use_internet: bool = True,
     bypass_cache: bool = False,
+    conn: Any | None = None,
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
-    """Full-database case-insensitive + fuzzy + Gemini LLM + TMDB internet movie search."""
+    """Full-database case-insensitive + fuzzy + hybrid search_tsv/vector + Gemini LLM + TMDB internet movie search."""
     cleaned_query = strip_control_chars(str(query or "")).strip()[:200]
     norm_q = normalize_search_text(cleaned_query)
     if not norm_q:
@@ -714,7 +816,7 @@ def run_smart_movie_search(
 
     lang_key = re.sub(r"[^a-z0-9-]", "", (lang or "all").strip().lower())[:12] or "all"
     cache_key = f"smart_search:{lang_key}:{int(use_llm)}:{int(use_internet)}:{norm_q}"
-    if not bypass_cache:
+    if not bypass_cache and conn is None:
         cached = app_cache.get_json(cache_key)
         if isinstance(cached, dict) and "found" in cached:
             cached["cache_hit"] = True
@@ -724,6 +826,34 @@ def run_smart_movie_search(
     local_items, did_you_mean, top_score = search_full_catalog(
         cleaned_query, catalog, lang=lang, limit=limit, source_tag="catalog"
     )
+    # 1b. Optional Postgres hybrid search_tsv + pgvector enrichment when DB conn is available
+    if conn is not None and top_score < _STRONG_MATCH_THRESHOLD:
+        hybrid_res = hybrid_search_catalog(
+            conn,
+            cleaned_query,
+            profile_id=profile_id,
+            lang=lang,
+            limit=limit,
+        )
+        seen_local = {int(it["tmdb_id"]) for it in local_items}
+        for hit in hybrid_res.get("items") or []:
+            hid = int(hit.get("tmdb_id") or 0)
+            if hid <= 0 or hid in seen_local:
+                continue
+            seen_local.add(hid)
+            rrf = _safe_finite(hit.get("rrf_score"))
+            local_items.append(
+                _item_to_search_dict(
+                    hit,
+                    source="catalog",
+                    score=min(74.0, max(35.0, rrf * 2000.0)),
+                    reason="Hybrid search match",
+                )
+            )
+            if len(local_items) >= limit:
+                break
+        if local_items and top_score < _MIN_MATCH_THRESHOLD:
+            top_score = max(top_score, float(local_items[0].get("match_score") or 0.0))
     llm_used = False
     internet_used = False
     identified_titles: list[str] = []

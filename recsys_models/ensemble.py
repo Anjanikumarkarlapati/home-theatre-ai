@@ -48,6 +48,7 @@ from .gbdt_ranker import (
 from .muse_agent import compute_muse_discoveries
 from .sasrec_transformer import SASRecModel
 from .sequential_rnn import LSTMSequenceModel
+from .state_store import validate_model_state
 from .two_tower_ncf import TwoTowerNCFModel
 
 __all__ = ["DEFAULT_LATENCY_BUDGET_MS", "MODEL_VERSION", "PersonalRecSysPipeline", "run_ablation"]
@@ -109,14 +110,27 @@ class PersonalRecSysPipeline:
             },
         }
 
+    def load_cached_state(
+        self,
+        state: Mapping[str, Any] | None,
+        *,
+        expected_version: str | None = MODEL_VERSION,
+    ) -> bool:
+        """Validate and hydrate cached JSONB bandit weights without running ``.fit()``."""
+        if not isinstance(state, Mapping):
+            return False
+        target_version = expected_version if expected_version is not None else str(state.get("model_version") or MODEL_VERSION)
+        validated = validate_model_state(state, expected_version=target_version)
+        if validated is None:
+            return False
+        loaded = self.linucb.load_state(validated)
+        if loaded:
+            self._hydrated_model_version = validated["model_version"]
+        return loaded
+
     def load_model_state(self, payload: Mapping[str, Any]) -> bool:
         """Hydrate online bandit state from safe JSONB row (never unpickles arbitrary objects)."""
-        if not isinstance(payload, Mapping):
-            return False
-        loaded = self.linucb.load_state(payload)
-        if loaded:
-            self._hydrated_model_version = str(payload.get("model_version") or MODEL_VERSION)
-        return loaded
+        return self.load_cached_state(payload, expected_version=None)
 
     def _stage0_fast_signals(
         self,

@@ -50,17 +50,37 @@ def _vec_literal(vec: list[float] | np.ndarray) -> str:
     return "[" + ",".join(f"{float(x):.6f}" for x in arr) + "]"
 
 
+def _load_gemini_key_pool(dotenv: dict[str, str]) -> list[str]:
+    """Load deduplicated Gemini keys in task order (GEMINI_API_KEY_2 primary for embeddings)."""
+    candidates = [
+        os.getenv("GEMINI_API_KEY_2", ""),
+        dotenv.get("GEMINI_API_KEY_2", ""),
+        os.getenv("GEMINI_API_KEY_1", ""),
+        dotenv.get("GEMINI_API_KEY_1", ""),
+        os.getenv("GEMINI_API_KEY", ""),
+        dotenv.get("GEMINI_API_KEY", ""),
+    ]
+    pool: list[str] = []
+    for raw in candidates:
+        key = raw.strip()
+        if key and key not in pool:
+            pool.append(key)
+    return pool
+
+
 def main() -> int:
     dotenv = _load_dotenv_vars()
     db_url = os.getenv("DATABASE_URL") or dotenv.get("DATABASE_URL", "")
-    gemini_key = os.getenv("GEMINI_API_KEY") or dotenv.get("GEMINI_API_KEY", "")
+    key_pool = _load_gemini_key_pool(dotenv)
     if not db_url:
         print("ERROR: DATABASE_URL not found.", file=sys.stderr)
         return 1
-    if not gemini_key:
-        print("ERROR: GEMINI_API_KEY not found.", file=sys.stderr)
+    if not key_pool:
+        print("ERROR: No GEMINI_API_KEY(_1/_2) found.", file=sys.stderr)
         return 1
-    os.environ["GEMINI_API_KEY"] = gemini_key
+    active_key_idx = 0
+    os.environ["GEMINI_API_KEY"] = key_pool[active_key_idx]
+    print(f"GEMINI_KEY_POOL_SIZE={len(key_pool)} ACTIVE_SLOT={active_key_idx + 1}", flush=True)
 
     cache_path = ROOT / ".embedding_cache.json"
     cache = _load_cache(cache_path)
@@ -123,15 +143,24 @@ def main() -> int:
                 chunk_texts = texts_to_embed[i : i + batch_size]
                 chunk_hashes = hashes_to_embed[i : i + batch_size]
                 vecs = None
-                for attempt in range(5):
+                max_attempts = max(5, len(key_pool) * 3)
+                for attempt in range(max_attempts):
                     try:
+                        os.environ["GEMINI_API_KEY"] = key_pool[active_key_idx]
                         vecs = _embed_gemini_batch(chunk_texts, dims=DEFAULT_DIMS, model=DEFAULT_PROVIDER)
                         break
                     except Exception as exc:
-                        if "429" in str(exc) and attempt < 4:
-                            wait_s = 12 * (attempt + 1)
-                            print(f"RATE_LIMIT_429 attempt={attempt+1} sleep={wait_s}s", flush=True)
-                            time.sleep(wait_s)
+                        if "429" in str(exc) and attempt < max_attempts - 1:
+                            # Round-robin to next key immediately when multiple keys are configured
+                            if len(key_pool) > 1:
+                                prev_idx = active_key_idx
+                                active_key_idx = (active_key_idx + 1) % len(key_pool)
+                                print(f"RATE_LIMIT_429 rotate_slot={prev_idx + 1}->{active_key_idx + 1} sleep=5s", flush=True)
+                                time.sleep(5)
+                            else:
+                                wait_s = 12 * (attempt + 1)
+                                print(f"RATE_LIMIT_429 attempt={attempt+1} sleep={wait_s}s", flush=True)
+                                time.sleep(wait_s)
                         else:
                             _save_cache(cache_path, cache)
                             raise

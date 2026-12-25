@@ -550,6 +550,7 @@ class ImpressionIn(_ApiModel):
     position: int = Field(..., ge=0, le=1000)
     tmdb_id: int = Field(..., ge=0, le=2_147_483_647, alias="tmdbId")
     score: float | None = None
+    propensity: float | None = Field(default=None, gt=0.0, le=1.0)
     model_version: str = Field(default="stage0-v1", max_length=40, alias="modelVersion")
     is_explore: bool = Field(default=False, alias="isExplore")
     clicked: bool = False
@@ -560,6 +561,14 @@ class ImpressionIn(_ApiModel):
     @classmethod
     def _finite_score(cls, v: float | None) -> float | None:
         return _validate_finite_float(v, field_name="score")
+
+    @field_validator("propensity")
+    @classmethod
+    def _finite_propensity(cls, v: float | None) -> float | None:
+        val = _validate_finite_float(v, field_name="propensity")
+        if val is not None and (val <= 0.0 or val > 1.0):
+            raise ValueError("propensity must satisfy 0 < propensity <= 1.")
+        return val
 
 
 class ImpressionBatchRequest(_ApiModel):

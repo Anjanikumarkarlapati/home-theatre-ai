@@ -64,6 +64,20 @@ def _normalize_auth_service_url(raw: str, env: str) -> str:
     return ""
 
 
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "https://anjanikumarkarlapati.github.io",
+    "https://home-theatre-ai.vercel.app",
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -88,14 +102,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        default_origins = (
-            "http://localhost:8000,http://127.0.0.1:8000,"
-            "http://localhost:3000,http://127.0.0.1:3000,"
-            "http://localhost:5173,http://127.0.0.1:5173,"
-            "http://localhost:4173,http://127.0.0.1:4173,"
-            "https://anjanikumarkarlapati.github.io,"
-            "https://home-theatre-ai.vercel.app"
-        )
+        default_origins = ",".join(DEFAULT_CORS_ORIGINS)
         env = os.getenv("HT_ENV", "local").strip().lower() or "local"
         raw_secret = os.getenv("HT_JWT_SECRET", "").strip()
 

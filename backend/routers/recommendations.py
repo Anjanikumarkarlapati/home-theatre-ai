@@ -20,7 +20,8 @@ from backend.auth_deps import (
     require_scope,
     retrain_rate_limiter,
 )
-from backend.db import get_conn, open_fresh_connection
+from backend.config import get_settings
+from backend.db import get_conn, open_fresh_connection as _default_open_fresh_connection
 from backend.recsys_runtime import (
     BASELINE_FALLBACK_VERSION,
     catalog_cache,
@@ -31,6 +32,16 @@ from backend.recsys_runtime import (
     retrain_triggers,
     train_profile_offline,
 )
+from backend.side_effects import persist_recommendations_async
+from backend.services.hybrid_rag import (
+    AgenticSelfCritic,
+    compute_user_taste_centroid,
+    retrieve_hybrid_candidates,
+)
+from recsys_models.state_store import load_model_state as store_load_model_state
+
+# Exposed at module scope so tests can monkeypatch background connection acquisition cleanly.
+open_fresh_connection = _default_open_fresh_connection
 from backend.schemas import (
     PROFILE_ID_PATTERN,
     SURFACE_PATTERN,
@@ -113,37 +124,13 @@ def _load_events(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> list[d
     return events
 
 
-def _load_model_state(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> dict[str, Any] | None:
-    """Load safe JSONB-serialized profile_model_state (zero pickle) with savepoint fallback."""
-    try:
-        cur.execute("SAVEPOINT sp_profile_model_state")
-        cur.execute(
-            """
-            SELECT model_version, ridge_w, linucb_a, linucb_b, updated_at
-            FROM public.profile_model_state
-            WHERE profile_id = %s
-            """,
-            (profile_id,),
-        )
-        row = cur.fetchone()
-        cur.execute("RELEASE SAVEPOINT sp_profile_model_state")
-    except psycopg.Error as exc:
-        logger.warning("Skipping profile_model_state load (%s): %s", exc.sqlstate, type(exc).__name__)
-        try:
-            cur.execute("ROLLBACK TO SAVEPOINT sp_profile_model_state")
-            cur.execute("RELEASE SAVEPOINT sp_profile_model_state")
-        except psycopg.Error:
-            pass
-        return None
-
-    if not row:
-        return None
-    return {
-        "model_version": str(row.get("model_version") or BASELINE_FALLBACK_VERSION),
-        "ridge_w": row.get("ridge_w") if isinstance(row.get("ridge_w"), list) else [],
-        "linucb_a": row.get("linucb_a") if isinstance(row.get("linucb_a"), list) else [],
-        "linucb_b": row.get("linucb_b") if isinstance(row.get("linucb_b"), list) else [],
-    }
+def _load_model_state(
+    cur: psycopg.Cursor[dict[str, Any]],
+    profile_id: str,
+    expected_version: str = "",
+) -> dict[str, Any] | None:
+    """Load validated JSONB profile_model_state via recsys_models.state_store (zero pickle)."""
+    return store_load_model_state(cur, profile_id, expected_version=expected_version)
 
 
 def _row_to_catalog_item(row: dict[str, Any]) -> dict[str, Any]:
@@ -369,14 +356,26 @@ def _normalize_muse_items(raw_muse: Any) -> list[MuseDiscoveryItem]:
 
 def _persist_recommendations_bg(
     profile_id: str,
-    items: list[RecommendationRankedItem],
+    items: list[RecommendationRankedItem] | list[dict[str, Any]],
     model_version: str,
     replace_existing: bool,
     surface: str = "home",
 ) -> None:
-    """Persist precomputed recommendations asynchronously using an independent pooled connection."""
+    """Persist precomputed recommendations asynchronously on a fresh connection (never request conn)."""
+    payload_items = [
+        item.model_dump() if hasattr(item, "model_dump") else dict(item) for item in items
+    ]
+    if open_fresh_connection is _default_open_fresh_connection:
+        persist_recommendations_async(
+            get_settings().database_url,
+            profile_id,
+            payload_items,
+            model_version,
+            replace_existing=replace_existing,
+            surface=surface,
+        )
+        return
     try:
-        payload_items = [item.model_dump() for item in items]
         with open_fresh_connection() as bg_conn:
             with bg_conn.cursor() as cur:
                 persist_precomputed_surface(
@@ -436,9 +435,12 @@ def _run_online_scoring(
     """Run online serving with train_models=False, 300ms budget, and Stage 0 fallback."""
     t0 = time.perf_counter()
     pipeline = _get_pipeline()
-    if model_state is not None and hasattr(pipeline, "load_model_state"):
+    if model_state is not None:
         try:
-            pipeline.load_model_state(model_state)
+            if hasattr(pipeline, "load_cached_state"):
+                pipeline.load_cached_state(model_state, expected_version=champion_version)
+            elif hasattr(pipeline, "load_model_state"):
+                pipeline.load_model_state(model_state)
         except Exception as exc:
             logger.warning("Failed to hydrate profile_model_state: %s", type(exc).__name__)
 
@@ -531,8 +533,8 @@ def get_precomputed_recommendations(
             )
 
         events = _load_events(cur, profile_id)
-        model_state = _load_model_state(cur, profile_id)
         champion_version = get_active_champion_version(cur)
+        model_state = _load_model_state(cur, profile_id, expected_version=champion_version)
         catalog, embeddings, _ = catalog_cache.get_or_load(
             cur,
             load_catalog_fn=_load_catalog,
@@ -631,8 +633,8 @@ def generate_recommendations(
                 )
 
         events = _load_events(cur, profile_id)
-        model_state = _load_model_state(cur, profile_id)
         champion_version = get_active_champion_version(cur)
+        model_state = _load_model_state(cur, profile_id, expected_version=champion_version)
         catalog, embeddings, _ = catalog_cache.get_or_load(
             cur,
             load_catalog_fn=_load_catalog,
@@ -788,6 +790,97 @@ def evaluate_and_sync_champion_route(
     )
 
 
+def _retrieve_concierge_hybrid_rag(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    profile_id: str,
+    query: str,
+    events: list[dict[str, Any]],
+    catalog: list[dict[str, Any]],
+    lang: str | None,
+    platform: str | None,
+    max_runtime: int | None,
+    top_k: int,
+) -> list[dict[str, Any]]:
+    """Run pgvector + lexical GIN FTS Hybrid RAG for concierge with safe fallback to []."""
+    disliked_ids: set[int] = set()
+    for ev in events:
+        etype = str(ev.get("event_type") or "").strip().lower()
+        mid = int(ev.get("tmdb_id") or 0)
+        val = ev.get("value")
+        if mid > 0 and (
+            etype in ("dislike", "ignore", "dismiss", "skip")
+            or (etype == "rate" and val is not None and float(val) <= 2.0)
+        ):
+            disliked_ids.add(mid)
+
+    centroid = None
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SAVEPOINT sp_concierge_centroid")
+            try:
+                centroid = compute_user_taste_centroid(conn, profile_id)
+                cur.execute("RELEASE SAVEPOINT sp_concierge_centroid")
+            except Exception:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_concierge_centroid")
+                cur.execute("RELEASE SAVEPOINT sp_concierge_centroid")
+                centroid = None
+    except Exception:
+        centroid = None
+
+    lang_scope = (lang or "all").strip().lower()
+    if lang_scope not in ("all", "te", "hi", "en"):
+        lang_scope = "all"
+
+    try:
+        raw_hits = retrieve_hybrid_candidates(
+            conn,
+            query_text=query,
+            query_embedding=centroid,
+            lang_scope=lang_scope,
+            excluded_ids=sorted(disliked_ids),
+            top_k=max(top_k * 2, 24),
+        )
+    except Exception as exc:
+        logger.warning("Concierge hybrid RAG fallback (%s)", type(exc).__name__)
+        return []
+
+    if not raw_hits:
+        return []
+
+    valid_ids = {int(c["tmdb_id"]) for c in catalog if int(c.get("tmdb_id") or 0) > 0}
+    if not valid_ids:
+        valid_ids = {int(c["tmdb_id"]) for c in raw_hits if int(c.get("tmdb_id") or 0) > 0}
+
+    verified = AgenticSelfCritic.verify_and_filter(
+        raw_hits,
+        valid_catalog_ids=valid_ids,
+        disliked_ids=disliked_ids,
+        lang_scope=lang_scope,
+        top_k=max(top_k * 2, 24),
+    )
+
+    if not platform and max_runtime is None:
+        return verified
+
+    by_id = {int(c["tmdb_id"]): c for c in catalog if int(c.get("tmdb_id") or 0) > 0}
+    plat_req = platform.strip().lower() if platform and platform.strip().upper() != "ALL" else ""
+    filtered: list[dict[str, Any]] = []
+    for hit in verified:
+        mid = int(hit["tmdb_id"])
+        cat_item = by_id.get(mid, {})
+        if plat_req:
+            plats = [str(p).lower() for p in (hit.get("platforms") or cat_item.get("platforms") or [])]
+            if not any(plat_req in p for p in plats):
+                continue
+        if max_runtime is not None:
+            rt = cat_item.get("runtime")
+            if isinstance(rt, (int, float)) and rt > int(max_runtime):
+                continue
+        filtered.append(hit)
+    return filtered
+
+
 @router.post(
     "/{profile_id}/concierge",
     response_model=ConciergeResponse,
@@ -812,14 +905,26 @@ def concierge_recommendations(
     with conn.cursor() as cur:
         _ensure_profile(cur, profile_id)
         events = _load_events(cur, profile_id)
-        model_state = _load_model_state(cur, profile_id)
         champion_version = get_active_champion_version(cur)
+        model_state = _load_model_state(cur, profile_id, expected_version=champion_version)
         catalog, embeddings, _ = catalog_cache.get_or_load(
             cur,
             load_catalog_fn=_load_catalog,
             load_embeddings_fn=_load_embeddings,
             use_embeddings=True,
         )
+
+    hybrid_hits = _retrieve_concierge_hybrid_rag(
+        conn,
+        profile_id=profile_id,
+        query=body.query,
+        events=events,
+        catalog=catalog,
+        lang=body.lang,
+        platform=body.platform,
+        max_runtime=body.max_runtime,
+        top_k=body.top_k,
+    )
 
     result = _run_online_scoring(
         profile_id=profile_id,
@@ -835,20 +940,63 @@ def concierge_recommendations(
         champion_version=champion_version,
     )
     items = _normalize_items(result.get("items"))
+    active_models = [str(m) for m in (result.get("active_models") or [])]
+    critique_trace = (
+        dict(result.get("critique_trace")) if isinstance(result.get("critique_trace"), dict) else {}
+    )
+
+    if hybrid_hits:
+        hybrid_by_id = {int(h["tmdb_id"]): h for h in hybrid_hits}
+        seen_ids: set[int] = set()
+        for item in items:
+            seen_ids.add(item.tmdb_id)
+            h = hybrid_by_id.get(item.tmdb_id)
+            if h is not None:
+                item.model_scores["hybrid_rrf"] = round(_safe_finite(h.get("rrf_score")), 6)
+                item.model_scores["hybrid_dense_sim"] = round(_safe_finite(h.get("dense_sim")), 4)
+                item.model_scores["hybrid_lexical_score"] = round(_safe_finite(h.get("lexical_score")), 4)
+
+        for h in hybrid_hits:
+            if len(items) >= body.top_k:
+                break
+            hid = int(h["tmdb_id"])
+            if hid in seen_ids:
+                continue
+            seen_ids.add(hid)
+            rrf = _safe_finite(h.get("rrf_score"))
+            norm_score = min(0.99, max(0.1, round(rrf * 25.0, 4)))
+            items.append(
+                RecommendationRankedItem(
+                    tmdb_id=hid,
+                    title=str(h.get("title") or "")[:200],
+                    score=norm_score,
+                    match_pct=int(round(norm_score * 100)),
+                    why="Matched via hybrid semantic & keyword search",
+                    anchor_tmdb_id=None,
+                    model_scores={
+                        "hybrid_rrf": round(rrf, 6),
+                        "hybrid_dense_sim": round(_safe_finite(h.get("dense_sim")), 4),
+                        "hybrid_lexical_score": round(_safe_finite(h.get("lexical_score")), 4),
+                    },
+                )
+            )
+        if "hybrid_rag_pgvector" not in active_models:
+            active_models.append("hybrid_rag_pgvector")
+        critique_trace["hybrid_rag_used"] = True
+        critique_trace["hybrid_rag_count"] = len(hybrid_hits)
+
     muse_discoveries = _normalize_muse_items(result.get("muse_discoveries"))
 
     return ConciergeResponse(
         profile_id=str(result.get("profile_id") or profile_id),
         model_version=str(result.get("model_version") or champion_version),
         cold_start_stage=str(result.get("cold_start_stage") or "cold"),
-        active_models=[str(m) for m in (result.get("active_models") or [])],
+        active_models=active_models,
         latency_ms=_safe_finite(result.get("latency_ms")),
         parsed_constraints=(
             result.get("parsed_constraints") if isinstance(result.get("parsed_constraints"), dict) else None
         ),
-        critique_trace=(
-            result.get("critique_trace") if isinstance(result.get("critique_trace"), dict) else None
-        ),
-        items=items,
+        critique_trace=critique_trace or None,
+        items=items[: body.top_k],
         muse_discoveries=muse_discoveries,
     )

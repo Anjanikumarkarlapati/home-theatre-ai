@@ -6,7 +6,7 @@
  * build or offline browser), callers cleanly keep the local ratings + Taste DNA ranking.
  */
 
-import { withBasePath } from "./apiClient";
+import { getWebApiUrl } from "./apiClient";
 import { getOriginalLanguage, isDubbedMovie } from "./artworkSegregation";
 import type { Movie, TasteModel } from "./types";
 
@@ -66,7 +66,7 @@ export async function rerankWithDecisionApi(params: {
 }): Promise<DecisionRerankResult | null> {
   if (params.movies.length < 2) return null;
   try {
-    const res = await fetch(withBasePath("/api/recs/decision-rerank/"), {
+    const res = await fetch(getWebApiUrl("/api/recs/decision-rerank/"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: params.signal,

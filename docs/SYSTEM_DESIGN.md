@@ -1,7 +1,7 @@
 # Home Theatre AI — Unified System Design
 
 **Last Updated:** 2026-12-25  
-**Codebase Baseline:** `42fe7e8` + direct `/api/profile/state` Neon sync, Neon Realtime, dual-key Gemini failover, and GitHub Pages → Vercel CORS bridge  
+**Codebase Baseline:** `5673503` (cross-device/ecosystem parity, `htmlparser2` v12, Neon L2 `shared_link_cache`, dual-key Gemini failover, GitHub Pages `build_type: "workflow"` → Vercel CORS bridge)  
 **Consolidated From:**
 - [ARCHITECTURE_PLAN.md](ARCHITECTURE_PLAN.md)
 - [DEEP_RESEARCH_AND_ROADMAP.md](DEEP_RESEARCH_AND_ROADMAP.md)
@@ -45,7 +45,7 @@ flowchart TD
 
     subgraph Data["Storage & Realtime Boundary"]
         Local["Browser localStorage\n(Guest ^guest[-_] ONLY)"]
-        Neon["Neon Postgres 17\n(migrations 007–011, Google accounts)"]
+        Neon["Neon Postgres 17\n(migrations 007–012, Google accounts + L2 link cache)"]
         NR["Neon Realtime (Optional / PG18+)\n(Ready once upgraded to PG18/19; RLS off)"]
     end
 
@@ -76,11 +76,12 @@ flowchart TD
 
 ## 2. Core Subsystems & Implemented Modules
 
-### 2.1 Universal Cross-Platform Adapter (`web/lib/platformAdapter.ts`)
-- Detects runtime across `ios`, `android`, `android_tv`, `tizen`, `webos`, `fire_tv`, `tvos`, `desktop`, and `web`.
+### 2.1 Universal Cross-Platform Adapter (`web/lib/platformAdapter.ts` + `web/lib/deviceProfile.ts`)
+- Detects runtime across `ios`, `android`, `android_tv`, `tizen`, `webos`, `fire_tv`, `tvos`, `roku_tv`, `vidaa_tv`, `smart_tv`, `desktop`, and `web` (including iPadOS desktop-mode UAs via `maxTouchPoints > 1`, HarmonyOS, PlayStation/Xbox consoles, Vizio/SmartCast, and 2-in-1 touch laptops like Surface/Yoga/Chromebook).
+- `web/app/layout.tsx` sets `colorScheme: "dark"` on `viewport` and `formatDetection: { telephone: false, address: false, email: false }`; `web/app/globals.css` adds landscape notch/Dynamic Island `env(safe-area-inset-left/right)` padding and `touch-action: manipulation` on interactive controls.
 - Exposes explicit capability flags (`isTenFootTv`, `isMobile`, `supportsWebShareApi`, `supportsWebShareTarget`, `supportsBroadcastChannel`, `recommendedShareFlow`).
 - Handles the Safari/WebKit Share Target gap explicitly: iOS routes to `ios_shortcut_or_native` (Apple Shortcuts or Capacitor v8+ Swift Share Extension with App Groups), Android routes to `web_share_target`, and desktop/TV route to `paste_or_qr`.
-- Pairs with `web/lib/spatialNav.ts` (Samsung Tizen `10009`, LG webOS `461`, Android TV `4`/`GoBack`, `Escape`, O(1) rail sibling movement, velocity-adaptive scrub cadence).
+- Pairs with `web/lib/spatialNav.ts` (Samsung Tizen `10009`, LG webOS `461`, Android TV `4`/`GoBack`, `Escape`, O(1) rail sibling movement, velocity-adaptive scrub cadence) and `web/lib/deviceProfile.ts` (overscan safe-zones, `.ht-tv-mode` zero-blur GPU guardrail, hardware/remote-key TV auto-sensing, `?tv=1`/`?tv=0` override, and `phone_remote` vs `built_in_mic` voice routing).
 
 ### 2.2 Offline & Multi-Device Sync (`web/public/sw.js` + `web/lib/hlcSync.ts`)
 - Service Worker `v2` (`ht-pwa-shell-v2`, `ht-pwa-data-v2`) serves `/data/*.json` split catalogs via **stale-while-revalidate** while bypassing `/api/*` and keeping network-first fallback for icons/manifest.
@@ -104,21 +105,25 @@ flowchart TD
 - **Meta oEmbed Reconciliation:** `fetchPlatformOEmbed()` calls `graph.facebook.com/v25.0/{instagram_oembed,oembed_post}` **only** when `META_OEMBED_TOKEN` (sent via `Authorization: Bearer` header) is set or `META_OEMBED_TOKENLESS=1` is explicitly enabled — avoiding unsolicited Graph API calls by default while keeping YouTube, X, TikTok, Threads, and Reddit open and tokenless. On any refusal it degrades cleanly to link-preview OG/JSON-LD + Gemini Vision + Pending Share Inbox.
 - **Security Invariants:** Strict HTTPS-only allowlists, no IP literals, per-hop DNS/private-IP SSRF guard (`assertPublicDns` / `isPrivateOrReservedIp`), manual redirect hop re-validation, `credentials: "omit"`, bounded response sizes (`300 KB` HTML / `4 MB` images), metadata-only L1+L2 caching, per-IP rate limiting, and non-fatal `tier: "pending"` degradation when `GEMINI_API_KEY` is absent.
 
-### 2.4 Direct `/api/profile/state` Neon Sync, Neon Realtime & Database Schema (`neon/migrations/007`–`011`)
+### 2.4 Direct `/api/profile/state` Neon Sync, Neon Realtime & Database Schema (`neon/migrations/007`–`012`)
 - `007_google_central_vs_local_guest.sql`: enforces Google identity uniqueness, `chk_profiles_no_guest_id`, `ignored` movie list type, `profile_in_progress`, and `profile_pending_shares`.
 - `008_share_history_and_daily_bedtime.sql`: adds `profile_share_history` (`url`, `source_host`, `tmdb_id`, `resolved_title`, `action IN ('auto_added', 'pending', 'removed')`) for Google accounts only.
-- `011` (`pending_shares` parity) & direct `/api/profile/state` route: Next.js API route verifies Neon Auth JWT (`401` if missing/invalid), blocks `^guest[-_]` IDs, and reads/writes profile state (`watchlist`, ratings, `in_progress`, `pending_shares`, `share_history`) directly against Neon Postgres with `Cache-Control: no-store`.
+- `011_pending_shares_parity.sql`: canonical `profile_pending_shares` columns + non-partial unique index `uq_profile_pending_shares_profile_url`.
+- `012_shared_link_cache.sql`: public metadata-only L2 cache (`public.shared_link_cache`, `idx_shared_link_cache_expires_at`, 24h TTL, RLS off, zero PII/image bytes) shared across Vercel serverless instances.
+- **Live Neon Snapshot (`winter-scene-97280118` / `br-tiny-forest-bivdwpkl`, PG 17, `aws-ap-southeast-1`):** `catalog_movies=1350` (`year<2000=0`, `is_dubbed=45`), `catalog_embeddings=1213/1350` (`89.9%`; `137` remaining after free-tier HTTP `429`), `profiles=3`, `shared_link_cache=1`.
+- Direct `/api/profile/state` route: Next.js API route verifies Neon Auth JWT (`401` if missing/invalid), blocks `^guest[-_]` IDs, and reads/writes profile state (`watchlist`, ratings, `in_progress`, `pending_shares`, `share_history`) directly against Neon Postgres with `Cache-Control: no-store`.
 - **Active Sync Architecture:** `/api/profile/state` (verified Neon Auth JWT) + client-side `hlcSync.ts` (HLC + LWW-Element-Set CRDT) + `BroadcastChannel` (0 ms same-origin tabs) is the active cross-device sync path.
-- **Neon Realtime (Ready once upgraded to PG 18/19):** Live Neon (`aws-ap-southeast-1`, PostgreSQL `17`) currently returns `HTTP 400: Neon Realtime requires PostgreSQL 18 or 19` on `enable_realtime`. All 18 `public` tables already have `rowsecurity = false`, so Neon Realtime can be enabled for allowed origins (`https://home-theatre-ai.vercel.app`, `https://anjanikumarkarlapati.github.io`) via `NEON_REALTIME_URL` and server-only `NEON_REALTIME_SECRET` immediately after a planned major upgrade to PG 18/19. Write authority remains gated through verified `/api/profile/state` requests.
+- **Neon Realtime (Ready once upgraded to PG 18/19):** Live Neon (`aws-ap-southeast-1`, PostgreSQL `17`) currently returns `HTTP 400: Neon Realtime requires PostgreSQL 18 or 19` on `enable_realtime`. All `public` tables already have `rowsecurity = false`, so Neon Realtime can be enabled for allowed origins (`https://home-theatre-ai.vercel.app`, `https://anjanikumarkarlapati.github.io`) via `NEON_REALTIME_URL` and server-only `NEON_REALTIME_SECRET` immediately after a planned major upgrade to PG 18/19. Write authority remains gated through verified `/api/profile/state` requests.
 
 ### 2.5 Dual-Key Gemini Task-Divided Failover & GitHub Pages → Vercel CORS Bridge
 - **Dual-Key Failover (`web/lib/server/geminiServer.ts`):**
   - `GEMINI_API_KEY_1` handles **interactive/voice** routes (`/api/nlp/nlu`, `/api/nlp/nlg`, `/api/nlp/tts`, `/api/nlp/transcribe`).
   - `GEMINI_API_KEY_2` handles **ranking/decisions/vision** routes (`/api/share/match`, `/api/recs/decision-rerank`).
   - `withGeminiKeyFailover()` retries once on the alternate key when the primary throws HTTP `429` or `503` (never logging key values). `/api/nlp/transcribe` adds a `gemini-3.8-flash` audio fallback if `gemini-3.5-transcribe` fails; on static export or network outage, `useGeminiVoiceMic.ts` falls back to browser `SpeechRecognition`.
-- **GitHub Pages → Vercel CORS Bridge (`web/lib/server/cors.ts`):**
-  - Static GitHub Pages builds inject `NEXT_PUBLIC_VERCEL_API_URL=https://home-theatre-ai.vercel.app` so off-origin clients call live Vercel `/api/*` routes directly while Vercel/localhost builds use same-origin relative paths.
-  - All 8 Next.js API routes enforce strict Origin allowlisting (`https://home-theatre-ai.vercel.app`, `https://anjanikumarkarlapati.github.io`, `http://localhost:3000`, `http://127.0.0.1:3000`, and strict preview regex `https://home-theatre-[a-z0-9-]+.vercel.app`), `OPTIONS` preflight handling, `403` rejection for unexpected cross-origin `Origin` headers, and per-IP `429` rate limiting with `Retry-After`. No wildcard `Access-Control-Allow-Origin: *` is emitted.
+- **GitHub Pages → Vercel CORS Bridge (`web/lib/server/cors.ts` + `web/lib/apiClient.ts` + `web/lib/nlpClient.ts` + `web/lib/decisionClient.ts`):**
+  - GitHub Pages is configured with **`build_type: "workflow"`** (deploying `web/out/` cleanly without legacy branch overwrites) and injects `NEXT_PUBLIC_VERCEL_API_URL=https://home-theatre-ai.vercel.app`.
+  - Off-origin clients route `/api/profile/state/`, `/api/nlp/*/`, `/api/resolve-shared-link/`, `/api/share/match/`, and `/api/recs/decision-rerank/` (with trailing slashes to avoid `308` preflight redirects) directly to live Vercel (`dpl_5hukjCAtPYBBRd7jD9TRZ6JMJiDU`), while Vercel/localhost builds stay same-origin.
+  - All 8 Next.js API routes enforce strict Origin allowlisting (`https://home-theatre-ai.vercel.app`, `https://anjanikumarkarlapati.github.io`, `http://localhost:3000`, `http://127.0.0.1:3000`, and strict preview regex `https://home-theatre-[a-z0-9-]+.vercel.app`), `OPTIONS 204` preflight handling, `403` rejection for unexpected cross-origin `Origin` headers, and per-IP `429` rate limiting with `Retry-After`. No wildcard `Access-Control-Allow-Origin: *` is emitted.
 
 ### 2.6 Multilingual Persona & Recommendation Invariants
 - Language-scoped ranking (`te`, `hi`, `en`) strictly suppresses disliked movies (`dislikes` + ratings `<= 2`), passes negative preferences (`Avoid Genres`, `Disliked Examples`, `Preferred Language`) into `buildPersonaSummary()` for `gemini-decision-2` reranking, and keeps `Dubbed Movies` unified for Telugu (`activeLang === "te"`) while excluding horror/gore from `Bedtime & Wind-Down`.

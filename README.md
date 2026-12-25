@@ -1,6 +1,16 @@
-# Home Theatre AI · Telugu Cinema TV Edition (v3.0)
+# Home Theatre AI · Multi-Device Indian OTT Hub
 
-Ad-free, Netflix-style **100% Telugu OTT cinema hub** hosted on GitHub Pages with a standalone Android TV app (`HomeTheatreAI.apk`).
+Ad-free, Apple TV-inspired Indian OTT discovery hub (**Telugu, Hindi, English, Tamil, Malayalam**) powered by **Next.js 16** (`web/`), **Vercel Production**, **GitHub Pages** (`build_type: "workflow"`), **Neon Postgres 17**, and a standalone **Android TV app** (`android-tv-app/`).
+
+- **Live Web App (Vercel):** https://home-theatre-ai.vercel.app (`dpl_5hukjCAtPYBBRd7jD9TRZ6JMJiDU`)
+- **Live Static Mirror (GitHub Pages):** https://anjanikumarkarlapati.github.io/home-theatre-ai/
+- **System Design:** [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) · **Reel Detection:** [docs/REEL_DETECTION_SCALE_RESEARCH.md](docs/REEL_DETECTION_SCALE_RESEARCH.md) · **Cross-Device:** [docs/CROSS_PLATFORM_DEVICE_RESEARCH.md](docs/CROSS_PLATFORM_DEVICE_RESEARCH.md)
+
+## Production Highlights (2026-12-25)
+- **Universal Devices & Ecosystems (`5673503`)**: Android TV, Google TV, Fire TV, Samsung Tizen, LG webOS, Apple TV, Roku TV, Hisense VIDAA, PlayStation/Xbox, iOS/iPadOS (incl. desktop-mode UAs), Android/HarmonyOS phones & foldables, and Windows/macOS/Linux/ChromeOS (incl. 2-in-1 touch laptops). Includes `.ht-tv-mode` zero-blur overscan, O(1) D-pad navigation, multi-vendor Back keys, landscape notch safe-areas, `touch-action: manipulation`, and native dark `colorScheme`.
+- **7-Platform Reel & Social Link → My List (`1a02d8f`)**: Instagram, Threads, Facebook, X/Twitter, YouTube/Shorts, TikTok, and Reddit via `htmlparser2` v12 streaming SAX (`0` high/moderate npm audit vulns), JSON-LD `VideoObject`, hydration JSON, allowlisted oEmbed discovery, 2-pass link-preview UA, dual-key Gemini Vision fallback, per-hop DNS/IP SSRF guards, and Neon L2 `public.shared_link_cache` (migration `012`).
+- **Strict Cross-Origin Bridge (`69af201`)**: GitHub Pages bridges `/api/profile/state/`, `/api/nlp/*/`, `/api/resolve-shared-link/`, `/api/share/match/`, and `/api/recs/decision-rerank/` (trailing slashes, `OPTIONS 204`) to Vercel with strict Origin allowlisting (`403` bad Origin, no wildcards) and per-IP `429` rate limiting.
+- **Live Neon Postgres 17**: `catalog_movies=1,350` (`year<2000=0`, `is_dubbed=45`), `catalog_embeddings=1,213/1,350` (`89.9%`), `profiles=3`, `shared_link_cache` live; active sync via `/api/profile/state` + `hlcSync.ts` + `BroadcastChannel` (Neon Realtime requires PG 18/19).
 
 ## Key Capabilities
 - **Daily 00:00 IST Refresh + "Just Added" Rail**: GitHub Actions rebuilds the catalog at

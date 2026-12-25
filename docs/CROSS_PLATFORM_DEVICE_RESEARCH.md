@@ -62,15 +62,16 @@ To run reliably across **every major device ecosystem** (iOS, iPadOS, Android ph
 
 ---
 
-## 5. Gap Analysis vs Current `home-theatre-ai` Codebase
+## 5. Implementation Status vs Research Matrix (`5673503`)
 
-| Area | Current State (`c978b42`) | Recommended Improvement |
+| Area | Current State (`5673503`) | Remaining / Future Step |
 | --- | --- | --- |
-| **PWA Manifest** (`web/app/manifest.ts`) | `share_target` uses `method: "GET"` (`title`, `text`, `url`). | Keep GET fallback, add `POST` `multipart/form-data` `params.files` (`image/*`) handling in `sw.js` so Android users can share screenshots directly. |
-| **Service Worker** (`web/public/sw.js`) | Network-first static cache only (icons + manifest). | Add versioned offline app-shell caching, stale-while-revalidate for split catalog JSON (`catalog-*.json`), and background sync queue flush for watchlist mutations. |
-| **iOS Share Sheet** | Not supported on pure Safari PWA. | Ship an **Apple Shortcuts** one-tap recipe immediately (zero App Store cost), then add **Capacitor v8+ iOS Share Extension** with App Groups for native distribution. |
-| **Smart TV Packaging** | `android-tv-app/` was deleted in `a14118c`; web app uses `web/lib/spatialNav.ts`. | Add a lightweight `platformAdapter.ts` covering Tizen (`10009`), webOS (`461`), and Android Back, and document `.wgt`/`.ipk` static packaging targets. |
-| **Device Matrix QA** | Vitest covers unit logic (`130` tests). | Add Playwright viewport/input tests at `390x844` (mobile), `768x1024` (tablet), `1280x800` (desktop), and `1920x1080` (10-foot TV D-pad simulation). |
+| **Device & Ecosystem Detection** (`deviceProfile.ts` + `platformAdapter.ts`) | **Shipped.** Covers Android TV, Google TV, Fire TV, Samsung Tizen, LG webOS, Apple TV, Roku TV, Hisense VIDAA, PlayStation/Xbox/Vizio/SmartCast, iOS/iPadOS (incl. desktop-mode UAs), Android/HarmonyOS phones & foldables, and Windows/macOS/Linux/ChromeOS (incl. touch 2-in-1s). | Native store shells where OS sandboxes block PWAs. |
+| **PWA Manifest & Safe Areas** (`manifest.ts`, `layout.tsx`, `globals.css`) | **Shipped.** `viewportFit: "cover"`, `colorScheme: "dark"`, `formatDetection` disabled, landscape `env(safe-area-inset-left/right)`, `touch-action: manipulation`, GET `share_target`. | Optional `POST` `multipart/form-data` `params.files` (`image/*`) handler in `sw.js` for direct Android screenshot sharing. |
+| **Service Worker** (`web/public/sw.js`) | **Shipped.** `ht-pwa-shell-v2` + `ht-pwa-data-v2` stale-while-revalidate for split `/data/*.json` catalogs. | Optional Background Sync queue flush for offline mutations. |
+| **iOS Share Sheet** | Paste/Shortcuts guidance in UI (`ios_shortcut_or_native`). | **Capacitor v8+** + Swift Share Extension (App Groups) for native App Store distribution. |
+| **Smart TV Packaging** | `android-tv-app/` restored (APK workflow green); `spatialNav.ts` handles Tizen `10009`, webOS `461`, Android `4`/`GoBack`. | Package static export as `.wgt` (Tizen) / `.ipk` (webOS) if storefront distribution is wanted. |
+| **Device Matrix QA** | `deviceProfile.test.ts`, `spatialNav.test.ts`, `test_nextjs_parity.py` (`390x844`, `768x1024`, `1024x768`, `1280x720`, `1440x900`, `2560x1080` + `.ht-tv-mode` zero-blur), and `CD (live smoke)`. | Real-hardware checks on physical Tizen/webOS/Fire TV/iPhone/iPad devices. |
 
 ---
 

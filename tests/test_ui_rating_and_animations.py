@@ -224,11 +224,12 @@ def test_cross_device_rating_stability_animations_and_modern_catalog(
             except Exception:
                 pass
 
-        # Click the 5th star
+        # Click the 5th star (scroll into view first so Playwright's click auto-scroll isn't blamed on the rating handler)
+        star5 = page.locator('#ht-rate-stars .ht-rate-star[data-value="5"]')
+        star5.scroll_into_view_if_needed()
         modal_scroll_before = page.evaluate(
             "() => (document.getElementById('ht-modal') || {}).scrollTop || 0"
         )
-        star5 = page.locator('#ht-rate-stars .ht-rate-star[data-value="5"]')
         star5.click()
         page.wait_for_timeout(200)
 

@@ -38,6 +38,9 @@ from recommender import (
 
 __all__ = [
     "MIN_RELEASE_YEAR",
+    "SHORT_TERM_HALF_LIFE_DAYS",
+    "LONG_TERM_HALF_LIFE_DAYS",
+    "dual_horizon_decay",
     "item_id",
     "item_lang",
     "item_platforms",
@@ -526,12 +529,39 @@ def build_catalog_embeddings(
     return result
 
 
+SHORT_TERM_HALF_LIFE_DAYS = 5.0
+LONG_TERM_HALF_LIFE_DAYS = 120.0
+_SHORT_TERM_WEIGHT = 0.45
+_LONG_TERM_WEIGHT = 0.55
+
+
+def dual_horizon_decay(
+    age_days: float,
+    *,
+    short_half_life_days: float = SHORT_TERM_HALF_LIFE_DAYS,
+    long_half_life_days: float = LONG_TERM_HALF_LIFE_DAYS,
+    short_weight: float = _SHORT_TERM_WEIGHT,
+    long_weight: float = _LONG_TERM_WEIGHT,
+) -> float:
+    """Dual-horizon exponential recency decay blending short (5d) and long (120d) half-lives."""
+    age = max(0.0, float(age_days))
+    short_hl = max(1e-6, float(short_half_life_days))
+    long_hl = max(1e-6, float(long_half_life_days))
+    ln2 = math.log(2.0)
+    short_term = math.exp(-ln2 * age / short_hl)
+    long_term = math.exp(-ln2 * age / long_hl)
+    return float(short_weight * short_term + long_weight * long_term)
+
+
 def build_profile_vector(
     state: Mapping[str, Any],
     id_to_idx: Mapping[int, int],
     mat: np.ndarray,
+    *,
+    short_half_life_days: float = SHORT_TERM_HALF_LIFE_DAYS,
+    long_half_life_days: float = LONG_TERM_HALF_LIFE_DAYS,
 ) -> np.ndarray:
-    """Compute time-decayed weighted positive centroid minus mild negative push."""
+    """Compute dual-horizon (5d short / 120d long half-life) weighted positive centroid minus mild negative push."""
     dim = mat.shape[1] if mat.ndim == 2 and mat.shape[0] > 0 else 64
     if mat.shape[0] == 0:
         return np.zeros(dim, dtype=np.float32)
@@ -540,15 +570,20 @@ def build_profile_vector(
     neg_rows: list[tuple[int, float]] = []
     labeled = state.get("labeled_events") or []
     max_ts = max((e["ts"] for e in labeled), default=0.0)
+    is_unix_seconds = max_ts > 1e8
     for e in labeled:
         idx = id_to_idx.get(e["item_id"])
         if idx is None:
             continue
         age_units = max(0.0, max_ts - e["ts"])
-        # Gentle decay only when timestamps look like unix seconds; ordinal steps decay slower
-        scale = 86400.0 * 30.0 if max_ts > 1e8 else 30.0
-        decay = math.exp(-age_units / scale)
-        w = float(e["weight"]) * max(0.25, decay)
+        # Convert unix seconds to days; ordinal test steps already act as day-like offsets
+        age_days = (age_units / 86400.0) if is_unix_seconds else age_units
+        decay = dual_horizon_decay(
+            age_days,
+            short_half_life_days=short_half_life_days,
+            long_half_life_days=long_half_life_days,
+        )
+        w = float(e["weight"]) * max(0.05, decay)
         if e["label"] >= 0.6:
             pos_rows.append((idx, w * float(e["label"])))
         elif e["label"] <= 0.35:

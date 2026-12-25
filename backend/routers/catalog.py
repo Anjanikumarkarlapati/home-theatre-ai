@@ -17,12 +17,11 @@ from backend.db import get_conn
 from backend.recsys_runtime import catalog_cache
 from backend.routers.recommendations import _load_catalog, _load_embeddings
 from backend.schemas import SmartSearchRequest, SmartSearchResponse
-from backend.services.hybrid_rag import (
-    AgenticSelfCritic,
-    compute_user_taste_centroid,
-    retrieve_hybrid_candidates,
+from backend.services.movie_search import (
+    hybrid_search_catalog as run_hybrid_search_catalog,
+    run_smart_movie_search,
+    search_full_catalog,
 )
-from backend.services.movie_search import run_smart_movie_search, search_full_catalog
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 
@@ -150,48 +149,10 @@ def hybrid_search_catalog(
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Authenticated Hybrid RAG search (halfvec(768) centroid + GIN tsvector + RRF + Self-Critic)."""
-    lang_scope = (lang or "all").strip().lower()
-    if lang_scope not in ("all", "te", "hi", "en"):
-        lang_scope = "all"
-
-    centroid = compute_user_taste_centroid(conn, principal.profile_id)
-    disliked_ids: set[int] = set()
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT tmdb_id FROM public.profile_movie_lists
-            WHERE profile_id = %s AND list_type IN ('dislike', 'ignored')
-            UNION
-            SELECT tmdb_id FROM public.profile_ratings
-            WHERE profile_id = %s AND stars <= 2
-            """,
-            (principal.profile_id, principal.profile_id),
-        )
-        for row in cur.fetchall():
-            mid = row.get("tmdb_id") if isinstance(row, dict) else row[0]
-            if mid:
-                disliked_ids.add(int(mid))
-
-    candidates = retrieve_hybrid_candidates(
+    return run_hybrid_search_catalog(
         conn,
-        query_text=q.strip(),
-        query_embedding=centroid,
-        lang_scope=lang_scope,
-        excluded_ids=sorted(disliked_ids),
-        top_k=min(50, limit * 2),
+        q,
+        profile_id=principal.profile_id,
+        lang=lang,
+        limit=limit,
     )
-    valid_ids = {int(c["tmdb_id"]) for c in candidates}
-    items = AgenticSelfCritic.verify_and_filter(
-        candidates,
-        valid_catalog_ids=valid_ids,
-        disliked_ids=disliked_ids,
-        lang_scope=lang_scope,
-        top_k=limit,
-    )
-    return {
-        "query": q.strip(),
-        "lang": lang_scope,
-        "has_taste_centroid": centroid is not None,
-        "count": len(items),
-        "items": items,
-    }

@@ -233,15 +233,16 @@ def ingest_impressions_batch(
                 cur.execute(
                     """
                     INSERT INTO public.impressions (
-                      profile_id, surface, position, tmdb_id, score, model_version,
+                      profile_id, surface, position, tmdb_id, score, propensity, model_version,
                       is_explore, clicked, dwell_ms, client_impression_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (profile_id, client_impression_id)
                     WHERE client_impression_id IS NOT NULL
                     DO UPDATE SET
                       clicked = (public.impressions.clicked OR EXCLUDED.clicked),
-                      dwell_ms = GREATEST(public.impressions.dwell_ms, EXCLUDED.dwell_ms)
+                      dwell_ms = GREATEST(public.impressions.dwell_ms, EXCLUDED.dwell_ms),
+                      propensity = COALESCE(public.impressions.propensity, EXCLUDED.propensity)
                     """,
                     (
                         owner_id,
@@ -249,6 +250,7 @@ def ingest_impressions_batch(
                         imp.position,
                         imp.tmdb_id,
                         imp.score,
+                        imp.propensity,
                         imp.model_version,
                         imp.is_explore,
                         imp.clicked,
@@ -261,10 +263,10 @@ def ingest_impressions_batch(
                 cur.execute(
                     """
                     INSERT INTO public.impressions (
-                      profile_id, surface, position, tmdb_id, score, model_version,
+                      profile_id, surface, position, tmdb_id, score, propensity, model_version,
                       is_explore, clicked, dwell_ms
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         owner_id,
@@ -272,6 +274,7 @@ def ingest_impressions_batch(
                         imp.position,
                         imp.tmdb_id,
                         imp.score,
+                        imp.propensity,
                         imp.model_version,
                         imp.is_explore,
                         imp.clicked,

@@ -51,8 +51,71 @@ def _clean_runtime(raw: Any) -> int | None:
     return val if 1 <= val <= 1000 else None
 
 
+MIN_RELEASE_YEAR = 2000
+_DUBBED_TELUGU_BUCKETS = frozenset({"telugu_dubbed_ml", "telugu_dubbed_ta"})
+_STANDARD_LIST_BUCKETS = (
+    "fresh_ott",
+    "social_trending",
+    "classics_2000s",
+    "edge_of_seat",
+    "new_arrivals",
+    "genre_expansion",
+    "telugu_dubbed_ml",
+    "telugu_dubbed_ta",
+    "underrated_gems_te_ml_ta",
+)
+
+
+def extract_release_year(movie: dict[str, Any]) -> int | None:
+    """Return parsed release year or None when missing/invalid."""
+    year_raw = str(movie.get("year") or (movie.get("release_date") or "")[:4]).strip()
+    if not year_raw.isdigit():
+        return None
+    parsed = int(year_raw)
+    return parsed if 1880 <= parsed <= 2100 else None
+
+
+def resolve_dubbed_flags(
+    movie: dict[str, Any],
+    *,
+    bucket_name: str = "",
+) -> tuple[bool, list[str]]:
+    """Compute canonical ``(is_dubbed, audio_languages)`` for catalog_movies."""
+    orig_lang = str(movie.get("original_language") or movie.get("lang_code") or "").strip().lower()[:12]
+    dub_lang = str(movie.get("dub_lang") or "").strip().lower()[:12]
+    flagged_dub = bool(movie.get("is_dubbed") or movie.get("is_dub"))
+
+    is_dubbed = (
+        bucket_name in _DUBBED_TELUGU_BUCKETS
+        or (orig_lang in ("ml", "ta") and flagged_dub)
+        or flagged_dub
+    )
+
+    audio_langs: list[str] = []
+    seen: set[str] = set()
+
+    def _add(code: str) -> None:
+        c = str(code or "").strip().lower()[:12]
+        if c and c not in seen:
+            seen.add(c)
+            audio_langs.append(c)
+
+    raw_audio = movie.get("audio_languages")
+    if isinstance(raw_audio, (list, tuple, set)):
+        for entry in raw_audio:
+            _add(str(entry))
+    _add(orig_lang)
+    if bucket_name in _DUBBED_TELUGU_BUCKETS:
+        _add("te")
+    elif is_dubbed:
+        _add(dub_lang or ("te" if orig_lang in ("ml", "ta") else ""))
+
+    return is_dubbed, audio_langs
+
+
 def build_metadata(movie: dict[str, Any]) -> dict[str, Any]:
     """Build JSONB metadata payload for fields not stored as top-level columns."""
+    is_dubbed, audio_langs = resolve_dubbed_flags(movie)
     meta: dict[str, Any] = {
         "keywords": _clean_str_list(movie.get("keywords"), limit=40, item_max=60),
         "cast": _clean_str_list(movie.get("cast"), limit=20, item_max=80),
@@ -60,7 +123,10 @@ def build_metadata(movie: dict[str, Any]) -> dict[str, Any]:
         "overview": str(movie.get("overview") or "")[:1200],
         "release_date": str(movie.get("release_date") or "")[:20],
         "original_title": str(movie.get("original_title") or "")[:200],
-        "is_dub": bool(movie.get("is_dub", False)),
+        "is_dub": bool(is_dubbed),
+        "is_dubbed": bool(is_dubbed),
+        "audio_languages": audio_langs,
+        "is_gem": bool(movie.get("is_gem", False)),
         "is_family_safe": bool(movie.get("is_family_safe", True)),
         "is_released": bool(movie.get("is_released", True)),
     }
@@ -75,28 +141,79 @@ def build_metadata(movie: dict[str, Any]) -> dict[str, Any]:
     return meta
 
 
-def _collect_movies(catalog: dict[str, Any]) -> dict[int, dict[str, Any]]:
+def collect_movies(catalog: dict[str, Any], *, min_year: int = MIN_RELEASE_YEAR) -> dict[int, dict[str, Any]]:
+    """Collect and deduplicate catalog entries across all buckets (strictly enforcing year >= min_year).
+
+    Dubbed and gem buckets are OR-merged onto existing entries so titles present in both
+    ``fresh_ott`` and ``telugu_dubbed_ml``/``telugu_dubbed_ta`` always retain ``is_dubbed=True``
+    and ``'te'`` inside ``audio_languages``.
+    """
     by_id: dict[int, dict[str, Any]] = {}
-    buckets: list[Any] = []
-    for key in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "genre_expansion"):
+    tagged_entries: list[tuple[str, dict[str, Any]]] = []
+
+    for key in _STANDARD_LIST_BUCKETS:
         val = catalog.get(key)
         if isinstance(val, list):
-            buckets.extend(val)
+            for entry in val:
+                if isinstance(entry, dict):
+                    tagged_entries.append((key, entry))
     for mapping_key in ("mood_rails", "monthly"):
         mp = catalog.get(mapping_key)
         if isinstance(mp, dict):
             for lst in mp.values():
                 if isinstance(lst, list):
-                    buckets.extend(lst)
+                    for entry in lst:
+                        if isinstance(entry, dict):
+                            tagged_entries.append((mapping_key, entry))
     if isinstance(catalog.get("hero"), dict):
-        buckets.append(catalog["hero"])
-    for m in buckets:
-        if not isinstance(m, dict):
+        tagged_entries.append(("hero", catalog["hero"]))
+
+    for bucket_name, raw in tagged_entries:
+        try:
+            mid = int(raw.get("id") or 0)
+        except (TypeError, ValueError):
             continue
-        mid = int(m.get("id") or 0)
-        if mid > 0 and mid not in by_id:
-            by_id[mid] = m
+        if mid <= 0:
+            continue
+        year = extract_release_year(raw)
+        if year is None or year < min_year:
+            continue
+
+        is_dubbed, audio_langs = resolve_dubbed_flags(raw, bucket_name=bucket_name)
+        is_gem = bool(raw.get("is_gem", False) or bucket_name == "underrated_gems_te_ml_ta")
+
+        if mid not in by_id:
+            merged = dict(raw)
+            merged["year"] = year
+            merged["is_dub"] = is_dubbed
+            merged["is_dubbed"] = is_dubbed
+            merged["audio_languages"] = audio_langs
+            if is_gem:
+                merged["is_gem"] = True
+            by_id[mid] = merged
+        else:
+            existing = by_id[mid]
+            existing_dub = bool(existing.get("is_dubbed") or existing.get("is_dub"))
+            combined_dub = existing_dub or is_dubbed
+            existing["is_dub"] = combined_dub
+            existing["is_dubbed"] = combined_dub
+            merged_audio: list[str] = list(existing.get("audio_languages") or [])
+            seen_audio = {str(x).lower() for x in merged_audio}
+            for code in audio_langs:
+                if code.lower() not in seen_audio:
+                    merged_audio.append(code)
+                    seen_audio.add(code.lower())
+            existing["audio_languages"] = merged_audio
+            if is_gem:
+                existing["is_gem"] = True
+            if not existing.get("original_language") and raw.get("original_language"):
+                existing["original_language"] = raw["original_language"]
+            if not existing.get("lang_code") and raw.get("lang_code"):
+                existing["lang_code"] = raw["lang_code"]
     return by_id
+
+
+_collect_movies = collect_movies
 
 
 def _format_pgvector(vec: np.ndarray) -> str:
@@ -169,14 +286,15 @@ def main() -> None:
     dsn = get_settings().database_url
     if not dsn:
         raise SystemExit("DATABASE_URL is not set.")
-    movies = _collect_movies(json.loads(cache_path.read_text(encoding="utf-8")))
+    movies = collect_movies(json.loads(cache_path.read_text(encoding="utf-8")), min_year=MIN_RELEASE_YEAR)
     emb_cache_path = ROOT / ".embedding_cache.json"
     with psycopg.connect(dsn, prepare_threshold=None) as conn:
         with conn.cursor() as cur:
             for mid, m in movies.items():
-                year_raw = str(m.get("year") or (m.get("release_date") or "")[:4]).strip()
-                parsed_year = int(year_raw) if year_raw.isdigit() else None
-                year = parsed_year if (parsed_year is not None and 1880 <= parsed_year <= 2100) else None
+                year = extract_release_year(m)
+                if year is None or year < MIN_RELEASE_YEAR:
+                    continue
+                is_dubbed, audio_langs = resolve_dubbed_flags(m)
                 vote_count = max(0, int(m.get("vote_count") or 0))
                 director = str(m.get("director") or "").strip()[:160]
                 vote_avg_raw = m.get("vote_average")
@@ -192,9 +310,10 @@ def main() -> None:
                     """
                     INSERT INTO public.catalog_movies (
                       tmdb_id, title, year, original_language, lang_code,
-                      genres, moods, platforms, director, vote_average, vote_count, poster_path, metadata
+                      genres, moods, platforms, director, vote_average, vote_count,
+                      poster_path, is_dubbed, audio_languages, metadata
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (tmdb_id) DO UPDATE
                     SET title = EXCLUDED.title,
                         year = EXCLUDED.year,
@@ -207,6 +326,8 @@ def main() -> None:
                         vote_average = EXCLUDED.vote_average,
                         vote_count = EXCLUDED.vote_count,
                         poster_path = EXCLUDED.poster_path,
+                        is_dubbed = EXCLUDED.is_dubbed,
+                        audio_languages = EXCLUDED.audio_languages,
                         metadata = EXCLUDED.metadata,
                         updated_at = now()
                     """,
@@ -223,6 +344,8 @@ def main() -> None:
                         vote_avg,
                         vote_count,
                         str(m.get("poster_path") or "")[:200],
+                        bool(is_dubbed),
+                        audio_langs,
                         Jsonb(build_metadata(m)),
                     ),
                 )

@@ -162,9 +162,23 @@ export interface RemoteProfileState {
   addons: string[];
 }
 
-export async function fetchNeonProfileState(profileId: string): Promise<RemoteProfileState> {
+export async function fetchNeonProfileState(
+  profileId: string,
+  neonToken?: string | null
+): Promise<RemoteProfileState> {
   if (isGuestProfileId(profileId)) {
     throw new ApiError("Guest accounts are device-local only and do not sync to Neon.", 403);
+  }
+  if (!getApiBase() && neonToken) {
+    const res = await fetch(withBasePath("/api/profile/state/"), {
+      method: "GET",
+      headers: {
+        ...buildJsonHeaders(),
+        Authorization: `Bearer ${neonToken.trim()}`,
+      },
+    });
+    if (!res.ok) throw new ApiError(`Profile state fetch failed (${res.status})`, res.status);
+    return res.json() as Promise<RemoteProfileState>;
   }
   const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/state`,
@@ -179,29 +193,43 @@ export async function fetchNeonProfileState(profileId: string): Promise<RemotePr
 
 export async function saveNeonProfileState(
   profileId: string,
-  data: ProfileData
+  data: ProfileData,
+  neonToken?: string | null
 ): Promise<RemoteProfileState> {
   if (isGuestProfileId(profileId)) {
     throw new ApiError("Guest accounts are device-local only and cannot write to Neon.", 403);
+  }
+  const payload = JSON.stringify({
+    ratings: data.ratings || {},
+    ratingTs: data.ratingTs || {},
+    likes: data.likes || [],
+    dislikes: data.dislikes || [],
+    ignored: data.ignored || [],
+    watched: data.watched || [],
+    watchlist: data.watchlist || [],
+    inProgress: data.inProgress || [],
+    customItems: data.customItems || [],
+    pendingShares: data.pendingShares || [],
+    addons: data.addons || [],
+  });
+  if (!getApiBase() && neonToken) {
+    const res = await fetch(withBasePath("/api/profile/state/"), {
+      method: "PUT",
+      headers: {
+        ...buildJsonHeaders(),
+        Authorization: `Bearer ${neonToken.trim()}`,
+      },
+      body: payload,
+    });
+    if (!res.ok) throw new ApiError(`Profile state save failed (${res.status})`, res.status);
+    return res.json() as Promise<RemoteProfileState>;
   }
   const res = await authFetch(
     `${getApiBase()}/api/v1/profiles/${encodeURIComponent(profileId)}/state`,
     {
       method: "PUT",
       headers: buildJsonHeaders(),
-      body: JSON.stringify({
-        ratings: data.ratings || {},
-        ratingTs: data.ratingTs || {},
-        likes: data.likes || [],
-        dislikes: data.dislikes || [],
-        ignored: data.ignored || [],
-        watched: data.watched || [],
-        watchlist: data.watchlist || [],
-        inProgress: data.inProgress || [],
-        customItems: data.customItems || [],
-        pendingShares: data.pendingShares || [],
-        addons: data.addons || [],
-      }),
+      body: payload,
     }
   );
   if (!res.ok) throw new ApiError(`Profile state save failed (${res.status})`, res.status);

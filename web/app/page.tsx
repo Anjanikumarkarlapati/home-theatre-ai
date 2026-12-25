@@ -654,7 +654,8 @@ export default function HomePage() {
       prev.optInEnabled ? prev : transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: true })
     );
 
-    if (!isApiBaseConfigured()) {
+    const useExternalApi = isApiBaseConfigured();
+    if (!useExternalApi && !isNeonAuthConfigured()) {
       centralHydratedProfileRef.current = activeProfile.id;
       return;
     }
@@ -668,12 +669,15 @@ export default function HomePage() {
       try {
         const neonToken = await getNeonAuthToken();
         if (cancelled) return;
-        if (neonToken) {
+        if (useExternalApi && neonToken) {
           await exchangeGoogleTokenForSession(neonToken, deviceProfile.isTv ? "tv" : "web");
+        }
+        if (!useExternalApi && !neonToken) {
+          return;
         }
         if (cancelled) return;
 
-        const remote = await fetchNeonProfileState(profileSnapshot.id);
+        const remote = await fetchNeonProfileState(profileSnapshot.id, useExternalApi ? null : neonToken);
         if (cancelled) return;
 
         const remoteHasData =
@@ -709,7 +713,7 @@ export default function HomePage() {
 
         let resolvedProfile: Profile;
         if (googleTransferredRef.current || (!remoteHasData && localHasData) || (localHasData && mergedSig !== remoteSig)) {
-          const saved = await saveNeonProfileState(profileSnapshot.id, mergedData);
+          const saved = await saveNeonProfileState(profileSnapshot.id, mergedData, useExternalApi ? null : neonToken);
           if (cancelled) return;
           googleTransferredRef.current = false;
           resolvedProfile = applyRemoteProfileState(profileSnapshot, saved);
@@ -757,7 +761,7 @@ export default function HomePage() {
       !activeProfile ||
       storageMode !== "neon_central" ||
       !isGoogleProfile(activeProfile) ||
-      !isApiBaseConfigured() ||
+      (!isApiBaseConfigured() && !isNeonAuthConfigured()) ||
       centralHydratedProfileRef.current !== activeProfile.id
     ) {
       return;
@@ -770,7 +774,10 @@ export default function HomePage() {
     const targetProfile = activeProfile;
     const timer = setTimeout(async () => {
       try {
-        await saveNeonProfileState(targetProfile.id, targetProfile.data);
+        const useExternalApi = isApiBaseConfigured();
+        const neonToken = useExternalApi ? null : await getNeonAuthToken();
+        if (!useExternalApi && !neonToken) return;
+        await saveNeonProfileState(targetProfile.id, targetProfile.data, neonToken);
         if (cancelled) return;
         lastSavedStateSigRef.current = nextSig;
         setSyncState((prev) =>

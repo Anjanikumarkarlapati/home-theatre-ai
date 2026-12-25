@@ -1,0 +1,546 @@
+/**
+ * Server-side Neon Auth JWT verification & non-destructive Neon Postgres profile state service.
+ *
+ * Security invariants:
+ * - Verifies Google/Neon Auth JWTs cryptographically via remote JWKS (asymmetric algs only).
+ * - Never trusts client-supplied `profile_id`; always derives `profile_id` from `google_user_id = jwt.sub`.
+ * - Hard-blocks `^guest[-_]` IDs from ever reading or writing central Neon storage.
+ * - Uses 100% parameterized SQL via `@neondatabase/serverless` tagged templates.
+ * - Performs strictly non-destructive timestamp-guarded upserts (zero DELETE-then-INSERT wipes).
+ * - Never exposes DATABASE_URL, SQL details, stack traces, or tokens in responses or errors.
+ */
+
+import { createHash } from "node:crypto";
+import { neon } from "@neondatabase/serverless";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const GUEST_ID_RE = /^guest[-_]/i;
+const MAX_COLLECTION_ITEMS = 500;
+const ALLOWED_ALGS = ["RS256", "ES256", "EdDSA"];
+
+export interface VerifiedGoogleIdentity {
+  googleUserId: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+export interface SanitizedInProgress {
+  movie_id: number;
+  platform: string;
+  launched_at: number;
+}
+
+export interface SanitizedCustomItem {
+  id: number;
+  added_at: number;
+  payload: Record<string, unknown>;
+}
+
+export interface SanitizedPendingShare {
+  id: string;
+  url: string;
+  source_host: string;
+  raw_text: string;
+  title: string;
+  extracted_candidate: string;
+  note: string;
+  created_at: number;
+}
+
+export interface SanitizedProfileStatePayload {
+  ratings: Record<string, number>;
+  ratingTs: Record<string, number>;
+  likes: number[];
+  dislikes: number[];
+  ignored: number[];
+  watched: number[];
+  watchlist: number[];
+  inProgress: SanitizedInProgress[];
+  customItems: SanitizedCustomItem[];
+  pendingShares: SanitizedPendingShare[];
+  addons: string[];
+}
+
+export interface CentralProfileStateResponse extends SanitizedProfileStatePayload {
+  profile_id: string;
+  account_type: "google" | "household";
+  storage_scope: "neon_central";
+  last_synced_at: string | null;
+}
+
+const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+
+function getNeonAuthBaseUrl(): string {
+  const raw = (process.env.NEON_AUTH_URL || process.env.NEXT_PUBLIC_NEON_AUTH_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) return "";
+    if (parsed.protocol === "https:") return raw;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]")
+    ) {
+      return raw;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+export function getJwksUrl(): string {
+  const explicit = (process.env.NEON_AUTH_JWKS_URL || "").trim().replace(/\/+$/, "");
+  if (explicit) {
+    try {
+      const parsed = new URL(explicit);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+        return explicit;
+      }
+    } catch {
+      return "";
+    }
+  }
+  const base = getNeonAuthBaseUrl();
+  return base ? `${base}/.well-known/jwks.json` : "";
+}
+
+export function deriveCanonicalGoogleProfileId(googleUserId: string): string {
+  const compact = googleUserId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+  if (compact.length >= 16) {
+    return `g_${compact.slice(0, 16)}`;
+  }
+  const hash = createHash("sha256").update(googleUserId).digest("hex").slice(0, 16);
+  return `g_${hash}`;
+}
+
+export async function verifyNeonAuthBearerToken(
+  authHeader: string | null
+): Promise<VerifiedGoogleIdentity | null> {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token || token.length > 8192) return null;
+
+  const jwksUrl = getJwksUrl();
+  if (!jwksUrl) return null;
+
+  let jwks = jwksCache.get(jwksUrl);
+  if (!jwks) {
+    jwks = createRemoteJWKSet(new URL(jwksUrl));
+    jwksCache.set(jwksUrl, jwks);
+  }
+
+  try {
+    const { payload } = await jwtVerify(token, jwks, {
+      algorithms: ALLOWED_ALGS,
+    });
+    const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
+    if (!sub || GUEST_ID_RE.test(sub)) return null;
+
+    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    const rawName = typeof payload.name === "string" ? payload.name.trim() : "";
+    const displayName = (rawName || email.split("@")[0] || "Viewer").slice(0, 64);
+    const rawPic = typeof payload.picture === "string" ? payload.picture.trim() : "";
+    const avatarUrl = rawPic.startsWith("https://") ? rawPic.slice(0, 500) : null;
+
+    return {
+      googleUserId: sub,
+      email,
+      displayName,
+      avatarUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function toPosInt(value: unknown): number | null {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(num) || num <= 0 || num > 2_000_000_000) return null;
+  return num;
+}
+
+function toTimestampMs(value: unknown, fallbackMs: number): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallbackMs;
+  // Normalize epoch seconds to ms if obviously in seconds (< year 2001 in ms)
+  return num < 10_000_000_000 ? Math.round(num * 1000) : Math.round(num);
+}
+
+function sanitizeIdList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of raw) {
+    const id = toPosInt(item);
+    if (id !== null && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_COLLECTION_ITEMS) break;
+    }
+  }
+  return out;
+}
+
+export function sanitizeProfileStatePayload(rawBody: unknown): SanitizedProfileStatePayload {
+  const body = rawBody && typeof rawBody === "object" ? (rawBody as Record<string, unknown>) : {};
+  const nowMs = Date.now();
+
+  const ratings: Record<string, number> = {};
+  const ratingTs: Record<string, number> = {};
+  if (body.ratings && typeof body.ratings === "object") {
+    const rawTs = body.ratingTs && typeof body.ratingTs === "object"
+      ? (body.ratingTs as Record<string, unknown>)
+      : {};
+    let count = 0;
+    for (const [k, v] of Object.entries(body.ratings as Record<string, unknown>)) {
+      const mid = toPosInt(k);
+      const stars = typeof v === "number" ? v : Number(v);
+      if (mid === null || !Number.isInteger(stars) || stars < 1 || stars > 5) continue;
+      const key = String(mid);
+      ratings[key] = stars;
+      ratingTs[key] = toTimestampMs(rawTs[k], nowMs);
+      count += 1;
+      if (count >= MAX_COLLECTION_ITEMS) break;
+    }
+  }
+
+  const inProgress: SanitizedInProgress[] = [];
+  if (Array.isArray(body.inProgress)) {
+    for (const entry of body.inProgress.slice(0, MAX_COLLECTION_ITEMS)) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Record<string, unknown>;
+      const mid = toPosInt(rec.movie_id ?? rec.movieId ?? rec.id);
+      if (mid === null) continue;
+      const platform = String(rec.platform || "OTT").trim().slice(0, 64) || "OTT";
+      inProgress.push({
+        movie_id: mid,
+        platform,
+        launched_at: toTimestampMs(rec.launched_at ?? rec.launchedAt ?? rec.ts, nowMs),
+      });
+    }
+  }
+
+  const customItems: SanitizedCustomItem[] = [];
+  if (Array.isArray(body.customItems)) {
+    for (const entry of body.customItems.slice(0, MAX_COLLECTION_ITEMS)) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Record<string, unknown>;
+      const mid = toPosInt(rec.id ?? rec.tmdb_id);
+      if (mid === null) continue;
+      customItems.push({
+        id: mid,
+        added_at: toTimestampMs(rec.added_at ?? rec.addedAt, nowMs),
+        payload: rec,
+      });
+    }
+  }
+
+  const pendingShares: SanitizedPendingShare[] = [];
+  if (Array.isArray(body.pendingShares)) {
+    for (const entry of body.pendingShares.slice(0, MAX_COLLECTION_ITEMS)) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Record<string, unknown>;
+      const url = typeof rec.url === "string" ? rec.url.trim().slice(0, 500) : "";
+      if (!url.startsWith("https://")) continue;
+      const id = String(rec.id || createHash("sha256").update(url).digest("hex").slice(0, 16))
+        .trim()
+        .slice(0, 64);
+      const sourceHost = String(rec.source_host ?? rec.sourceHost ?? "social").trim().slice(0, 80) || "social";
+      pendingShares.push({
+        id,
+        url,
+        source_host: sourceHost,
+        raw_text: String(rec.raw_text ?? rec.rawText ?? "").slice(0, 600),
+        title: String(rec.title ?? "").slice(0, 200),
+        extracted_candidate: String(rec.extracted_candidate ?? rec.extractedCandidate ?? "").slice(0, 200),
+        note: String(rec.note ?? "").slice(0, 200),
+        created_at: toTimestampMs(rec.created_at ?? rec.createdAt, nowMs),
+      });
+    }
+  }
+
+  const addons: string[] = [];
+  if (Array.isArray(body.addons)) {
+    const seen = new Set<string>();
+    for (const rawAddon of body.addons) {
+      const label = String(rawAddon || "").trim().slice(0, 80);
+      if (!label || seen.has(label.toLowerCase())) continue;
+      seen.add(label.toLowerCase());
+      addons.push(label);
+      if (addons.length >= 100) break;
+    }
+  }
+
+  return {
+    ratings,
+    ratingTs,
+    likes: sanitizeIdList(body.likes),
+    dislikes: sanitizeIdList(body.dislikes),
+    ignored: sanitizeIdList(body.ignored),
+    watched: sanitizeIdList(body.watched),
+    watchlist: sanitizeIdList(body.watchlist),
+    inProgress,
+    customItems,
+    pendingShares,
+    addons,
+  };
+}
+
+function getSql() {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    throw Object.assign(new Error("DATABASE_URL is not configured."), { status: 503 });
+  }
+  return neon(databaseUrl);
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return (parts[0]?.slice(0, 2) || "GV").toUpperCase();
+}
+
+export async function ensureGoogleProfileRow(identity: VerifiedGoogleIdentity): Promise<string> {
+  const sql = getSql();
+  const existing = (await sql`
+    SELECT id FROM public.profiles
+    WHERE google_user_id = ${identity.googleUserId}
+    LIMIT 1
+  `) as Array<{ id: string }>;
+
+  if (existing.length > 0 && existing[0].id) {
+    const foundId = String(existing[0].id);
+    if (GUEST_ID_RE.test(foundId)) {
+      throw Object.assign(new Error("Guest profiles cannot access central Neon storage."), { status: 403 });
+    }
+    return foundId;
+  }
+
+  const newId = deriveCanonicalGoogleProfileId(identity.googleUserId);
+  const initials = initialsOf(identity.displayName);
+  const inserted = (await sql`
+    INSERT INTO public.profiles (
+      id, display_name, avatar_initials, account_type, auth_provider,
+      google_user_id, google_email, avatar_url, google_linked_at, last_synced_at
+    )
+    VALUES (
+      ${newId}, ${identity.displayName}, ${initials}, 'google', 'google',
+      ${identity.googleUserId}, ${identity.email || null}, ${identity.avatarUrl}, now(), now()
+    )
+    ON CONFLICT (google_user_id) WHERE google_user_id IS NOT NULL DO UPDATE
+    SET google_email = COALESCE(EXCLUDED.google_email, public.profiles.google_email),
+        avatar_url = COALESCE(EXCLUDED.avatar_url, public.profiles.avatar_url),
+        updated_at = now()
+    RETURNING id
+  `) as Array<{ id: string }>;
+
+  return String(inserted[0].id);
+}
+
+export async function readCentralProfileState(profileId: string): Promise<CentralProfileStateResponse> {
+  if (GUEST_ID_RE.test(profileId)) {
+    throw Object.assign(new Error("Guest profiles are device-local only."), { status: 403 });
+  }
+  const sql = getSql();
+
+  const [profRows, ratingRows, listRows, progressRows, shareRows, customRows, addonRows] =
+    await Promise.all([
+      sql`SELECT id, COALESCE(account_type, 'google') AS account_type, last_synced_at FROM public.profiles WHERE id = ${profileId} LIMIT 1`,
+      sql`SELECT tmdb_id, stars, EXTRACT(EPOCH FROM COALESCE(rated_at, updated_at, now())) * 1000 AS ts_ms FROM public.profile_ratings WHERE profile_id = ${profileId}`,
+      sql`SELECT tmdb_id, list_type FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type IN ('like', 'dislike', 'ignored', 'watched', 'watchlist')`,
+      sql`SELECT tmdb_id, platform, EXTRACT(EPOCH FROM launched_at) * 1000 AS launched_ms FROM public.profile_in_progress WHERE profile_id = ${profileId} ORDER BY launched_at DESC`,
+      sql`SELECT id, url, source_host, raw_text, title, extracted_candidate, note, EXTRACT(EPOCH FROM created_at) * 1000 AS created_ms FROM public.profile_pending_shares WHERE profile_id = ${profileId} ORDER BY created_at DESC`,
+      sql`SELECT tmdb_id, payload, EXTRACT(EPOCH FROM added_at) * 1000 AS added_ms FROM public.custom_items WHERE profile_id = ${profileId} ORDER BY added_at DESC`,
+      sql`SELECT addon_label FROM public.profile_addons WHERE profile_id = ${profileId} ORDER BY addon_label ASC`,
+    ]);
+
+  const prof = (profRows as Array<{ id: string; account_type: string; last_synced_at: string | Date | null }>)[0];
+  if (!prof) {
+    throw Object.assign(new Error("Profile not found."), { status: 404 });
+  }
+
+  const ratings: Record<string, number> = {};
+  const ratingTs: Record<string, number> = {};
+  for (const r of ratingRows as Array<{ tmdb_id: number; stars: number; ts_ms: number | string }>) {
+    const key = String(r.tmdb_id);
+    ratings[key] = Number(r.stars);
+    ratingTs[key] = Math.round(Number(r.ts_ms) || Date.now());
+  }
+
+  const lists: Record<string, number[]> = {
+    like: [],
+    dislike: [],
+    ignored: [],
+    watched: [],
+    watchlist: [],
+  };
+  for (const r of listRows as Array<{ tmdb_id: number; list_type: string }>) {
+    if (lists[r.list_type]) lists[r.list_type].push(Number(r.tmdb_id));
+  }
+
+  const lastSynced =
+    prof.last_synced_at instanceof Date
+      ? prof.last_synced_at.toISOString()
+      : prof.last_synced_at
+        ? String(prof.last_synced_at)
+        : null;
+
+  return {
+    profile_id: prof.id,
+    account_type: prof.account_type === "household" ? "household" : "google",
+    storage_scope: "neon_central",
+    last_synced_at: lastSynced,
+    ratings,
+    ratingTs,
+    likes: lists.like,
+    dislikes: lists.dislike,
+    ignored: lists.ignored,
+    watched: lists.watched,
+    watchlist: lists.watchlist,
+    inProgress: (progressRows as Array<{ tmdb_id: number; platform: string; launched_ms: number | string }>).map(
+      (r) => ({
+        movie_id: Number(r.tmdb_id),
+        platform: String(r.platform || "OTT"),
+        launched_at: Math.round(Number(r.launched_ms) || Date.now()),
+      })
+    ),
+    customItems: (customRows as Array<{ tmdb_id: number; payload: Record<string, unknown>; added_ms: number | string }>).map(
+      (r) => ({
+        id: Number(r.tmdb_id),
+        added_at: Math.round(Number(r.added_ms) || Date.now()),
+        payload: r.payload && typeof r.payload === "object" ? r.payload : {},
+      })
+    ),
+    pendingShares: (
+      shareRows as Array<{
+        id: string;
+        url: string;
+        source_host: string;
+        raw_text: string;
+        title: string;
+        extracted_candidate: string;
+        note: string;
+        created_ms: number | string;
+      }>
+    ).map((r) => ({
+      id: String(r.id),
+      url: String(r.url),
+      source_host: String(r.source_host || "social"),
+      raw_text: String(r.raw_text || ""),
+      title: String(r.title || ""),
+      extracted_candidate: String(r.extracted_candidate || ""),
+      note: String(r.note || ""),
+      created_at: Math.round(Number(r.created_ms) || Date.now()),
+    })),
+    addons: (addonRows as Array<{ addon_label: string }>).map((r) => String(r.addon_label)),
+  };
+}
+
+export async function mergeCentralProfileState(
+  profileId: string,
+  payload: SanitizedProfileStatePayload
+): Promise<CentralProfileStateResponse> {
+  if (GUEST_ID_RE.test(profileId)) {
+    throw Object.assign(new Error("Guest profiles cannot write to Neon."), { status: 403 });
+  }
+  const sql = getSql();
+
+  // 1. Non-destructive timestamp-guarded rating upserts
+  for (const [tmdbKey, stars] of Object.entries(payload.ratings)) {
+    const tmdbId = Number(tmdbKey);
+    const ratedIso = new Date(payload.ratingTs[tmdbKey] || Date.now()).toISOString();
+    await sql`
+      INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, stars, source, rated_at, updated_at)
+      VALUES (${profileId}, ${tmdbId}, 'movie', ${stars}, 'google_sync', ${ratedIso}::timestamptz, ${ratedIso}::timestamptz)
+      ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+      SET stars = EXCLUDED.stars,
+          rated_at = GREATEST(public.profile_ratings.rated_at, EXCLUDED.rated_at),
+          updated_at = now()
+      WHERE EXCLUDED.rated_at >= public.profile_ratings.rated_at
+    `;
+  }
+
+  // 2. Non-destructive union upserts for movie lists
+  const listBatches: Array<[string, number[]]> = [
+    ["like", payload.likes],
+    ["dislike", payload.dislikes],
+    ["ignored", payload.ignored],
+    ["watched", payload.watched],
+    ["watchlist", payload.watchlist],
+  ];
+  for (const [listType, ids] of listBatches) {
+    for (const tmdbId of ids) {
+      await sql`
+        INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type)
+        VALUES (${profileId}, ${tmdbId}, 'movie', ${listType})
+        ON CONFLICT (profile_id, tmdb_id, list_type) DO UPDATE SET updated_at = now()
+      `;
+    }
+  }
+
+  // 3. Non-destructive upserts for Continue Watching
+  for (const item of payload.inProgress) {
+    const launchedIso = new Date(item.launched_at).toISOString();
+    await sql`
+      INSERT INTO public.profile_in_progress (profile_id, tmdb_id, platform, launched_at)
+      VALUES (${profileId}, ${item.movie_id}, ${item.platform}, ${launchedIso}::timestamptz)
+      ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+      SET platform = EXCLUDED.platform,
+          launched_at = GREATEST(public.profile_in_progress.launched_at, EXCLUDED.launched_at),
+          updated_at = now()
+    `;
+  }
+
+  // 4. Non-destructive upserts for Pending Share Inbox (compatible with schema.sql & live Neon defaults)
+  for (const share of payload.pendingShares) {
+    const createdIso = new Date(share.created_at).toISOString();
+    await sql`
+      INSERT INTO public.profile_pending_shares (
+        id, profile_id, url, source_host, raw_text, title, extracted_candidate, note, created_at
+      )
+      VALUES (
+        ${share.id}, ${profileId}, ${share.url}, ${share.source_host},
+        ${share.raw_text}, ${share.title}, ${share.extracted_candidate}, ${share.note}, ${createdIso}::timestamptz
+      )
+      ON CONFLICT (profile_id, url) DO UPDATE
+      SET title = COALESCE(NULLIF(EXCLUDED.title, ''), public.profile_pending_shares.title),
+          note = COALESCE(NULLIF(EXCLUDED.note, ''), public.profile_pending_shares.note),
+          updated_at = now()
+    `;
+  }
+
+  // 5. Non-destructive upserts for custom items
+  for (const custom of payload.customItems) {
+    const addedIso = new Date(custom.added_at).toISOString();
+    const jsonPayload = JSON.stringify(custom.payload);
+    await sql`
+      INSERT INTO public.custom_items (tmdb_id, profile_id, payload, added_at)
+      VALUES (${custom.id}, ${profileId}, ${jsonPayload}::jsonb, ${addedIso}::timestamptz)
+      ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+      SET payload = EXCLUDED.payload,
+          added_at = GREATEST(public.custom_items.added_at, EXCLUDED.added_at)
+    `;
+  }
+
+  // 6. Non-destructive upserts for addons
+  for (const addon of payload.addons) {
+    const key = addon.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "addon";
+    await sql`
+      INSERT INTO public.profile_addons (profile_id, addon_key, addon_label, addon_value)
+      VALUES (${profileId}, ${key}, ${addon}, '')
+      ON CONFLICT (profile_id, addon_key) DO UPDATE
+      SET addon_label = EXCLUDED.addon_label,
+          updated_at = now()
+    `;
+  }
+
+  await sql`
+    UPDATE public.profiles SET last_synced_at = now() WHERE id = ${profileId}
+  `;
+
+  return readCentralProfileState(profileId);
+}

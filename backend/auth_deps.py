@@ -407,8 +407,10 @@ def require_csrf(request: Request) -> None:
 
 def _resolve_principal(
     credentials: HTTPAuthorizationCredentials | None,
-    conn: psycopg.Connection[dict[str, Any]],
+    conn: psycopg.Connection[dict[str, Any]] | None,
     allowed_types: tuple[str, ...],
+    *,
+    conn_factory: Callable[[], Any] | None = None,
 ) -> Principal:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(
@@ -437,12 +439,28 @@ def _resolve_principal(
     raw_scope = str(claims.get("scope") or "")
     scopes = tuple(s for s in raw_scope.split() if s)
 
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT token_version FROM public.profiles WHERE id = %s",
-            (profile_id,),
-        )
-        row = cur.fetchone()
+    def _check_row(active_conn: psycopg.Connection[dict[str, Any]]) -> dict[str, Any] | None:
+        with active_conn.cursor() as cur:
+            cur.execute(
+                "SELECT token_version FROM public.profiles WHERE id = %s",
+                (profile_id,),
+            )
+            return cur.fetchone()
+
+    if conn is not None:
+        row = _check_row(conn)
+    else:
+        factory = conn_factory or get_conn
+        resource = factory()
+        if hasattr(resource, "__next__"):
+            try:
+                active_conn = next(resource)
+                row = _check_row(active_conn)
+            finally:
+                resource.close()
+        else:
+            row = _check_row(resource)
+
     if not row:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -466,19 +484,26 @@ def _resolve_principal(
 
 
 def require_principal(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> Principal:
     """Require a valid `at+jwt` access token whose `tv` matches `profiles.token_version`."""
-    return _resolve_principal(credentials, conn, (ACCESS_TOKEN_TYP,))
+    conn_factory = request.app.dependency_overrides.get(get_conn, get_conn)
+    return _resolve_principal(credentials, None, (ACCESS_TOKEN_TYP,), conn_factory=conn_factory)
 
 
 def require_any_principal(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> Principal:
     """Accept either `at+jwt` or `rmt+jwt` (for remote voice/control routes)."""
-    return _resolve_principal(credentials, conn, (ACCESS_TOKEN_TYP, REMOTE_TOKEN_TYP))
+    conn_factory = request.app.dependency_overrides.get(get_conn, get_conn)
+    return _resolve_principal(
+        credentials,
+        None,
+        (ACCESS_TOKEN_TYP, REMOTE_TOKEN_TYP),
+        conn_factory=conn_factory,
+    )
 
 
 def is_guest_profile_id(profile_id: str | None) -> bool:

@@ -142,15 +142,29 @@ def smart_search_get(
 
 @router.get("/hybrid-search")
 def hybrid_search_catalog(
+    request: Request,
     q: str = Query(default="", max_length=200),
     lang: str | None = Query(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$"),
     limit: int = Query(default=20, ge=1, le=50),
     principal: Principal = Depends(require_any_principal),
-    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Authenticated Hybrid RAG search (halfvec(768) centroid + GIN tsvector + RRF + Self-Critic)."""
+    conn_factory = request.app.dependency_overrides.get(get_conn, get_conn)
+    resource = conn_factory()
+    if hasattr(resource, "__next__"):
+        try:
+            conn = next(resource)
+            return run_hybrid_search_catalog(
+                conn,
+                q,
+                profile_id=principal.profile_id,
+                lang=lang,
+                limit=limit,
+            )
+        finally:
+            resource.close()
     return run_hybrid_search_catalog(
-        conn,
+        resource,
         q,
         profile_id=principal.profile_id,
         lang=lang,

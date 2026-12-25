@@ -56,6 +56,7 @@ def browser():
 def _open(browser: Any, width: int, height: int, *, tv: bool, mobile: bool, bridge: bool = False):
     ua = TV_UA if tv else (MOBILE_UA if mobile else DESKTOP_UA)
     ctx = browser.new_context(viewport={"width": width, "height": height}, user_agent=ua)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     if bridge:
         page.add_init_script(BRIDGE_INIT_SCRIPT)

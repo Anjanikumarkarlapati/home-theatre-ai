@@ -56,6 +56,7 @@ def _open(
     voice_cfg: bool = False,
 ):
     ctx = browser.new_context(viewport={"width": width, "height": height}, user_agent=ua)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     if bridge:
         page.add_init_script(BRIDGE_INIT_SCRIPT)
@@ -334,6 +335,7 @@ def test_taste_home_paddles_and_empty_state_filter_resets(browser: Any) -> None:
 
 def test_remote_html_keyboard_accessibility_and_disconnect(browser: Any) -> None:
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=MOBILE_UA)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     try:
         page.add_init_script(

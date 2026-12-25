@@ -59,6 +59,7 @@ def _open(
     daily_key: str = "",
 ):
     ctx = browser.new_context(viewport={"width": width, "height": height}, user_agent=ua)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     if bridge:
         page.add_init_script(BRIDGE_INIT_SCRIPT)
@@ -501,6 +502,7 @@ def test_daily_rotation_stays_inside_relevance_band(browser: Any) -> None:
 def test_daily_rollover_rerenders_live_session(browser: Any) -> None:
     """Crossing IST midnight in an open session re-ranks the shelf without reload."""
     ctx = browser.new_context(viewport={"width": 1280, "height": 800}, user_agent=DESKTOP_UA)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     try:
         page.clock.install()

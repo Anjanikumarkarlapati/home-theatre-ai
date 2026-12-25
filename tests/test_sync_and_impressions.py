@@ -73,6 +73,7 @@ def test_sync_adapter_offline_queue_and_impression_dedupe(tmp_path: Path) -> Non
     with pw.sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
+        page.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(html_path.as_uri(), wait_until="domcontentloaded")
         out = page.evaluate("""async () => {

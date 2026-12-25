@@ -29,6 +29,7 @@ def _load_page(browser, width: int, height: int, *, tv_ua: bool = False):
         user_agent="Mozilla/5.0 HomeTheatreTV/3.3.3" if tv_ua else None,
         has_touch=(width <= 1024 and not tv_ua),
     )
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))

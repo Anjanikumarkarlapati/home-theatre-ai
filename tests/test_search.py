@@ -99,6 +99,7 @@ def browser():
 @pytest.fixture()
 def search_page(browser, html_uri: str):
     page = browser.new_page(viewport={"width": 1280, "height": 720}, user_agent=TV_UA)
+    page.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page.goto(html_uri, wait_until="domcontentloaded")
     page.wait_for_timeout(600)
     page.click("#ht-search-trigger")

@@ -67,6 +67,7 @@ def test_migration_preserves_125_ratings_and_90_likes_across_devices(built_page:
     with pw.sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
+        page.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
         page.goto(built_page.as_uri(), wait_until="domcontentloaded")
         result = page.evaluate("""() => {
             localStorage.clear();
@@ -108,6 +109,7 @@ def test_export_import_json_and_csv_roundtrip(built_page: Path) -> None:
     with pw.sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
+        page.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
         page.goto(built_page.as_uri(), wait_until="domcontentloaded")
         result = page.evaluate("""() => {
             localStorage.clear();

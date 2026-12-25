@@ -95,11 +95,9 @@ def test_profile_gate_no_plaintext_default_password_in_source() -> None:
 
 def test_new_guest_requires_password_confirmation_and_google_transfer_is_explicit() -> None:
     source = (ROOT / "web/components/ProfileGate.tsx").read_text(encoding="utf-8")
-    assert 'validateNewPasswordPair(newPass, newConfirmPass)' in source
-    assert 'placeholder="Choose any password (8–128 characters)"' in source
+    assert "validateNewPasswordPair(existingNewPw, existingConfirmPw, { optional: false })" in source
+    assert "validateNewPasswordPair(newPass, newConfirmPass, { optional: true })" in source
     assert 'id="ht-new-profile-pw-confirm"' in source
     assert "required" in source
-    assert 'id="ht-google-transfer-dialog"' in source
-    assert "Continue with Google and copy data" in source
-    assert "Continue without copying" in source
-    assert "recovery copy" in source
+    # Direct Google OAuth explicitly clears any pending guest transfer instead of silently copying guest data
+    assert "window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY)" in source

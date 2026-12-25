@@ -28,6 +28,7 @@ def browser():
 
 def _open(browser):
     ctx = browser.new_context(viewport={"width": 1280, "height": 800}, user_agent=DESKTOP_UA)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     # Mock only external http(s) traffic so the redirect flow runs without
     # hitting real OTT sites; the file:// hub itself is untouched.
     ctx.route(re.compile(r"^https?://"), lambda route: route.fulfill(status=200, content_type="text/html", body=""))

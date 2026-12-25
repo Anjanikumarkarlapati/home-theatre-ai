@@ -26,6 +26,7 @@ def test_virtual_tv_dpad_rating_and_smart_back(width: int, height: int) -> None:
             viewport={"width": width, "height": height},
             user_agent="Mozilla/5.0 HomeTheatreTV/3.3.3",
         )
+        ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
         page = ctx.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda err: errors.append(str(err)))

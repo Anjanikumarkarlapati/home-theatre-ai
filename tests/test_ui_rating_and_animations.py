@@ -89,6 +89,7 @@ def test_cross_device_rating_stability_animations_and_modern_catalog(
         user_agent=profile["ua"],
         has_touch=profile["has_touch"],
     )
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     page.on(
         "console",

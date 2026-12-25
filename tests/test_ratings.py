@@ -44,6 +44,7 @@ def browser():
 def _open(browser: Any, width: int, height: int, *, tv: bool, mobile: bool):
     ua = TV_UA if tv else (MOBILE_UA if mobile else DESKTOP_UA)
     ctx = browser.new_context(viewport={"width": width, "height": height}, user_agent=ua)
+    ctx.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
     page = ctx.new_page()
     page.goto(INDEX_HTML.as_uri(), wait_until="domcontentloaded")
     page.wait_for_function("() => document.documentElement.classList.contains('has-js')")

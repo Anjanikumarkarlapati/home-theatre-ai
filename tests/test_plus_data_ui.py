@@ -73,6 +73,7 @@ def test_plus_fab_modal_rating_import_and_no_switcher(plus_page: Path, viewport:
     with pw.sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport=viewport)
+        page.add_init_script("try{sessionStorage.setItem('ht_unlocked_profile_v1','primary');}catch(_){}")
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(plus_page.as_uri(), wait_until="domcontentloaded")
 

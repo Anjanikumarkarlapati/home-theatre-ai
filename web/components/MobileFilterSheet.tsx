@@ -171,7 +171,7 @@ export function MobileFilterSheet({
                   onClick={() => onMoodChange(item.key)}
                   className={`flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-left text-xs font-semibold transition-colors ${
                     activeMood === item.key
-                      ? "bg-[#232323] text-[#FFFFFF] ring-1 ring-[#E50914]"
+                      ? "bg-[#232323] text-[#FFFFFF] ring-1 ring-white/40"
                       : "border border-[#FFFFFF]/10 bg-[#0D0D0D] text-[#B3B3B3]"
                   }`}
                 >

@@ -28,6 +28,8 @@ import {
   fetchCatalogLanguage,
   fetchCatalogMeta,
   fetchNeonProfileState,
+  getWebApiUrl,
+  isCrossOriginWebApi,
   postEventsBatch,
   postImpressionsBatch,
   saveNeonProfileState,
@@ -58,7 +60,20 @@ import {
   type DeviceProfile,
   type TvOverrideMode,
 } from "@/lib/deviceProfile";
+import {
+  applyWatchlistCrdtOp,
+  loadWatchlistCrdt,
+  lwwValues,
+  mergeRatingsWithHlc,
+  mergeWatchlistCrdtStates,
+  saveWatchlistCrdt,
+  type WatchlistCrdtState,
+} from "@/lib/hlcSync";
 import { createImpressionTracker, type ImpressionTracker } from "@/lib/impressionTracker";
+import {
+  createCrossTabSyncChannel,
+  getPlatformCapabilities,
+} from "@/lib/platformAdapter";
 import {
   getNeonAuthSession,
   getNeonAuthToken,
@@ -106,10 +121,13 @@ import {
 } from "@/lib/profileStore";
 import { getActiveFestival, selectFestivalMovies } from "@/lib/seasonalCalendar";
 import {
+  appendShareHistoryEntry,
   extractAndValidateSharePayload,
   matchSharePayloadToCatalog,
+  resolveShareViaPipeline,
   resolveVisionExtractionToCatalog,
   type RawSharePayload,
+  type ShareHistoryEntry,
   type ShareMatchResolution,
   type VisionMovieExtraction,
 } from "@/lib/shareMatcher";
@@ -153,16 +171,18 @@ import {
   type UiPreferences,
 } from "@/lib/uiPreferences";
 
-interface SpeechRecInstance {
-  lang: string;
-  interimResults?: boolean;
-  maxAlternatives?: number;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  start: () => void;
-  stop: () => void;
+const SHARE_HISTORY_PREFIX = "ht_share_history_v1_";
+
+function makeDeviceId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `dev_${globalThis.crypto.randomUUID().slice(0, 8)}`;
+  }
+  const bytes = new Uint8Array(4);
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+    return `dev_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  return `dev_${Date.now().toString(36)}`;
 }
 
 const LANG_OPTIONS: Array<{ key: "all" | "te" | "hi" | "en"; label: string }> = [
@@ -223,8 +243,8 @@ export default function HomePage() {
   const [pendingScreenshotBusy, setPendingScreenshotBusy] = useState(false);
   const [pendingScreenshotHint, setPendingScreenshotHint] = useState<string | null>(null);
   const pendingScreenshotInputRef = useRef<HTMLInputElement | null>(null);
+  const [shareHistory, setShareHistory] = useState<ShareHistoryEntry[]>([]);
   const [decisionRerankedIds, setDecisionRerankedIds] = useState<number[] | null>(null);
-  const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -239,12 +259,16 @@ export default function HomePage() {
   const lastFocusedCardRef = useRef<number | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speechRecRef = useRef<SpeechRecInstance | null>(null);
   const railMemoryRef = useRef(createRailFocusMemory());
   const trackerRef = useRef<ImpressionTracker | null>(null);
   const centralHydratedProfileRef = useRef<string | null>(null);
   const lastSavedStateSigRef = useRef<string>("");
   const googleTransferredRef = useRef<boolean>(false);
+  const deviceSyncIdRef = useRef<string>("");
+  const watchlistCrdtRef = useRef<WatchlistCrdtState | null>(null);
+  const crossTabChannelRef = useRef<ReturnType<typeof createCrossTabSyncChannel> | null>(null);
+
+  const platformCaps = useMemo(() => getPlatformCapabilities(), []);
 
   const showVoiceToast = useCallback((msg: string, durationMs = 3200) => {
     setVoiceToast(msg);
@@ -446,16 +470,11 @@ export default function HomePage() {
     };
   }, []);
 
-  // Clear timers & speech recognition on unmount
+  // Clear timers on unmount (mic & speech recognition cleanup lives inside useGeminiVoiceMic)
   useEffect(() => {
     return () => {
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       if (voiceToastTimerRef.current) clearTimeout(voiceToastTimerRef.current);
-      try {
-        speechRecRef.current?.stop();
-      } catch {
-        // ignore
-      }
     };
   }, []);
 
@@ -707,7 +726,37 @@ export default function HomePage() {
         // Always merge remote + local state for Google accounts so updates, new builds,
         // or switching devices NEVER silently wipe locally saved ratings, likes, or watchlist items.
         const remoteBase = applyRemoteProfileState(profileSnapshot, remote);
-        const mergedData = mergeProfileData(remoteBase.data, profileSnapshot.data);
+        const mergedRatings = mergeRatingsWithHlc(
+          profileSnapshot.data.ratings || {},
+          profileSnapshot.data.ratingTs || {},
+          remoteBase.data.ratings || {},
+          remoteBase.data.ratingTs || {}
+        );
+        const devId = deviceSyncIdRef.current || (deviceSyncIdRef.current = makeDeviceId());
+        const localCrdt =
+          watchlistCrdtRef.current ||
+          loadWatchlistCrdt(profileSnapshot.id, profileSnapshot.data.watchlist || [], devId);
+        const remoteCrdt = loadWatchlistCrdt(
+          `remote_${profileSnapshot.id}`,
+          remoteBase.data.watchlist || [],
+          "neon_remote"
+        );
+        const mergedCrdt = mergeWatchlistCrdtStates(localCrdt, remoteCrdt, devId);
+        watchlistCrdtRef.current = mergedCrdt;
+        saveWatchlistCrdt(profileSnapshot.id, mergedCrdt);
+
+        const baseMerged = mergeProfileData(remoteBase.data, profileSnapshot.data);
+        const mergedWatchlistSet = new Set([
+          ...lwwValues(mergedCrdt.set),
+          ...(remoteBase.data.watchlist || []),
+          ...(baseMerged.watchlist || []),
+        ]);
+        const mergedData = {
+          ...baseMerged,
+          ratings: mergedRatings.ratings,
+          ratingTs: mergedRatings.ratingTs,
+          watchlist: Array.from(mergedWatchlistSet),
+        };
         const mergedSig = serializeCentralProfileState({ ...profileSnapshot, data: mergedData });
         const remoteSig = serializeCentralProfileState(remoteBase);
 
@@ -895,7 +944,17 @@ export default function HomePage() {
   const handleRate = useCallback(
     (movie: Movie, stars: number) => {
       if (!activeProfile) return;
-      handleUpdateProfile(updateProfileRating(activeProfile, movie.id, stars));
+      const updated = updateProfileRating(activeProfile, movie.id, stars);
+      handleUpdateProfile(updated);
+      crossTabChannelRef.current?.post({
+        profileId: activeProfile.id,
+        type: "ratings_updated",
+        payload: {
+          ratings: updated.data.ratings,
+          ratingTs: updated.data.ratingTs,
+        },
+        ts: Date.now(),
+      });
     },
     [activeProfile, handleUpdateProfile]
   );
@@ -908,12 +967,156 @@ export default function HomePage() {
     [activeProfile, handleUpdateProfile]
   );
 
+  const recordWatchlistHlcAndBroadcast = useCallback(
+    (profile: Profile, movieId: number, present: boolean) => {
+      const devId = deviceSyncIdRef.current || (deviceSyncIdRef.current = makeDeviceId());
+      const base =
+        watchlistCrdtRef.current ||
+        loadWatchlistCrdt(profile.id, profile.data.watchlist || [], devId);
+      const next = applyWatchlistCrdtOp(base, movieId, present, devId);
+      watchlistCrdtRef.current = next;
+      saveWatchlistCrdt(profile.id, next);
+      crossTabChannelRef.current?.post({
+        profileId: profile.id,
+        type: "watchlist_crdt",
+        payload: next,
+        ts: Date.now(),
+      });
+    },
+    []
+  );
+
+  const persistShareHistoryEntry = useCallback(
+    (profileId: string, entry: Omit<ShareHistoryEntry, "id">) => {
+      setShareHistory((prev) => {
+        const next = appendShareHistoryEntry(prev, entry, 30);
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(
+              `${SHARE_HISTORY_PREFIX}${profileId}`,
+              JSON.stringify(next)
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const flushGoogleProfileStateNow = useCallback(
+    async (profile: Profile) => {
+      if (!isGoogleProfile(profile)) return;
+      if (!isApiBaseConfigured() && !isNeonAuthConfigured()) return;
+      try {
+        const useExternalApi = isApiBaseConfigured();
+        const neonToken = useExternalApi ? null : await getNeonAuthToken();
+        if (!useExternalApi && !neonToken) return;
+        await saveNeonProfileState(profile.id, profile.data, neonToken);
+        lastSavedStateSigRef.current = serializeCentralProfileState(profile);
+        setSyncState((prev) =>
+          transitionSyncMode(prev, {
+            type: "SYNC_SUCCEEDED",
+            syncedAt: Date.now(),
+          })
+        );
+      } catch (err) {
+        setSyncState((prev) =>
+          transitionSyncMode(prev, {
+            type: "SYNC_FAILED",
+            error: err instanceof Error ? err.message : "Failed to save state to Neon",
+          })
+        );
+      }
+    },
+    [serializeCentralProfileState]
+  );
+
+  // Hydrate per-profile HLC watchlist CRDT & local share history
+  useEffect(() => {
+    if (!hydrated || !activeProfile) return;
+    const devId = deviceSyncIdRef.current || (deviceSyncIdRef.current = makeDeviceId());
+    watchlistCrdtRef.current = loadWatchlistCrdt(
+      activeProfile.id,
+      activeProfile.data.watchlist || [],
+      devId
+    );
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.localStorage.getItem(`${SHARE_HISTORY_PREFIX}${activeProfile.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as ShareHistoryEntry[];
+          setShareHistory(Array.isArray(parsed) ? parsed.slice(0, 30) : []);
+        } else {
+          setShareHistory([]);
+        }
+      } catch {
+        setShareHistory([]);
+      }
+    }
+  }, [hydrated, activeProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cross-tab conflict-free sync via platformAdapter BroadcastChannel
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const ch = createCrossTabSyncChannel("ht_profile_sync_v1", (msg) => {
+      const current = activeProfileRef.current;
+      if (!current || msg.profileId !== current.id) return;
+      const devId = deviceSyncIdRef.current || (deviceSyncIdRef.current = makeDeviceId());
+
+      if (msg.type === "watchlist_crdt" && msg.payload && typeof msg.payload === "object") {
+        const incoming = msg.payload as WatchlistCrdtState;
+        if (!incoming.set?.addSet || !incoming.set?.removeSet) return;
+        const local =
+          watchlistCrdtRef.current ||
+          loadWatchlistCrdt(current.id, current.data.watchlist || [], devId);
+        const merged = mergeWatchlistCrdtStates(local, incoming, devId);
+        watchlistCrdtRef.current = merged;
+        saveWatchlistCrdt(current.id, merged);
+        const nextWatchlist = lwwValues(merged.set);
+        handleUpdateProfileRef.current({
+          ...current,
+          data: { ...current.data, watchlist: nextWatchlist },
+        });
+      } else if (msg.type === "ratings_updated" && msg.payload && typeof msg.payload === "object") {
+        const incoming = msg.payload as {
+          ratings?: Record<string, number>;
+          ratingTs?: Record<string, number>;
+        };
+        const mergedRatings = mergeRatingsWithHlc(
+          current.data.ratings || {},
+          current.data.ratingTs || {},
+          incoming.ratings || {},
+          incoming.ratingTs || {}
+        );
+        handleUpdateProfileRef.current({
+          ...current,
+          data: {
+            ...current.data,
+            ratings: mergedRatings.ratings,
+            ratingTs: mergedRatings.ratingTs,
+          },
+        });
+      }
+    });
+    crossTabChannelRef.current = ch;
+    return () => {
+      ch.close();
+      crossTabChannelRef.current = null;
+    };
+  }, []);
+
   const handleToggleWatchlist = useCallback(
     (movie: Movie) => {
       if (!activeProfile) return;
-      handleUpdateProfile(toggleProfileListId(activeProfile, "watchlist", movie.id));
+      const willBePresent = !activeProfile.data.watchlist.includes(movie.id);
+      const updated = toggleProfileListId(activeProfile, "watchlist", movie.id);
+      handleUpdateProfile(updated);
+      recordWatchlistHlcAndBroadcast(activeProfile, movie.id, willBePresent);
     },
-    [activeProfile, handleUpdateProfile]
+    [activeProfile, handleUpdateProfile, recordWatchlistHlcAndBroadcast]
   );
 
   const handleToggleDislike = useCallback(
@@ -950,257 +1153,101 @@ export default function HomePage() {
     if (!activeProfile || !undoDismiss) return;
     if (undoDismiss.kind === "share_add") {
       if (activeProfile.data.watchlist.includes(undoDismiss.movie.id)) {
-        handleUpdateProfile(toggleProfileListId(activeProfile, "watchlist", undoDismiss.movie.id));
+        const updated = toggleProfileListId(activeProfile, "watchlist", undoDismiss.movie.id);
+        handleUpdateProfile(updated);
+        recordWatchlistHlcAndBroadcast(activeProfile, undoDismiss.movie.id, false);
+        void flushGoogleProfileStateNow(updated);
       }
     } else if (activeProfile.data.ignored.includes(undoDismiss.movie.id)) {
       handleUpdateProfile(toggleProfileListId(activeProfile, "ignored", undoDismiss.movie.id));
     }
     setUndoDismiss(null);
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-  }, [activeProfile, undoDismiss, handleUpdateProfile]);
+  }, [
+    activeProfile,
+    undoDismiss,
+    handleUpdateProfile,
+    recordWatchlistHlcAndBroadcast,
+    flushGoogleProfileStateNow,
+  ]);
 
   const handleProcessSocialShare = useCallback(
     async (raw: RawSharePayload, extraNote = "") => {
       const current = activeProfileRef.current;
       if (!current) return;
       setShareError(null);
-      const validated = extractAndValidateSharePayload(raw);
-      if (!validated.ok) {
-        setShareError(validated.error || "Unsupported link.");
-        return;
-      }
-
       setShareBusy(true);
       try {
-        const noteText = extraNote.trim();
-        const localRes = matchSharePayloadToCatalog(
-          validated,
-          activeCatalog,
-          noteText ? `${validated.clueText} ${noteText}`.trim() : undefined
-        );
+        const pipelineRes = await resolveShareViaPipeline({
+          raw,
+          extraNote,
+          catalog: activeCatalog,
+          moviesById,
+          resolveEndpointUrl: getWebApiUrl("/api/resolve-shared-link/"),
+          matchEndpointUrl: getWebApiUrl("/api/share/match/"),
+          isSignedIn: !isGuestProfile(current),
+          crossOrigin: isCrossOriginWebApi(),
+          fallbackCandidates: (q) =>
+            searchMoviesWithNearby(activeCatalog, q, {
+              activeLang: "all",
+              directLimit: 6,
+              nearbyLimit: 0,
+            }).directMatches.map((d) => d.movie),
+        });
 
-        let finalRes: ShareMatchResolution = localRes;
-        let serverResolvedReason: string | undefined;
-        let serverResolvedMetaNote: string | undefined;
-        let serverResolvedTitleCandidate: string | undefined;
-
-        // Immediately reject clearly non-movie Instagram Reels / YouTube Shorts / viral boilerplate
-        if (localRes.tier === "rejected_non_movie") {
-          setShareError(
-            localRes.rejectionReason ||
-              "No movie reference detected in this Instagram Reel or clip. Enter a movie title clue if it references a film."
-          );
+        if (!pipelineRes.ok || !pipelineRes.validated || !pipelineRes.resolution) {
+          setShareError(pipelineRes.error || "Unsupported link.");
           return;
         }
 
-        // Signal #2 & #3: When share payload text did not already produce a high-confidence match
-        // (e.g. bare Instagram Reel, YouTube, or X/Twitter URL without caption/clue),
-        // resolve server-side via OG tags, YouTube/X oEmbed, and Gemini Vision thumbnail analysis.
-        if (
-          finalRes.tier !== "auto_add" &&
-          ((!validated.clueText && !noteText) || finalRes.tier === "pending" || finalRes.bestConfidence < 0.72)
-        ) {
-          try {
-            const resolveRes = await fetch(withBasePath("/api/resolve-shared-link/"), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                url: validated.url,
-                text: validated.rawText,
-                title: validated.title,
-                note: noteText,
-              }),
-            });
-
-            if (resolveRes.ok) {
-              const resolved = (await resolveRes.json()) as {
-                ok?: boolean;
-                mode?: "text_signals" | "vision" | "pending";
-                tier?: "pending";
-                source?: string;
-                missingGeminiKey?: boolean;
-                extractedText?: string;
-                vision?: VisionMovieExtraction | null;
-                tmdbSuggestions?: Array<{ title: string; year: string }>;
-                reason?: string;
-              };
-
-              const primaryTmdb = resolved.tmdbSuggestions?.[0];
-
-              if (resolved.mode === "text_signals" && resolved.extractedText) {
-                const combinedText = [resolved.extractedText, noteText].filter(Boolean).join(" ").trim();
-                let textRes = matchSharePayloadToCatalog(validated, activeCatalog, combinedText);
-                if (primaryTmdb?.title && textRes.bestConfidence < 0.8) {
-                  const tmdbTextRes = matchSharePayloadToCatalog(
-                    validated,
-                    activeCatalog,
-                    [primaryTmdb.title, primaryTmdb.year].filter(Boolean).join(" ")
-                  );
-                  if (tmdbTextRes.tier !== "rejected_non_movie" && tmdbTextRes.bestConfidence > textRes.bestConfidence) {
-                    textRes = tmdbTextRes;
-                  }
-                }
-                if (textRes.tier === "rejected_non_movie") {
-                  setShareError(
-                    textRes.rejectionReason ||
-                      "No movie reference detected in this shared Reel or clip. Enter a movie title clue if it references a film."
-                  );
-                  return;
-                }
-                if (textRes.bestConfidence > finalRes.bestConfidence) {
-                  finalRes = textRes;
-                }
-                if (!finalRes.extractedQuery && resolved.extractedText) {
-                  serverResolvedTitleCandidate = primaryTmdb?.title || resolved.extractedText.slice(0, 80);
-                }
-              } else if (resolved.mode === "vision" && resolved.vision) {
-                const visionRes = resolveVisionExtractionToCatalog(
-                  resolved.vision,
-                  validated,
-                  activeCatalog,
-                  {
-                    sourceLabel: "Thumbnail vision",
-                    tmdbMatchTitle: primaryTmdb?.title || null,
-                    tmdbMatchYear: primaryTmdb?.year || null,
-                  }
-                );
-                if (visionRes.bestConfidence > finalRes.bestConfidence) {
-                  finalRes = visionRes;
-                }
-                if (resolved.vision.movie_title) {
-                  serverResolvedTitleCandidate = resolved.vision.movie_title;
-                  serverResolvedMetaNote = `Vision (${Math.round(resolved.vision.confidence * 100)}% · ${resolved.source || "thumbnail"}): ${resolved.vision.movie_title}${resolved.vision.year ? ` (${resolved.vision.year})` : ""}`;
-                } else if (resolved.vision.evidence) {
-                  serverResolvedReason = `No movie confirmed in thumbnail (${resolved.vision.evidence}). Upload a screenshot or type a title.`;
-                }
-              } else if (resolved.mode === "pending" && resolved.reason) {
-                serverResolvedReason = resolved.reason;
-                serverResolvedMetaNote = resolved.missingGeminiKey
-                  ? "Thumbnail vision unavailable (GEMINI_API_KEY not configured on server)."
-                  : resolved.reason.slice(0, 140);
-              }
-            }
-          } catch {
-            // Fall back cleanly to local deterministic match / Pending Share Inbox
-          }
-        }
-
-        // If user is signed in and there are text clues (not already a 0.95 exact match),
-        // calibrate with server Gemini + Decisions API (/api/share/match) including is_movie_reference gate
-        if (
-          !isGuestProfile(current) &&
-          (validated.clueText || noteText || finalRes.extractedQuery) &&
-          finalRes.bestConfidence < 0.95
-        ) {
-          try {
-            const candidatePool =
-              finalRes.candidates.length > 0
-                ? finalRes.candidates.map((c) => c.movie)
-                : searchMoviesWithNearby(
-                    activeCatalog,
-                    noteText || validated.clueText || finalRes.extractedQuery,
-                    { activeLang: "all", directLimit: 6, nearbyLimit: 0 }
-                  ).directMatches.map((d) => d.movie);
-
-            const apiRes = await fetch(withBasePath("/api/share/match/"), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                title: validated.title,
-                text: validated.rawText || finalRes.extractedQuery,
-                url: validated.url,
-                note: noteText,
-                candidates: candidatePool.slice(0, 6).map((m) => ({
-                  id: m.id,
-                  title: m.title,
-                  year: m.year,
-                  original_language: m.original_language || m.lang_code,
-                  genres: m.genres,
-                  director: m.director,
-                  cast: m.cast,
-                })),
-              }),
-            });
-
-            if (apiRes.ok) {
-              const serverData = (await apiRes.json()) as {
-                tier?: "auto_add" | "confirm" | "rejected_non_movie" | "pending";
-                verifiedMatchId?: number | null;
-                confidence?: number;
-                extractedTitles?: string[];
-                extractedClues?: string;
-                reason?: string;
-              };
-              if (serverData.tier === "rejected_non_movie") {
-                setShareError(
-                  serverData.reason ||
-                    "No movie reference detected in this shared Reel or post. Add a movie title clue if it references a film."
-                );
-                return;
-              }
-              if (serverData.verifiedMatchId) {
-                const hit = moviesById.get(serverData.verifiedMatchId);
-                if (hit && typeof serverData.confidence === "number") {
-                  const boostedCandidates = [
-                    {
-                      movie: hit,
-                      confidence: serverData.confidence,
-                      reason: "Verified via Gemini Decisions API",
-                    },
-                    ...finalRes.candidates.filter((c) => c.movie.id !== hit.id),
-                  ].slice(0, 5);
-                  finalRes = {
-                    ...finalRes,
-                    tier: serverData.tier || finalRes.tier,
-                    bestConfidence: serverData.confidence,
-                    topMatch: boostedCandidates[0],
-                    candidates: boostedCandidates,
-                    extractedQuery:
-                      serverData.extractedTitles?.[0] ||
-                      serverData.extractedClues ||
-                      finalRes.extractedQuery,
-                  };
-                }
-              } else if (serverData.extractedTitles && serverData.extractedTitles.length > 0) {
-                const rematched = matchSharePayloadToCatalog(
-                  validated,
-                  activeCatalog,
-                  serverData.extractedTitles[0]
-                );
-                if (rematched.tier !== "rejected_non_movie" && rematched.bestConfidence > finalRes.bestConfidence) {
-                  finalRes = rematched;
-                }
-              }
-            }
-          } catch {
-            // Fall back cleanly to local deterministic match
-          }
-        }
-
+        const {
+          validated,
+          resolution: finalRes,
+          serverResolvedReason,
+          serverResolvedMetaNote,
+          serverResolvedTitleCandidate,
+        } = pipelineRes;
+        const noteText = extraNote.trim();
         const guestTag = isGuestProfile(current) ? " · Saved locally (Guest)" : " · Synced to My List";
 
-  // Auto-add medium/high confidence social share links directly into My List + history (no options / Close modal)
-  const autoCandidate = finalRes.topMatch || finalRes.candidates[0] || null;
-  if (autoCandidate) {
-    const matchedMovie = autoCandidate.movie;
-    const { profile: updated } = ensureWatchlistContains(current, matchedMovie.id, Date.now(), {
-      source: "social_share",
-      host: validated.sourceHost,
-    });
-    handleUpdateProfileRef.current(updated);
-    setShareInput("");
-    setShareNoteInput("");
-    setShareConfirm(null);
-    setPendingShareConfirmId(null);
-    setUndoDismiss({
-      movie: matchedMovie,
-      kind: "share_add",
-      note: `Added "${matchedMovie.title}" from ${validated.sourceHost}${guestTag}`,
-    });
-    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
-    return;
-  }
+        // Auto-add verified / matched social share links directly into My List + history + immediate sync
+        const autoCandidate = finalRes.topMatch || finalRes.candidates[0] || null;
+        if (autoCandidate) {
+          const matchedMovie = autoCandidate.movie;
+          const nowTs = Date.now();
+          const { profile: updated } = ensureWatchlistContains(current, matchedMovie.id, nowTs, {
+            source: "social_share",
+            platform: validated.sourcePlatform,
+            host: validated.sourceHost,
+            url: validated.url,
+          });
+          handleUpdateProfileRef.current(updated);
+          recordWatchlistHlcAndBroadcast(current, matchedMovie.id, true);
+          persistShareHistoryEntry(current.id, {
+            url: validated.url,
+            sourceHost: validated.sourceHost,
+            sourcePlatform: validated.sourcePlatform,
+            movieId: matchedMovie.id,
+            movieTitle: matchedMovie.title,
+            movieYear: String(matchedMovie.year || ""),
+            confidence: autoCandidate.confidence,
+            addedAt: nowTs,
+          });
+          void flushGoogleProfileStateNow(updated);
+
+          setShareInput("");
+          setShareNoteInput("");
+          setShareConfirm(null);
+          setPendingShareConfirmId(null);
+          setUndoDismiss({
+            movie: matchedMovie,
+            kind: "share_add",
+            note: `Added "${matchedMovie.title}" from ${validated.sourceHost}${guestTag}`,
+          });
+          if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
+          return;
+        }
 
         // Low confidence or unresolvable bare link -> save ONLY metadata (never images) to Pending Share Inbox
         const updatedPending = addPendingShare(current, {
@@ -1212,6 +1259,7 @@ export default function HomePage() {
           note: noteText || serverResolvedMetaNote || undefined,
         });
         handleUpdateProfileRef.current(updatedPending);
+        void flushGoogleProfileStateNow(updatedPending);
         setShareInput("");
         setShareNoteInput("");
         setActiveDestination("list");
@@ -1224,7 +1272,14 @@ export default function HomePage() {
         setShareBusy(false);
       }
     },
-    [activeCatalog, moviesById, showVoiceToast]
+    [
+      activeCatalog,
+      moviesById,
+      showVoiceToast,
+      recordWatchlistHlcAndBroadcast,
+      persistShareHistoryEntry,
+      flushGoogleProfileStateNow,
+    ]
   );
 
   // Screenshot fallback inside Pending Share Inbox (upload or Ctrl+V paste -> Gemini Vision -> existing Undo / Confirm UI)
@@ -1255,8 +1310,10 @@ export default function HomePage() {
         });
 
         const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] || "" : dataUrl;
-        const apiRes = await fetch(withBasePath("/api/resolve-shared-link/"), {
+        const apiRes = await fetch(getWebApiUrl("/api/resolve-shared-link/"), {
           method: "POST",
+          mode: isCrossOriginWebApi() ? "cors" : undefined,
+          credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             mode: "screenshot",
@@ -1431,24 +1488,33 @@ export default function HomePage() {
     setSearchQuery("");
   }, []);
 
-  // Primary Gemini Voice Mic (MediaRecorder + AudioContext.resume + /api/nlp/transcribe)
+  // Primary Gemini Voice Mic (MediaRecorder + /api/nlp/transcribe + automatic browser SpeechRecognition fallback)
   const geminiMic = useGeminiVoiceMic({
     languageHint: activeLang === "te" ? "te-in" : activeLang === "hi" ? "hi-in" : "auto",
     autoStopOnSilence: false,
+    fallbackToBrowserSpeech: true,
+    onInterimTranscript: (interim) => {
+      setVoiceTranscript(interim);
+      setSearchQuery(interim);
+    },
+    onFallback: (notice) => {
+      showVoiceToast(notice, 4200);
+    },
     onTranscript: (transcript) => {
-      setIsListeningVoice(false);
       setVoiceTranscript(transcript);
       setActiveDestination("search");
       setSearchQuery(transcript);
       showVoiceToast(`Voice search: "${transcript}"`, 3000);
     },
     onError: (msg) => {
-      setIsListeningVoice(false);
       showVoiceToast(msg, 4200);
     },
   });
 
-  // Device-aware Apple TV Voice Search (Gemini Mic primary -> Phone Remote on Smart TV)
+  // Single source of truth eliminates async toggle / state-sync race
+  const isListeningVoice = geminiMic.isRecording || geminiMic.isTranscribing;
+
+  // Device-aware Apple TV Voice Search (Gemini Mic + Browser fallback -> Phone Remote on Smart TV)
   const handleTriggerVoice = useCallback(() => {
     if (deviceProfile.voiceMode === "phone_remote") {
       setPairOpen(true);
@@ -1457,90 +1523,14 @@ export default function HomePage() {
 
     if (geminiMic.isRecording || geminiMic.isTranscribing) {
       geminiMic.toggle();
-      setIsListeningVoice(false);
-      return;
-    }
-
-    if (isListeningVoice) {
-      try {
-        speechRecRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setIsListeningVoice(false);
       return;
     }
 
     setActiveDestination("search");
-
-    // Prefer Gemini MediaRecorder mic (never auto-closes in a split second)
-    if (
-      typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof MediaRecorder !== "undefined"
-    ) {
-      setIsListeningVoice(true);
-      setVoiceTranscript("");
-      showVoiceToast("Listening… Speak clearly, then tap the mic again when done.", 5000);
-      geminiMic.toggle();
-      return;
-    }
-
-    const SpeechCtor =
-      typeof window !== "undefined"
-        ? (window as unknown as {
-            SpeechRecognition?: new () => SpeechRecInstance;
-            webkitSpeechRecognition?: new () => SpeechRecInstance;
-          }).SpeechRecognition ||
-          (window as unknown as {
-            webkitSpeechRecognition?: new () => SpeechRecInstance;
-          }).webkitSpeechRecognition
-        : undefined;
-
-    if (!SpeechCtor) {
-      if (!isGuest) {
-        setAssistantOpen(true);
-      } else {
-        showVoiceToast("Browser voice mic not supported here — type in Search instead.", 3200);
-      }
-      return;
-    }
-
-    try {
-      const rec = new SpeechCtor();
-      rec.lang = activeLang === "te" ? "te-IN" : activeLang === "hi" ? "hi-IN" : "en-IN";
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      rec.onstart = () => {
-        setIsListeningVoice(true);
-        setVoiceTranscript("");
-        showVoiceToast("Listening… Say a movie, actor, or mood.", 4000);
-      };
-      rec.onresult = (ev) => {
-        let transcript = "";
-        for (let i = 0; i < ev.results.length; i++) {
-          transcript += ev.results[i][0]?.transcript || "";
-        }
-        const cleaned = transcript.trim();
-        setVoiceTranscript(cleaned);
-        if (cleaned) {
-          setSearchQuery(cleaned);
-        }
-      };
-      rec.onerror = () => {
-        setIsListeningVoice(false);
-        showVoiceToast("Could not hear voice input. Try again or type in Search.", 3000);
-      };
-      rec.onend = () => {
-        setIsListeningVoice(false);
-      };
-      speechRecRef.current = rec;
-      rec.start();
-    } catch {
-      setIsListeningVoice(false);
-      setActiveDestination("search");
-    }
-  }, [activeLang, deviceProfile.voiceMode, geminiMic, isListeningVoice, isGuest, showVoiceToast]);
+    setVoiceTranscript("");
+    showVoiceToast("Listening… Speak clearly, then tap the mic again when done.", 5000);
+    geminiMic.toggle();
+  }, [deviceProfile.voiceMode, geminiMic, showVoiceToast]);
 
   // Register Android TV WebView callbacks
   useEffect(() => {
@@ -2313,6 +2303,8 @@ export default function HomePage() {
     <div
       data-ecosystem={deviceProfile.ecosystem}
       data-form-factor={deviceProfile.formFactor}
+      data-platform={platformCaps.platform}
+      data-share-flow={platformCaps.recommendedShareFlow}
       data-voice-mode={deviceProfile.voiceMode}
       data-tv-source={deviceProfile.tvDetectionSource}
       className={`min-h-screen bg-[#141414] text-white ${
@@ -2461,10 +2453,13 @@ export default function HomePage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-white">
-                      Add from Instagram Reel, Post, X/Twitter, or YouTube
+                      Add from Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok
                     </h2>
                     <p className="mt-0.5 text-xs text-[#8C8C8C]">
-                      Paste a shared link (and optional caption or movie clue). High-confidence matches auto-add with Undo.
+                      Paste a shared link (and optional caption or movie clue). Verified matches auto-add to My List with Undo.
+                      {platformCaps.recommendedShareFlow === "ios_shortcut_or_native"
+                        ? " On iOS, tap Paste or use an Apple Shortcut."
+                        : ""}
                     </p>
                   </div>
                   <span className="text-[11px] font-medium text-[#8C8C8C]">
@@ -2487,10 +2482,19 @@ export default function HomePage() {
                     type="text"
                     maxLength={800}
                     value={shareInput}
-                    onChange={(e) => setShareInput(e.target.value)}
-                    placeholder="Paste Instagram, X/Twitter, or YouTube link + caption…"
+                    onChange={(e) => {
+                      setShareInput(e.target.value);
+                      if (shareError) setShareError(null);
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text") || "";
+                      if (pasted.trim()) {
+                        setShareError(null);
+                      }
+                    }}
+                    placeholder="Paste Instagram, Threads, Facebook, X, YouTube, or TikTok link…"
                     aria-label="Shared social link or text"
-                    className="min-h-[44px] flex-1 rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+                    className="min-h-[44px] flex-1 rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
                   />
                   <input
                     id="ht-share-note-input"
@@ -2500,8 +2504,41 @@ export default function HomePage() {
                     onChange={(e) => setShareNoteInput(e.target.value)}
                     placeholder="Optional movie clue…"
                     aria-label="Optional movie title clue"
-                    className="min-h-[44px] rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none sm:w-48"
+                    className="min-h-[44px] rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none sm:w-48"
                   />
+                  <button
+                    type="button"
+                    id="ht-share-paste-btn"
+                    disabled={shareBusy}
+                    onClick={() => {
+                      void (async () => {
+                        if (
+                          typeof navigator === "undefined" ||
+                          !navigator.clipboard?.readText
+                        ) {
+                          setShareError("Clipboard paste unavailable here. Paste directly into the link box.");
+                          return;
+                        }
+                        try {
+                          const clip = (await navigator.clipboard.readText()).trim();
+                          if (!clip) {
+                            setShareError("Clipboard is empty. Copy a social link first.");
+                            return;
+                          }
+                          setShareInput(clip.slice(0, 800));
+                          setShareError(null);
+                          if (extractAndValidateSharePayload({ text: clip }).ok) {
+                            await handleProcessSocialShare({ text: clip }, shareNoteInput);
+                          }
+                        } catch {
+                          setShareError("Clipboard access denied. Paste directly into the link box.");
+                        }
+                      })();
+                    }}
+                    className="min-h-[44px] shrink-0 rounded-xl border border-white/[0.14] bg-[#181818] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/40 disabled:opacity-45"
+                  >
+                    Paste
+                  </button>
                   <button
                     type="submit"
                     disabled={shareBusy || !shareInput.trim()}
@@ -2512,6 +2549,20 @@ export default function HomePage() {
                 </form>
                 {shareError && (
                   <p className="mt-2 text-xs text-[#F5C518]">{shareError}</p>
+                )}
+                {shareHistory.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/[0.08] pt-2.5">
+                    <span className="text-[11px] font-medium text-[#8C8C8C]">Recent shares:</span>
+                    {shareHistory.slice(0, 4).map((entry) => (
+                      <span
+                        key={entry.id}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181818] px-2 py-1 text-[11px] text-[#E5E5E5]"
+                      >
+                        <span className="font-semibold text-white">{entry.movieTitle}</span>
+                        <span className="text-[#8C8C8C]">· {entry.sourceHost}</span>
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
 
@@ -2601,7 +2652,7 @@ export default function HomePage() {
                                 value={pendingResolveQuery}
                                 onChange={(e) => setPendingResolveQuery(e.target.value)}
                                 placeholder="Type the movie name from this Reel/post or paste a screenshot…"
-                                className="min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+                                className="min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
                               />
                               <div className="flex flex-wrap items-center gap-2">
                                 <input
@@ -3035,7 +3086,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => handleSelectDestination("search")}
-                      className="mt-3 min-h-[44px] rounded-lg border border-white/20 bg-[#181818] px-4 text-sm font-semibold text-white hover:border-[#E50914]"
+                      className="mt-3 min-h-[44px] rounded-lg border border-white/20 bg-[#181818] px-4 text-sm font-semibold text-white hover:border-white/40"
                     >
                       Find a film
                     </button>
@@ -3176,7 +3227,7 @@ export default function HomePage() {
           id="ht-voice-toast"
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#E50914]/50 bg-[#181818] px-4 py-2.5 text-xs font-medium text-white shadow-xl md:bottom-6"
+          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-white/25 bg-[#181818] px-4 py-2.5 text-xs font-medium text-white shadow-xl md:bottom-6"
         >
           <span>{voiceToast}</span>
           {isListeningVoice && (
@@ -3257,6 +3308,18 @@ export default function HomePage() {
                           { source: "social_share_confirm", host: shareConfirm.payload.sourceHost }
                         ).profile;
                     handleUpdateProfile(updated);
+                    recordWatchlistHlcAndBroadcast(activeProfile, movie.id, true);
+                    persistShareHistoryEntry(activeProfile.id, {
+                      url: shareConfirm.payload.url,
+                      sourceHost: shareConfirm.payload.sourceHost,
+                      sourcePlatform: shareConfirm.payload.sourcePlatform,
+                      movieId: movie.id,
+                      movieTitle: movie.title,
+                      movieYear: String(movie.year || ""),
+                      confidence,
+                      addedAt: Date.now(),
+                    });
+                    void flushGoogleProfileStateNow(updated);
                     setShareConfirm(null);
                     setPendingShareConfirmId(null);
                     if (pendingShareConfirmId) {
@@ -3293,7 +3356,7 @@ export default function HomePage() {
                 onChange={(e) => setShareConfirmSearch(e.target.value)}
                 placeholder="Or search another movie title…"
                 aria-label="Search catalog to match shared link"
-                className="min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
               />
               {shareConfirmSearch.trim().length >= 2 && (
                 <div className="mt-2 space-y-1.5">
@@ -3323,7 +3386,7 @@ export default function HomePage() {
                         }
                         showVoiceToast(`Added "${movie.title}" to My List.`, 3000);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2 text-left text-xs hover:border-[#E50914]"
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2 text-left text-xs hover:border-white/40"
                     >
                       <span className="truncate font-semibold text-white">
                         {movie.title} ({movie.year})

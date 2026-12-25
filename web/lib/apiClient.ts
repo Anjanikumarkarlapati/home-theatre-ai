@@ -12,10 +12,57 @@ import type {
 } from "./types";
 
 export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
+export const DEFAULT_VERCEL_API_URL = "https://home-theatre-ai.vercel.app";
 
 export function withBasePath(assetPath: string): string {
   const normalized = assetPath.startsWith("/") ? assetPath : `/${assetPath}`;
   return `${BASE_PATH}${normalized}`;
+}
+
+function isLocalhostHost(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    hostname === "::1"
+  );
+}
+
+/**
+ * Returns the cross-origin Vercel API base when running on static hosting
+ * (e.g. GitHub Pages `*.github.io`) where Next.js API routes are not mounted.
+ * Returns `""` on Vercel or localhost so requests stay same-origin.
+ */
+export function getWebApiBase(): string {
+  const configured = normalizeSafeServiceUrl(process.env.NEXT_PUBLIC_VERCEL_API_URL || "");
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const hostname = (window.location?.hostname || "").toLowerCase();
+  if (hostname === "github.io" || hostname.endsWith(".github.io")) {
+    return configured || DEFAULT_VERCEL_API_URL;
+  }
+  if (configured && !isLocalhostHost(hostname)) {
+    try {
+      const targetOrigin = new URL(configured).origin;
+      if (targetOrigin !== window.location.origin) {
+        return configured;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return "";
+}
+
+export function isCrossOriginWebApi(): boolean {
+  return getWebApiBase().length > 0;
+}
+
+export function getWebApiUrl(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  const base = getWebApiBase();
+  return base ? `${base}${normalized}` : withBasePath(normalized);
 }
 
 export function getApiBase(): string {
@@ -170,8 +217,10 @@ export async function fetchNeonProfileState(
     throw new ApiError("Guest accounts are device-local only and do not sync to Neon.", 403);
   }
   if (!getApiBase() && neonToken) {
-    const res = await fetch(withBasePath("/api/profile/state/"), {
+    const res = await fetch(getWebApiUrl("/api/profile/state/"), {
       method: "GET",
+      mode: isCrossOriginWebApi() ? "cors" : undefined,
+      credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
       headers: {
         ...buildJsonHeaders(),
         Authorization: `Bearer ${neonToken.trim()}`,
@@ -213,8 +262,10 @@ export async function saveNeonProfileState(
     addons: data.addons || [],
   });
   if (!getApiBase() && neonToken) {
-    const res = await fetch(withBasePath("/api/profile/state/"), {
+    const res = await fetch(getWebApiUrl("/api/profile/state/"), {
       method: "PUT",
+      mode: isCrossOriginWebApi() ? "cors" : undefined,
+      credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
       headers: {
         ...buildJsonHeaders(),
         Authorization: `Bearer ${neonToken.trim()}`,

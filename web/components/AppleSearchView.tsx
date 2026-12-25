@@ -319,7 +319,7 @@ export function AppleSearchView({
           onClick={onTriggerVoice}
           className={`relative flex h-11 shrink-0 items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors active:scale-[0.96] ${
             voiceListening
-              ? "ht-voice-pulse bg-[#E50914] text-white"
+              ? "ht-voice-pulse border border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
               : "bg-white/[0.1] text-white hover:bg-white/[0.18]"
           }`}
         >
@@ -341,9 +341,9 @@ export function AppleSearchView({
         <div
           role="status"
           aria-live="polite"
-          className="mb-6 flex items-center gap-3 rounded-2xl border border-[#E50914]/45 bg-[#E50914]/12 px-4 py-3 text-sm text-white"
+          className="mb-6 flex items-center gap-3 rounded-2xl border border-white/20 bg-[#181818] px-4 py-3 text-sm text-white"
         >
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#E50914]" />
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#F5C518]" />
           <span>{voiceTranscript ? `Heard: "${voiceTranscript}"` : "Listening… speak a movie title, actor, or mood."}</span>
         </div>
       )}
@@ -466,7 +466,7 @@ export function AppleSearchView({
                   data-rail-item="true"
                   onClick={() => onRemoveConstraintChip?.(chip)}
                   aria-label={`Remove filter ${chip.label}`}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#181818] px-3 text-xs font-medium text-white transition-colors hover:border-[#E50914]/60 hover:bg-[#232323]"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#181818] px-3 text-xs font-medium text-white transition-colors hover:border-white/40 hover:bg-[#232323]"
                 >
                   <span>{chip.label}</span>
                   <span aria-hidden="true" className="text-[#8C8C8C]">

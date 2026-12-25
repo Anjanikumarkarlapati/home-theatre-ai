@@ -1,17 +1,64 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { transcribeAudioViaApi } from "./nlpClient";
+import { isFallbackEligibleVoiceError, transcribeAudioViaApi } from "./nlpClient";
 
 export type VoiceMicStatus = "idle" | "recording" | "transcribing" | "error";
+export type VoiceMicEngine = "gemini" | "browser" | null;
 
 export interface UseGeminiVoiceMicOptions {
   languageHint?: string;
   maxDurationMs?: number;
   silenceStopMs?: number;
   autoStopOnSilence?: boolean;
+  fallbackToBrowserSpeech?: boolean;
   onTranscript: (transcript: string, latencyMs: number) => void;
+  onInterimTranscript?: (transcript: string) => void;
+  onFallback?: (notice: string) => void;
   onError?: (message: string) => void;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal?: boolean;
+  0?: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onresult: ((ev: { results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
+
+function getBrowserSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+}
+
+function resolveSpeechLang(hint: string): string {
+  const norm = hint.trim().toLowerCase();
+  if (norm.startsWith("te")) return "te-IN";
+  if (norm.startsWith("hi")) return "hi-IN";
+  if (norm.startsWith("ta")) return "ta-IN";
+  if (norm.startsWith("ml")) return "ml-IN";
+  return "en-IN";
 }
 
 function pickSupportedRecorderMime(): string {
@@ -35,28 +82,59 @@ export function useGeminiVoiceMic({
   maxDurationMs = 15_000,
   silenceStopMs = 2_200,
   autoStopOnSilence = false,
+  fallbackToBrowserSpeech = true,
   onTranscript,
+  onInterimTranscript,
+  onFallback,
   onError,
 }: UseGeminiVoiceMicOptions) {
   const [status, setStatus] = useState<VoiceMicStatus>("idle");
+  const [engine, setEngine] = useState<VoiceMicEngine>(null);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const statusRef = useRef<VoiceMicStatus>("idle");
+  const engineRef = useRef<VoiceMicEngine>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const speechRecRef = useRef<SpeechRecognitionInstance | null>(null);
+  const speechFinalizedRef = useRef(false);
+  const speechLatestRef = useRef("");
+  const speechStartedAtRef = useRef(0);
   const chunksRef = useRef<Blob[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
   const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const cancelledRef = useRef(false);
+  const recordingStartedAtRef = useRef(0);
 
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+  const onInterimRef = useRef(onInterimTranscript);
+  onInterimRef.current = onInterimTranscript;
+  const onFallbackRef = useRef(onFallback);
+  onFallbackRef.current = onFallback;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const langHintRef = useRef(languageHint);
   langHintRef.current = languageHint;
+  const fallbackEnabledRef = useRef(fallbackToBrowserSpeech);
+  fallbackEnabledRef.current = fallbackToBrowserSpeech;
+
+  const updateStatus = useCallback((next: VoiceMicStatus, nextEngine?: VoiceMicEngine) => {
+    statusRef.current = next;
+    setStatus(next);
+    if (nextEngine !== undefined) {
+      engineRef.current = nextEngine;
+      setEngine(nextEngine);
+    } else if (next === "idle" || next === "error") {
+      engineRef.current = null;
+      setEngine(null);
+    }
+  }, []);
 
   const cleanupCaptureResources = useCallback(() => {
     if (rafRef.current !== null) {
@@ -78,6 +156,7 @@ export function useGeminiVoiceMic({
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         try {
+          track.onended = null;
           track.stop();
         } catch {
           // ignore
@@ -88,6 +167,164 @@ export function useGeminiVoiceMic({
     setAudioLevel(0);
   }, []);
 
+  const cleanupSpeechRecognition = useCallback((mode: "stop" | "abort" = "abort") => {
+    const rec = speechRecRef.current;
+    speechRecRef.current = null;
+    if (!rec) return;
+    rec.onstart = null;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      if (mode === "abort" && typeof rec.abort === "function") {
+        rec.abort();
+      } else {
+        rec.stop();
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const startBrowserSpeechFallback = useCallback(
+    (notice: string): boolean => {
+      if (!fallbackEnabledRef.current || cancelledRef.current) return false;
+      const SpeechCtor = getBrowserSpeechRecognitionCtor();
+      if (!SpeechCtor) return false;
+
+      cleanupCaptureResources();
+      cleanupSpeechRecognition("abort");
+
+      try {
+        const rec = new SpeechCtor();
+        rec.lang = resolveSpeechLang(langHintRef.current);
+        rec.interimResults = true;
+        rec.continuous = false;
+        rec.maxAlternatives = 1;
+
+        speechFinalizedRef.current = false;
+        speechLatestRef.current = "";
+        speechStartedAtRef.current = Date.now();
+        speechRecRef.current = rec;
+
+        setErrorMessage(null);
+        setInterimTranscript("");
+        setFallbackNotice(notice);
+        updateStatus("recording", "browser");
+        onFallbackRef.current?.(notice);
+
+        maxTimerRef.current = setTimeout(() => {
+          const active = speechRecRef.current;
+          if (active) {
+            try {
+              active.stop();
+            } catch {
+              // ignore
+            }
+          }
+        }, maxDurationMs);
+
+        rec.onstart = () => {
+          if (cancelledRef.current) return;
+          updateStatus("recording", "browser");
+        };
+
+        rec.onresult = (ev) => {
+          if (cancelledRef.current) return;
+          let combined = "";
+          let sawFinal = false;
+          for (let i = 0; i < ev.results.length; i++) {
+            const res = ev.results[i];
+            combined += res?.[0]?.transcript || "";
+            if (res?.isFinal) sawFinal = true;
+          }
+          const clean = combined.trim();
+          speechLatestRef.current = clean;
+          setInterimTranscript(clean);
+          if (clean) {
+            onInterimRef.current?.(clean);
+          }
+          if (sawFinal && clean && !speechFinalizedRef.current) {
+            speechFinalizedRef.current = true;
+            const latencyMs = Math.max(0, Date.now() - speechStartedAtRef.current);
+            if (maxTimerRef.current) {
+              clearTimeout(maxTimerRef.current);
+              maxTimerRef.current = null;
+            }
+            cleanupSpeechRecognition("stop");
+            setFallbackNotice(null);
+            updateStatus("idle", null);
+            onTranscriptRef.current(clean, latencyMs);
+          }
+        };
+
+        rec.onerror = (ev) => {
+          if (maxTimerRef.current) {
+            clearTimeout(maxTimerRef.current);
+            maxTimerRef.current = null;
+          }
+          const errCode = ev?.error || "";
+          cleanupSpeechRecognition("abort");
+          if (cancelledRef.current) {
+            updateStatus("idle", null);
+            return;
+          }
+          if (speechLatestRef.current && !speechFinalizedRef.current) {
+            speechFinalizedRef.current = true;
+            const latencyMs = Math.max(0, Date.now() - speechStartedAtRef.current);
+            setFallbackNotice(null);
+            updateStatus("idle", null);
+            onTranscriptRef.current(speechLatestRef.current, latencyMs);
+            return;
+          }
+          const msg =
+            errCode === "not-allowed" || errCode === "service-not-allowed"
+              ? "Microphone permission was blocked. Allow microphone access in your browser settings."
+              : "Could not hear speech clearly. Tap the mic and try again.";
+          setFallbackNotice(null);
+          setErrorMessage(msg);
+          updateStatus("error", null);
+          onErrorRef.current?.(msg);
+        };
+
+        rec.onend = () => {
+          if (maxTimerRef.current) {
+            clearTimeout(maxTimerRef.current);
+            maxTimerRef.current = null;
+          }
+          speechRecRef.current = null;
+          if (cancelledRef.current) {
+            updateStatus("idle", null);
+            return;
+          }
+          if (speechLatestRef.current && !speechFinalizedRef.current) {
+            speechFinalizedRef.current = true;
+            const latencyMs = Math.max(0, Date.now() - speechStartedAtRef.current);
+            setFallbackNotice(null);
+            updateStatus("idle", null);
+            onTranscriptRef.current(speechLatestRef.current, latencyMs);
+            return;
+          }
+          if (statusRef.current === "recording") {
+            setFallbackNotice(null);
+            updateStatus("idle", null);
+          }
+        };
+
+        rec.start();
+        return true;
+      } catch {
+        cleanupSpeechRecognition("abort");
+        if (maxTimerRef.current) {
+          clearTimeout(maxTimerRef.current);
+          maxTimerRef.current = null;
+        }
+        return false;
+      }
+    },
+    [cleanupCaptureResources, cleanupSpeechRecognition, maxDurationMs, updateStatus]
+  );
+
   const stopRecording = useCallback(() => {
     const rec = recorderRef.current;
     if (rec && rec.state === "recording") {
@@ -96,44 +333,74 @@ export function useGeminiVoiceMic({
       } catch {
         // ignore
       }
+      return;
     }
-  }, []);
+    const speechRec = speechRecRef.current;
+    if (speechRec) {
+      try {
+        speechRec.stop();
+      } catch {
+        cleanupSpeechRecognition("abort");
+        updateStatus("idle", null);
+      }
+    }
+  }, [cleanupSpeechRecognition, updateStatus]);
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
     abortRef.current?.abort();
     abortRef.current = null;
-    stopRecording();
-    cleanupCaptureResources();
+    const rec = recorderRef.current;
+    if (rec && rec.state === "recording") {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
     recorderRef.current = null;
-    setStatus("idle");
+    cleanupSpeechRecognition("abort");
+    cleanupCaptureResources();
+    setInterimTranscript("");
+    setFallbackNotice(null);
     setErrorMessage(null);
-  }, [cleanupCaptureResources, stopRecording]);
+    updateStatus("idle", null);
+  }, [cleanupCaptureResources, cleanupSpeechRecognition, updateStatus]);
 
   useEffect(() => {
     return () => {
       cancelledRef.current = true;
       abortRef.current?.abort();
+      cleanupSpeechRecognition("abort");
       cleanupCaptureResources();
     };
-  }, [cleanupCaptureResources]);
+  }, [cleanupCaptureResources, cleanupSpeechRecognition]);
 
   const startRecording = useCallback(async () => {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === "undefined"
-    ) {
-      const msg = "Microphone recording is unavailable in this browser. Type your search instead.";
-      setErrorMessage(msg);
-      setStatus("error");
-      onErrorRef.current?.(msg);
+    if (statusRef.current === "recording" || statusRef.current === "transcribing") {
       return;
     }
 
     cancelledRef.current = false;
     setErrorMessage(null);
+    setFallbackNotice(null);
+    setInterimTranscript("");
     chunksRef.current = [];
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      if (startBrowserSpeechFallback("Using browser voice recognition — speak now.")) {
+        return;
+      }
+      const msg = "Microphone recording is unavailable in this browser. Type your search instead.";
+      setErrorMessage(msg);
+      updateStatus("error", null);
+      onErrorRef.current?.(msg);
+      return;
+    }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -170,7 +437,11 @@ export function useGeminiVoiceMic({
       const primaryTrack = stream.getAudioTracks()[0];
       if (primaryTrack) {
         primaryTrack.onended = () => {
-          if (recorderRef.current && recorderRef.current.state === "recording") {
+          if (
+            recorderRef.current &&
+            recorderRef.current.state === "recording" &&
+            !cancelledRef.current
+          ) {
             stopRecording();
           }
         };
@@ -187,7 +458,7 @@ export function useGeminiVoiceMic({
         recorderRef.current = null;
 
         if (cancelledRef.current) {
-          setStatus("idle");
+          updateStatus("idle", null);
           return;
         }
 
@@ -195,15 +466,15 @@ export function useGeminiVoiceMic({
         const audioBlob = new Blob(chunksRef.current, { type: blobType });
         chunksRef.current = [];
 
-        if (audioBlob.size < 400) {
+        if (audioBlob.size < 250) {
           const msg = "No speech was captured. Tap the mic and speak clearly.";
           setErrorMessage(msg);
-          setStatus("error");
+          updateStatus("error", null);
           onErrorRef.current?.(msg);
           return;
         }
 
-        setStatus("transcribing");
+        updateStatus("transcribing", "gemini");
         abortRef.current?.abort();
         const controller = new AbortController();
         abortRef.current = controller;
@@ -215,31 +486,47 @@ export function useGeminiVoiceMic({
             controller.signal
           );
           if (cancelledRef.current) return;
-          const clean = res.transcript.trim();
+          const clean = (res.transcript || "").trim();
           if (!clean) {
+            if (
+              startBrowserSpeechFallback(
+                "No speech detected by cloud transcription — listening with browser mic…"
+              )
+            ) {
+              return;
+            }
             const msg = "Could not detect speech in that clip. Tap the mic to try again.";
             setErrorMessage(msg);
-            setStatus("error");
+            updateStatus("error", null);
             onErrorRef.current?.(msg);
             return;
           }
-          setStatus("idle");
           setErrorMessage(null);
+          setFallbackNotice(null);
+          updateStatus("idle", null);
           onTranscriptRef.current(clean, res.latencyMs);
         } catch (err) {
           if (controller.signal.aborted || cancelledRef.current) {
-            setStatus("idle");
+            updateStatus("idle", null);
             return;
+          }
+          if (isFallbackEligibleVoiceError(err)) {
+            if (
+              startBrowserSpeechFallback(
+                "Cloud voice unavailable — switched to browser mic. Speak now…"
+              )
+            ) {
+              return;
+            }
           }
           const msg = err instanceof Error ? err.message : "Voice transcription failed.";
           setErrorMessage(msg);
-          setStatus("error");
+          updateStatus("error", null);
           onErrorRef.current?.(msg);
         }
       };
 
-      // Live audio-level meter + hardened silence detection (VAD) with AudioContext.resume()
-      // and zero-gain sink so Chromium/WebKit never freeze the AnalyserNode at zero.
+      // Live audio-level meter + optional silence detection (strictly disabled when autoStopOnSilence=false)
       try {
         const AudioCtx =
           window.AudioContext ||
@@ -266,7 +553,7 @@ export function useGeminiVoiceMic({
           let consecutiveSpeechFrames = 0;
           let silenceStart = 0;
           const startedAt = performance.now();
-          const WARMUP_MS = 900;
+          const WARMUP_MS = 1_100;
           const SPEECH_ONSET_RMS = 0.04;
           const SPEECH_CONTINUE_RMS = 0.02;
 
@@ -313,39 +600,62 @@ export function useGeminiVoiceMic({
         // VAD is progressive enhancement; manual stop and maxDurationMs still work
       }
 
+      recordingStartedAtRef.current = Date.now();
       recorder.start(250);
-      setStatus("recording");
+      updateStatus("recording", "gemini");
       maxTimerRef.current = setTimeout(() => {
-        stopRecording();
+        if (
+          recorderRef.current &&
+          recorderRef.current.state === "recording" &&
+          Date.now() - recordingStartedAtRef.current >= 500
+        ) {
+          stopRecording();
+        }
       }, maxDurationMs);
     } catch (err) {
       cleanupCaptureResources();
       const name = err instanceof Error ? err.name : "";
-      const msg =
-        name === "NotAllowedError" || name === "PermissionDeniedError"
-          ? "Microphone permission was blocked. Allow microphone access in your browser settings."
-          : "Could not start microphone capture. Try typing your search instead.";
+      const isPermissionDenied =
+        name === "NotAllowedError" || name === "PermissionDeniedError";
+      if (!isPermissionDenied && startBrowserSpeechFallback("Using browser voice recognition — speak now.")) {
+        return;
+      }
+      const msg = isPermissionDenied
+        ? "Microphone permission was blocked. Allow microphone access in your browser settings."
+        : "Could not start microphone capture. Try typing your search instead.";
       setErrorMessage(msg);
-      setStatus("error");
+      updateStatus("error", null);
       onErrorRef.current?.(msg);
     }
-  }, [autoStopOnSilence, cleanupCaptureResources, maxDurationMs, silenceStopMs, stopRecording]);
+  }, [
+    autoStopOnSilence,
+    cleanupCaptureResources,
+    maxDurationMs,
+    silenceStopMs,
+    startBrowserSpeechFallback,
+    stopRecording,
+    updateStatus,
+  ]);
 
   const toggle = useCallback(() => {
-    if (status === "recording") {
+    const current = statusRef.current;
+    if (current === "recording") {
       stopRecording();
-    } else if (status === "transcribing") {
+    } else if (current === "transcribing") {
       cancel();
     } else {
       void startRecording();
     }
-  }, [cancel, startRecording, status, stopRecording]);
+  }, [cancel, startRecording, stopRecording]);
 
   return {
     status,
+    engine,
     isRecording: status === "recording",
     isTranscribing: status === "transcribing",
     audioLevel,
+    interimTranscript,
+    fallbackNotice,
     errorMessage,
     toggle,
     stopRecording,

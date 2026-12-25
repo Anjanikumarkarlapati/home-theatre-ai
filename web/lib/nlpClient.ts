@@ -1,4 +1,4 @@
-import { withBasePath } from "./apiClient";
+import { getWebApiUrl, isCrossOriginWebApi } from "./apiClient";
 import type {
   ConversationTurn,
   NlgMovieContext,
@@ -10,8 +10,51 @@ import type {
 import type { SmartSearchResult } from "./smartSearch";
 import { assessIndianOttAvailability } from "./outlierDetector";
 
+export class NlpApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "NlpApiError";
+    this.status = status;
+  }
+}
+
+export function isFallbackEligibleVoiceError(err: unknown): boolean {
+  if (err instanceof NlpApiError) {
+    return (
+      err.status === 0 ||
+      err.status === 404 ||
+      err.status === 429 ||
+      err.status === 500 ||
+      err.status === 502 ||
+      err.status === 503 ||
+      err.status === 504
+    );
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || "").toLowerCase();
+  return (
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed") ||
+    msg.includes("empty transcript") ||
+    msg.includes("could not detect speech") ||
+    msg.includes("(404)") ||
+    msg.includes("(429)") ||
+    msg.includes("(503)") ||
+    msg.includes("(502)") ||
+    msg.includes("(500)")
+  );
+}
+
 function apiUrl(path: string): string {
-  return withBasePath(path);
+  return getWebApiUrl(path);
+}
+
+function corsFetchInit(): Pick<RequestInit, "mode" | "credentials"> {
+  if (isCrossOriginWebApi()) {
+    return { mode: "cors", credentials: "omit" };
+  }
+  return {};
 }
 
 async function parseError(res: Response): Promise<string> {
@@ -39,13 +82,23 @@ export async function transcribeAudioViaApi(
   formData.append("audio", audioBlob, `voice-query.${ext}`);
   formData.append("languageHint", languageHint);
 
-  const res = await fetch(apiUrl("/api/nlp/transcribe"), {
-    method: "POST",
-    body: formData,
-    signal,
-  });
+  let res: Response;
+  try {
+    res = await fetch(apiUrl("/api/nlp/transcribe"), {
+      method: "POST",
+      ...corsFetchInit(),
+      body: formData,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new NlpApiError(
+      err instanceof Error ? err.message : "Network error during voice transcription",
+      0
+    );
+  }
   if (!res.ok) {
-    throw new Error(await parseError(res));
+    throw new NlpApiError(await parseError(res), res.status);
   }
   return (await res.json()) as TranscribeApiResponse;
 }
@@ -60,6 +113,7 @@ export async function parseQueryNluViaApi(
 ): Promise<NluApiResponse> {
   const res = await fetch(apiUrl("/api/nlp/nlu"), {
     method: "POST",
+    ...corsFetchInit(),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       query: params.query,
@@ -69,7 +123,7 @@ export async function parseQueryNluViaApi(
     signal,
   });
   if (!res.ok) {
-    throw new Error(await parseError(res));
+    throw new NlpApiError(await parseError(res), res.status);
   }
   return (await res.json()) as NluApiResponse;
 }
@@ -146,6 +200,7 @@ export async function streamNlgReplyViaApi(
 ): Promise<string> {
   const res = await fetch(apiUrl("/api/nlp/nlg"), {
     method: "POST",
+    ...corsFetchInit(),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       query: params.query,
@@ -158,7 +213,7 @@ export async function streamNlgReplyViaApi(
   });
 
   if (!res.ok) {
-    throw new Error(await parseError(res));
+    throw new NlpApiError(await parseError(res), res.status);
   }
 
   const contentType = res.headers.get("content-type") || "";
@@ -223,6 +278,7 @@ export async function synthesizeSpeechViaApi(
 ): Promise<TtsApiResponse> {
   const res = await fetch(apiUrl("/api/nlp/tts"), {
     method: "POST",
+    ...corsFetchInit(),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       text,
@@ -232,7 +288,7 @@ export async function synthesizeSpeechViaApi(
     signal,
   });
   if (!res.ok) {
-    throw new Error(await parseError(res));
+    throw new NlpApiError(await parseError(res), res.status);
   }
   return (await res.json()) as TtsApiResponse;
 }

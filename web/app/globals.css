@@ -27,7 +27,7 @@
   --color-accent-primary-hover: #f40612;
   --color-accent-positive: #46d369;
   --color-accent-warning: #f5c518;
-  --color-focus-ring: #e50914;
+  --color-focus-ring: #f5c518;
 
   /* Native Apple variable SF Pro first + Plus Jakarta Sans + 4 Indic scripts */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
@@ -57,7 +57,7 @@
   --accent-primary-hover: #f40612;
   --accent-positive: #46d369;
   --accent-warning: #f5c518;
-  --focus-ring: #e50914;
+  --focus-ring: #f5c518;
 
   /* Apple TV responsive spacing & safe-zone tokens */
   --stage-max-width: 1960px;
@@ -596,7 +596,7 @@ body {
 :focus-visible {
   outline: 2.5px solid #ffffff;
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px rgba(229, 9, 20, 0.92);
+  box-shadow: 0 0 0 5px rgba(245, 197, 24, 0.72);
 }
 
 /* Resting card: ZERO global will-change and ZERO box-shadow animation */
@@ -618,7 +618,7 @@ body {
   pointer-events: none;
   opacity: 0;
   border: 2.5px solid #ffffff;
-  box-shadow: 0 0 0 4px rgba(229, 9, 20, 0.88), 0 20px 36px rgba(0, 0, 0, 0.72);
+  box-shadow: 0 0 0 4px rgba(245, 197, 24, 0.72), 0 20px 36px rgba(0, 0, 0, 0.72);
   transition: opacity 160ms var(--ease-apple-snappy);
   z-index: 2;
 }
@@ -752,7 +752,7 @@ body {
   transform: translate3d(0, -6px, 0) scale(1.07);
   outline: 3px solid #ffffff;
   outline-offset: 3px;
-  box-shadow: 0 0 0 7px #e50914, 0 22px 42px rgba(0, 0, 0, 0.82);
+  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.78), 0 22px 42px rgba(0, 0, 0, 0.82);
 }
 
 .ht-avatar-card:focus-visible .ht-card-sheen {

@@ -784,7 +784,7 @@ export function VoiceAssistantModal({
               id="ht-assistant-close"
               aria-label="Close voice assistant"
               onClick={onClose}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414]/80 text-lg hover:border-[#E50914]"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414]/80 text-lg hover:border-white/40"
             >
               ×
             </button>
@@ -820,7 +820,7 @@ export function VoiceAssistantModal({
                         key={`cat-${it.tmdb_id}`}
                         type="button"
                         onClick={() => handleOpenItem(it)}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#FFFFFF]/12 bg-[#232323] px-3 py-2 text-left hover:border-[#E50914]"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#FFFFFF]/12 bg-[#232323] px-3 py-2 text-left hover:border-white/40"
                       >
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold text-[#FFFFFF]">
@@ -900,8 +900,8 @@ export function VoiceAssistantModal({
             onClick={toggleMic}
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-base font-bold transition-colors ${
               listening
-                ? "border-[#E50914] bg-[#E50914] text-white"
-                : "border-[#FFFFFF]/20 bg-[#181818] text-[#FFFFFF] hover:border-[#E50914]"
+                ? "border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
+                : "border-[#FFFFFF]/20 bg-[#181818] text-[#FFFFFF] hover:border-white/40"
             }`}
           >
             {listening ? "■" : "🎙"}
@@ -913,7 +913,7 @@ export function VoiceAssistantModal({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask by title, typo, actor, or mood…"
-            className="min-h-[44px] flex-1 rounded-xl border border-[#FFFFFF]/15 bg-[#181818] px-3.5 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+            className="min-h-[44px] flex-1 rounded-xl border border-[#FFFFFF]/15 bg-[#181818] px-3.5 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
           />
           <button
             type="submit"

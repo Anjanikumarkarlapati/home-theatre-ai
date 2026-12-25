@@ -104,8 +104,18 @@ export default function RemotePage() {
 
   const voiceCfg = getVoiceConfig();
 
-  const makeCommandId = () =>
-    `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const makeCommandId = () => {
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+      return `cmd_${globalThis.crypto.randomUUID()}`;
+    }
+    const bytes = new Uint8Array(8);
+    if (typeof globalThis.crypto?.getRandomValues === "function") {
+      globalThis.crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      return `cmd_${Date.now().toString(36)}_${hex}`;
+    }
+    return `cmd_${Date.now().toString(36)}_fallback`;
+  };
 
   const sendQuery = async (query: string) => {
     const payload = buildVoiceCommandPayload(query, "remote");
@@ -167,8 +177,14 @@ export default function RemotePage() {
     }
     const urlMatch = clean.match(/https?:\/\/[^\s"'<>]+/i);
     const shareUrl = urlMatch ? urlMatch[0] : clean;
-    if (!/^https:\/\/(www\.|m\.|mobile\.)?(instagram\.com|x\.com|twitter\.com|youtube\.com|youtu\.be)\b/i.test(shareUrl)) {
-      setStatus("Only HTTPS Instagram, X/Twitter, or YouTube links can be sent to your TV.");
+    if (
+      !/^https:\/\/(www\.|m\.|mobile\.|vm\.|vt\.)?(instagram\.com|threads\.net|threads\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|youtube\.com|youtu\.be|tiktok\.com)\b/i.test(
+        shareUrl
+      )
+    ) {
+      setStatus(
+        "Only HTTPS Instagram, Threads, Facebook, X/Twitter, YouTube, or TikTok links can be sent to your TV."
+      );
       return;
     }
 
@@ -316,7 +332,7 @@ export default function RemotePage() {
           }}
           placeholder="TV pairing code (4–6 chars)"
           aria-label="TV pairing code"
-          className="min-h-[52px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] text-center text-2xl font-bold tracking-[0.35em] text-[#F5C518] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#8C8C8C]"
+          className="min-h-[52px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] text-center text-2xl font-bold tracking-[0.35em] text-[#F5C518] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
         />
 
         {/* Explicit user approval gate before phone can dispatch commands */}
@@ -345,7 +361,7 @@ export default function RemotePage() {
               onClick={() => setSpeechLang(l.code)}
               className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
                 speechLang === l.code
-                  ? "bg-[#232323] text-[#FFFFFF] ring-1 ring-[#E50914]"
+                  ? "bg-[#232323] text-[#FFFFFF] ring-1 ring-white/40"
                   : "border border-[#FFFFFF]/12 bg-[#0D0D0D] text-[#B3B3B3]"
               }`}
             >
@@ -387,7 +403,7 @@ export default function RemotePage() {
               disabled={!isApproved}
               data-remote-chip={chip.query}
               onClick={() => void sendQuery(chip.query)}
-              className="min-h-[44px] rounded-xl border border-[#FFFFFF]/15 bg-[#181818] px-3 text-xs font-semibold text-[#FFFFFF] hover:border-[#E50914] disabled:opacity-45"
+              className="min-h-[44px] rounded-xl border border-[#FFFFFF]/15 bg-[#181818] px-3 text-xs font-semibold text-[#FFFFFF] hover:border-white/40 disabled:opacity-45"
             >
               {chip.label}
             </button>
@@ -407,7 +423,7 @@ export default function RemotePage() {
             onChange={(e) => setText(e.target.value)}
             placeholder="Or type a movie or mood..."
             aria-label="Movie query"
-            className="min-h-[48px] flex-1 rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-3 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C]"
+            className="min-h-[48px] flex-1 rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-3 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
           />
           <button
             type="submit"
@@ -433,12 +449,12 @@ export default function RemotePage() {
             onChange={(e) => setShareLinkInput(e.target.value)}
             placeholder="Paste Reel, post, or tweet link + title..."
             aria-label="Social link to send to TV My List"
-            className="min-h-[48px] flex-1 rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-3 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C]"
+            className="min-h-[48px] flex-1 rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-3 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
           />
           <button
             type="submit"
             disabled={!isApproved}
-            className="min-h-[48px] rounded-xl border border-[#FFFFFF]/20 bg-[#181818] px-4 text-xs font-semibold text-[#FFFFFF] hover:border-[#E50914] disabled:opacity-45"
+            className="min-h-[48px] rounded-xl border border-[#FFFFFF]/20 bg-[#181818] px-4 text-xs font-semibold text-[#FFFFFF] hover:border-white/40 disabled:opacity-45"
           >
             Share to TV
           </button>

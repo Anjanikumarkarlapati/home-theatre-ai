@@ -120,3 +120,112 @@ export function mergeLwwSets(a: LwwElementSet, b: LwwElementSet): LwwElementSet 
   }
   return { addSet, removeSet };
 }
+
+export interface WatchlistCrdtState {
+  set: LwwElementSet;
+  clock: HlcTimestamp | null;
+}
+
+const HLC_STORAGE_PREFIX = "ht_hlc_watchlist_v1_";
+
+export function loadWatchlistCrdt(
+  profileId: string,
+  seedIds: number[],
+  deviceId: string
+): WatchlistCrdtState {
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(`${HLC_STORAGE_PREFIX}${profileId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<WatchlistCrdtState>;
+        if (parsed && parsed.set && parsed.set.addSet && parsed.set.removeSet) {
+          return {
+            set: parsed.set,
+            clock: parsed.clock || null,
+          };
+        }
+      }
+    } catch {
+      // Fall back to fresh CRDT seeded from current watchlist
+    }
+  }
+  const set = createLwwSet(seedIds, deviceId);
+  const entries = Object.values(set.addSet);
+  const clock = entries.length > 0 ? entries[entries.length - 1] : null;
+  return { set, clock };
+}
+
+export function saveWatchlistCrdt(profileId: string, state: WatchlistCrdtState): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(`${HLC_STORAGE_PREFIX}${profileId}`, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function applyWatchlistCrdtOp(
+  state: WatchlistCrdtState,
+  movieId: number,
+  present: boolean,
+  deviceId: string,
+  nowMs = Date.now()
+): WatchlistCrdtState {
+  const nextClock = tickHlc(state.clock, deviceId, nowMs);
+  const nextSet = present
+    ? lwwAdd(state.set, movieId, nextClock)
+    : lwwRemove(state.set, movieId, nextClock);
+  return { set: nextSet, clock: nextClock };
+}
+
+export function mergeWatchlistCrdtStates(
+  local: WatchlistCrdtState,
+  remote: WatchlistCrdtState,
+  deviceId: string,
+  nowMs = Date.now()
+): WatchlistCrdtState {
+  const mergedSet = mergeLwwSets(local.set, remote.set);
+  const nextClock = remote.clock
+    ? receiveHlc(local.clock, remote.clock, deviceId, nowMs)
+    : local.clock;
+  return { set: mergedSet, clock: nextClock };
+}
+
+/**
+ * Conflict-free LWW per-movie rating merge using per-item timestamps.
+ */
+export function mergeRatingsWithHlc(
+  localRatings: Record<string, number>,
+  localRatingTs: Record<string, number>,
+  remoteRatings: Record<string, number>,
+  remoteRatingTs: Record<string, number>
+): { ratings: Record<string, number>; ratingTs: Record<string, number> } {
+  const ratings: Record<string, number> = {};
+  const ratingTs: Record<string, number> = {};
+  const keys = new Set([
+    ...Object.keys(localRatings || {}),
+    ...Object.keys(remoteRatings || {}),
+  ]);
+  for (const k of keys) {
+    const lVal = localRatings?.[k];
+    const rVal = remoteRatings?.[k];
+    const lTs = Number(localRatingTs?.[k] || 0);
+    const rTs = Number(remoteRatingTs?.[k] || 0);
+    if (lVal !== undefined && rVal === undefined) {
+      ratings[k] = lVal;
+      if (lTs > 0) ratingTs[k] = lTs;
+    } else if (rVal !== undefined && lVal === undefined) {
+      ratings[k] = rVal;
+      if (rTs > 0) ratingTs[k] = rTs;
+    } else if (lVal !== undefined && rVal !== undefined) {
+      if (rTs > lTs) {
+        ratings[k] = rVal;
+        if (rTs > 0) ratingTs[k] = rTs;
+      } else {
+        ratings[k] = lVal;
+        if (lTs > 0) ratingTs[k] = lTs;
+      }
+    }
+  }
+  return { ratings, ratingTs };
+}

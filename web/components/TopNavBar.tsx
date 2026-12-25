@@ -212,7 +212,7 @@ export function TopNavBar({
               {...voiceMag}
               className={`ht-magnetic relative flex h-10 w-10 items-center justify-center rounded-full border transition-colors active:scale-[0.95] ${
                 voiceListening
-                  ? "ht-voice-pulse border-[#E50914] bg-[#E50914] text-white"
+                  ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
                   : "border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.14]"
               }`}
             >
@@ -297,7 +297,7 @@ export function TopNavBar({
             onClick={onOpenVoice}
             className={`relative flex h-10 w-10 items-center justify-center rounded-full border transition-transform active:scale-[0.94] ${
               voiceListening
-                ? "ht-voice-pulse border-[#E50914] bg-[#E50914] text-white"
+                ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
                 : "border-white/[0.12] bg-white/[0.06] text-white"
             }`}
           >

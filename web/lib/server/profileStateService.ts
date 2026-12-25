@@ -3,10 +3,12 @@
  *
  * Security invariants:
  * - Verifies Google/Neon Auth JWTs cryptographically via remote JWKS (asymmetric algs only).
- * - Never trusts client-supplied `profile_id`; always derives `profile_id` from `google_user_id = jwt.sub`.
+ * - Never trusts client-supplied `profile_id`; always derives the canonical lowercase Google email
+ *   primary key from the verified JWT (+ `neon_auth."user"` fallback when JWT omits `email`).
  * - Hard-blocks `^guest[-_]` IDs from ever reading or writing central Neon storage.
  * - Uses 100% parameterized SQL via `@neondatabase/serverless` tagged templates.
- * - Performs strictly non-destructive timestamp-guarded upserts (zero DELETE-then-INSERT wipes).
+ * - Supports `syncMode: "merge"` (non-destructive initial login hydration) and
+ *   `syncMode: "authoritative"` (authenticated user mutations, including deletions/un-watching).
  * - Never exposes DATABASE_URL, SQL details, stack traces, or tokens in responses or errors.
  */
 
@@ -48,7 +50,10 @@ export interface SanitizedPendingShare {
   created_at: number;
 }
 
+export type ProfileSyncMode = "merge" | "authoritative";
+
 export interface SanitizedProfileStatePayload {
+  syncMode: ProfileSyncMode;
   ratings: Record<string, number>;
   ratingTs: Record<string, number>;
   likes: number[];
@@ -62,7 +67,7 @@ export interface SanitizedProfileStatePayload {
   addons: string[];
 }
 
-export interface CentralProfileStateResponse extends SanitizedProfileStatePayload {
+export interface CentralProfileStateResponse extends Omit<SanitizedProfileStatePayload, "syncMode"> {
   profile_id: string;
   account_type: "google" | "household";
   storage_scope: "neon_central";
@@ -108,7 +113,25 @@ export function getJwksUrl(): string {
   return base ? `${base}/.well-known/jwks.json` : "";
 }
 
-export function deriveCanonicalGoogleProfileId(googleUserId: string): string {
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function normalizeCanonicalGoogleEmail(raw?: string | null): string {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val.length < 3 || val.length > 254) return "";
+  if (GUEST_ID_RE.test(val)) return "";
+  return EMAIL_RE.test(val) ? val : "";
+}
+
+export function deriveCanonicalGoogleProfileId(
+  googleUserId: string,
+  email?: string | null
+): string {
+  const canonicalEmail = normalizeCanonicalGoogleEmail(email);
+  if (canonicalEmail) return canonicalEmail;
+
+  const userIdAsEmail = normalizeCanonicalGoogleEmail(googleUserId);
+  if (userIdAsEmail) return userIdAsEmail;
+
   const compact = googleUserId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
   if (compact.length >= 16) {
     return `g_${compact.slice(0, 16)}`;
@@ -140,7 +163,7 @@ export async function verifyNeonAuthBearerToken(
     const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
     if (!sub || GUEST_ID_RE.test(sub)) return null;
 
-    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    const email = normalizeCanonicalGoogleEmail(typeof payload.email === "string" ? payload.email : "");
     const rawName = typeof payload.name === "string" ? payload.name.trim() : "";
     const displayName = (rawName || email.split("@")[0] || "Viewer").slice(0, 64);
     const rawPic = typeof payload.picture === "string" ? payload.picture.trim() : "";
@@ -275,7 +298,11 @@ export function sanitizeProfileStatePayload(rawBody: unknown): SanitizedProfileS
     }
   }
 
+  const syncMode: ProfileSyncMode =
+    body.syncMode === "authoritative" ? "authoritative" : "merge";
+
   return {
+    syncMode,
     ratings,
     ratingTs,
     likes: sanitizeIdList(body.likes),
@@ -306,34 +333,98 @@ function initialsOf(name: string): string {
 
 export async function ensureGoogleProfileRow(identity: VerifiedGoogleIdentity): Promise<string> {
   const sql = getSql();
-  const existing = (await sql`
-    SELECT id FROM public.profiles
-    WHERE google_user_id = ${identity.googleUserId}
-    LIMIT 1
-  `) as Array<{ id: string }>;
+  let resolvedEmail = normalizeCanonicalGoogleEmail(identity.email);
+  let resolvedName = identity.displayName;
+  let resolvedAvatar = identity.avatarUrl;
+
+  if (!resolvedEmail) {
+    try {
+      const authRows = (await sql`
+        SELECT email, name, image
+        FROM neon_auth."user"
+        WHERE id::text = ${identity.googleUserId}
+        LIMIT 1
+      `) as Array<{ email?: string | null; name?: string | null; image?: string | null }>;
+      if (authRows.length > 0) {
+        resolvedEmail = normalizeCanonicalGoogleEmail(authRows[0].email);
+        if (!resolvedName || resolvedName === "Viewer") {
+          const authName = String(authRows[0].name || "").trim();
+          if (authName) resolvedName = authName.slice(0, 64);
+        }
+        if (!resolvedAvatar && typeof authRows[0].image === "string" && authRows[0].image.startsWith("https://")) {
+          resolvedAvatar = authRows[0].image.trim().slice(0, 500);
+        }
+      }
+    } catch {
+      // neon_auth."user" may be unavailable in isolated test mocks; fall back safely
+    }
+  }
+
+  const canonicalId = deriveCanonicalGoogleProfileId(identity.googleUserId, resolvedEmail);
+
+  const existing = (resolvedEmail
+    ? await sql`
+        SELECT id, google_email
+        FROM public.profiles
+        WHERE id = ${resolvedEmail}
+           OR lower(google_email) = ${resolvedEmail}
+           OR google_user_id = ${identity.googleUserId}
+        ORDER BY (id = ${resolvedEmail}) DESC, created_at ASC
+        LIMIT 1
+      `
+    : await sql`
+        SELECT id, google_email
+        FROM public.profiles
+        WHERE google_user_id = ${identity.googleUserId}
+        LIMIT 1
+      `) as Array<{ id: string; google_email?: string | null }>;
 
   if (existing.length > 0 && existing[0].id) {
     const foundId = String(existing[0].id);
     if (GUEST_ID_RE.test(foundId)) {
       throw Object.assign(new Error("Guest profiles cannot access central Neon storage."), { status: 403 });
     }
+    if (resolvedEmail && foundId !== resolvedEmail) {
+      await sql`
+        UPDATE public.profiles
+        SET id = ${resolvedEmail},
+            google_email = ${resolvedEmail},
+            google_user_id = ${identity.googleUserId},
+            account_type = 'google',
+            auth_provider = 'google',
+            password_hash = NULL,
+            avatar_url = COALESCE(${resolvedAvatar}, avatar_url),
+            last_synced_at = now(),
+            updated_at = now()
+        WHERE id = ${foundId}
+      `;
+      return resolvedEmail;
+    }
+    await sql`
+      UPDATE public.profiles
+      SET google_user_id = COALESCE(${identity.googleUserId}, google_user_id),
+          avatar_url = COALESCE(${resolvedAvatar}, avatar_url),
+          last_synced_at = now(),
+          updated_at = now()
+      WHERE id = ${foundId}
+    `;
     return foundId;
   }
 
-  const newId = deriveCanonicalGoogleProfileId(identity.googleUserId);
-  const initials = initialsOf(identity.displayName);
+  const initials = initialsOf(resolvedName);
   const inserted = (await sql`
     INSERT INTO public.profiles (
       id, display_name, avatar_initials, account_type, auth_provider,
       google_user_id, google_email, avatar_url, google_linked_at, last_synced_at
     )
     VALUES (
-      ${newId}, ${identity.displayName}, ${initials}, 'google', 'google',
-      ${identity.googleUserId}, ${identity.email || null}, ${identity.avatarUrl}, now(), now()
+      ${canonicalId}, ${resolvedName}, ${initials}, 'google', 'google',
+      ${identity.googleUserId}, ${resolvedEmail || null}, ${resolvedAvatar}, now(), now()
     )
-    ON CONFLICT (google_user_id) WHERE google_user_id IS NOT NULL DO UPDATE
-    SET google_email = COALESCE(EXCLUDED.google_email, public.profiles.google_email),
+    ON CONFLICT (id) DO UPDATE
+    SET google_user_id = EXCLUDED.google_user_id,
         avatar_url = COALESCE(EXCLUDED.avatar_url, public.profiles.avatar_url),
+        last_synced_at = now(),
         updated_at = now()
     RETURNING id
   `) as Array<{ id: string }>;
@@ -536,6 +627,48 @@ export async function mergeCentralProfileState(
       SET addon_label = EXCLUDED.addon_label,
           updated_at = now()
     `;
+  }
+
+  // 7. Authoritative pruning: when saving an authenticated user mutation, propagate
+  //    cleared ratings, un-watched toggles, removed watchlist items, and dismissed shares.
+  if (payload.syncMode === "authoritative") {
+    const ratedIds = Object.keys(payload.ratings)
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (ratedIds.length === 0) {
+      await sql`DELETE FROM public.profile_ratings WHERE profile_id = ${profileId}`;
+    } else {
+      await sql`
+        DELETE FROM public.profile_ratings
+        WHERE profile_id = ${profileId} AND NOT (tmdb_id = ANY(${ratedIds}::int[]))
+      `;
+    }
+
+    for (const [listType, ids] of listBatches) {
+      if (ids.length === 0) {
+        await sql`
+          DELETE FROM public.profile_movie_lists
+          WHERE profile_id = ${profileId} AND list_type = ${listType}
+        `;
+      } else {
+        await sql`
+          DELETE FROM public.profile_movie_lists
+          WHERE profile_id = ${profileId}
+            AND list_type = ${listType}
+            AND NOT (tmdb_id = ANY(${ids}::int[]))
+        `;
+      }
+    }
+
+    const shareUrls = payload.pendingShares.map((s) => s.url).filter(Boolean);
+    if (shareUrls.length === 0) {
+      await sql`DELETE FROM public.profile_pending_shares WHERE profile_id = ${profileId}`;
+    } else {
+      await sql`
+        DELETE FROM public.profile_pending_shares
+        WHERE profile_id = ${profileId} AND NOT (url = ANY(${shareUrls}::text[]))
+      `;
+    }
   }
 
   await sql`

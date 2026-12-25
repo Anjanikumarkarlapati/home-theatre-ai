@@ -15,7 +15,21 @@
  *   - "pending": bare opaque link with zero text/caption clue saved to Pending Share Inbox
  */
 
-import { damerauLevenshtein, phoneticCollapse } from "./smartSearch";
+import { phoneticCollapse } from "./smartSearch";
+import {
+  extractShareTitleHypotheses,
+  extractYearFromText,
+  isGenericCollisionTitle,
+  normalizeShareTitle,
+  selectBestTmdbSuggestion,
+  sequelNumber,
+  tokenizeShareTitle,
+  tokensPhoneticallyClose,
+  type CanonicalTmdbChoice,
+  type ShareTitleHypothesis,
+  type TmdbSuggestionLike,
+} from "./shareIntelligence";
+import { externalMovieFromCanonical } from "./externalMovies";
 import type { Movie } from "./types";
 
 export const MAX_SHARE_PAYLOAD_CHARS = 1000;
@@ -126,6 +140,38 @@ export interface ShareMatchCandidate {
   reason: string;
 }
 
+export interface ShareScoreStats {
+  median: number;
+  mad: number;
+  topZ: number;
+  margin: number;
+  ambiguous: boolean;
+  sampleSize: number;
+}
+
+export interface CanonicalTmdbMatch extends TmdbSuggestionLike {
+  tmdbId: number;
+  title: string;
+  originalTitle?: string;
+  year: string;
+  originalLanguage?: string;
+  posterPath?: string | null;
+  overview?: string;
+  genreIds?: number[];
+  voteAverage?: number;
+  voteCount?: number;
+  popularity?: number;
+  releaseDate?: string;
+  matchConfidence: number;
+}
+
+export interface ShareMatchOptions {
+  /** Clean title strings produced by the LLM/TMDB resolver. */
+  hintTitles?: string[];
+  /** Canonical TMDB suggestions ordered best-first. */
+  tmdbHints?: Array<Partial<CanonicalTmdbMatch> & { tmdbId?: number; title: string; year?: string }>;
+}
+
 export interface ShareMatchResolution {
   tier: "auto_add" | "confirm" | "rejected_non_movie" | "pending";
   extractedQuery: string;
@@ -134,6 +180,8 @@ export interface ShareMatchResolution {
   candidates: ShareMatchCandidate[];
   payload: ValidatedSharePayload;
   rejectionReason?: string;
+  scoreStats?: ShareScoreStats;
+  canonical?: CanonicalTmdbMatch | null;
 }
 
 const URL_EXTRACT_RE = /https?:\/\/[^\s"'<>()]+/gi;
@@ -298,79 +346,6 @@ const MOVIE_CONTEXT_SIGNALS_RE =
   /\b(movie|movies|film|films|cinema|watch|watching|streaming|netflix|prime video|amazon prime|prime|hotstar|jiohotstar|aha|zee5|sonyliv|sunnxt|ott|trailer|teaser|review|must watch|recommendation|rec|rating|imdb|director|directed by|starring|actor|actress|climax|twist|ending|dubbed|tollywood|bollywood|mollywood|kollywood|hollywood|thriller|rom-?com|blockbuster|masterpiece|underrated|theatre|theater|box office|sequel|scene|clip)\b/i;
 
 /**
- * High-frequency generic English words that also happen to be movie titles (e.g., "Love", "Life", "Home", "Animal", "Leo").
- * On short-form Reels/Shorts or noisy social captions, these MUST NOT trigger a false positive without corroboration.
- */
-const GENERIC_COLLISION_TITLES = new Set([
-  "love",
-  "life",
-  "home",
-  "time",
-  "day",
-  "night",
-  "world",
-  "dream",
-  "family",
-  "friends",
-  "happy",
-  "smile",
-  "dance",
-  "music",
-  "food",
-  "king",
-  "queen",
-  "hero",
-  "game",
-  "fire",
-  "water",
-  "animal",
-  "leo",
-  "mad",
-  "up",
-  "it",
-  "us",
-  "her",
-  "him",
-  "one",
-  "two",
-  "man",
-  "boy",
-  "girl",
-  "baby",
-  "god",
-  "war",
-  "run",
-  "hit",
-  "bad",
-  "good",
-  "new",
-  "old",
-  "red",
-  "blue",
-  "black",
-  "white",
-  "gold",
-  "star",
-  "super",
-  "mega",
-  "real",
-  "true",
-  "free",
-  "fast",
-  "cool",
-  "hot",
-  "fun",
-  "big",
-  "little",
-  "trend",
-  "viral",
-  "vibe",
-  "mood",
-  "story",
-  "today",
-]);
-
-/**
  * Detects whether a shared Reel/Short/social post is clearly non-movie viral/lifestyle noise
  * (e.g., dance trends, recipes, GRWM, memes, workouts, generic #fyp #reels boilerplate)
  * rather than a movie reference or bare link.
@@ -436,21 +411,6 @@ export function extractCandidateTextFromShare(
   return cleaned.slice(0, 140);
 }
 
-function normalizeTitle(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/['’`]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function tokenize(s: string): string[] {
-  return normalizeTitle(s)
-    .split(" ")
-    .filter((w) => w.length >= 2);
-}
-
 /**
  * Word-boundary safe match to avoid false positives on short titles like "RRR", "KA", "24", "MAD".
  */
@@ -461,51 +421,368 @@ function hasWordBoundaryPhrase(haystack: string, needle: string): boolean {
   return re.test(haystack);
 }
 
-/**
- * Checks Indian phonetic/transliteration & Damerau-Levenshtein fuzzy similarity between two tokens
- * (e.g., "manjumel" <-> "manjummel", "drishiyam" <-> "drishyam", "premaluu" <-> "premalu").
- */
-function tokensPhoneticallyClose(a: string, b: string): boolean {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const pa = phoneticCollapse(a);
-  const pb = phoneticCollapse(b);
-  if (pa.length >= 4 && pa === pb) return true;
-  const minLen = Math.min(pa.length, pb.length);
-  const maxLen = Math.max(pa.length, pb.length);
-  if (minLen >= 5 && Math.abs(pa.length - pb.length) <= 2) {
-    const dist = damerauLevenshtein(pa, pb);
-    if (dist <= (maxLen >= 8 ? 2 : 1)) return true;
+interface MovieTitleVariant {
+  raw: string;
+  norm: string;
+}
+
+function getMovieTitleVariants(movie: Movie): MovieTitleVariant[] {
+  const out: MovieTitleVariant[] = [];
+  const seen = new Set<string>();
+  for (const raw of [movie.title, movie.original_title]) {
+    const s = String(raw || "").trim();
+    if (!s) continue;
+    const norm = normalizeShareTitle(s);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push({ raw: s, norm });
   }
-  return false;
+  return out;
+}
+
+function hasPeopleCorroboration(movie: Movie, fullClueTokens: string[]): boolean {
+  const peopleBlob = normalizeShareTitle(`${movie.director || ""} ${movie.cast || ""}`);
+  if (!peopleBlob) return false;
+  const peopleTokens = peopleBlob.split(" ").filter((t) => t.length >= 4);
+  if (peopleTokens.length === 0) return false;
+  return fullClueTokens.some(
+    (qt) =>
+      qt.length >= 5 &&
+      peopleTokens.some((pt) => qt === pt || tokensPhoneticallyClose(qt, pt))
+  );
+}
+
+function computeScoreStats(candidates: ShareMatchCandidate[]): ShareScoreStats {
+  const vals = candidates
+    .map((c) => c.confidence)
+    .filter((v) => Number.isFinite(v) && v > 0.2);
+  if (vals.length === 0) {
+    return { median: 0, mad: 0, topZ: 0, margin: 0, ambiguous: false, sampleSize: 0 };
+  }
+  const sorted = [...vals].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+  const deviations = sorted.map((v) => Math.abs(v - median)).sort((a, b) => a - b);
+  const dMid = Math.floor(deviations.length / 2);
+  const rawMad =
+    deviations.length % 2 === 0 ? (deviations[dMid - 1] + deviations[dMid]) / 2 : deviations[dMid];
+  const mad = Math.max(0.01, rawMad);
+  const top = sorted[sorted.length - 1];
+  const second = sorted.length > 1 ? sorted[sorted.length - 2] : 0;
+  const topZ = (0.6745 * (top - median)) / mad;
+  const margin = top - second;
+  const ambiguous =
+    sorted.length >= 2 &&
+    top >= AUTO_ADD_THRESHOLD &&
+    (margin < 0.06 || (sorted.length >= 3 && topZ < 1.2 && margin < 0.12));
+  return {
+    median: Number(median.toFixed(3)),
+    mad: Number(mad.toFixed(3)),
+    topZ: Number(topZ.toFixed(3)),
+    margin: Number(margin.toFixed(3)),
+    ambiguous,
+    sampleSize: vals.length,
+  };
+}
+
+function scoreHypothesisAgainstMovie(
+  movie: Movie,
+  hyp: ShareTitleHypothesis,
+  ctx: {
+    hasMovieContext: boolean;
+    fullClueTokens: string[];
+    targetYear: string | null;
+    tmdbHints: Array<Partial<CanonicalTmdbMatch> & { tmdbId?: number; title: string; year?: string }>;
+  }
+): { confidence: number; reason: string } | null {
+  const zoneNorm = normalizeShareTitle(hyp.zone);
+  if (!zoneNorm || zoneNorm.length < 2) return null;
+  const zoneTokens = tokenizeShareTitle(hyp.zone);
+  if (zoneTokens.length === 0) return null;
+  const zoneSeq = sequelNumber(hyp.zone);
+  const phoneticZone = phoneticCollapse(zoneNorm);
+  const fullClueTokens = ctx.fullClueTokens;
+
+  let best: { confidence: number; reason: string } | null = null;
+
+  for (const variant of getMovieTitleVariants(movie)) {
+    const normTitle = variant.norm;
+    const titleTokens = tokenizeShareTitle(normTitle);
+    if (titleTokens.length === 0) continue;
+    const isGeneric = isGenericCollisionTitle(normTitle);
+    const titleSeq = sequelNumber(variant.raw);
+    const phoneticTitle = phoneticCollapse(normTitle);
+    const singleTokenTitle = titleTokens.length === 1;
+    const singleToken = titleTokens[0];
+
+    let raw = 0;
+    let reason = "";
+
+    // 1. Exact title/alias match
+    if (zoneNorm === normTitle) {
+      raw = 0.97;
+      reason = "Exact title match";
+    }
+    // 2. Full title phrase inside the title zone
+    else if (
+      singleTokenTitle &&
+      normTitle.length >= 3 &&
+      hasWordBoundaryPhrase(zoneNorm, normTitle)
+    ) {
+      const pos = zoneTokens.indexOf(singleToken);
+      const yearCorroborates = Boolean(
+        ctx.targetYear && movie.year && String(movie.year) === ctx.targetYear
+      );
+      const allowed =
+        hyp.cleanTitleOnly ||
+        zoneTokens.length <= 3 ||
+        yearCorroborates ||
+        (ctx.hasMovieContext && pos >= 0 && pos <= 3);
+      if (allowed && !(isGeneric && !hyp.cleanTitleOnly && pos > 0 && !yearCorroborates)) {
+        raw = hyp.cleanTitleOnly ? 0.94 : zoneTokens.length <= 3 ? 0.90 : 0.86;
+        reason = hyp.cleanTitleOnly ? "Title match" : "Title found in shared caption";
+      }
+    } else if (
+      !singleTokenTitle &&
+      normTitle.length >= 3 &&
+      hasWordBoundaryPhrase(zoneNorm, normTitle)
+    ) {
+      raw = hyp.cleanTitleOnly
+        ? 0.94
+        : zoneTokens.length <= titleTokens.length + 2
+          ? 0.90
+          : 0.86;
+      reason = hyp.cleanTitleOnly ? "Title match" : "Title found in shared caption";
+    }
+    // 3. Phonetic / transliteration full-phrase match
+    else if (phoneticTitle.length >= 5) {
+      const phoneticIdx = singleTokenTitle
+        ? zoneTokens.findIndex((qt) => phoneticCollapse(qt) === phoneticTitle)
+        : -1;
+      const matchedPhoneticToken = phoneticIdx >= 0 ? zoneTokens[phoneticIdx] : "";
+      const singlePhoneticPhraseAllowed = singleTokenTitle
+        ? phoneticZone === phoneticTitle ||
+          (!hyp.cleanTitleOnly &&
+            ctx.hasMovieContext &&
+            zoneTokens.length <= 6 &&
+            phoneticIdx >= 0 &&
+            phoneticIdx <= 4 &&
+            singleToken.length >= 6 &&
+            matchedPhoneticToken.length >= 6)
+        : phoneticZone === phoneticTitle ||
+          hasWordBoundaryPhrase(phoneticZone, phoneticTitle);
+      if (singlePhoneticPhraseAllowed && !(singleTokenTitle && isGeneric)) {
+        if (singleTokenTitle) {
+          raw = hyp.cleanTitleOnly ? 0.76 : 0.70;
+        } else {
+          raw = ctx.hasMovieContext || ctx.targetYear || hyp.cleanTitleOnly ? 0.84 : 0.78;
+        }
+        reason = "Phonetic title match";
+      }
+    }
+
+    // 4. Token & phonetic-token overlap
+    if (raw === 0) {
+      let exactMatched = 0;
+      let phoneticMatched = 0;
+      for (const tt of titleTokens) {
+        if (zoneTokens.includes(tt)) {
+          exactMatched += 1;
+        } else if (zoneTokens.some((qt) => tokensPhoneticallyClose(qt, tt))) {
+          phoneticMatched += 1;
+        }
+      }
+      const total = exactMatched + phoneticMatched;
+      const recall = total / titleTokens.length;
+      const precision = total / Math.max(1, zoneTokens.length);
+      const f1 = recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0;
+
+      if (recall >= 0.8) {
+        const singlePhoneticOnly = singleTokenTitle && exactMatched === 0;
+        let allowed = true;
+        if (singlePhoneticOnly) {
+          const matchIdx = zoneTokens.findIndex((qt) => tokensPhoneticallyClose(qt, singleToken));
+          const matchedToken = matchIdx >= 0 ? zoneTokens[matchIdx] : "";
+          if (hyp.cleanTitleOnly) {
+            allowed = zoneTokens.length <= 1;
+          } else {
+            allowed =
+              (ctx.hasMovieContext &&
+                matchIdx >= 0 &&
+                matchIdx <= 4 &&
+                zoneTokens.length <= 6 &&
+                singleToken.length >= 6 &&
+                matchedToken.length >= 6) ||
+              (ctx.hasMovieContext &&
+                Boolean(ctx.targetYear) &&
+                fullClueTokens.length <= 9 &&
+                singleToken.length >= 6);
+          }
+        } else if (singleTokenTitle) {
+          const pos = zoneTokens.indexOf(singleToken);
+          const yearCorroborates = Boolean(
+            ctx.targetYear && movie.year && String(movie.year) === ctx.targetYear
+          );
+          if (!hyp.cleanTitleOnly) {
+            allowed =
+              zoneTokens.length <= 3 ||
+              yearCorroborates ||
+              (ctx.hasMovieContext && pos >= 0 && pos <= 3);
+          }
+        }
+        if (
+          allowed &&
+          !(singleTokenTitle && isGeneric && !hyp.cleanTitleOnly && !ctx.hasMovieContext)
+        ) {
+          raw = 0.70 + 0.18 * f1;
+          if (phoneticMatched > 0 && exactMatched === 0) raw -= 0.05;
+          if (ctx.hasMovieContext) raw += 0.04;
+          if (singleTokenTitle) raw = Math.min(raw, 0.78);
+          reason =
+            phoneticMatched > 0 ? "Close phonetic title match" : "Strong title keyword match";
+        }
+      } else if (recall >= 0.5 && total >= 2 && titleTokens.length >= 2) {
+        raw = 0.50 + 0.20 * recall;
+        reason = "Partial title match";
+      } else if (singleTokenTitle && singleToken.length >= 5 && !isGeneric) {
+        let allowed = false;
+        if (hyp.cleanTitleOnly) {
+          allowed = zoneTokens.length <= 1;
+        } else if (zoneTokens.length <= 2 && ctx.hasMovieContext) {
+          allowed = true;
+        } else if (ctx.hasMovieContext && ctx.targetYear && fullClueTokens.length <= 8) {
+          allowed = true;
+        } else if (hyp.source === "headline" && zoneTokens.length === 1) {
+          allowed = true;
+        }
+        if (allowed) {
+          const hit = zoneTokens.some(
+            (qt) =>
+              qt.length >= 5 &&
+              (tokensPhoneticallyClose(qt, singleToken) ||
+                (Math.abs(qt.length - singleToken.length) <= 3 &&
+                  (qt.startsWith(singleToken) || singleToken.startsWith(qt))))
+          );
+          if (hit) {
+            raw = 0.64;
+            reason = "Close title match";
+          }
+        }
+      }
+    }
+
+    if (raw <= 0) continue;
+
+    // Sequel guard: "Goodachari 2" must never match "Goodachari" (or vice versa).
+    // Skip the variant entirely so cast/director corroboration cannot revive a prequel/sequel mismatch.
+    if ((titleSeq > 0 || zoneSeq > 0) && titleSeq !== zoneSeq) {
+      continue;
+    }
+
+    raw *= hyp.weight;
+    raw = Math.max(0, Math.min(0.98, raw));
+    if (!best || raw > best.confidence) best = { confidence: raw, reason };
+  }
+
+  if (!best || best.confidence <= 0.35) return null;
+  let conf = best.confidence;
+  let reason = best.reason;
+
+  // Year corroboration / penalty
+  if (ctx.targetYear && movie.year) {
+    if (String(movie.year) === ctx.targetYear) {
+      conf = Math.min(0.98, conf + 0.07);
+      reason += ` (${movie.year})`;
+    } else {
+      conf = Math.max(0.3, conf - 0.10);
+    }
+  }
+
+  // Cast/director corroboration (never enough on its own; title score must already exist)
+  if (hasPeopleCorroboration(movie, fullClueTokens) && conf >= 0.45) {
+    conf = Math.min(0.97, conf + 0.05);
+    reason += " · cast/director match";
+  }
+
+  // TMDB canonical verification
+  let tmdbVerified = false;
+  for (const hint of ctx.tmdbHints) {
+    if (!hint || typeof hint.title !== "string" || !hint.title) continue;
+    const hintId = Number(hint.tmdbId ?? hint.id ?? 0);
+    const hintYear = hint.year
+      ? String(hint.year)
+      : String(hint.releaseDate || hint.release_date || "").slice(0, 4);
+    const sameId = Number.isFinite(hintId) && hintId > 0 && hintId === movie.id;
+    const sameTitle = normalizeShareTitle(hint.title) === normalizeShareTitle(movie.title);
+    const yearCompatible = !hintYear || !movie.year || hintYear === String(movie.year);
+    if (sameId || (sameTitle && yearCompatible)) {
+      tmdbVerified = true;
+      conf = Math.max(conf, 0.93);
+      if (sameId) conf = Math.min(0.98, conf + 0.03);
+      reason += " · TMDB verified";
+      break;
+    }
+  }
+
+  // Generic single-word collision guard (unless exact standalone hint / TMDB verified)
+  const movieNorm = normalizeShareTitle(movie.title);
+  const generic = isGenericCollisionTitle(movieNorm);
+  if (generic && !tmdbVerified) {
+    const yearCorroborates = Boolean(
+      ctx.targetYear && movie.year && String(movie.year) === ctx.targetYear
+    );
+    const people = hasPeopleCorroboration(movie, fullClueTokens);
+    const exactStandaloneHint = hyp.cleanTitleOnly && zoneNorm === movieNorm;
+    if (!exactStandaloneHint && !yearCorroborates && !people) {
+      conf = Math.min(conf, 0.68);
+    }
+  }
+
+  // Short-form Reel safety cap: no silent auto-add for single-word titles without corroboration
+  const minTitleTokens = Math.min(...getMovieTitleVariants(movie).map((v) => tokenizeShareTitle(v.norm).length || 99));
+  if (
+    minTitleTokens === 1 &&
+    !tmdbVerified &&
+    conf >= AUTO_ADD_THRESHOLD &&
+    !(hyp.cleanTitleOnly && zoneNorm === movieNorm) &&
+    !(ctx.targetYear && movie.year && String(movie.year) === ctx.targetYear) &&
+    !hasPeopleCorroboration(movie, fullClueTokens) &&
+    !ctx.hasMovieContext
+  ) {
+    conf = Math.min(conf, 0.74);
+  }
+
+  return { confidence: Math.max(0, Math.min(0.98, conf)), reason };
 }
 
 /**
  * Matches a validated share payload against the local movie catalog and computes
  * calibrated confidence scores + threshold routing (`auto_add` / `confirm` / `rejected_non_movie` / `pending`).
+ *
+ * Ambiguity and outlier checks use robust median/MAD statistics over the candidate pool.
  */
 export function matchSharePayloadToCatalog(
   payload: ValidatedSharePayload,
   catalog: Movie[],
-  overrideQuery?: string
+  overrideQuery?: string,
+  options?: ShareMatchOptions
 ): ShareMatchResolution {
-  const hasExplicitUserClue = Boolean(overrideQuery && overrideQuery.trim().length >= 2);
-  const combinedSource = (overrideQuery?.trim() || payload.clueText).trim();
-
-  // Bare opaque link with zero caption and zero clue -> Pending Share Inbox (never fabricates a match)
-  if (!combinedSource) {
-    return {
-      tier: "pending",
-      extractedQuery: "",
-      bestConfidence: 0,
-      topMatch: null,
-      candidates: [],
-      payload,
-    };
-  }
+  const hintTitles = (options?.hintTitles || [])
+    .map((t) => String(t || "").trim())
+    .filter(Boolean);
+  const tmdbHints = options?.tmdbHints || [];
+  const effectiveOverride = (overrideQuery || "").trim();
+  const combinedSource = [effectiveOverride, payload.clueText, ...hintTitles]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const hasExplicitUserClue = Boolean(effectiveOverride && effectiveOverride.length >= 2);
 
   // Reject non-movie Instagram Reels / YouTube Shorts / pure viral boilerplate BEFORE catalog matching
-  const nonMovieCheck = assessNonMovieReelRisk(payload, overrideQuery);
+  const nonMovieCheck = assessNonMovieReelRisk(
+    payload,
+    [effectiveOverride, ...hintTitles].filter(Boolean).join(" ") || undefined
+  );
   if (nonMovieCheck.isNonMovie) {
     return {
       tier: "rejected_non_movie",
@@ -518,15 +795,36 @@ export function matchSharePayloadToCatalog(
     };
   }
 
-  const extractedQuery = extractCandidateTextFromShare(payload, overrideQuery);
-  const normQuery = normalizeTitle(extractedQuery);
-  const phoneticQuery = phoneticCollapse(normQuery);
-  const queryTokens = tokenize(extractedQuery);
-  const yearMatch = combinedSource.match(/\b(20\d{2})\b/);
-  const targetYear = yearMatch ? yearMatch[1] : null;
-  const hasMovieContext = nonMovieCheck.hasMovieContext;
+  // Bare opaque link with zero caption and zero clue/hint -> Pending Share Inbox (never fabricates a match)
+  if (!combinedSource) {
+    return {
+      tier: "pending",
+      extractedQuery: "",
+      bestConfidence: 0,
+      topMatch: null,
+      candidates: [],
+      payload,
+    };
+  }
 
-  if (!normQuery || queryTokens.length === 0) {
+  const extractedQuery =
+    effectiveOverride || hintTitles[0] || extractCandidateTextFromShare(payload) || "";
+  const hasExternalHints = Boolean(effectiveOverride) || hintTitles.length > 0;
+  const hypotheses = extractShareTitleHypotheses(
+    payload.clueText,
+    effectiveOverride,
+    hintTitles
+  ).map((h) => {
+    if (
+      hasExternalHints &&
+      (h.source === "caption" || h.source === "headline" || h.source === "hashtag")
+    ) {
+      return { ...h, weight: h.weight * 0.9 };
+    }
+    return h;
+  });
+
+  if (hypotheses.length === 0) {
     return {
       tier: payload.isShortFormUrl && !hasExplicitUserClue ? "rejected_non_movie" : "pending",
       extractedQuery: "",
@@ -541,167 +839,36 @@ export function matchSharePayloadToCatalog(
     };
   }
 
-  const scored: ShareMatchCandidate[] = [];
+  const yearText = [effectiveOverride, payload.clueText, ...hintTitles].filter(Boolean).join(" ");
+  const targetYear = extractYearFromText(yearText);
+  const hasMovieContext = nonMovieCheck.hasMovieContext;
+  const fullClueTokens = tokenizeShareTitle(
+    [payload.clueText, effectiveOverride, ...hintTitles].filter(Boolean).join(" ")
+  );
+
+  const bestByMovie = new Map<number, ShareMatchCandidate>();
   for (const mv of catalog) {
-    const normTitle = normalizeTitle(mv.title);
-    const normOrig = mv.original_title ? normalizeTitle(mv.original_title) : "";
-    if (!normTitle) continue;
-
-    const titleTokens = tokenize(mv.title);
-    const phoneticTitle = phoneticCollapse(normTitle);
-    const phoneticOrig = normOrig ? phoneticCollapse(normOrig) : "";
-    const isGenericSingleWord =
-      titleTokens.length === 1 &&
-      (GENERIC_COLLISION_TITLES.has(normTitle) || normTitle.length <= 3);
-
-    const peopleBlob = normalizeTitle(`${mv.director || ""} ${mv.cast || ""}`);
-    const hasPeopleCorroboration = Boolean(
-      peopleBlob &&
-        queryTokens.some(
-          (qt) =>
-            qt.length >= 5 &&
-            (hasWordBoundaryPhrase(peopleBlob, qt) ||
-              peopleBlob.split(" ").some((pw) => pw.length >= 5 && tokensPhoneticallyClose(qt, pw)))
-        )
-    );
-    const hasYearCorroboration = Boolean(targetYear && mv.year && mv.year === targetYear);
-
-    // Generic-word / short-title collision guard:
-    // On short-form Reels/Shorts (or noisy multi-word captions), a generic single-word title like
-    // "Love", "Life", "Home", "Animal", "Leo", "MAD" requires explicit movie context, year/cast/director
-    // corroboration, or an exact standalone user clue—otherwise skip to prevent false matches!
-    if (
-      isGenericSingleWord &&
-      normQuery !== normTitle &&
-      !hasYearCorroboration &&
-      !hasPeopleCorroboration &&
-      (!hasMovieContext || (payload.isShortFormUrl && !hasExplicitUserClue))
-    ) {
-      continue;
-    }
-
-    let conf = 0;
-    let reason = "";
-
-    // 1. Exact full title match
-    if (normQuery === normTitle || (normOrig && normQuery === normOrig)) {
-      conf = isGenericSingleWord && payload.isShortFormUrl && !hasExplicitUserClue && !hasMovieContext ? 0.62 : 0.96;
-      reason = "Exact title match";
-    }
-    // 2. Full movie title appears with word boundaries inside the shared text
-    else if (
-      (normTitle.length >= 4 && hasWordBoundaryPhrase(normQuery, normTitle)) ||
-      (normOrig.length >= 4 && hasWordBoundaryPhrase(normQuery, normOrig))
-    ) {
-      conf = normTitle.length >= 7 ? 0.88 : 0.82;
-      if (isGenericSingleWord && !hasYearCorroboration && !hasPeopleCorroboration) {
-        conf = Math.min(conf, 0.68);
-      }
-      reason = "Title found in shared caption";
-    }
-    // 3. Phonetic / transliteration full-phrase match (e.g., "Manjumel Boys" -> "Manjummel Boys", "Drishiyam" -> "Drishyam")
-    else if (
-      phoneticTitle.length >= 5 &&
-      (phoneticQuery === phoneticTitle ||
-        (phoneticOrig.length >= 5 && phoneticQuery === phoneticOrig) ||
-        hasWordBoundaryPhrase(phoneticQuery, phoneticTitle) ||
-        (phoneticOrig.length >= 5 && hasWordBoundaryPhrase(phoneticQuery, phoneticOrig)))
-    ) {
-      // Multi-word phonetic match with movie/year/cast signal can auto-add; single-word phonetic asks confirmation
-      const isMultiWord = titleTokens.length >= 2;
-      conf = isMultiWord ? (hasMovieContext || hasYearCorroboration ? 0.84 : 0.76) : 0.72;
-      reason = "Phonetic title match";
-    }
-    // 4. Short iconic title (2-3 chars like RRR, MAD, 24) with exact word-boundary token + movie/cast/year context
-    else if (
-      normTitle.length >= 2 &&
-      normTitle.length <= 3 &&
-      hasWordBoundaryPhrase(normQuery, normTitle) &&
-      (hasMovieContext || hasYearCorroboration || hasPeopleCorroboration || hasExplicitUserClue)
-    ) {
-      conf = queryTokens.length <= 3 ? 0.78 : 0.62;
-      reason = "Short title mentioned in share text";
-    }
-    // 5. Token & phonetic-token overlap scoring
-    else {
-      if (titleTokens.length === 0) continue;
-      let exactMatched = 0;
-      let phoneticMatched = 0;
-      for (const tt of titleTokens) {
-        if (queryTokens.includes(tt)) {
-          exactMatched += 1;
-        } else if (queryTokens.some((qt) => tokensPhoneticallyClose(qt, tt))) {
-          phoneticMatched += 1;
-        }
-      }
-      const totalMatched = exactMatched + phoneticMatched;
-      const titleRecall = totalMatched / titleTokens.length;
-      const queryPrec = totalMatched / Math.max(1, queryTokens.length);
-
-      if (titleRecall >= 0.8 && titleTokens.length >= 2) {
-        const phoneticPenalty = phoneticMatched > 0 && exactMatched === 0 ? 0.06 : 0;
-        conf = 0.74 + Math.min(0.14, queryPrec * 0.14) - phoneticPenalty;
-        reason = phoneticMatched > 0 ? "Close phonetic title match" : "Strong title keyword match";
-      } else if (titleRecall >= 0.5 && totalMatched >= 2) {
-        conf = 0.52 + titleRecall * 0.18;
-        reason = "Partial title match";
-      } else if (
-        titleTokens.length === 1 &&
-        titleTokens[0].length >= 5 &&
-        !isGenericSingleWord &&
-        queryTokens.some(
-          (qt) =>
-            qt.length >= 5 &&
-            (tokensPhoneticallyClose(qt, titleTokens[0]) ||
-              (Math.abs(qt.length - titleTokens[0].length) <= 3 &&
-                (qt.startsWith(titleTokens[0]) || titleTokens[0].startsWith(qt))))
-        )
-      ) {
-        conf = 0.64;
-        reason = "Close title match";
+    let bestCand: ShareMatchCandidate | null = null;
+    for (const hyp of hypotheses) {
+      const outcome = scoreHypothesisAgainstMovie(mv, hyp, {
+        hasMovieContext,
+        fullClueTokens,
+        targetYear,
+        tmdbHints,
+      });
+      if (!outcome) continue;
+      if (!bestCand || outcome.confidence > bestCand.confidence) {
+        bestCand = {
+          movie: mv,
+          confidence: Number(outcome.confidence.toFixed(3)),
+          reason: outcome.reason,
+        };
       }
     }
-
-    if (conf <= 0.35) continue;
-
-    // Year verification boost/penalty
-    if (targetYear && mv.year) {
-      if (mv.year === targetYear) {
-        conf = Math.min(0.98, conf + 0.08);
-        reason += ` (${mv.year})`;
-      } else {
-        conf = Math.max(0.3, conf - 0.14);
-      }
-    }
-
-    // Cast / director corroboration boost
-    if (hasPeopleCorroboration) {
-      conf = Math.min(0.97, conf + 0.06);
-      reason += " · cast/director match";
-    }
-
-    // Short-form Reel safety cap: without explicit movie context, year, cast/director, or user clue,
-    // never silently auto-add a single-word title from a noisy Reel caption—ask the user to confirm.
-    if (
-      payload.isShortFormUrl &&
-      !hasExplicitUserClue &&
-      !hasMovieContext &&
-      !hasYearCorroboration &&
-      !hasPeopleCorroboration &&
-      titleTokens.length === 1 &&
-      conf >= AUTO_ADD_THRESHOLD
-    ) {
-      conf = 0.74;
-    }
-
-    scored.push({
-      movie: mv,
-      confidence: Number(conf.toFixed(3)),
-      reason,
-    });
+    if (bestCand) bestByMovie.set(mv.id, bestCand);
   }
 
-  scored.sort(
+  const scored = Array.from(bestByMovie.values()).sort(
     (a, b) =>
       b.confidence - a.confidence ||
       (b.movie.bayesian_quality || 0) - (a.movie.bayesian_quality || 0) ||
@@ -713,9 +880,17 @@ export function matchSharePayloadToCatalog(
   const second = topCandidates[1] || null;
   let bestConfidence = topMatch ? topMatch.confidence : 0;
 
-  // Ambiguity guard: if top two candidates are almost tied (within 0.04), drop below auto-add so user confirms
-  if (topMatch && second && bestConfidence >= AUTO_ADD_THRESHOLD && bestConfidence - second.confidence < 0.04) {
+  const scoreStats = computeScoreStats(topCandidates);
+
+  // Ambiguity/outlier guard: nearly-tied candidates or a barely-separated cluster must confirm.
+  if (
+    topMatch &&
+    second &&
+    bestConfidence >= AUTO_ADD_THRESHOLD &&
+    (bestConfidence - second.confidence < 0.06 || scoreStats.ambiguous)
+  ) {
     bestConfidence = 0.74;
+    scoreStats.ambiguous = true;
   }
 
   // If a short-form Reel/Short had caption text (not bare) and matched ZERO movies with no movie context,
@@ -724,7 +899,8 @@ export function matchSharePayloadToCatalog(
     bestConfidence < CONFIRM_THRESHOLD &&
     payload.isShortFormUrl &&
     !hasExplicitUserClue &&
-    !hasMovieContext
+    !hasMovieContext &&
+    hintTitles.length === 0
   ) {
     return {
       tier: "rejected_non_movie",
@@ -733,6 +909,7 @@ export function matchSharePayloadToCatalog(
       topMatch: null,
       candidates: [],
       payload,
+      scoreStats,
       rejectionReason:
         "No catalog movie reference was detected in this Reel/Short. If it is about a movie, paste the title in the optional movie clue box.",
     };
@@ -752,6 +929,7 @@ export function matchSharePayloadToCatalog(
     topMatch,
     candidates: topCandidates,
     payload,
+    scoreStats,
   };
 }
 
@@ -987,15 +1165,154 @@ export interface ResolveSharePipelineResult {
   serverResolvedReason?: string;
   serverResolvedMetaNote?: string;
   serverResolvedTitleCandidate?: string;
+  serverExtractedTitles?: string[];
+  canonical?: CanonicalTmdbMatch | null;
+  externalMovie?: Movie | null;
+}
+
+export type ShareOutcome =
+  | { action: "reject"; error: string }
+  | { action: "add_external"; canonical: CanonicalTmdbMatch; movie: Movie }
+  | { action: "add_catalog"; movie: Movie; candidate: ShareMatchCandidate }
+  | { action: "confirm"; resolution: ShareMatchResolution }
+  | { action: "pending"; candidateTitle?: string; reason?: string };
+
+function uniqueStrings(values: Array<string | undefined | null>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of values) {
+    const s = String(v || "").trim();
+    const norm = normalizeShareTitle(s);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(s);
+  }
+  return out;
+}
+
+function mergeCandidateLists(...lists: ShareMatchCandidate[][]): ShareMatchCandidate[] {
+  const byId = new Map<number, ShareMatchCandidate>();
+  for (const list of lists) {
+    for (const cand of list || []) {
+      const prev = byId.get(cand.movie.id);
+      if (!prev || cand.confidence > prev.confidence) {
+        byId.set(cand.movie.id, cand);
+      }
+    }
+  }
+  return Array.from(byId.values())
+    .sort(
+      (a, b) =>
+        b.confidence - a.confidence ||
+        (b.movie.bayesian_quality || 0) - (a.movie.bayesian_quality || 0) ||
+        a.movie.id - b.movie.id
+    )
+    .slice(0, 5);
+}
+
+function rebuildResolution(
+  payload: ValidatedSharePayload,
+  extractedQuery: string,
+  candidates: ShareMatchCandidate[],
+  canonical: CanonicalTmdbMatch | null
+): ShareMatchResolution {
+  const topCandidates = candidates.slice(0, 5);
+  const topMatch = topCandidates[0] || null;
+  const second = topCandidates[1] || null;
+  let bestConfidence = topMatch ? topMatch.confidence : 0;
+  const scoreStats = computeScoreStats(topCandidates);
+  if (
+    topMatch &&
+    second &&
+    bestConfidence >= AUTO_ADD_THRESHOLD &&
+    (bestConfidence - second.confidence < 0.06 || scoreStats.ambiguous)
+  ) {
+    bestConfidence = 0.74;
+    scoreStats.ambiguous = true;
+  }
+  const tier: ShareMatchResolution["tier"] =
+    bestConfidence >= AUTO_ADD_THRESHOLD
+      ? "auto_add"
+      : bestConfidence >= CONFIRM_THRESHOLD
+        ? "confirm"
+        : "pending";
+  return {
+    tier,
+    extractedQuery,
+    bestConfidence: Number(bestConfidence.toFixed(3)),
+    topMatch,
+    candidates: topCandidates,
+    payload,
+    scoreStats,
+    canonical,
+  };
+}
+
+function normalizeServerCanonical(raw: unknown): CanonicalTmdbMatch | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const tmdbId = Number(r.tmdbId ?? r.id);
+  const title = typeof r.title === "string" ? r.title.trim() : "";
+  if (!Number.isFinite(tmdbId) || tmdbId <= 0 || !title) return null;
+  const rawYear =
+    typeof r.year === "string" && /^\d{4}$/.test(r.year.trim())
+      ? r.year.trim()
+      : typeof r.releaseDate === "string"
+        ? r.releaseDate.slice(0, 4)
+        : "";
+  return {
+    tmdbId,
+    title,
+    originalTitle: typeof r.originalTitle === "string" ? r.originalTitle : undefined,
+    year: rawYear,
+    originalLanguage: typeof r.originalLanguage === "string" ? r.originalLanguage : undefined,
+    posterPath: typeof r.posterPath === "string" ? r.posterPath : null,
+    overview: typeof r.overview === "string" ? r.overview : undefined,
+    genreIds: Array.isArray(r.genreIds)
+      ? r.genreIds.filter((g): g is number => typeof g === "number")
+      : [],
+    voteAverage: typeof r.voteAverage === "number" ? r.voteAverage : undefined,
+    voteCount: typeof r.voteCount === "number" ? r.voteCount : undefined,
+    popularity: typeof r.popularity === "number" ? r.popularity : undefined,
+    releaseDate: typeof r.releaseDate === "string" ? r.releaseDate : undefined,
+    matchConfidence:
+      typeof r.matchConfidence === "number" && Number.isFinite(r.matchConfidence)
+        ? r.matchConfidence
+        : 0.85,
+  };
+}
+
+function findCanonicalCatalogMovie(
+  canonical: CanonicalTmdbMatch,
+  catalog: Movie[]
+): Movie | null {
+  const byId = catalog.find((m) => m.id === canonical.tmdbId);
+  if (byId) return byId;
+
+  const canonicalTitles = uniqueStrings([canonical.title, canonical.originalTitle]).map((t) =>
+    normalizeShareTitle(t)
+  );
+  if (canonicalTitles.length === 0) return null;
+  const titleMatches = catalog.filter((m) => {
+    const variants = [normalizeShareTitle(m.title), normalizeShareTitle(m.original_title || "")];
+    return variants.some((v) => v && canonicalTitles.includes(v));
+  });
+  if (titleMatches.length === 0) return null;
+  if (canonical.year) {
+    const yearMatches = titleMatches.filter((m) => String(m.year) === canonical.year);
+    return yearMatches.length > 0 ? yearMatches[0] : null;
+  }
+  return titleMatches.length === 1 ? titleMatches[0] : null;
 }
 
 /**
- * End-to-end social share verification pipeline across all 6 platforms
- * (Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok):
+ * End-to-end social share verification pipeline across all 7 platforms
+ * (Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, Reddit):
  * 1) Validate HTTPS URL allowlist + extract Android text clues
  * 2) Local deterministic catalog match + non-movie Reel/Short rejection
- * 3) Server resolver (`/api/resolve-shared-link/`) for bare/low-confidence links
- * 4) Gemini Decisions calibration (`/api/share/match/`) for signed-in profiles
+ * 3) Server resolver (`/api/resolve-shared-link/`) with LLM title extraction + TMDB canonicalization
+ * 4) Multi-signal catalog re-match (local + LLM hints + TMDB + vision) with outlier guards
+ * 5) Gemini Decisions verification (`/api/share/match/`) over the enriched candidate pool
  * Falls back cleanly to local deterministic matching when network/server is unavailable.
  */
 export async function resolveShareViaPipeline(
@@ -1021,26 +1338,20 @@ export async function resolveShareViaPipeline(
     noteText ? `${validated.clueText} ${noteText}`.trim() : undefined
   );
 
-  if (localRes.tier === "rejected_non_movie") {
-    return {
-      ok: false,
-      validated,
-      resolution: localRes,
-      error:
-        localRes.rejectionReason ||
-        "No movie reference detected in this shared clip. Enter a movie title clue if it references a film.",
-    };
-  }
+  const localRejected = localRes.tier === "rejected_non_movie";
 
   let finalRes: ShareMatchResolution = localRes;
   let serverResolvedReason: string | undefined;
   let serverResolvedMetaNote: string | undefined;
   let serverResolvedTitleCandidate: string | undefined;
+  let serverExtractedTitles: string[] = [];
+  let canonical: CanonicalTmdbMatch | null = null;
+  let externalMovie: Movie | null = null;
 
-  if (
-    finalRes.tier !== "auto_add" &&
-    ((!validated.clueText && !noteText) || finalRes.tier === "pending" || finalRes.bestConfidence < 0.72)
-  ) {
+  // A safe local exact match needs no extra network/Gemini round-trips.
+  const localStrong = localRes.tier === "auto_add" && localRes.bestConfidence >= 0.9;
+
+  if (!localStrong) {
     try {
       const resolveRes = await fetchFn(params.resolveEndpointUrl, {
         method: "POST",
@@ -1062,66 +1373,126 @@ export async function resolveShareViaPipeline(
           missingGeminiKey?: boolean;
           extractedText?: string;
           vision?: VisionMovieExtraction | null;
-          tmdbSuggestions?: Array<{ title: string; year: string }>;
+          tmdbSuggestions?: Array<Record<string, unknown>>;
+          extractedTitles?: string[];
+          llmExtraction?: {
+            isMovieReference?: boolean;
+            primaryTitle?: string;
+            alternativeTitles?: string[];
+            confidence?: number;
+            year?: string;
+          } | null;
+          canonical?: Record<string, unknown> | null;
+          signalConflict?: boolean;
           reason?: string;
         };
 
-        const primaryTmdb = resolved.tmdbSuggestions?.[0];
+        const tmdbList = Array.isArray(resolved.tmdbSuggestions) ? resolved.tmdbSuggestions : [];
+        canonical =
+          normalizeServerCanonical(resolved.canonical) ||
+          normalizeServerCanonical(tmdbList[0]);
 
-        if (resolved.mode === "text_signals" && resolved.extractedText) {
-          const combinedText = [resolved.extractedText, noteText].filter(Boolean).join(" ").trim();
-          let textRes = matchSharePayloadToCatalog(validated, params.catalog, combinedText);
-          if (primaryTmdb?.title && textRes.bestConfidence < 0.8) {
-            const tmdbTextRes = matchSharePayloadToCatalog(
-              validated,
-              params.catalog,
-              [primaryTmdb.title, primaryTmdb.year].filter(Boolean).join(" ")
-            );
-            if (tmdbTextRes.tier !== "rejected_non_movie" && tmdbTextRes.bestConfidence > textRes.bestConfidence) {
-              textRes = tmdbTextRes;
-            }
-          }
-          if (textRes.tier === "rejected_non_movie") {
-            return {
-              ok: false,
-              validated,
-              resolution: textRes,
-              error:
-                textRes.rejectionReason ||
-                "No movie reference detected in this shared clip. Enter a movie title clue if it references a film.",
-            };
-          }
-          if (textRes.bestConfidence > finalRes.bestConfidence) {
-            finalRes = textRes;
-          }
-          if (!finalRes.extractedQuery && resolved.extractedText) {
-            serverResolvedTitleCandidate = primaryTmdb?.title || resolved.extractedText.slice(0, 80);
-          }
-        } else if (resolved.mode === "vision" && resolved.vision) {
+        const heuristicTitles =
+          resolved.extractedTitles && resolved.extractedTitles.length > 0
+            ? resolved.extractedTitles
+            : extractShareTitleHypotheses(resolved.extractedText || "")
+                .filter((h) => h.cleanTitleOnly)
+                .slice(0, 2)
+                .map((h) => h.title);
+
+        serverExtractedTitles = uniqueStrings([
+          resolved.llmExtraction?.isMovieReference === false
+            ? undefined
+            : resolved.llmExtraction?.primaryTitle,
+          ...(resolved.llmExtraction?.alternativeTitles || []),
+          ...heuristicTitles,
+          canonical?.title,
+          canonical?.originalTitle,
+          !canonical && typeof tmdbList[0]?.title === "string" ? tmdbList[0].title : undefined,
+        ]).slice(0, 6);
+
+        const tmdbHints = canonical ? [canonical] : [];
+        const hintText = [noteText, ...serverExtractedTitles].filter(Boolean).join(" ").trim();
+        const rematched = matchSharePayloadToCatalog(
+          validated,
+          params.catalog,
+          hintText || undefined,
+          { hintTitles: serverExtractedTitles, tmdbHints }
+        );
+
+        let merged = mergeCandidateLists(localRes.candidates, rematched.candidates);
+
+        if (resolved.mode === "vision" && resolved.vision) {
           const visionRes = resolveVisionExtractionToCatalog(
             resolved.vision,
             validated,
             params.catalog,
             {
               sourceLabel: "Thumbnail vision",
-              tmdbMatchTitle: primaryTmdb?.title || null,
-              tmdbMatchYear: primaryTmdb?.year || null,
+              tmdbMatchTitle: canonical?.title || null,
+              tmdbMatchYear: canonical?.year || null,
             }
           );
-          if (visionRes.bestConfidence > finalRes.bestConfidence) {
-            finalRes = visionRes;
-          }
+          merged = mergeCandidateLists(merged, visionRes.candidates);
           if (resolved.vision.movie_title) {
             serverResolvedTitleCandidate = resolved.vision.movie_title;
             serverResolvedMetaNote = `Vision (${Math.round(resolved.vision.confidence * 100)}% · ${resolved.source || "thumbnail"}): ${resolved.vision.movie_title}${resolved.vision.year ? ` (${resolved.vision.year})` : ""}`;
           } else if (resolved.vision.evidence) {
             serverResolvedReason = `No movie confirmed in thumbnail (${resolved.vision.evidence}). Upload a screenshot or type a title.`;
           }
-        } else if (resolved.mode === "pending" && resolved.reason) {
+        }
+
+        // Canonical TMDB reconciliation with the local catalog.
+        let externalStrong = false;
+        if (canonical) {
+          const catalogHit = findCanonicalCatalogMovie(canonical, params.catalog);
+          const canonicalConf = canonical.matchConfidence || 0;
+          if (catalogHit && canonicalConf >= 0.7) {
+            const verifiedConf = Number(Math.max(0.95, canonicalConf).toFixed(3));
+            const promoted: ShareMatchCandidate = {
+              movie: catalogHit,
+              confidence: verifiedConf,
+              reason: `TMDB verified: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`,
+            };
+            merged = mergeCandidateLists([promoted], merged);
+          } else if (!catalogHit && canonicalConf >= 0.8 && !resolved.signalConflict) {
+            // Correct movie identified outside the local catalog (e.g. upcoming 2026/2027 release).
+            externalMovie = externalMovieFromCanonical(canonical, validated.url).movie;
+            externalStrong = true;
+            serverResolvedTitleCandidate = `${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`;
+            serverResolvedMetaNote = `Identified via TMDB: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""} · ${Math.round(canonicalConf * 100)}% match`;
+          }
+        }
+
+        const queryTitle =
+          canonical?.title ||
+          serverExtractedTitles[0] ||
+          noteText ||
+          finalRes.extractedQuery ||
+          "";
+
+        if (externalStrong) {
+          finalRes = {
+            tier: "auto_add",
+            extractedQuery: queryTitle,
+            bestConfidence: Number((canonical?.matchConfidence || 0.85).toFixed(3)),
+            topMatch: null,
+            candidates: [],
+            payload: validated,
+            canonical,
+          };
+        } else {
+          finalRes = rebuildResolution(validated, queryTitle, merged, canonical);
+        }
+
+        if (resolved.mode === "pending" && resolved.reason) {
           serverResolvedReason = resolved.reason;
           serverResolvedMetaNote = resolved.missingGeminiKey
             ? "Thumbnail vision unavailable (GEMINI_API_KEY not configured on server)."
             : resolved.reason.slice(0, 140);
+        }
+        if (!finalRes.extractedQuery && resolved.extractedText) {
+          finalRes = { ...finalRes, extractedQuery: resolved.extractedText.slice(0, 80) };
         }
       }
     } catch {
@@ -1129,17 +1500,29 @@ export async function resolveShareViaPipeline(
     }
   }
 
-  if (
-    params.isSignedIn &&
-    (validated.clueText || noteText || finalRes.extractedQuery) &&
-    finalRes.bestConfidence < 0.95
-  ) {
+  // Gemini Decisions verification over the enriched candidate pool (for all profiles).
+  const hasClues = Boolean(
+    validated.clueText || noteText || finalRes.extractedQuery || serverExtractedTitles.length > 0
+  );
+  const needsDecisions =
+    !externalMovie &&
+    hasClues &&
+    finalRes.tier !== "rejected_non_movie" &&
+    finalRes.bestConfidence < 0.96 &&
+    (finalRes.candidates.length > 0 ||
+      Boolean(params.fallbackCandidates && (noteText || validated.clueText || finalRes.extractedQuery)));
+
+  if (needsDecisions) {
     try {
       const candidatePool =
         finalRes.candidates.length > 0
           ? finalRes.candidates.map((c) => c.movie)
           : params.fallbackCandidates
-            ? params.fallbackCandidates(noteText || validated.clueText || finalRes.extractedQuery)
+            ? params.fallbackCandidates(
+                [noteText, ...serverExtractedTitles, validated.clueText || finalRes.extractedQuery]
+                  .filter(Boolean)
+                  .join(" ")
+              )
             : [];
 
       const apiRes = await fetchFn(params.matchEndpointUrl, {
@@ -1151,7 +1534,8 @@ export async function resolveShareViaPipeline(
           text: validated.rawText || finalRes.extractedQuery,
           url: validated.url,
           note: noteText,
-          candidates: candidatePool.slice(0, 6).map((m) => ({
+          hintTitles: serverExtractedTitles.slice(0, 6),
+          candidates: candidatePool.slice(0, 10).map((m) => ({
             id: m.id,
             title: m.title,
             year: m.year,
@@ -1170,9 +1554,18 @@ export async function resolveShareViaPipeline(
           confidence?: number;
           extractedTitles?: string[];
           extractedClues?: string;
+          canonical?: Record<string, unknown> | null;
           reason?: string;
         };
-        if (serverData.tier === "rejected_non_movie") {
+        const serverCanonical =
+          normalizeServerCanonical(serverData.canonical) || canonical;
+
+        if (serverCanonical && !canonical) {
+          canonical = serverCanonical;
+          finalRes = { ...finalRes, canonical };
+        }
+
+        if (serverData.tier === "rejected_non_movie" && !externalMovie && !canonical) {
           return {
             ok: false,
             validated,
@@ -1182,36 +1575,58 @@ export async function resolveShareViaPipeline(
               "No movie reference detected in this shared post. Add a movie title clue if it references a film.",
           };
         }
+
         if (serverData.verifiedMatchId) {
           const hit = params.moviesById.get(serverData.verifiedMatchId);
           if (hit && typeof serverData.confidence === "number") {
-            const boostedCandidates: ShareMatchCandidate[] = [
-              {
+            const canonicalAgrees =
+              !canonical ||
+              canonical.tmdbId === serverData.verifiedMatchId ||
+              normalizeShareTitle(canonical.title) === normalizeShareTitle(hit.title);
+            if (canonicalAgrees) {
+              const boosted: ShareMatchCandidate = {
                 movie: hit,
-                confidence: serverData.confidence,
+                confidence: Math.max(
+                  serverData.confidence,
+                  finalRes.candidates.find((c) => c.movie.id === hit.id)?.confidence || 0
+                ),
                 reason: "Verified via Gemini Decisions API",
-              },
-              ...finalRes.candidates.filter((c) => c.movie.id !== hit.id),
-            ].slice(0, 5);
-            finalRes = {
-              ...finalRes,
-              tier: serverData.tier || finalRes.tier,
-              bestConfidence: serverData.confidence,
-              topMatch: boostedCandidates[0],
-              candidates: boostedCandidates,
-              extractedQuery:
+              };
+              const merged = mergeCandidateLists([boosted], finalRes.candidates);
+              finalRes = rebuildResolution(
+                validated,
                 serverData.extractedTitles?.[0] ||
-                serverData.extractedClues ||
-                finalRes.extractedQuery,
-            };
+                  serverData.extractedClues ||
+                  finalRes.extractedQuery,
+                merged,
+                canonical
+              );
+              if (finalRes.tier === "auto_add" && serverData.confidence >= AUTO_ADD_THRESHOLD) {
+                finalRes = {
+                  ...finalRes,
+                  tier: "auto_add",
+                  bestConfidence: Number(Math.max(serverData.confidence, AUTO_ADD_THRESHOLD).toFixed(3)),
+                  topMatch: boosted,
+                };
+              }
+            }
           }
-        } else if (serverData.extractedTitles && serverData.extractedTitles.length > 0) {
+        } else if (
+          serverData.extractedTitles &&
+          serverData.extractedTitles.length > 0 &&
+          finalRes.candidates.length === 0 &&
+          !externalMovie
+        ) {
           const rematched = matchSharePayloadToCatalog(
             validated,
             params.catalog,
-            serverData.extractedTitles[0]
+            undefined,
+            { hintTitles: serverData.extractedTitles, tmdbHints: canonical ? [canonical] : [] }
           );
-          if (rematched.tier !== "rejected_non_movie" && rematched.bestConfidence > finalRes.bestConfidence) {
+          if (
+            rematched.tier !== "rejected_non_movie" &&
+            rematched.bestConfidence > finalRes.bestConfidence
+          ) {
             finalRes = rematched;
           }
         }
@@ -1221,6 +1636,56 @@ export async function resolveShareViaPipeline(
     }
   }
 
+  // Final canonical reconciliation: TMDB canonical may have arrived in the Decisions response
+  // (e.g. /api/resolve-shared-link hit a transient TMDB hiccup but /api/share/match recovered it).
+  if (!externalMovie && canonical) {
+    const catalogHit = findCanonicalCatalogMovie(canonical, params.catalog);
+    const canonicalConf = canonical.matchConfidence || 0;
+    if (catalogHit && canonicalConf >= 0.7) {
+      const currentTopId = finalRes.topMatch?.movie.id;
+      if (currentTopId !== catalogHit.id) {
+        const promoted: ShareMatchCandidate = {
+          movie: catalogHit,
+          confidence: Number(Math.max(0.95, canonicalConf).toFixed(3)),
+          reason: `TMDB verified: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`,
+        };
+        const merged = mergeCandidateLists([promoted], finalRes.candidates);
+        finalRes = rebuildResolution(
+          validated,
+          canonical.title || finalRes.extractedQuery,
+          merged,
+          canonical
+        );
+      }
+    } else if (!catalogHit && canonicalConf >= 0.8) {
+      externalMovie = externalMovieFromCanonical(canonical, validated.url).movie;
+      serverResolvedTitleCandidate = `${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`;
+      serverResolvedMetaNote = `Identified via TMDB: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""} · ${Math.round(canonicalConf * 100)}% match`;
+      finalRes = {
+        tier: "auto_add",
+        extractedQuery: canonical.title,
+        bestConfidence: Number(canonicalConf.toFixed(3)),
+        topMatch: null,
+        candidates: [],
+        payload: validated,
+        canonical,
+      };
+    }
+  }
+
+  if (finalRes.tier === "rejected_non_movie" && !externalMovie) {
+    return {
+      ok: false,
+      validated,
+      resolution: finalRes,
+      error:
+        finalRes.rejectionReason ||
+        (localRejected
+          ? "No movie reference detected in this shared clip. Enter a movie title clue if it references a film."
+          : "No movie reference detected in this shared post."),
+    };
+  }
+
   return {
     ok: true,
     validated,
@@ -1228,6 +1693,54 @@ export async function resolveShareViaPipeline(
     serverResolvedReason,
     serverResolvedMetaNote,
     serverResolvedTitleCandidate,
+    serverExtractedTitles,
+    canonical,
+    externalMovie,
   };
 }
 
+/**
+ * Pure decision helper consumed by the home page: guarantees only auto_add (or a strong
+ * canonical external TMDB match) ever touches My List; confirm-tier candidates open the
+ * confirmation modal; everything else goes to the Pending Share Inbox.
+ */
+export function decideShareOutcome(result: ResolveSharePipelineResult): ShareOutcome {
+  if (!result.ok || !result.resolution) {
+    return {
+      action: "reject",
+      error: result.error || "Unsupported or unresolved share link.",
+    };
+  }
+  const res = result.resolution;
+  if (
+    result.externalMovie &&
+    result.canonical &&
+    (result.canonical.matchConfidence || 0) >= 0.8
+  ) {
+    return {
+      action: "add_external",
+      canonical: result.canonical,
+      movie: result.externalMovie,
+    };
+  }
+  if (
+    res.tier === "auto_add" &&
+    res.topMatch &&
+    res.bestConfidence >= AUTO_ADD_THRESHOLD &&
+    res.topMatch.confidence >= AUTO_ADD_THRESHOLD
+  ) {
+    return { action: "add_catalog", movie: res.topMatch.movie, candidate: res.topMatch };
+  }
+  if (res.tier === "confirm" && res.candidates.length > 0) {
+    return { action: "confirm", resolution: res };
+  }
+  return {
+    action: "pending",
+    candidateTitle:
+      result.canonical?.title ||
+      result.serverResolvedTitleCandidate ||
+      res.extractedQuery ||
+      undefined,
+    reason: result.serverResolvedReason || result.serverResolvedMetaNote,
+  };
+}

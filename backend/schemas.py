@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from recsys_contract import CONTRACT
 
 MAX_JSONB_BYTES = int(CONTRACT.get("max_event_meta_bytes", 4096))
-PROFILE_ID_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
+PROFILE_ID_PATTERN = r"^(?:[a-zA-Z0-9_-]{1,64}|[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,188}\.[a-z]{2,24})$"
+ADDON_KEY_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
 HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{3,8}$"
 MEDIA_TYPE_PATTERN = r"^[a-zA-Z0-9_-]{1,24}$"
 SURFACE_PATTERN = r"^[a-zA-Z0-9_:-]{1,60}$"
@@ -89,7 +90,7 @@ class AuthProfileSummary(_ApiModel):
 
 
 class LoginRequest(_PasswordModel):
-    profile_id: str = Field(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
+    profile_id: str = Field(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN)
     password: str = Field(..., min_length=1, max_length=128)
     device_label: str = Field(default="web", max_length=64)
 
@@ -434,6 +435,7 @@ class ProfileStateCustomItem(_ApiModel):
 
 
 class ProfileStatePayload(_ApiModel):
+    sync_mode: Literal["merge", "authoritative"] = Field(default="merge", alias="syncMode")
     ratings: dict[str, int] = Field(default_factory=dict)
     rating_ts: dict[str, int] = Field(default_factory=dict, alias="ratingTs")
     likes: list[int] = Field(default_factory=list, max_length=5000)
@@ -501,7 +503,7 @@ class EventIn(_ApiModel):
     profile_id: str | None = Field(
         default=None,
         min_length=1,
-        max_length=64,
+        max_length=254,
         pattern=PROFILE_ID_PATTERN,
         alias="profileId",
     )
@@ -542,7 +544,7 @@ class ImpressionIn(_ApiModel):
     profile_id: str | None = Field(
         default=None,
         min_length=1,
-        max_length=64,
+        max_length=254,
         pattern=PROFILE_ID_PATTERN,
         alias="profileId",
     )

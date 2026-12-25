@@ -131,7 +131,21 @@ export async function signOutNeonAuth(): Promise<void> {
   }
 }
 
-export function buildGoogleProfileId(userId: string): string {
+const GOOGLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function normalizeGoogleEmail(email?: string | null): string {
+  const val = String(email || "").trim().toLowerCase();
+  if (val.length < 3 || val.length > 254 || /^guest[-_]/i.test(val)) return "";
+  return GOOGLE_EMAIL_RE.test(val) ? val : "";
+}
+
+export function buildGoogleProfileId(userId: string, email?: string | null): string {
+  const canonicalEmail = normalizeGoogleEmail(email);
+  if (canonicalEmail) return canonicalEmail;
+
+  const userIdAsEmail = normalizeGoogleEmail(userId);
+  if (userIdAsEmail) return userIdAsEmail;
+
   const cleaned = userId
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
@@ -144,12 +158,32 @@ export function findOrCreateGoogleProfile(
   profiles: Profile[],
   user: NeonAuthUser
 ): { profile: Profile; isNew: boolean } {
-  const profileId = buildGoogleProfileId(user.id);
-  const existing = profiles.find((p) => p.id === profileId);
+  const canonicalEmail = normalizeGoogleEmail(user.email);
+  const profileId = buildGoogleProfileId(user.id, canonicalEmail || user.email);
+  const legacySubId = buildGoogleProfileId(user.id);
+  const existing = profiles.find(
+    (p) =>
+      p.id === profileId ||
+      (canonicalEmail && normalizeGoogleEmail(p.email) === canonicalEmail) ||
+      p.id === legacySubId
+  );
   if (existing) {
-    return { profile: existing, isNew: false };
+    const locked: Profile = {
+      ...existing,
+      id: profileId,
+      isPrimary: false,
+      accountType: "google",
+      email: canonicalEmail || existing.email || user.email,
+      avatarUrl:
+        existing.avatarUrl ||
+        (typeof user.image === "string" && user.image.startsWith("https://")
+          ? user.image.trim()
+          : null),
+      passwordHash: null,
+    };
+    return { profile: locked, isNew: false };
   }
-  const fallbackName = user.email.split("@")[0] || "Viewer";
+  const fallbackName = (canonicalEmail || user.email).split("@")[0] || "Viewer";
   const displayName = (user.name && user.name.trim() ? user.name.trim() : fallbackName).slice(0, 32);
   const safeAvatar =
     typeof user.image === "string" && user.image.startsWith("https://")
@@ -161,7 +195,7 @@ export function findOrCreateGoogleProfile(
       name: displayName,
       isPrimary: false,
       accountType: "google",
-      email: user.email,
+      email: canonicalEmail || user.email,
       avatarUrl: safeAvatar,
       passwordHash: null,
       createdAt: Date.now(),
@@ -190,12 +224,45 @@ export function linkGuestProfileToGoogle(
   user: NeonAuthUser,
   guestProfileId: string | null
 ): GoogleGuestLinkResult {
+  const canonicalEmail = normalizeGoogleEmail(user.email);
+  const legacySubId = buildGoogleProfileId(user.id);
+  const isMatchingGoogle = (p: Profile) =>
+    p.id === buildGoogleProfileId(user.id, canonicalEmail || user.email) ||
+    (Boolean(canonicalEmail) && normalizeGoogleEmail(p.email) === canonicalEmail) ||
+    p.id === legacySubId;
+
   const guest = guestProfileId
-    ? profiles.find((profile) => profile.id === guestProfileId && !profile.id.startsWith("google-"))
+    ? profiles.find(
+        (profile) =>
+          profile.id === guestProfileId &&
+          !profile.id.startsWith("google-") &&
+          !profile.id.startsWith("g_") &&
+          !normalizeGoogleEmail(profile.id)
+      )
     : undefined;
   const google = findOrCreateGoogleProfile(profiles, user);
 
   if (!guest || guest.id === google.profile.id) {
+    const matched = profiles.filter(isMatchingGoogle);
+    if (matched.length > 0) {
+      let mergedData = google.profile.data;
+      for (const m of matched) {
+        if (m.id !== google.profile.id) {
+          mergedData = mergeProfileData(mergedData, m.data);
+        }
+      }
+      const nextGoogle: Profile = { ...google.profile, data: mergedData };
+      const firstIdx = profiles.findIndex(isMatchingGoogle);
+      const rest = profiles.filter((p) => !isMatchingGoogle(p));
+      rest.splice(Math.min(firstIdx, rest.length), 0, nextGoogle);
+      const migratedLegacy = matched.some((m) => m.id !== google.profile.id);
+      return {
+        profiles: rest,
+        profile: nextGoogle,
+        isNew: google.isNew || migratedLegacy,
+        copied: false,
+      };
+    }
     return {
       profiles: google.isNew ? [...profiles, google.profile] : profiles,
       profile: google.profile,

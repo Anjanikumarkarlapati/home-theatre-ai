@@ -50,27 +50,54 @@ describe("neonAuth helpers", () => {
     expect(isNeonAuthConfigured()).toBe(true);
   });
 
-  it("maps Google users to deterministic local profiles without clobbering existing ones", () => {
+  it("maps Google users to canonical lowercase email primary key without clobbering existing ones", () => {
     const primary = createDefaultPrimaryProfile();
     const first = findOrCreateGoogleProfile([primary], {
       id: "Usr_123!ABC",
-      email: "anjani@example.com",
+      email: "  Anjani.Kumar@Example.COM ",
       name: "Anjani Kumar",
     });
 
     expect(first.isNew).toBe(true);
-    expect(first.profile.id).toBe("google-usr_123-abc");
+    expect(first.profile.id).toBe("anjani.kumar@example.com");
+    expect(first.profile.email).toBe("anjani.kumar@example.com");
     expect(first.profile.name).toBe("Anjani Kumar");
     expect(first.profile.passwordHash).toBeNull();
     expect(first.profile.isPrimary).toBe(false);
 
     const second = findOrCreateGoogleProfile([primary, first.profile], {
       id: "Usr_123!ABC",
-      email: "anjani@example.com",
+      email: "anjani.kumar@example.com",
       name: "Updated Name",
     });
     expect(second.isNew).toBe(false);
-    expect(second.profile).toBe(first.profile);
+    expect(second.profile.id).toBe("anjani.kumar@example.com");
+    expect(second.profile.name).toBe("Anjani Kumar");
+  });
+
+  it("migrates legacy google-<sub_slug> profile to canonical email primary key while preserving data", () => {
+    const legacy = {
+      ...createDefaultPrimaryProfile(),
+      id: "google-user-999",
+      isPrimary: false,
+      accountType: "google" as const,
+      email: "legacy.user@gmail.com",
+      data: {
+        ...createDefaultPrimaryProfile().data,
+        ratings: { "253533": 5 },
+      },
+    };
+    const result = linkGuestProfileToGoogle([legacy], {
+      id: "user-999",
+      email: "Legacy.User@Gmail.com",
+      name: "Legacy User",
+    }, null);
+
+    expect(result.profile.id).toBe("legacy.user@gmail.com");
+    expect(result.profile.email).toBe("legacy.user@gmail.com");
+    expect(result.profile.data.ratings["253533"]).toBe(5);
+    expect(result.profiles).toHaveLength(1);
+    expect(result.isNew).toBe(true);
   });
 
   it("falls back to email prefix when Google name is empty and honors explicit callback URL", () => {
@@ -105,7 +132,7 @@ describe("neonAuth helpers", () => {
     }, guest.id);
 
     expect(result.copied).toBe(true);
-    expect(result.profile.id).toBe("google-user-123");
+    expect(result.profile.id).toBe("anjani@example.com");
     expect(result.profile.name).toBe("Anjani Kumar");
     expect(result.profile.accountType).toBe("google");
     expect(result.profile.email).toBe("anjani@example.com");

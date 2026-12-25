@@ -6,7 +6,10 @@ import {
 } from "@/lib/server/profileStateService";
 
 describe("Next.js /api/profile/state service invariants", () => {
-  it("derives canonical g_<16hex> IDs matching live Neon profiles table", () => {
+  it("derives canonical lowercase email primary key (preserving dots) and falls back to g_<16hex> without email", () => {
+    expect(
+      deriveCanonicalGoogleProfileId("0a113401-9333-4ad9-88e8-706baa14243e", "  User.Name@Gmail.COM ")
+    ).toBe("user.name@gmail.com");
     expect(deriveCanonicalGoogleProfileId("0a113401-9333-4ad9-88e8-706baa14243e")).toBe(
       "g_0a11340193334ad9"
     );
@@ -15,6 +18,12 @@ describe("Next.js /api/profile/state service invariants", () => {
     );
     const shortId = deriveCanonicalGoogleProfileId("abc");
     expect(shortId).toMatch(/^g_[0-9a-f]{16}$/);
+  });
+
+  it("defaults syncMode to merge and honors authoritative mode explicitly", () => {
+    expect(sanitizeProfileStatePayload({}).syncMode).toBe("merge");
+    expect(sanitizeProfileStatePayload({ syncMode: "invalid" }).syncMode).toBe("merge");
+    expect(sanitizeProfileStatePayload({ syncMode: "authoritative" }).syncMode).toBe("authoritative");
   });
 
   it("rejects missing, malformed, and non-Bearer tokens without calling network", async () => {

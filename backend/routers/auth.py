@@ -190,7 +190,21 @@ def login_profile(
     return payload
 
 
-def _build_google_profile_id(google_sub: str) -> str:
+def _normalize_google_email(email: str | None) -> str | None:
+    if not email:
+        return None
+    norm = email.strip().lower()
+    if len(norm) < 3 or len(norm) > 254:
+        return None
+    if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", norm):
+        return None
+    return norm
+
+
+def _build_google_profile_id(google_sub: str, email: str | None = None) -> str:
+    norm_email = _normalize_google_email(email)
+    if norm_email:
+        return norm_email
     cleaned = re.sub(r"[^a-z0-9_-]+", "-", google_sub.strip().lower()).strip("-")[:48]
     return f"google-{cleaned or 'user'}"
 
@@ -225,41 +239,60 @@ def exchange_google_session(
         ) from exc
 
     google_sub = claims["sub"]
-    email = claims.get("email") or None
+    email = _normalize_google_email(claims.get("email"))
     avatar_url = claims.get("avatar_url")
     fallback_name = (email.split("@")[0] if email and "@" in email else "Viewer")[:40]
     display_name = (claims.get("name") or fallback_name).strip()[:60] or "Viewer"
-    profile_id = _build_google_profile_id(google_sub)
+    profile_id = _build_google_profile_id(google_sub, email)
 
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, display_name, COALESCE(token_version, 1) AS token_version
             FROM public.profiles
-            WHERE google_user_id = %s OR id = %s
+            WHERE (%s IS NOT NULL AND (id = %s OR lower(google_email) = %s))
+               OR google_user_id = %s
+               OR id = %s
+            ORDER BY (id = %s) DESC, created_at ASC
             LIMIT 1
             """,
-            (google_sub, profile_id),
+            (email, email, email, google_sub, profile_id, profile_id),
         )
         existing = cur.fetchone()
         if existing:
-            resolved_id = str(existing["id"])
+            found_id = str(existing["id"])
+            resolved_id = email if email else found_id
             token_version = int(existing.get("token_version") or 1)
             resolved_name = str(existing.get("display_name") or display_name)
-            cur.execute(
-                """
-                UPDATE public.profiles
-                SET account_type = 'google',
-                    auth_provider = 'google',
-                    google_user_id = %s,
-                    google_email = COALESCE(%s, google_email),
-                    avatar_url = COALESCE(%s, avatar_url),
-                    google_linked_at = COALESCE(google_linked_at, now()),
-                    last_synced_at = now()
-                WHERE id = %s
-                """,
-                (google_sub, email, avatar_url, resolved_id),
-            )
+            if email and found_id != email:
+                cur.execute(
+                    """
+                    UPDATE public.profiles
+                    SET id = %s,
+                        account_type = 'google',
+                        auth_provider = 'google',
+                        password_hash = NULL,
+                        google_user_id = %s,
+                        google_email = %s,
+                        avatar_url = COALESCE(%s, avatar_url),
+                        google_linked_at = COALESCE(google_linked_at, now()),
+                        last_synced_at = now()
+                    WHERE id = %s
+                    """,
+                    (email, google_sub, email, avatar_url, found_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE public.profiles
+                    SET google_user_id = %s,
+                        avatar_url = COALESCE(%s, avatar_url),
+                        google_linked_at = COALESCE(google_linked_at, now()),
+                        last_synced_at = now()
+                    WHERE id = %s
+                    """,
+                    (google_sub, avatar_url, found_id),
+                )
         else:
             resolved_id = profile_id
             token_version = 1

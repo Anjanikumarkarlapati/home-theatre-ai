@@ -503,7 +503,7 @@ def _run_online_scoring(
 )
 def get_precomputed_recommendations(
     background_tasks: BackgroundTasks,
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN),
     surface: str = Query(default="home", min_length=1, max_length=60, pattern=SURFACE_PATTERN),
     top_k: int = Query(default=20, ge=1, le=100, alias="topK"),
     principal: Principal = Depends(require_scope("recs:read")),
@@ -596,7 +596,7 @@ def generate_recommendations(
     body: RecommendationGenerateRequest,
     background_tasks: BackgroundTasks,
     request: Request,
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN),
     principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> RecommendationGenerateResponse:
@@ -700,7 +700,7 @@ def generate_recommendations(
 def trigger_profile_retrain(
     background_tasks: BackgroundTasks,
     request: Request,
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN),
     force: bool = Query(default=True),
     principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
@@ -729,7 +729,7 @@ def trigger_profile_retrain(
     response_model=OfflineEvalMetricsResponse,
 )
 def get_recommendation_metrics(
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN),
     min_impressions: int = Query(default=20, ge=1, le=10000, alias="minImpressions"),
     principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
@@ -758,7 +758,7 @@ def get_recommendation_metrics(
     response_model=OfflineEvalMetricsResponse,
 )
 def evaluate_and_sync_champion_route(
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN),
     min_impressions: int = Query(default=20, ge=1, le=10000, alias="minImpressions"),
     principal: Principal = Depends(require_scope("profile:security")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
@@ -888,7 +888,7 @@ def _retrieve_concierge_hybrid_rag(
 def concierge_recommendations(
     body: ConciergeRequest,
     request: Request,
-    profile_id: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    profile_id: str = Path(..., min_length=1, max_length=254, pattern=PROFILE_ID_PATTERN),
     principal: Principal = Depends(require_scope("recs:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> ConciergeResponse:

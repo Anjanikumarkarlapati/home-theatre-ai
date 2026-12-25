@@ -152,6 +152,17 @@ export interface CustomMovieItem {
   stars?: number;
   note?: string;
   added_at: number;
+  original_title?: string;
+  original_language?: string;
+  overview?: string;
+  poster_url?: string;
+  score?: string;
+  score_num?: number;
+  vote_count?: number;
+  release_date?: string;
+  is_released?: boolean;
+  source?: string;
+  added_from_url?: string;
 }
 
 export interface PendingShareItem {

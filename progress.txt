@@ -145,3 +145,17 @@
 - Added tests/test_multi_ratio_layout.py (RED: 3 failed, 9 passed -> GREEN: all passed) and wired it into .github/workflows/{ui-tests.yml,_python-tests.yml,weekly-update.yml}.
 - Verified: pytest tests/test_multi_ratio_layout.py tests/test_tv_nav_and_mobile_polish.py tests/test_taste_home.py tests/test_ott_platforms.py tests/test_generate_feed.py tests/test_voice_pairing.py -q -> 59 passed, 7 warnings in 973.39s (exit 0); all 6 workflow YAMLs parsed cleanly.
 - Status: local & uncommitted for user review (never commit working.md or .env).
+
+[2026-12-25T19:15:00Z] Task 58: Social share -> movie accuracy overhaul (title standardization, LLM extraction + TMDB canonicalization, robust outlier/margin guards, tier-gated My List updates, external TMDB movie persistence)
+  Files changed:
+  - web/lib/shareIntelligence.ts (new)
+  - web/lib/shareMatcher.ts
+  - web/lib/server/sharedLinkResolver.ts
+  - web/app/api/share/match/route.ts
+  - web/lib/externalMovies.ts (new)
+  - web/lib/shareOutcome.ts (new)
+  - web/lib/types.ts, web/lib/profileStore.ts
+  - web/app/page.tsx
+  - web/__tests__/shareIntelligence.test.ts (new), web/__tests__/shareServerAccuracy.test.ts (new), web/__tests__/sharePipelineAccuracy.test.ts (new)
+  - docs/SOCIAL_LINK_WATCHLIST_RESEARCH.md, docs/plans/2026-12-25-social-share-movie-accuracy.md
+  Verification: tsc --noEmit PASS; web vitest 27 files / 172+ tests PASS; next build PASS; live Agent Reach 5-link eval (real Gemini + TMDB): 5/5 correct, watchlist ids [1504630, 811946, 1618208, 1145110, 1494621]

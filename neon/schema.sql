@@ -49,6 +49,16 @@ CREATE TABLE IF NOT EXISTS public.profiles (
       AND char_length(trim(google_user_id)) > 0
       AND auth_provider = 'google'
     )
+  ),
+  CONSTRAINT chk_profiles_google_email_pk CHECK (
+    account_type <> 'google'
+    OR (
+      google_email IS NOT NULL
+      AND google_email = lower(btrim(google_email))
+      AND position('@' in google_email) > 1
+      AND id = google_email
+      AND auth_provider = 'google'
+    )
   )
 );
 
@@ -87,7 +97,23 @@ BEGIN
       )
     );
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_profiles_google_email_pk') THEN
+    ALTER TABLE public.profiles ADD CONSTRAINT chk_profiles_google_email_pk CHECK (
+      account_type <> 'google'
+      OR (
+        google_email IS NOT NULL
+        AND google_email = lower(btrim(google_email))
+        AND position('@' in google_email) > 1
+        AND id = google_email
+        AND auth_provider = 'google'
+      )
+    );
+  END IF;
 END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_google_email_lower_uniq
+  ON public.profiles (lower(google_email))
+  WHERE google_email IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_google_user_id
   ON public.profiles (google_user_id)
@@ -119,6 +145,57 @@ CREATE TRIGGER trg_profiles_prevent_primary_delete
   BEFORE DELETE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.prevent_primary_delete();
 
+-- Guardrail: enforce normalized lowercase Google email as immutable primary key
+CREATE OR REPLACE FUNCTION public.enforce_immutable_google_identity()
+RETURNS TRIGGER AS $$
+DECLARE
+  norm_email TEXT;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.account_type = 'google' OR NEW.auth_provider = 'google' OR NEW.google_email IS NOT NULL THEN
+      norm_email := lower(btrim(COALESCE(NEW.google_email, '')));
+      IF norm_email = '' OR position('@' in norm_email) <= 1 THEN
+        RAISE EXCEPTION 'Google accounts require a valid normalized google_email as primary key'
+          USING ERRCODE = '23514';
+      END IF;
+      NEW.google_email := norm_email;
+      NEW.id := norm_email;
+      NEW.account_type := 'google';
+      NEW.auth_provider := 'google';
+      NEW.password_hash := NULL;
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND OLD.account_type = 'google' THEN
+    norm_email := lower(btrim(COALESCE(OLD.google_email, '')));
+    IF OLD.id <> norm_email AND norm_email <> '' AND NEW.id = norm_email THEN
+      NEW.google_email := norm_email;
+      NEW.account_type := 'google';
+      NEW.auth_provider := 'google';
+      NEW.password_hash := NULL;
+      RETURN NEW;
+    END IF;
+
+    IF NEW.id IS DISTINCT FROM OLD.id
+      OR NEW.google_email IS DISTINCT FROM OLD.google_email
+      OR NEW.account_type IS DISTINCT FROM 'google'
+      OR NEW.auth_provider IS DISTINCT FROM 'google'
+      OR NEW.password_hash IS NOT NULL THEN
+      RAISE EXCEPTION 'Google account primary key (id) and email are immutable'
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_profiles_immutable_google_identity ON public.profiles;
+CREATE TRIGGER trg_profiles_immutable_google_identity
+  BEFORE INSERT OR UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_immutable_google_identity();
+
 -- Seed first profile: Anjani (always kept first with sort_order = 0, is_primary = true)
 -- Zero default password hashes are committed in source; set via PUT /api/v1/profiles/primary/password.
 INSERT INTO public.profiles (id, display_name, avatar_initials, avatar_color, password_hash, is_primary, sort_order)
@@ -141,7 +218,7 @@ SET display_name = EXCLUDED.display_name,
 -- 2. User-stored add-on information (flexible key/value store per profile)
 CREATE TABLE IF NOT EXISTS public.profile_addons (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   addon_key TEXT NOT NULL CHECK (char_length(trim(addon_key)) BETWEEN 1 AND 64),
   addon_label TEXT NOT NULL DEFAULT '',
   addon_value TEXT NOT NULL DEFAULT '',
@@ -153,7 +230,7 @@ CREATE TABLE IF NOT EXISTS public.profile_addons (
 
 -- 3. Structured per-profile movie lists (likes, dislikes, ignored, watchlist, watched, recommendation notes)
 CREATE TABLE IF NOT EXISTS public.profile_movie_lists (
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   tmdb_id INT NOT NULL,
   media_type TEXT NOT NULL DEFAULT 'movie',
   list_type TEXT NOT NULL CHECK (list_type IN ('like', 'dislike', 'ignored', 'watchlist', 'watched', 'recommendation')),
@@ -169,7 +246,7 @@ CREATE TABLE IF NOT EXISTS public.profile_movie_lists (
 
 -- 3b. Continue Watching (in-progress OTT launches synced centrally for Google accounts)
 CREATE TABLE IF NOT EXISTS public.profile_in_progress (
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   tmdb_id INT NOT NULL CHECK (tmdb_id > 0),
   platform TEXT NOT NULL DEFAULT 'OTT' CHECK (char_length(trim(platform)) BETWEEN 1 AND 64),
   launched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -180,7 +257,7 @@ CREATE TABLE IF NOT EXISTS public.profile_in_progress (
 -- 3c. Pending Share Inbox (unresolved social links saved centrally for Google accounts)
 CREATE TABLE IF NOT EXISTS public.profile_pending_shares (
   id TEXT NOT NULL CHECK (char_length(trim(id)) BETWEEN 1 AND 64),
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   url TEXT NOT NULL CHECK (char_length(trim(url)) BETWEEN 1 AND 500),
   source_host TEXT NOT NULL DEFAULT 'social' CHECK (char_length(trim(source_host)) BETWEEN 1 AND 80),
   raw_text TEXT NOT NULL DEFAULT '',
@@ -195,7 +272,7 @@ CREATE TABLE IF NOT EXISTS public.profile_pending_shares (
 
 -- 4. Ranked per-profile recommendations snapshot (surface-scoped precomputed cache)
 CREATE TABLE IF NOT EXISTS public.profile_recommendations (
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   tmdb_id INT NOT NULL,
   surface TEXT NOT NULL DEFAULT 'home',
   media_type TEXT NOT NULL DEFAULT 'movie',
@@ -221,7 +298,7 @@ ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS is_stale BOO
 -- UNIQUE (profile_id, client_event_id) in a future breaking migration for untrusted multi-tenancy.
 CREATE TABLE IF NOT EXISTS public.user_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   event_type TEXT NOT NULL CHECK (event_type IN (
     'rate', 'like', 'unlike', 'dislike', 'undislike', 'watch', 'unwatch',
     'ignore', 'unignore', 'dismiss', 'watchlist_add', 'watchlist_remove', 'ott_launch',
@@ -239,7 +316,7 @@ CREATE TABLE IF NOT EXISTS public.user_events (
 -- 6. Impressions log for recommendation evaluation (dwell-gated + idempotent)
 CREATE TABLE IF NOT EXISTS public.impressions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   surface TEXT NOT NULL,
   position INT NOT NULL CHECK (position >= 0),
   tmdb_id INT NOT NULL,
@@ -261,7 +338,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_impressions_profile_client_id
 CREATE TABLE IF NOT EXISTS public.profile_sessions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   family_id UUID NOT NULL,
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   refresh_token_hash TEXT NOT NULL UNIQUE,
   previous_token_hash TEXT,
   rotated_at TIMESTAMPTZ,
@@ -287,7 +364,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_sessions_expires
 -- 6c. Single-use CSPRNG pairing codes for phone remote -> rmt+jwt
 CREATE TABLE IF NOT EXISTS public.pairing_codes (
   code_hash TEXT PRIMARY KEY,
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   created_by_jti TEXT NOT NULL DEFAULT '',
   consumed_at TIMESTAMPTZ,
   expires_at TIMESTAMPTZ NOT NULL,
@@ -302,7 +379,7 @@ CREATE INDEX IF NOT EXISTS idx_pairing_codes_expires
 
 -- 7. Per-profile personalization model state (versioned JSONB, zero pickle)
 CREATE TABLE IF NOT EXISTS public.profile_model_state (
-  profile_id TEXT PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT PRIMARY KEY REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   model_version TEXT NOT NULL DEFAULT 'stage0-v1',
   ridge_w JSONB NOT NULL DEFAULT '[]'::jsonb,
   linucb_a JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -354,7 +431,7 @@ CREATE TABLE IF NOT EXISTS public.catalog_embeddings (
 -- 9. Custom user-added movie items per profile
 CREATE TABLE IF NOT EXISTS public.custom_items (
   tmdb_id INT NOT NULL,
-  profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (profile_id, tmdb_id)
@@ -362,7 +439,7 @@ CREATE TABLE IF NOT EXISTS public.custom_items (
 
 -- 10. Normalized ratings table (fast CRUD + reviews, kept in sync with user_events by FastAPI)
 CREATE TABLE IF NOT EXISTS public.profile_ratings (
-  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   tmdb_id INT NOT NULL,
   media_type TEXT NOT NULL DEFAULT 'movie',
   title TEXT NOT NULL DEFAULT '',

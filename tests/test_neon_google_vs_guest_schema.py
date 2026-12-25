@@ -63,3 +63,15 @@ def test_backend_guest_guards_and_google_state_routes_exist() -> None:
 
     assert "require_central_profile(owner_id, principal)" in events_router_src
     assert '"ignore": "ignored"' in events_router_src
+
+
+def test_migration_013_enforces_immutable_google_email_primary_key() -> None:
+    schema = (ROOT / "neon" / "schema.sql").read_text("utf-8")
+    mig_013 = (ROOT / "neon" / "migrations" / "013_google_email_pk_and_immutability.sql").read_text("utf-8")
+    for content in (schema, mig_013):
+        assert "chk_profiles_google_email_pk" in content
+        assert "idx_profiles_google_email_lower_uniq" in content
+        assert "enforce_immutable_google_identity" in content
+        assert "trg_profiles_immutable_google_identity" in content
+        assert "ON UPDATE CASCADE ON DELETE CASCADE" in content
+

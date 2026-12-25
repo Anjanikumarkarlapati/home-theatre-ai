@@ -809,47 +809,76 @@ export function PlusProfileModal({
 
             {tab === "security" && (
               <div className="space-y-4">
-                {isGoogle && (
-                  <div className="rounded-xl border border-[#46D369]/30 bg-[#141414] p-3.5 text-xs text-[#B3B3B3]">
-                    <div className="font-semibold text-[#46D369]">Signed in with Google</div>
-                    <p className="mt-1">
-                      {profile.email ? `${profile.email} · ` : ""}
-                      Authentication is managed securely by Google.
-                    </p>
-                  </div>
-                )}
-
-                {onToggleSyncOptIn && (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-[#141414] p-3.5">
-                    <div>
-                      <div className="text-xs font-semibold text-white">Sync to Cloud Server</div>
-                      <div className="mt-0.5 text-xs text-[#8C8C8C]">
-                        {!isApiBaseConfigured()
-                          ? "Local-catalog mode — backend API not configured"
-                          : syncState?.mode === "ONLINE_SYNCED"
-                            ? "Connected and syncing ratings across devices"
-                            : syncOptIn
-                              ? "Offline — changes saved locally until connected"
-                              : "Off — stays local on this device"}
+                {isGoogle ? (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-[#46D369]/35 bg-[#141414] p-3.5 text-xs text-[#B3B3B3]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#46D369]">
+                          Google Cloud Sync · Locked Always On
+                        </span>
+                        <span className="rounded-full border border-[#46D369]/40 bg-[#46D369]/10 px-2 py-0.5 text-[10px] font-medium text-[#46D369]">
+                          Immutable Primary Key
+                        </span>
                       </div>
+                      <p className="mt-2 font-mono text-[11px] text-white/90 break-all">
+                        {profile.email || profile.id}
+                      </p>
+                      <p className="mt-2 text-[#8C8C8C]">
+                        {!isNeonAuthConfigured() && !isApiBaseConfigured()
+                          ? "Cloud sync endpoint is not configured on this build."
+                          : syncState?.mode === "ONLINE_SYNCED"
+                            ? "Synced across all websites and devices via Neon Postgres."
+                            : syncState?.lastError
+                              ? "Session needs reconnect on this site to continue syncing."
+                              : "Active — syncing automatically to Neon Postgres."}
+                      </p>
+                      {syncState?.lastError && onSignInGoogle && (
+                        <button
+                          type="button"
+                          onClick={onSignInGoogle}
+                          className="mt-3 rounded-lg bg-[#E50914] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+                        >
+                          Reconnect Google
+                        </button>
+                      )}
+                      <p className="mt-2.5 text-[11px] text-[#737373]">
+                        Google email identity and cross-device cloud sync are permanently locked and cannot be disabled or changed.
+                      </p>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={syncOptIn}
-                      aria-label="Sync to Cloud Server"
-                      onClick={() => onToggleSyncOptIn(!syncOptIn)}
-                      className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
-                        syncOptIn ? "bg-[#46D369]" : "bg-[#232323]"
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-6 w-6 transform rounded-full bg-white transition-transform ${
-                          syncOptIn ? "translate-x-7" : "translate-x-1"
-                        }`}
-                      />
-                    </button>
                   </div>
+                ) : (
+                  onToggleSyncOptIn && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-[#141414] p-3.5">
+                      <div>
+                        <div className="text-xs font-semibold text-white">Sync to Cloud Server</div>
+                        <div className="mt-0.5 text-xs text-[#8C8C8C]">
+                          {!isApiBaseConfigured()
+                            ? "Local-catalog mode — backend API not configured"
+                            : syncState?.mode === "ONLINE_SYNCED"
+                              ? "Connected and syncing ratings across devices"
+                              : syncOptIn
+                                ? "Offline — changes saved locally until connected"
+                                : "Off — stays local on this device"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={syncOptIn}
+                        aria-label="Sync to Cloud Server"
+                        onClick={() => onToggleSyncOptIn(!syncOptIn)}
+                        className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
+                          syncOptIn ? "bg-[#46D369]" : "bg-[#232323]"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-6 w-6 transform rounded-full bg-white transition-transform ${
+                            syncOptIn ? "translate-x-7" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )
                 )}
 
                 {!isGoogle && (

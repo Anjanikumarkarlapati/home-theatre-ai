@@ -26,6 +26,7 @@ from backend.db import get_conn
 from backend.recsys_runtime import invalidate_profile_recommendations, precomputed_cache
 from backend.routers.recommendations import schedule_profile_retrain
 from backend.schemas import (
+    ADDON_KEY_PATTERN,
     PROFILE_COLORS,
     PROFILE_ID_PATTERN,
     AddonResponse,
@@ -397,7 +398,7 @@ def upsert_addon(
 @router.delete("/{profile_id}/addons/{addon_key}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_addon(
     profile_id: str,
-    addon_key: str = Path(..., min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN),
+    addon_key: str = Path(..., min_length=1, max_length=64, pattern=ADDON_KEY_PATTERN),
     principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
@@ -778,12 +779,17 @@ def set_profile_password(
     login_rate_limiter.check_db(conn, ip, profile_id)
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, password_hash FROM public.profiles WHERE id = %s FOR UPDATE",
+            "SELECT id, password_hash, COALESCE(account_type, 'household') AS account_type FROM public.profiles WHERE id = %s FOR UPDATE",
             (profile_id,),
         )
         row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+        if str(row.get("account_type") or "") == "google":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Google account identity and passwordless sign-in are immutable.",
+            )
 
         existing_hash = row.get("password_hash")
         if existing_hash:
@@ -1201,6 +1207,28 @@ def save_profile_state(
                 """,
                 (profile_id, key, label),
             )
+
+        if body.sync_mode == "authoritative":
+            rated_ids = [int(k) for k in body.ratings.keys() if int(k) > 0]
+            if not rated_ids:
+                cur.execute("DELETE FROM public.profile_ratings WHERE profile_id = %s", (profile_id,))
+            else:
+                cur.execute(
+                    "DELETE FROM public.profile_ratings WHERE profile_id = %s AND NOT (tmdb_id = ANY(%s::int[]))",
+                    (profile_id, rated_ids),
+                )
+            for list_type, ids in list_batches:
+                clean_ids = [int(i) for i in ids if int(i) > 0]
+                if not clean_ids:
+                    cur.execute(
+                        "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s",
+                        (profile_id, list_type),
+                    )
+                else:
+                    cur.execute(
+                        "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s AND NOT (tmdb_id = ANY(%s::int[]))",
+                        (profile_id, list_type, clean_ids),
+                    )
 
         cur.execute(
             "UPDATE public.profiles SET last_synced_at = now() WHERE id = %s",

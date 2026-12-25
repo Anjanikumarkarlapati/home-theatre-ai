@@ -62,9 +62,22 @@ export function createDefaultPrimaryProfile(): Profile {
   };
 }
 
+const PROFILE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function normalizeEmailKey(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (raw.length < 3 || raw.length > 254 || /^guest[-_]/i.test(raw)) return "";
+  return PROFILE_EMAIL_RE.test(raw) ? raw : "";
+}
+
 export function isGoogleProfile(profile: Profile | null | undefined): boolean {
   if (!profile) return false;
-  return profile.accountType === "google" || profile.id.startsWith("google-");
+  return (
+    profile.accountType === "google" ||
+    profile.id.startsWith("google-") ||
+    profile.id.startsWith("g_") ||
+    Boolean(normalizeEmailKey(profile.id))
+  );
 }
 
 /**
@@ -261,6 +274,17 @@ function sanitizeCustomItems(arr: unknown): CustomMovieItem[] {
     const title = typeof rec.title === "string" ? rec.title.trim().slice(0, 120) : "";
     if (!Number.isInteger(id) || !title) continue;
     const starsNum = Number(rec.stars);
+    const scoreNum = Number(rec.score_num);
+    const voteCount = Number(rec.vote_count);
+    const releaseDate = typeof rec.release_date === "string" ? rec.release_date.trim().slice(0, 10) : undefined;
+    const posterUrl =
+      typeof rec.poster_url === "string" && /^https:\/\//i.test(rec.poster_url.trim())
+        ? rec.poster_url.trim().slice(0, 500)
+        : undefined;
+    const addedFromUrl =
+      typeof rec.added_from_url === "string" && /^https:\/\//i.test(rec.added_from_url.trim())
+        ? rec.added_from_url.trim().slice(0, 500)
+        : undefined;
     out.push({
       id,
       title,
@@ -270,9 +294,43 @@ function sanitizeCustomItems(arr: unknown): CustomMovieItem[] {
       stars: Number.isFinite(starsNum) && starsNum >= 1 && starsNum <= 5 ? Math.round(starsNum) : undefined,
       note: typeof rec.note === "string" ? rec.note.slice(0, 240) : undefined,
       added_at: Number.isFinite(Number(rec.added_at)) ? Number(rec.added_at) : Date.now(),
+      original_title:
+        typeof rec.original_title === "string" ? rec.original_title.trim().slice(0, 160) : undefined,
+      original_language:
+        typeof rec.original_language === "string" ? rec.original_language.trim().slice(0, 12) : undefined,
+      overview: typeof rec.overview === "string" ? rec.overview.trim().slice(0, 800) : undefined,
+      poster_url: posterUrl,
+      score: typeof rec.score === "string" ? rec.score.trim().slice(0, 16) : undefined,
+      score_num: Number.isFinite(scoreNum) && scoreNum >= 0 && scoreNum <= 10 ? scoreNum : undefined,
+      vote_count: Number.isFinite(voteCount) && voteCount >= 0 ? Math.round(voteCount) : undefined,
+      release_date: releaseDate || undefined,
+      is_released: typeof rec.is_released === "boolean" ? rec.is_released : undefined,
+      source: typeof rec.source === "string" ? rec.source.trim().slice(0, 40) : undefined,
+      added_from_url: addedFromUrl,
     });
   }
   return out;
+}
+
+/**
+ * Inserts or refreshes a resolved external (TMDB) movie record in the profile's custom items.
+ * Used so a share link for a movie not yet in the local catalog can still be saved to My List
+ * and rendered after reload / cloud sync.
+ */
+export function upsertCustomMovieItem(profile: Profile, item: CustomMovieItem): Profile {
+  const existing = profile.data.customItems || [];
+  const nextItem: CustomMovieItem = {
+    ...item,
+    added_at: Number.isFinite(item.added_at) ? item.added_at : Date.now(),
+  };
+  const deduped = existing.filter((c) => c.id !== nextItem.id);
+  return {
+    ...profile,
+    data: {
+      ...profile.data,
+      customItems: [nextItem, ...deduped].slice(0, 200),
+    },
+  };
 }
 
 function sanitizeAddons(arr: unknown): string[] {
@@ -314,26 +372,41 @@ function sanitizePendingShares(arr: unknown): PendingShareItem[] {
 }
 
 function normalizeProfile(raw: Partial<Profile>): Profile {
-  const rawId = String(raw.id || `p_${Date.now()}`).slice(0, 80);
-  const id = rawId === "anjani" ? PRIMARY_PROFILE_ID : rawId;
-  const isPrimary = id === PRIMARY_PROFILE_ID || Boolean(raw.isPrimary);
+  const rawId = String(raw.id || `p_${Date.now()}`).trim().slice(0, 254);
+  const rawEmail = normalizeEmailKey(raw.email);
+  const idAsEmail = normalizeEmailKey(rawId);
+  const isGoogleRaw =
+    raw.accountType === "google" ||
+    rawId.startsWith("google-") ||
+    rawId.startsWith("g_") ||
+    Boolean(idAsEmail);
+
+  const canonicalGoogleEmail = isGoogleRaw ? rawEmail || idAsEmail : "";
+  const id =
+    rawId === "anjani"
+      ? PRIMARY_PROFILE_ID
+      : isGoogleRaw && canonicalGoogleEmail
+        ? canonicalGoogleEmail
+        : rawId;
+  const isPrimary = !isGoogleRaw && (id === PRIMARY_PROFILE_ID || Boolean(raw.isPrimary));
   const data = raw.data || createEmptyProfileData();
   const validHash =
+    !isGoogleRaw &&
     typeof raw.passwordHash === "string" &&
     (raw.passwordHash.startsWith("pbkdf2_sha256$") || raw.passwordHash.startsWith("$argon2"))
       ? raw.passwordHash
       : null;
 
-  const accountType: Profile["accountType"] =
-    raw.accountType === "google" || id.startsWith("google-")
-      ? "google"
-      : raw.accountType === "household" || Boolean(validHash)
-        ? "household"
-        : "guest";
+  const accountType: Profile["accountType"] = isGoogleRaw
+    ? "google"
+    : raw.accountType === "household" || Boolean(validHash)
+      ? "household"
+      : "guest";
 
-  const email =
-    typeof raw.email === "string" && raw.email.trim()
-      ? raw.email.trim().slice(0, 160)
+  const email = isGoogleRaw
+    ? canonicalGoogleEmail || rawEmail || null
+    : typeof raw.email === "string" && raw.email.trim()
+      ? raw.email.trim().slice(0, 254)
       : null;
 
   const avatarUrl =
@@ -431,6 +504,17 @@ export function migrateAnjaniToPrimary(rawProfiles: Partial<Profile>[]): Profile
     } else if (!seenOther.has(p.id)) {
       seenOther.add(p.id);
       others.push({ ...p, isPrimary: false });
+    } else {
+      const idx = others.findIndex((o) => o.id === p.id);
+      if (idx >= 0) {
+        others[idx] = {
+          ...others[idx],
+          name: others[idx].name || p.name,
+          avatarUrl: others[idx].avatarUrl || p.avatarUrl,
+          email: others[idx].email || p.email,
+          data: mergeProfileData(others[idx].data, p.data),
+        };
+      }
     }
   }
 
@@ -534,10 +618,35 @@ export function loadProfiles(): Profile[] {
     const hadAnjani = combinedRaw.some((p) => p?.id === "anjani");
     const hadLegacyGoogleInLocal =
       Array.isArray(storedLocal) &&
-      storedLocal.some((p) => p?.accountType === "google" || String(p?.id || "").startsWith("google-"));
+      storedLocal.some(
+        (p) =>
+          p?.accountType === "google" ||
+          String(p?.id || "").startsWith("google-") ||
+          String(p?.id || "").startsWith("g_") ||
+          Boolean(normalizeEmailKey(p?.id))
+      );
     const migrated = migrateAnjaniToPrimary(combinedRaw);
-    if (hadAnjani || hadLegacyGoogleInLocal) {
+    const hadLegacyGoogleId = combinedRaw.some((rawP) => {
+      if (!rawP || typeof rawP !== "object") return false;
+      const norm = normalizeProfile(rawP);
+      return isGoogleProfile(norm) && String(rawP.id || "").trim() !== norm.id;
+    });
+    if (hadAnjani || hadLegacyGoogleInLocal || hadLegacyGoogleId) {
       saveProfiles(migrated);
+      try {
+        const curUnlocked = window.sessionStorage.getItem(SESSION_UNLOCKED_KEY);
+        if (curUnlocked) {
+          const matchedRaw = combinedRaw.find((r) => String(r?.id || "").trim() === curUnlocked);
+          if (matchedRaw) {
+            const normUnlocked = normalizeProfile(matchedRaw);
+            if (normUnlocked.id !== curUnlocked) {
+              window.sessionStorage.setItem(SESSION_UNLOCKED_KEY, normUnlocked.id);
+            }
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
     }
     return migrated;
   }

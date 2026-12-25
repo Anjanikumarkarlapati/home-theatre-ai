@@ -87,3 +87,66 @@ flowchart TD
 - [TikTok oEmbed Endpoint Reference](https://www.tiktok.com/oembed)
 - [MDN Web Docs — `share_target` Manifest Member](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/share_target)
 - [Apple Developer — Share Extensions](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Share.html)
+
+---
+
+## 7. Accuracy Hardening — Live Agent Reach Reproduction & Fixes (2026-12-25)
+
+### 7.1 Reproduction with real Agent Reach links
+
+Agent Reach `youtube` channel was used to collect real public links; `twitter` returned `NEED_LOGIN`, `reddit` returned `UPSTREAM_BROKEN` (HTTP 403), and `web` hit its Exa rate limit, so the live regression corpus uses the YouTube links below. `agent-reach github search "instagram reel movie identifier"` also surfaced `abbos-khamidov/movie-bot` (a Telegram bot for identifying movies from TikTok/Instagram Reels/YouTube Shorts), confirming the common architecture: extract clean title text from the shared payload first, then canonicalize against a movie database.
+
+| Shared link | Ground truth (TMDB) | Before fix | Root cause |
+| --- | --- | --- | --- |
+| `youtube.com/watch?v=xxscwO4JyFQ` — "Dada Trailer \| NBK \| Kajal Aggarwal \| Manchu Manoj \| Gopichandh Malineni \| Thaman" | **Dada (2026)** — TMDB 1494621 | **Kathal (2023)** at 0.64 → auto-added | Cast token "Kajal" phonetically matched title "Kathal"; page auto-added confirm-tier matches |
+| `youtube.com/watch?v=4sqyWSNvxKs` — "KING \| Official Telugu Trailer \| Shah Rukh Khan \| Siddharth Anand \| In cinemas 24.12.26" | **King (2026)** — TMDB 1145110 | **Anand (2004)** at 0.82 → auto-added | Director name "Anand" matched the title "Anand"; whole title was sent to TMDB |
+| `youtube.com/watch?v=HCosqvY9-pk` — "George Krish Official Teaser \| Sharwa \| Manasa Varanasi \| Sreenu Vaitla \| Anil Sunkara" | **George Krish (2027)** — TMDB 1618208 | **Krrish (2006)** at 0.64 → auto-added | Fuzzy token "Krish" matched "Krrish"; confirm-tier auto-add |
+| `youtube.com/watch?v=zE9yQVobnp4` — "G2 THUNDER \| Adivi Sesh \| Emraan Hashmi \| Wamiqa Gabbi \| Vinay Sirigineedi" | **Goodachari 2** — TMDB 811946 | `rejected_non_movie` | No catalog entry; short-form `watch` URL pre-filter rejected before LLM/TMDB could run |
+| `youtube.com/watch?v=NacYvYkzUs0` — "MYSAA Trailer (Telugu) \| Rashmika \| Rawindra Pulle \| Jakes Bejoy \| UnFormula Films" | **Mysaa (2026)** — catalog/TMDB 1504630 | Mysaa at 0.82 (correct) | Still sent the raw cast-laden title to TMDB |
+
+### 7.2 Implemented architecture
+
+1. **Deterministic title standardization (`web/lib/shareIntelligence.ts`)**
+   - Splits social text on `|`, `•`, `·`, newlines and spaced dashes; treats the leading segment before the first `|` as the only title zone (cast/crew after the pipe can never become title candidates).
+   - Strips leading watch/recommendation filler and trailing marketing/genre/language/platform descriptors (`Official`, `Trailer`, `Teaser`, `Telugu`, `In Cinemas`, `Thriller`, `on Hotstar`, …).
+   - Extracts quoted titles, hashtag aliases (`#Goodachari2` → `Goodachari 2`), glued-digit aliases, showcase suffix aliases (`G2 THUNDER` → `G2`), and sequel numbers (`Goodachari 2`, `Drishyam 2`, `Salaar: Part 1`), while never treating a four-digit year (`Kalki 2898 AD`) as a sequel.
+   - `selectBestTmdbSuggestion` applies the same sequel/year/popularity tie-break to TMDB results.
+2. **Calibrated catalog matching + robust outlier detection (`web/lib/shareMatcher.ts`)**
+   - Matches against title zones and clean hints rather than every token in the caption.
+   - **Cast-name collision guard:** single-token fuzzy matches require the whole zone, or a caption token of ≥6 characters matched to a title token of ≥6 characters inside the first few tokens with movie context; exact single-token caption matches require a clean hint, a short zone, year corroboration, or early mention.
+   - **Sequel guard:** a title/zone sequel-number mismatch (`Goodachari 2` vs `Goodachari`) drops the candidate entirely (cast/director corroboration cannot revive it).
+   - **Standardization / outlier detection:** candidate pool gets median + MAD statistics and a robust z-score (`0.6745 × (top − median) / MAD`). Auto-add is blocked and confidence capped to 0.74 (confirm) when top-1 vs top-2 margin `< 0.06`, or when the pool is tightly clustered (`topZ < 1.2` and `margin < 0.12`). `scoreStats` is returned for diagnostics.
+   - **Canonical TMDB verification:** a matching TMDB id/title+year promotes the catalog movie to 0.95+; a TMDB movie absent from the catalog becomes a persisted external My List entry instead of matching a lookalike.
+3. **LLM + TMDB server pipeline (`web/lib/server/sharedLinkResolver.ts`, `web/app/api/share/match/route.ts`)**
+   - `extractMovieSignalsWithGemini` uses `gemini-helium` (overridable via `GEMINI_SHARE_MODEL`) with strict JSON schema and few-shot examples for noisy YouTube/caption formats; it returns `primaryTitle`, `alternativeTitles`, `year`, `language`, `castHints`, `confidence`, `evidence` and explicitly strips actor/director/production names. `GEMINI_SHARE_VISION_MODEL` overrides the vision model.
+   - TMDB search now receives the clean extracted title and retries without the year filter if the year-scoped query is empty. `resolveTmdbCanonicalForTitles` orders short acronyms behind their expanded alternatives (`G2` → `Goodachari 2`) and returns rich suggestions (`posterPath`, `overview`, `genreIds`, `voteAverage`, `releaseDate`) plus `canonical`.
+   - `/api/share/match` accepts `hintTitles` (to avoid duplicate LLM extraction), passes up to 10 candidates to `gemini-decision-2` Decisions, reconciles the Decisions pick with the canonical TMDB match, and returns the canonical suggestion + `extractedTitles`.
+   - Vision prompt now prioritizes literal poster title text over an actor's filmography; dual-signal disagreement (`signalConflict`) blocks external auto-add.
+   - L1/L2 cache sanitization carries `extractedTitles`, `llmExtraction`, `canonical`, and `modelUsed`; Neon L2 stores these inside the existing `tmdb_suggestions` JSONB (no schema migration).
+4. **Client pipeline + safe My List updates (`web/lib/shareMatcher.ts`, `web/lib/shareOutcome.ts`, `web/app/page.tsx`)**
+   - Local exact matches ≥0.90 skip the network; every other share calls `/api/resolve-shared-link/` (regardless of guest/signed-in), merges local + LLM/TMDB + vision candidates, and then asks `/api/share/match/` to verify when still below 0.96.
+   - `decideShareOutcome` only returns `add_catalog` for `auto_add` with both `bestConfidence` and `topMatch.confidence` ≥0.80; `confirm` opens the existing confirmation modal (never mutates watchlist); `pending` saves clues to the Pending Share Inbox.
+   - `add_external` persists TMDB movie metadata in `profile.customItems` (`source: "social_share_tmdb"`, poster/overview/genres/year/score) and adds its TMDB id to `watchlist`; `customItemToMovie` renders it in My List across reloads and cloud sync.
+   - Local short-form rejection no longer blocks a server LLM/TMDB rescue when the share text contains a real title (fixes `G2 THUNDER`).
+
+### 7.3 Live verification after fixes (Agent Reach links, real Gemini + TMDB keys, real catalog)
+
+`scratch/eval_share_live.ts` ran the real client pipeline against a local Next server (`/api/resolve-shared-link`, `/api/share/match`), real `gemini-helium` + `gemini-decision-2`, and the live TMDB API:
+
+| Link | Final action | Identified | Confidence | My List id |
+| --- | --- | --- | --- | --- |
+| Dada Trailer \| NBK \| … | `add_external` | Dada (2026) | 0.99 | 1494621 |
+| KING \| Official Telugu Trailer \| … | `add_external` | King (2026) | 0.99 | 1145110 |
+| George Krish Official Teaser \| … | `add_external` | George Krish (2027) | 0.962 | 1618208 |
+| G2 THUNDER \| Adivi Sesh \| … | `add_external` | Goodachari 2 | 0.962 | 811946 |
+| MYSAA Trailer (Telugu) \| … | `add_catalog` | Mysaa (2026) | 0.96 | 1504630 |
+
+Result: **0 failures / 5 links**, watchlist contained the five correct ids, and zero wrong lookalikes (`Kathal`, `Anand`, `Krrish`, prequel `Goodachari`) appeared in candidates. Unit suite: `web/__tests__/shareIntelligence.test.ts`, `shareServerAccuracy.test.ts`, `sharePipelineAccuracy.test.ts`, `resolveSharedLink.test.ts`, `shareMatcherAndPwa.test.ts`, `uxMicAndShareFixes.test.ts` (all pass); full web Vitest suite pass; `tsc --noEmit` + `next build` pass.
+
+**Model choice note:** the task called for any suitable model (LSTM, GRU, LLM, transformer, etc.). Because each share is an isolated text/image sample with no per-user sequence history, an LLM transformer extractor (`gemini-helium`) + LLM classifier/ranker (`gemini-decision-2`) + vision fallback + deterministic calibrated scorer with robust statistics is the right fit; an LSTM/GRU would add training cost and cold-start risk without new signal. LLM calls are cached via L1/L2 keyed by shortcode, and exact local catalog matches bypass all network/model calls. Observed model latency can reach tens of seconds during API congestion, so exact local matches (Mysaa) stay at ~0.25 s while LLM/TMDB resolutions trade latency for accuracy.
+
+### 7.4 Remaining limits
+
+- TMDB-only movies depend on TMDB availability/metadata; if TMDB is down they route to Pending Share Inbox with the LLM-extracted title instead of guessing a catalog title.
+- Private/login-walled Reels or pure hashtag-only Shorts with no title still need the thumbnail/screenshot Vision fallback or a user clue.
+- Optional knobs: `GEMINI_SHARE_MODEL`, `GEMINI_SHARE_VISION_MODEL`; `TMDB_API_KEY` enables canonicalization; `GEMINI_API_KEY_1` (interactive) and `GEMINI_API_KEY_2` (ranking/decisions) preserve task-divided failover.

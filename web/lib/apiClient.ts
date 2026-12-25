@@ -243,12 +243,14 @@ export async function fetchNeonProfileState(
 export async function saveNeonProfileState(
   profileId: string,
   data: ProfileData,
-  neonToken?: string | null
+  neonToken?: string | null,
+  options?: { syncMode?: "merge" | "authoritative" }
 ): Promise<RemoteProfileState> {
   if (isGuestProfileId(profileId)) {
     throw new ApiError("Guest accounts are device-local only and cannot write to Neon.", 403);
   }
   const payload = JSON.stringify({
+    syncMode: options?.syncMode ?? "merge",
     ratings: data.ratings || {},
     ratingTs: data.ratingTs || {},
     likes: data.likes || [],

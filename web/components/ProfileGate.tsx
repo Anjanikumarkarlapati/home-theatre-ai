@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
 import { AuthError, isApiBaseConfigured, loginProfile } from "@/lib/authClient";
 import {
+  getNeonAuthToken,
   isNeonAuthConfigured,
   PENDING_GUEST_TRANSFER_KEY,
   signInWithGoogle,
@@ -12,6 +13,7 @@ import {
 import {
   createGuestProfile,
   createProfile,
+  isGoogleProfile,
   isGuestProfile,
   toggleProfileListId,
   updateProfileRating,
@@ -146,6 +148,25 @@ export function ProfileGate({
     setShowUnlockPw(false);
     setShowAdd(false);
     setSettingPwFor(null);
+    if (isGoogleProfile(p) && !isApiBaseConfigured() && isNeonAuthConfigured()) {
+      setBusy(true);
+      void getNeonAuthToken()
+        .then(async (token) => {
+          if (token) {
+            onUnlock(p);
+            return;
+          }
+          setError("Verifying your Google account on this site to keep ratings synced...");
+          await signInWithGoogle();
+        })
+        .catch(() => {
+          setError("Could not verify Google session. Click Continue with Google to sync.");
+        })
+        .finally(() => {
+          setBusy(false);
+        });
+      return;
+    }
     if (!p.passwordHash) {
       onUnlock(p);
       return;

@@ -17,7 +17,13 @@ import {
   GEMINI_TEXT_MODEL,
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
+import { extractPrimaryTitleHeuristically } from "@/lib/shareIntelligence";
 import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
+import {
+  extractMovieSignalsWithGemini,
+  resolveTmdbCanonicalForTitles,
+  type TmdbMovieSuggestion,
+} from "@/lib/server/sharedLinkResolver";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,28 +48,6 @@ interface CandidateSummary {
   director?: string;
   cast?: string;
 }
-
-const EXTRACT_SCHEMA = {
-  type: "object",
-  properties: {
-    isMovieReference: {
-      type: "boolean",
-      description:
-        "True ONLY if the shared caption/text genuinely references a specific movie, film review, actor/director recommendation, or cinema clip. False for generic Instagram Reels, memes, recipes, dance trends, workouts, vlogs, fashion, or unrelated social posts.",
-    },
-    candidateTitles: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        "Up to 3 specific movie titles referenced in the shared text/caption. Return an empty array if isMovieReference is false or no film can be inferred.",
-    },
-    clues: {
-      type: "string",
-      description: "Concise movie search keywords extracted strictly from the provided text (empty string if non-movie).",
-    },
-  },
-  required: ["isMovieReference", "candidateTitles", "clues"],
-} as const;
 
 /**
  * Server-side social share movie resolver powered by Gemini (`gemini-helium` + `gemini-decision-2`).
@@ -112,10 +96,16 @@ export async function POST(request: NextRequest) {
 
     const userNote = typeof body.note === "string" ? body.note.trim().slice(0, 300) : "";
     const combinedClue = [validated.clueText, userNote].filter(Boolean).join(" ").trim();
+    const hintTitles: string[] = Array.isArray(body.hintTitles)
+      ? body.hintTitles
+          .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+          .map((t) => t.trim().slice(0, 140))
+          .slice(0, 6)
+      : [];
 
     const candidates: CandidateSummary[] = [];
     if (Array.isArray(body.candidates)) {
-      for (const raw of body.candidates.slice(0, 8)) {
+      for (const raw of body.candidates.slice(0, 12)) {
         if (!raw || typeof raw !== "object") continue;
         const r = raw as Record<string, unknown>;
         const id = Number(r.id);
@@ -134,8 +124,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Bare link with zero text/caption/note cannot be scraped; route straight to pending inbox
-    if (!combinedClue) {
+    // Bare link with zero text/caption/note/hint cannot be matched; route straight to pending inbox
+    if (!combinedClue && hintTitles.length === 0) {
       return applyCorsHeaders(
         request,
         NextResponse.json({
@@ -170,50 +160,48 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Step 1: Extract candidate movie title(s) & verify movie intent using gemini-helium
-    const extractRes = await withGeminiKeyFailover("interactive", (ai) =>
-      ai.interactions.create({
-        model: GEMINI_TEXT_MODEL,
-        system_instruction:
-          "You inspect user-shared social post text/captions (Instagram Reels/Posts, X/Twitter, YouTube) and extract specific movie references. " +
-          "Set isMovieReference=false and candidateTitles=[] for generic Instagram Reels, viral clips, memes, recipes, dance videos, workouts, vlogs, news, sports, or posts with no clear film reference. " +
-          "Never guess random movies. Return strict JSON.",
-        input:
-          `Shared platform: ${validated.sourcePlatform}${validated.isShortFormUrl ? " (short-form Reel/Short)" : ""}\n` +
-          `Shared text/caption: "${combinedClue}"`,
-        generation_config: { thinking_level: "minimal" },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: EXTRACT_SCHEMA,
-        },
-        store: false,
-      })
-    );
-
+    // Step 1: Extract clean movie title(s) using the shared LLM extractor (or accept client hints)
     let extractedIsMovie = true;
-    let extractedTitles: string[] = [];
+    let extractedTitles: string[] = [...hintTitles];
     let extractedClues = "";
-    try {
-      const parsed = JSON.parse((extractRes.output_text || "{}").trim()) as {
-        isMovieReference?: unknown;
-        candidateTitles?: unknown;
-        clues?: unknown;
-      };
-      if (typeof parsed.isMovieReference === "boolean") {
-        extractedIsMovie = parsed.isMovieReference;
+    let llmYear: string | undefined;
+    let extractionModel: string = GEMINI_TEXT_MODEL;
+    let extractedByLlm = false;
+
+    if (extractedTitles.length === 0 && combinedClue) {
+      const llm = await extractMovieSignalsWithGemini({
+        text: validated.clueText || combinedClue,
+        url: validated.url,
+        platform: validated.sourcePlatform,
+        note: userNote,
+      });
+      if (llm.ok && llm.extraction) {
+        const ex = llm.extraction;
+        extractedByLlm = true;
+        extractionModel = ex.model || GEMINI_TEXT_MODEL;
+        extractedIsMovie = ex.isMovieReference;
+        if (ex.isMovieReference !== false) {
+          const list = [ex.primaryTitle, ...ex.alternativeTitles]
+            .map((t) => t.trim())
+            .filter(Boolean);
+          extractedTitles = Array.from(new Set(list)).slice(0, 4);
+        }
+        extractedClues = (ex.primaryTitle || ex.evidence || combinedClue).slice(0, 160);
+        llmYear = ex.year || undefined;
+      } else if (llm.missingGeminiKey) {
+        const formatted = formatGeminiError(
+          new Error("GEMINI_API_KEY is not configured on the server.")
+        );
+        return applyCorsHeaders(
+          request,
+          NextResponse.json({ error: formatted.message }, { status: formatted.status })
+        );
+      } else {
+        // Deterministic fallback when the LLM call fails transiently.
+        const fallbackTitle = extractPrimaryTitleHeuristically(combinedClue);
+        if (fallbackTitle) extractedTitles = [fallbackTitle];
+        extractedClues = combinedClue.slice(0, 160);
       }
-      if (Array.isArray(parsed.candidateTitles)) {
-        extractedTitles = parsed.candidateTitles
-          .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
-          .map((t) => t.trim().slice(0, 120))
-          .slice(0, 3);
-      }
-      if (typeof parsed.clues === "string") {
-        extractedClues = parsed.clues.trim().slice(0, 160);
-      }
-    } catch {
-      // keep defaults
     }
 
     if (!extractedIsMovie && extractedTitles.length === 0 && !userNote) {
@@ -233,38 +221,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Step 2: Optional TMDB search lookup (server-side only if TMDB_API_KEY env var is present)
-    let tmdbSuggestions: Array<{ id: number; title: string; year: string }> = [];
-    const tmdbKey = process.env.TMDB_API_KEY?.trim();
-    const searchTitle = extractedTitles[0] || extractedClues;
-    if (tmdbKey && searchTitle) {
-      try {
-        const tmdbUrl = new URL("https://api.themoviedb.org/3/search/movie");
-        tmdbUrl.searchParams.set("query", searchTitle);
-        tmdbUrl.searchParams.set("include_adult", "false");
-        const tmdbRes = await fetch(tmdbUrl.toString(), {
-          headers: {
-            Authorization: `Bearer ${tmdbKey}`,
-            Accept: "application/json",
-          },
-          signal: AbortSignal.timeout(3500),
-        });
-        if (tmdbRes.ok) {
-          const data = (await tmdbRes.json()) as {
-            results?: Array<{ id?: number; title?: string; release_date?: string }>;
-          };
-          tmdbSuggestions = (data.results || [])
-            .slice(0, 3)
-            .filter((r) => typeof r.id === "number" && typeof r.title === "string")
-            .map((r) => ({
-              id: r.id!,
-              title: r.title!,
-              year: String(r.release_date || "").slice(0, 4),
-            }));
-        }
-      } catch {
-        // non-blocking optional enrichment
-      }
+    // Step 2: Standardize the extracted title(s) against TMDB (clean query + year fallback)
+    let tmdbSuggestions: TmdbMovieSuggestion[] = [];
+    let canonical: TmdbMovieSuggestion | null = null;
+    if (process.env.TMDB_API_KEY?.trim() && (extractedTitles.length > 0 || extractedClues)) {
+      const tmdb = await resolveTmdbCanonicalForTitles(
+        extractedTitles.length > 0 ? extractedTitles : [extractedClues],
+        llmYear
+      );
+      tmdbSuggestions = tmdb.tmdbSuggestions;
+      canonical = tmdb.canonical;
     }
 
     // Step 3: Calibrated non-movie gate (`noul`) + catalog match selection (`choice`) via Gemini Decisions API (gemini-decision-2)
@@ -382,6 +348,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Canonical TMDB reconciliation: exact title+year beats a weak Decisions pick or fills a missing pick.
+    if (canonical && isMovieReferenceProb >= MOVIE_REFERENCE_NOUL_THRESHOLD) {
+      const canonicalId = Number(canonical.tmdbId);
+      const canonicalInCandidates = candidates.some((c) => c.id === canonicalId);
+      const canonicalConf =
+        typeof canonical.matchConfidence === "number" ? canonical.matchConfidence : 0.9;
+      if (canonicalInCandidates) {
+        const shouldUseCanonical =
+          !verifiedMatchId ||
+          (verifiedMatchId !== canonicalId && canonicalConf >= 0.9 && calibratedConfidence < 0.95);
+        if (shouldUseCanonical) {
+          verifiedMatchId = canonicalId;
+          calibratedConfidence = Number(
+            Math.max(
+              calibratedConfidence,
+              canonicalConf * 0.65 + isMovieReferenceProb * 0.35
+            ).toFixed(3)
+          );
+        }
+      }
+    }
+
     const tier =
       verifiedMatchId && calibratedConfidence >= AUTO_ADD_THRESHOLD
         ? "auto_add"
@@ -393,6 +381,7 @@ export async function POST(request: NextRequest) {
       request,
       NextResponse.json({
         model: GEMINI_DECISION_MODEL,
+        extractionModel: extractedByLlm ? extractionModel : "client_hints",
         tier,
         extractedTitles,
         extractedClues,
@@ -400,6 +389,7 @@ export async function POST(request: NextRequest) {
         confidence: calibratedConfidence,
         isMovieReferenceProb: Number(isMovieReferenceProb.toFixed(3)),
         tmdbSuggestions,
+        canonical,
         latencyMs: Date.now() - startedAt,
       })
     );

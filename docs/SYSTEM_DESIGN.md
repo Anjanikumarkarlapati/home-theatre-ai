@@ -1,7 +1,7 @@
 # Home Theatre AI — Unified System Design
 
-**Last Updated:** 2026-12-24  
-**Codebase Baseline:** `c978b42` + cross-platform / HLC sync / multi-platform social-link upgrades  
+**Last Updated:** 2026-12-25  
+**Codebase Baseline:** `42fe7e8` + direct `/api/profile/state` Neon sync, Neon Realtime, dual-key Gemini failover, and GitHub Pages → Vercel CORS bridge  
 **Consolidated From:**
 - [ARCHITECTURE_PLAN.md](ARCHITECTURE_PLAN.md)
 - [DEEP_RESEARCH_AND_ROADMAP.md](DEEP_RESEARCH_AND_ROADMAP.md)
@@ -33,15 +33,19 @@ flowchart TD
         SM["shareMatcher.ts\n(6 platforms + tracking strip)"]
     end
 
-    subgraph Server["Server APIs & RecSys"]
-        SLR["sharedLinkResolver.ts\n(SSRF-safe oEmbed + OG + Vision)"]
+    subgraph Server["Server APIs & RecSys (Vercel + FastAPI)"]
+        CORS["cors.ts + Rate Limiter\n(Pages → Vercel allowlist)"]
+        PS["/api/profile/state\n(Direct Neon Auth JWT sync)"]
+        SLR["sharedLinkResolver.ts\n(DNS/SSRF-safe oEmbed + OG + Vision)"]
+        GEM["geminiServer.ts\n(Dual-key failover: Key 1 voice, Key 2 rank)"]
         DR["decisionClient.ts\n(/api/recs/decision-rerank)"]
         FA["FastAPI Backend (backend/)\n+ PersonalRecSysPipeline"]
     end
 
-    subgraph Data["Storage Boundary"]
+    subgraph Data["Storage & Realtime Boundary"]
         Local["Browser localStorage\n(Guest ^guest[-_] ONLY)"]
-        Neon["Neon Postgres\n(migrations 007 & 008, Google accounts)"]
+        Neon["Neon Postgres 17\n(migrations 007–011, Google accounts)"]
+        NR["Neon Realtime (Optional / PG18+)\n(Ready once upgraded to PG18/19; RLS off)"]
     end
 
     MobA --> PA
@@ -52,11 +56,19 @@ flowchart TD
     PA --> SM
     PA --> BC
     HLC --> BC
-    SM --> SLR
+    SM --> CORS
+    CORS --> SLR
+    CORS --> PS
+    CORS --> DR
+    SLR --> GEM
+    DR --> GEM
     HLC --> Local
-    HLC --> FA
+    HLC --> PS
+    PS --> Neon
     DR --> FA
     FA --> Neon
+    Neon --> NR
+    NR --> PA
 ```
 
 ---
@@ -88,11 +100,23 @@ flowchart TD
 - **Meta oEmbed Reconciliation:** `ARCHITECTURE_PLAN`/`DEEP_RESEARCH` noted Meta's token/field removals, while 2026 sources note tokenless public single-post endpoints. `fetchPlatformOEmbed()` handles **both** safely: it calls `graph.facebook.com/v25.0/{instagram_oembed,oembed_post}` **only** when `META_OEMBED_TOKEN` (sent via `Authorization: Bearer` header) is set or `META_OEMBED_TOKENLESS=1` is explicitly enabled — avoiding unsolicited Graph API calls by default while keeping YouTube, X, TikTok, and Threads open and tokenless. On any refusal it degrades cleanly to Open Graph + Gemini Vision + Pending Share Inbox.
 - **Security Invariants:** Strict HTTPS-only allowlists, no IP literals, manual redirect hop re-validation, `credentials: "omit"`, bounded response sizes (`300 KB` HTML / `4 MB` images), metadata-only caching, per-IP rate limiting, and non-fatal `tier: "pending"` degradation when `GEMINI_API_KEY` is absent.
 
-### 2.4 Database Schema (`neon/migrations/007` & `008`)
+### 2.4 Direct `/api/profile/state` Neon Sync, Neon Realtime & Database Schema (`neon/migrations/007`–`011`)
 - `007_google_central_vs_local_guest.sql`: enforces Google identity uniqueness, `chk_profiles_no_guest_id`, `ignored` movie list type, `profile_in_progress`, and `profile_pending_shares`.
 - `008_share_history_and_daily_bedtime.sql`: adds `profile_share_history` (`url`, `source_host`, `tmdb_id`, `resolved_title`, `action IN ('auto_added', 'pending', 'removed')`) for Google accounts only.
+- `011` (`pending_shares` parity) & direct `/api/profile/state` route: Next.js API route verifies Neon Auth JWT (`401` if missing/invalid), blocks `^guest[-_]` IDs, and reads/writes profile state (`watchlist`, ratings, `in_progress`, `pending_shares`, `share_history`) directly against Neon Postgres with `Cache-Control: no-store`.
+- **Active Sync Architecture:** `/api/profile/state` (verified Neon Auth JWT) + client-side `hlcSync.ts` (HLC + LWW-Element-Set CRDT) + `BroadcastChannel` (0 ms same-origin tabs) is the active cross-device sync path.
+- **Neon Realtime (Ready once upgraded to PG 18/19):** Live Neon (`aws-ap-southeast-1`, PostgreSQL `17`) currently returns `HTTP 400: Neon Realtime requires PostgreSQL 18 or 19` on `enable_realtime`. All 18 `public` tables already have `rowsecurity = false`, so Neon Realtime can be enabled for allowed origins (`https://home-theatre-ai.vercel.app`, `https://anjanikumarkarlapati.github.io`) via `NEON_REALTIME_URL` and server-only `NEON_REALTIME_SECRET` immediately after a planned major upgrade to PG 18/19. Write authority remains gated through verified `/api/profile/state` requests.
 
-### 2.5 Multilingual Persona & Recommendation Invariants
+### 2.5 Dual-Key Gemini Task-Divided Failover & GitHub Pages → Vercel CORS Bridge
+- **Dual-Key Failover (`web/lib/server/geminiServer.ts`):**
+  - `GEMINI_API_KEY_1` handles **interactive/voice** routes (`/api/nlp/nlu`, `/api/nlp/nlg`, `/api/nlp/tts`, `/api/nlp/transcribe`).
+  - `GEMINI_API_KEY_2` handles **ranking/decisions/vision** routes (`/api/share/match`, `/api/recs/decision-rerank`).
+  - `withGeminiKeyFailover()` retries once on the alternate key when the primary throws HTTP `429` or `503` (never logging key values). `/api/nlp/transcribe` adds a `gemini-3.8-flash` audio fallback if `gemini-3.5-transcribe` fails; on static export or network outage, `useGeminiVoiceMic.ts` falls back to browser `SpeechRecognition`.
+- **GitHub Pages → Vercel CORS Bridge (`web/lib/server/cors.ts`):**
+  - Static GitHub Pages builds inject `NEXT_PUBLIC_VERCEL_API_URL=https://home-theatre-ai.vercel.app` so off-origin clients call live Vercel `/api/*` routes directly while Vercel/localhost builds use same-origin relative paths.
+  - All 8 Next.js API routes enforce strict Origin allowlisting (`https://home-theatre-ai.vercel.app`, `https://anjanikumarkarlapati.github.io`, `http://localhost:3000`, `http://127.0.0.1:3000`, and strict preview regex `https://home-theatre-[a-z0-9-]+.vercel.app`), `OPTIONS` preflight handling, `403` rejection for unexpected cross-origin `Origin` headers, and per-IP `429` rate limiting with `Retry-After`. No wildcard `Access-Control-Allow-Origin: *` is emitted.
+
+### 2.6 Multilingual Persona & Recommendation Invariants
 - Language-scoped ranking (`te`, `hi`, `en`) strictly suppresses disliked movies (`dislikes` + ratings `<= 2`), passes negative preferences (`Avoid Genres`, `Disliked Examples`, `Preferred Language`) into `buildPersonaSummary()` for `gemini-decision-2` reranking, and keeps `Dubbed Movies` unified for Telugu (`activeLang === "te"`) while excluding horror/gore from `Bedtime & Wind-Down`.
 
 ---

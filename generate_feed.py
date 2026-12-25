@@ -13900,11 +13900,25 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
 
       function loadScriptOnce(id, src, cb) {{
         const old = document.getElementById(id);
-        if (old) {{ cb(old.getAttribute("data-ok") === "1"); return; }}
+        if (old) {{
+          const state = old.getAttribute("data-ok");
+          if (state === "1") {{ cb(true); return; }}
+          if (state === "0") {{
+            if (old.parentNode) old.parentNode.removeChild(old);
+          }} else {{
+            old.addEventListener("load", function () {{ cb(true); }}, {{ once: true }});
+            old.addEventListener("error", function () {{ cb(false); }}, {{ once: true }});
+            return;
+          }}
+        }}
         const s = document.createElement("script");
         s.id = id; s.src = src; s.async = true;
         s.onload = function () {{ s.setAttribute("data-ok", "1"); cb(true); }};
-        s.onerror = function () {{ cb(false); }};
+        s.onerror = function () {{
+          s.setAttribute("data-ok", "0");
+          if (s.parentNode) s.parentNode.removeChild(s);
+          cb(false);
+        }};
         document.head.appendChild(s);
       }}
       function pairSetStatus(text, connected) {{
@@ -15016,7 +15030,6 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
     (function () {{
       const UNLOCK_KEY = "ht_unlocked_profile_v1";
       const PW_HASHES_KEY = "ht_profile_pw_hashes_v1";
-      const PRIMARY_DEFAULT_HASH = "pbkdf2_sha256$100000$c3a7efc3cc471d914b693d79554ef2a0$1c0cd65a52d2b5d1c50d006bcbdff6e49584d5e090cf0cdda358294f793918ec";
 
       const gate = document.getElementById("ht-profile-gate");
       const grid = document.getElementById("ht-pg-grid");
@@ -15041,7 +15054,7 @@ html.ht-tv .ht-bottom-nav {{ display: none !important; }}
       function getStoredHash(profileId) {{
         const map = readHashes();
         if (Object.prototype.hasOwnProperty.call(map, profileId)) return map[profileId];
-        return profileId === "primary" ? PRIMARY_DEFAULT_HASH : "";
+        return "";
       }}
       function bytesToHex(bytes) {{
         return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");

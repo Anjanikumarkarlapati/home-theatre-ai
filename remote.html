@@ -16,7 +16,8 @@
 <link rel="icon" type="image/svg+xml" href="logo.svg">
 <title>Home Theatre AI: Phone Remote</title>
 <script src="voice-config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+<!-- External Supabase JS is loaded dynamically with exact version pinning and
+     operator-provided SRI hash (cfg.supabaseSri) instead of an unpinned CDN tag. -->
 <style>
   /* Hallmark · shape: app screen · genre: atmospheric · theme: Matinee Charcoal & Vermilion
    * axes: dark/grotesk-sans/warm · posture: committed · built: the project · v2.0.0
@@ -198,6 +199,47 @@
     }
   }
 
+  var SUPABASE_CDN_URL = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js";
+  var SRI_RE = /^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/;
+  var supabaseLoadState = "idle"; // idle | loading | loaded | error
+
+  function loadPinnedSupabase(onDone) {
+    if (window.supabase && window.supabase.createClient) {
+      supabaseLoadState = "loaded";
+      onDone(true);
+      return;
+    }
+    var sri = String(cfg.supabaseSri || "").trim();
+    if (!SRI_RE.test(sri)) {
+      supabaseLoadState = "error";
+      onDone(false, "Relay library SRI hash not configured in voice-config.js");
+      return;
+    }
+    if (supabaseLoadState === "loading") {
+      onDone(false, "Relay library still loading…");
+      return;
+    }
+    var existing = document.getElementById("ht-supabase-pinned");
+    if (existing) existing.remove();
+    supabaseLoadState = "loading";
+    var script = document.createElement("script");
+    script.id = "ht-supabase-pinned";
+    script.src = SUPABASE_CDN_URL;
+    script.integrity = sri;
+    script.crossOrigin = "anonymous";
+    script.async = true;
+    script.onload = function () {
+      supabaseLoadState = "loaded";
+      onDone(Boolean(window.supabase && window.supabase.createClient));
+    };
+    script.onerror = function () {
+      supabaseLoadState = "error";
+      if (script.parentNode) script.parentNode.removeChild(script);
+      onDone(false, "Relay library failed SRI verification or network load");
+    };
+    document.head.appendChild(script);
+  }
+
   function isPrivilegedSupabaseKey(key) {
     var k = String(key || "").trim();
     if (k.indexOf("sb_secret_") === 0) return true;
@@ -207,7 +249,9 @@
         var b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
         var payload = JSON.parse(atob(b64));
         if (payload && payload.role === "service_" + "role") return true;
-      } catch (_) {}
+      } catch (err) {
+        console.warn("Could not decode relay key JWT payload", err);
+      }
     }
     return false;
   }
@@ -247,13 +291,19 @@
       return;
     }
     if (!window.supabase || !window.supabase.createClient) {
-      setStatus("Relay library still loading…", "");
+      setStatus("Loading verified relay library…", "");
+      loadPinnedSupabase(function (ok, errMsg) {
+        if (ok) connect();
+        else setStatus(errMsg || "Relay library unavailable — check voice-config.js", "err");
+      });
       return;
     }
     if (connecting) return;
     connecting = true;
     connectBtn.textContent = "Connecting…";
-    if (client) { try { client.removeChannel(channel); } catch (_) {} }
+    if (client && channel) {
+      try { client.removeChannel(channel); } catch (err) { console.warn("Failed to remove prior relay channel", err); }
+    }
     client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey,
       { realtime: { params: { eventsPerSecond: 8 } } });
     channel = client.channel("ht-voice-" + code, {
@@ -262,7 +312,7 @@
     channel.subscribe(function (s) {
       if (s === "SUBSCRIBED") {
         connected = true; connecting = false;
-        try { channel.track({ role: "phone" }); } catch (_) {}
+        try { channel.track({ role: "phone" }); } catch (err) { console.warn("Failed to track phone presence", err); }
         connectCard.classList.add("hidden");
         inputCard.classList.remove("hidden");
         textEl.focus({ preventScroll: true });
@@ -340,7 +390,7 @@
     }
     stopRec = function () {
       if (!listening || !rec) return;
-      try { rec.stop(); } catch (_) {}
+      try { rec.stop(); } catch (err) { console.warn("Failed to stop speech recognition cleanly", err); }
     };
     micBtn.addEventListener("pointerdown", function (e) { e.preventDefault(); startRec(); });
     micBtn.addEventListener("pointerup", stopRec);
@@ -364,7 +414,7 @@
   function disconnect() {
     stopRec();
     if (client && channel) {
-      try { client.removeChannel(channel); } catch (_) {}
+      try { client.removeChannel(channel); } catch (err) { console.warn("Failed to close relay channel on disconnect", err); }
     }
     channel = null;
     connected = false;

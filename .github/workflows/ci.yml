@@ -85,6 +85,8 @@ jobs:
             tests/test_rec_release_and_year_gates.py \
             tests/test_dubbed_and_gems.py \
             tests/test_netflix_categories_and_dubs.py \
+            tests/test_hybrid_rag.py \
+            tests/test_neon_google_vs_guest_schema.py \
             -q
 
   workflow-security:
@@ -174,5 +176,19 @@ jobs:
 
       - name: Build static export
         env:
+          HT_STATIC_EXPORT: "1"
           NEXT_PUBLIC_BASE_PATH: /home-theatre-ai
-        run: npm run build
+        run: |
+          API_BACKUP=""
+          restore_api() {
+            if [ -n "$API_BACKUP" ] && [ -d "$API_BACKUP/api" ]; then
+              mv "$API_BACKUP/api" app/api
+              rm -rf "$API_BACKUP"
+            fi
+          }
+          trap restore_api EXIT
+          if [ -d app/api ]; then
+            API_BACKUP="$(mktemp -d)"
+            mv app/api "$API_BACKUP/api"
+          fi
+          npm run build

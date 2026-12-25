@@ -16,8 +16,6 @@ const nextConfig: NextConfig = {
   },
   allowedDevOrigins: [
     "**.run.app",
-    "ais-dev-7jvxeuwhraotwijgi22bp5-55822546764.asia-southeast1.run.app",
-    "ais-pre-7jvxeuwhraotwijgi22bp5-55822546764.asia-southeast1.run.app",
     "localhost",
     "127.0.0.1",
   ],

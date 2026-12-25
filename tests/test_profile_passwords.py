@@ -248,8 +248,8 @@ def test_password_api_routes_set_verify_and_never_expose_hash() -> None:
     assert res_open.json() == {"profile_id": "guest", "verified": True, "has_password": False}
     assert "password_hash" not in res_open.text
 
-    # Set arbitrary short/symbol password on guest (with whitespace preserved)
-    chosen = " 1!β "
+    # Set 8-char symbol/Unicode password on guest (with whitespace preserved)
+    chosen = " 1!β234 "
     res_set = client.put(
         "/api/v1/profiles/guest/password",
         json={"password": chosen, "confirm_password": chosen},

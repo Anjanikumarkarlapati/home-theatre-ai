@@ -160,10 +160,10 @@ export function ConciergeReplyCard({
               type="button"
               id="ht-speak-reply-btn"
               onClick={() => void handleToggleSpeak()}
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] ${
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
                 ttsState === "playing"
-                  ? "border-[#E50914] bg-[#E50914] text-white"
-                  : "border-[#FFFFFF]/18 bg-[#0D0D0D] text-[#FFFFFF] hover:border-[#E50914]"
+                  ? "border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
+                  : "border-[#FFFFFF]/18 bg-[#0D0D0D] text-[#FFFFFF] hover:border-white/40"
               }`}
             >
               {ttsState === "playing" ? (
@@ -200,7 +200,7 @@ export function ConciergeReplyCard({
             <button
               type="button"
               onClick={onResetConversation}
-              className="min-h-[44px] rounded-xl border border-[#FFFFFF]/14 bg-[#0D0D0D] px-3.5 text-xs font-medium text-[#B3B3B3] whitespace-nowrap hover:border-[#FFFFFF]/35 hover:text-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
+              className="min-h-[44px] rounded-xl border border-[#FFFFFF]/14 bg-[#0D0D0D] px-3.5 text-xs font-medium text-[#B3B3B3] whitespace-nowrap hover:border-[#FFFFFF]/35 hover:text-[#FFFFFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
             >
               New search
             </button>
@@ -216,7 +216,7 @@ export function ConciergeReplyCard({
               key={prompt}
               type="button"
               onClick={() => onFollowUp(prompt)}
-              className="min-h-[40px] rounded-xl border border-[#FFFFFF]/14 bg-[#0D0D0D] px-3 text-xs font-medium text-[#FFFFFF] whitespace-nowrap transition-colors hover:border-[#E50914] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
+              className="min-h-[40px] rounded-xl border border-[#FFFFFF]/14 bg-[#0D0D0D] px-3 text-xs font-medium text-[#FFFFFF] whitespace-nowrap transition-colors hover:border-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
             >
               {prompt}
             </button>

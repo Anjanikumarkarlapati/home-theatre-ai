@@ -400,7 +400,7 @@ export function PlusProfileModal({
           id="ht-seasonal-override"
           value={uiPrefs.seasonalOverride || "auto"}
           onChange={(e) => updatePref("seasonalOverride", e.target.value)}
-          className="mt-2.5 min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs font-semibold text-white focus:border-[#E50914] focus:outline-none"
+          className="mt-2.5 min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs font-semibold text-white focus:border-white/40 focus:outline-none"
         >
           <option value="auto">Auto (IST Calendar Window)</option>
           <option value="christmas">Christmas &amp; Holiday Movies (Dec 18–26)</option>
@@ -870,7 +870,7 @@ export function PlusProfileModal({
                           autoComplete="current-password"
                           maxLength={128}
                           placeholder="Current password"
-                          className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-[#E50914] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-white/40 focus:outline-none"
                         />
                         <button
                           type="button"
@@ -894,7 +894,7 @@ export function PlusProfileModal({
                         autoComplete="new-password"
                         maxLength={128}
                         placeholder="New password (8–128 chars)"
-                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-[#E50914] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-white/40 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -935,7 +935,7 @@ export function PlusProfileModal({
                         placeholder="Confirm new password"
                         aria-invalid={Boolean(confirmPass.length > 0 && !pwCheck.matches)}
                         aria-describedby="ht-modal-pw-match"
-                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-[#E50914] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3 pr-16 text-sm focus:border-white/40 focus:outline-none"
                       />
                       <button
                         type="button"

@@ -75,7 +75,7 @@ export function SearchResultsStage({
     <section
       id="section-smart-search"
       aria-label="Search results and nearby movies"
-      className="mb-7 rounded-2xl border border-[#E50914]/35 bg-[#0D0D0D] p-4 sm:p-5"
+      className="mb-7 rounded-2xl border border-white/[0.12] bg-[#0D0D0D] p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

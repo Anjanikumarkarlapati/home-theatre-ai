@@ -105,7 +105,7 @@ export function SmartSearchBox({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           aria-label="Search movies, actors, directors, moods, or nearby titles"
-          className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/15 bg-[#141414] py-2 pl-3 pr-9 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-[#E50914] focus:outline-none"
+          className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/15 bg-[#141414] py-2 pl-3 pr-9 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
         />
         {value.length > 0 && (
           <button
@@ -168,7 +168,7 @@ export function SmartSearchBox({
                         setOpen(false);
                       }}
                       className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors ${
-                        isActive ? "bg-[#232323] ring-1 ring-[#E50914]" : "hover:bg-[#181818]"
+                        isActive ? "bg-[#232323] ring-1 ring-white/40" : "hover:bg-[#181818]"
                       }`}
                     >
                       {isSafeHttpsUrl(hit.movie.poster_url) ? (

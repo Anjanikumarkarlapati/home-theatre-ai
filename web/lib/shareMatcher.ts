@@ -923,3 +923,292 @@ export function resolveVisionExtractionToCatalog(
   };
 }
 
+export interface ShareHistoryEntry {
+  id: string;
+  url: string;
+  sourceHost: string;
+  sourcePlatform: SharePlatform;
+  movieId: number;
+  movieTitle: string;
+  movieYear: string;
+  confidence: number;
+  addedAt: number;
+}
+
+export function appendShareHistoryEntry(
+  existing: ShareHistoryEntry[],
+  entry: Omit<ShareHistoryEntry, "id">,
+  maxEntries = 30
+): ShareHistoryEntry[] {
+  const deduped = existing.filter(
+    (item) => !(item.url === entry.url && item.movieId === entry.movieId)
+  );
+  const id = `sh_${entry.addedAt.toString(36)}_${entry.movieId}`;
+  return [{ ...entry, id }, ...deduped].slice(0, maxEntries);
+}
+
+export interface ResolveSharePipelineParams {
+  raw: RawSharePayload;
+  extraNote?: string;
+  catalog: Movie[];
+  moviesById: Map<number, Movie>;
+  resolveEndpointUrl: string;
+  matchEndpointUrl: string;
+  isSignedIn: boolean;
+  crossOrigin?: boolean;
+  fetchImpl?: typeof fetch;
+  fallbackCandidates?: (query: string) => Movie[];
+}
+
+export interface ResolveSharePipelineResult {
+  ok: boolean;
+  error?: string;
+  validated?: ValidatedSharePayload;
+  resolution?: ShareMatchResolution;
+  serverResolvedReason?: string;
+  serverResolvedMetaNote?: string;
+  serverResolvedTitleCandidate?: string;
+}
+
+/**
+ * End-to-end social share verification pipeline across all 6 platforms
+ * (Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok):
+ * 1) Validate HTTPS URL allowlist + extract Android text clues
+ * 2) Local deterministic catalog match + non-movie Reel/Short rejection
+ * 3) Server resolver (`/api/resolve-shared-link/`) for bare/low-confidence links
+ * 4) Gemini Decisions calibration (`/api/share/match/`) for signed-in profiles
+ * Falls back cleanly to local deterministic matching when network/server is unavailable.
+ */
+export async function resolveShareViaPipeline(
+  params: ResolveSharePipelineParams
+): Promise<ResolveSharePipelineResult> {
+  const validated = extractAndValidateSharePayload(params.raw);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      error: validated.error || "Unsupported link.",
+    };
+  }
+
+  const fetchFn = params.fetchImpl ?? fetch;
+  const corsInit: Pick<RequestInit, "mode" | "credentials"> = params.crossOrigin
+    ? { mode: "cors", credentials: "omit" }
+    : {};
+  const noteText = (params.extraNote || "").trim();
+
+  const localRes = matchSharePayloadToCatalog(
+    validated,
+    params.catalog,
+    noteText ? `${validated.clueText} ${noteText}`.trim() : undefined
+  );
+
+  if (localRes.tier === "rejected_non_movie") {
+    return {
+      ok: false,
+      validated,
+      resolution: localRes,
+      error:
+        localRes.rejectionReason ||
+        "No movie reference detected in this shared clip. Enter a movie title clue if it references a film.",
+    };
+  }
+
+  let finalRes: ShareMatchResolution = localRes;
+  let serverResolvedReason: string | undefined;
+  let serverResolvedMetaNote: string | undefined;
+  let serverResolvedTitleCandidate: string | undefined;
+
+  if (
+    finalRes.tier !== "auto_add" &&
+    ((!validated.clueText && !noteText) || finalRes.tier === "pending" || finalRes.bestConfidence < 0.72)
+  ) {
+    try {
+      const resolveRes = await fetchFn(params.resolveEndpointUrl, {
+        method: "POST",
+        ...corsInit,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: validated.url,
+          text: validated.rawText,
+          title: validated.title,
+          note: noteText,
+        }),
+      });
+
+      if (resolveRes.ok) {
+        const resolved = (await resolveRes.json()) as {
+          ok?: boolean;
+          mode?: "text_signals" | "vision" | "pending";
+          source?: string;
+          missingGeminiKey?: boolean;
+          extractedText?: string;
+          vision?: VisionMovieExtraction | null;
+          tmdbSuggestions?: Array<{ title: string; year: string }>;
+          reason?: string;
+        };
+
+        const primaryTmdb = resolved.tmdbSuggestions?.[0];
+
+        if (resolved.mode === "text_signals" && resolved.extractedText) {
+          const combinedText = [resolved.extractedText, noteText].filter(Boolean).join(" ").trim();
+          let textRes = matchSharePayloadToCatalog(validated, params.catalog, combinedText);
+          if (primaryTmdb?.title && textRes.bestConfidence < 0.8) {
+            const tmdbTextRes = matchSharePayloadToCatalog(
+              validated,
+              params.catalog,
+              [primaryTmdb.title, primaryTmdb.year].filter(Boolean).join(" ")
+            );
+            if (tmdbTextRes.tier !== "rejected_non_movie" && tmdbTextRes.bestConfidence > textRes.bestConfidence) {
+              textRes = tmdbTextRes;
+            }
+          }
+          if (textRes.tier === "rejected_non_movie") {
+            return {
+              ok: false,
+              validated,
+              resolution: textRes,
+              error:
+                textRes.rejectionReason ||
+                "No movie reference detected in this shared clip. Enter a movie title clue if it references a film.",
+            };
+          }
+          if (textRes.bestConfidence > finalRes.bestConfidence) {
+            finalRes = textRes;
+          }
+          if (!finalRes.extractedQuery && resolved.extractedText) {
+            serverResolvedTitleCandidate = primaryTmdb?.title || resolved.extractedText.slice(0, 80);
+          }
+        } else if (resolved.mode === "vision" && resolved.vision) {
+          const visionRes = resolveVisionExtractionToCatalog(
+            resolved.vision,
+            validated,
+            params.catalog,
+            {
+              sourceLabel: "Thumbnail vision",
+              tmdbMatchTitle: primaryTmdb?.title || null,
+              tmdbMatchYear: primaryTmdb?.year || null,
+            }
+          );
+          if (visionRes.bestConfidence > finalRes.bestConfidence) {
+            finalRes = visionRes;
+          }
+          if (resolved.vision.movie_title) {
+            serverResolvedTitleCandidate = resolved.vision.movie_title;
+            serverResolvedMetaNote = `Vision (${Math.round(resolved.vision.confidence * 100)}% · ${resolved.source || "thumbnail"}): ${resolved.vision.movie_title}${resolved.vision.year ? ` (${resolved.vision.year})` : ""}`;
+          } else if (resolved.vision.evidence) {
+            serverResolvedReason = `No movie confirmed in thumbnail (${resolved.vision.evidence}). Upload a screenshot or type a title.`;
+          }
+        } else if (resolved.mode === "pending" && resolved.reason) {
+          serverResolvedReason = resolved.reason;
+          serverResolvedMetaNote = resolved.missingGeminiKey
+            ? "Thumbnail vision unavailable (GEMINI_API_KEY not configured on server)."
+            : resolved.reason.slice(0, 140);
+        }
+      }
+    } catch {
+      // Fall back cleanly to local deterministic match / Pending Share Inbox
+    }
+  }
+
+  if (
+    params.isSignedIn &&
+    (validated.clueText || noteText || finalRes.extractedQuery) &&
+    finalRes.bestConfidence < 0.95
+  ) {
+    try {
+      const candidatePool =
+        finalRes.candidates.length > 0
+          ? finalRes.candidates.map((c) => c.movie)
+          : params.fallbackCandidates
+            ? params.fallbackCandidates(noteText || validated.clueText || finalRes.extractedQuery)
+            : [];
+
+      const apiRes = await fetchFn(params.matchEndpointUrl, {
+        method: "POST",
+        ...corsInit,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: validated.title,
+          text: validated.rawText || finalRes.extractedQuery,
+          url: validated.url,
+          note: noteText,
+          candidates: candidatePool.slice(0, 6).map((m) => ({
+            id: m.id,
+            title: m.title,
+            year: m.year,
+            original_language: m.original_language || m.lang_code,
+            genres: m.genres,
+            director: m.director,
+            cast: m.cast,
+          })),
+        }),
+      });
+
+      if (apiRes.ok) {
+        const serverData = (await apiRes.json()) as {
+          tier?: "auto_add" | "confirm" | "rejected_non_movie" | "pending";
+          verifiedMatchId?: number | null;
+          confidence?: number;
+          extractedTitles?: string[];
+          extractedClues?: string;
+          reason?: string;
+        };
+        if (serverData.tier === "rejected_non_movie") {
+          return {
+            ok: false,
+            validated,
+            resolution: finalRes,
+            error:
+              serverData.reason ||
+              "No movie reference detected in this shared post. Add a movie title clue if it references a film.",
+          };
+        }
+        if (serverData.verifiedMatchId) {
+          const hit = params.moviesById.get(serverData.verifiedMatchId);
+          if (hit && typeof serverData.confidence === "number") {
+            const boostedCandidates: ShareMatchCandidate[] = [
+              {
+                movie: hit,
+                confidence: serverData.confidence,
+                reason: "Verified via Gemini Decisions API",
+              },
+              ...finalRes.candidates.filter((c) => c.movie.id !== hit.id),
+            ].slice(0, 5);
+            finalRes = {
+              ...finalRes,
+              tier: serverData.tier || finalRes.tier,
+              bestConfidence: serverData.confidence,
+              topMatch: boostedCandidates[0],
+              candidates: boostedCandidates,
+              extractedQuery:
+                serverData.extractedTitles?.[0] ||
+                serverData.extractedClues ||
+                finalRes.extractedQuery,
+            };
+          }
+        } else if (serverData.extractedTitles && serverData.extractedTitles.length > 0) {
+          const rematched = matchSharePayloadToCatalog(
+            validated,
+            params.catalog,
+            serverData.extractedTitles[0]
+          );
+          if (rematched.tier !== "rejected_non_movie" && rematched.bestConfidence > finalRes.bestConfidence) {
+            finalRes = rematched;
+          }
+        }
+      }
+    } catch {
+      // Fall back cleanly to local deterministic match
+    }
+  }
+
+  return {
+    ok: true,
+    validated,
+    resolution: finalRes,
+    serverResolvedReason,
+    serverResolvedMetaNote,
+    serverResolvedTitleCandidate,
+  };
+}
+

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV launcher banner (320x180dp). Leanback launchers may crop the
+     banner edges, so all artwork sits inside a generous safe zone: the frame
+     is inset 24dp on every side and the glyph block is scaled down and
+     centred (x 54..246 of 320, y 56..125 of 180), keeping at least 22dp of
+     background around every painted element. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#070B1A"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#101629"
+        android:pathData="M24,24h272v132h-272z" />
+    <path
+        android:fillColor="#72C7F8"
+        android:pathData="M54,56h8v69h-8z" />
+    <path
+        android:fillColor="#ECF0F8"
+        android:pathData="M84,61h12v59h-12zM124,61h12v59h-12zM95,85h30v12h-30z" />
+    <path
+        android:fillColor="#72C7F8"
+        android:pathData="M162,61h48v12h-48zM181,72h12v48h-12z" />
+    <path
+        android:fillColor="#ECF0F8"
+        android:pathData="M204,97l15,-36h12l15,36h-12l-2,-10h-14l-2,10zM221,87h9l-5,-15z" />
+</vector>

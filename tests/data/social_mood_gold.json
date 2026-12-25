@@ -1,0 +1,391 @@
+{
+  "description": "Community-sourced mood gold labels mined from Reddit/X/Instagram threads via agent-reach; external XY holdout for the Telugu mood classifier.",
+  "labels": [
+    "comedy",
+    "thriller",
+    "adventure",
+    "romance",
+    "family",
+    "horror",
+    "edge_of_seat"
+  ],
+  "sources": {
+    "reddit": 27
+  },
+  "per_mood": {
+    "adventure": {
+      "titles": 4,
+      "mentions": 4,
+      "rating_bands": {
+        "high": 1,
+        "low": 1,
+        "mid": 2
+      },
+      "platforms": [
+        "reddit"
+      ]
+    },
+    "comedy": {
+      "titles": 6,
+      "mentions": 6,
+      "rating_bands": {
+        "high": 1,
+        "mid": 5
+      },
+      "platforms": [
+        "reddit"
+      ]
+    },
+    "edge_of_seat": {
+      "titles": 5,
+      "mentions": 5,
+      "rating_bands": {
+        "mid": 5
+      },
+      "platforms": [
+        "reddit"
+      ]
+    },
+    "family": {
+      "titles": 7,
+      "mentions": 7,
+      "rating_bands": {
+        "high": 4,
+        "mid": 3
+      },
+      "platforms": [
+        "reddit"
+      ]
+    },
+    "horror": {
+      "titles": 1,
+      "mentions": 1,
+      "rating_bands": {
+        "mid": 1
+      },
+      "platforms": [
+        "reddit"
+      ]
+    },
+    "romance": {
+      "titles": 3,
+      "mentions": 3,
+      "rating_bands": {
+        "high": 2,
+        "mid": 1
+      },
+      "platforms": [
+        "reddit"
+      ]
+    },
+    "thriller": {
+      "titles": 1,
+      "mentions": 1,
+      "rating_bands": {
+        "mid": 1
+      },
+      "platforms": [
+        "reddit"
+      ]
+    }
+  },
+  "items": [
+    {
+      "title": "Anukokunda Oka Roju",
+      "mood": "adventure",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1tclsm8/anveshana_and_kshana_kshanam_to_date_remain_the/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.4,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "First Time",
+      "mood": "adventure",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/11g6jr6/what_do_you_think_is_a_really_captivating/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 0.0,
+      "rating_band": "low",
+      "streaming": false
+    },
+    {
+      "title": "Kshanam",
+      "mood": "adventure",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1tclsm8/anveshana_and_kshana_kshanam_to_date_remain_the/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "RRR",
+      "mood": "adventure",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/194mntr/suggestions_for_baahubali_or_similar_type_of/",
+      "threads": 4,
+      "thread_title": "",
+      "rating": 7.7,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Dookudu",
+      "mood": "comedy",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/x7wxor/what_are_the_funniest_telugu_movies_ever/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Jathi Ratnalu",
+      "mood": "comedy",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1ew6m84/telugu_films_that_makes_you_laugh_from_begining/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 7.0,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Kshanam",
+      "mood": "comedy",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/xtfyml/suggest_some_amazing_telugu_suspense_and_thriller/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Manmadhudu",
+      "mood": "comedy",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1tvsrch/need_some_telugu_comedy_movie_recommendations/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.5,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Race Gurram",
+      "mood": "comedy",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/x7wxor/what_are_the_funniest_telugu_movies_ever/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Samajavaragamana",
+      "mood": "comedy",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1ew6m84/telugu_films_that_makes_you_laugh_from_begining/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.7,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "A Film by Aravind",
+      "mood": "edge_of_seat",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1l4733z/any_telugu_thriller_better_than_anukokunda_oka/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.2,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Anukokunda Oka Roju",
+      "mood": "edge_of_seat",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1l4733z/any_telugu_thriller_better_than_anukokunda_oka/",
+      "threads": 4,
+      "thread_title": "",
+      "rating": 6.4,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Evaru",
+      "mood": "edge_of_seat",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/vtp1hs/suggest_some_must_watch_telugu_thriller_movies/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.0,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Kshanam",
+      "mood": "edge_of_seat",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/vtp1hs/suggest_some_must_watch_telugu_thriller_movies/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Virupaksha",
+      "mood": "edge_of_seat",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/12tann4/virupaksha_2023_reviewdiscussion_thread_spoilers/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.6,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Brochevarevarura",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1q63nio/movies_to_watch_with_my_4_year_old_son/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.2,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Hi Nanna",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1l7w0r1/oka_manchi_telugu_movie_suggest_cheyandi_please/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.9,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Jersey",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1q63nio/movies_to_watch_with_my_4_year_old_son/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 8.1,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Manmadhudu",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/17suwqs/recommendations_for_movies_to_watch_with_family/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 7.5,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Nuvvu Naaku Nachav",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1l7w0r1/oka_manchi_telugu_movie_suggest_cheyandi_please/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 7.5,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Pelli Choopulu",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1q63nio/movies_to_watch_with_my_4_year_old_son/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.3,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Race Gurram",
+      "mood": "family",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/17suwqs/recommendations_for_movies_to_watch_with_family/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "A Film by Aravind",
+      "mood": "horror",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1uclq26/what_is_the_scariest_telugu_horror_movie_youve/",
+      "threads": 2,
+      "thread_title": "",
+      "rating": 7.2,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Hi Nanna",
+      "mood": "romance",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/19fdkb0/romantic_movie_reccs/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 7.9,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Nuvvostanante Nenoddantana",
+      "mood": "romance",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1v0erlh/what_are_your_ride_or_die_telugu_romance_films/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 7.1,
+      "rating_band": "mid",
+      "streaming": true
+    },
+    {
+      "title": "Sita Ramam",
+      "mood": "romance",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1v0erlh/what_are_your_ride_or_die_telugu_romance_films/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 7.8,
+      "rating_band": "high",
+      "streaming": true
+    },
+    {
+      "title": "Kshanam",
+      "mood": "thriller",
+      "platform": "reddit",
+      "url": "https://www.reddit.com/r/tollywood/comments/1tclsm8/anveshana_and_kshana_kshanam_to_date_remain_the/",
+      "threads": 1,
+      "thread_title": "",
+      "rating": 6.8,
+      "rating_band": "mid",
+      "streaming": true
+    }
+  ]
+}

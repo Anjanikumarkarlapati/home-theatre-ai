@@ -13,8 +13,8 @@ catalog_cache.json
 .embedding_cache.json
 android-tv-app/build/
 *.keystore
-# The release signing key is committed on purpose: a fresh random key per CI
-# run would invalidate every sideloaded update (INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+# Release signing keys must live in encrypted CI secrets (never committed);
+# see docs/KEYSTORE_ROTATION_RUNBOOK.md.
 *.jks
 *.idsig
 *.pem

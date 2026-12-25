@@ -508,7 +508,7 @@ describe("resolveSharedLinkServer & resolveScreenshotServer — mocked Gemini Vi
     expect(hasStrongTextSignal("#reels #viral #fyp @cinema")).toBe(false);
     expect(hasStrongTextSignal("Kalki 2898 AD Prabhas trailer")).toBe(true);
 
-    // 3. JSON-LD VideoObject + open-graph-scraper-lite extraction
+    // 3. JSON-LD VideoObject + htmlparser2 streaming SAX extraction
     const ldHtml = `
       <html><head>
         <title>TikTok - Make Your Day</title>
@@ -521,6 +521,27 @@ describe("resolveSharedLinkServer & resolveScreenshotServer — mocked Gemini Vi
     expect(ldMeta.title).toBe("Manjummel Boys (2024) survival scene");
     expect(ldMeta.description).toContain("Malayalam thriller");
     expect(ldMeta.image).toBe("https://p16-sign-sg.tiktokcdn.com/obj/cover.jpg");
+
+    // 3b. Malformed/multi-line/HTML-entity meta tags + oEmbed discovery via htmlparser2
+    const messyHtml = `
+      <html><head>
+        <meta
+          property="og:title"
+          content="Devara: Part 1 &amp; &#39;Fear Song&#39; Promo"
+        >
+        <meta name="twitter:description" content="Jr NTR &quot;action&quot; teaser
+        releasing worldwide">
+        <meta property="og:image:secure_url" content="https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg">
+        <link rel="alternate" type="application/json+oembed" href="https://www.youtube.com/oembed?url=https%3A%2F%2Fyoutu.be%2FabcDEF12345&amp;format=json">
+      </head><body><div><span>unclosed</div></body></html>
+    `;
+    const messyMeta = await extractStructuredMetadataFromHtml(messyHtml);
+    expect(messyMeta.title).toBe("Devara: Part 1 & 'Fear Song' Promo");
+    expect(messyMeta.description).toContain('Jr NTR "action" teaser');
+    expect(messyMeta.image).toBe("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg");
+    expect(messyMeta.oembedDiscoveryUrl).toBe(
+      "https://www.youtube.com/oembed?url=https%3A%2F%2Fyoutu.be%2FabcDEF12345&format=json"
+    );
 
     // 4. TikTok __UNIVERSAL_DATA_FOR_REHYDRATION__ hydration JSON extraction
     const hydrationHtml = `

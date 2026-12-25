@@ -3,7 +3,7 @@
 **Date:** 2026-12-25  
 **Scope:** Reliable Reel & short-form video movie detection across **7 platforms** (Instagram, Threads, Facebook, X/Twitter, YouTube Shorts, TikTok, Reddit), library selection, serverless scale architecture, and Neon L2 caching.  
 **Research Channels Used:**
-- **Agent Reach (`web` channel, Exa backend):** Queried 2025–2026 social metadata extraction libraries and architectures (`open-graph-scraper` v6.14.2, `open-graph-scraper-lite`, `metascraper`, `unfurl.js`, `wuaishare/sharextract` v0.23, `dealnews/metadata`, `openlink`, Apify link-preview extractor architecture).
+- **Agent Reach (`web` channel, Exa backend):** Queried 2025–2026 social metadata extraction libraries and architectures (`open-graph-scraper` v6.14.2, `open-graph-scraper-lite`, `htmlparser2` v12, `metascraper`, `unfurl.js`, `wuaishare/sharextract` v0.23, `dealnews/metadata`, `openlink`, Apify link-preview extractor architecture).
 - **Web Search Grounding:** Platform-by-platform oEmbed, OpenGraph, JSON-LD, anti-bot, and link-preview UA reliability matrix.
 - **NotebookLM (`gemini-notebook` MCP):** Calling `list_notebooks` returned **`Unauthorized`** in this session (OAuth `ya29.` ~1h token expired); refresh the token before live NotebookLM queries.
 - **Gemini Deep Research (`/gemini-deep-research`):** Paid third-party background job (`$2–$5`/run, `2–10 min`) gated behind explicit user approval per `SKILL.md` Safety Gate — not launched autonomously without cost approval.
@@ -14,8 +14,9 @@
 
 | Library | Version / License | OpenGraph | Twitter Cards | JSON-LD | Pre-fetched HTML | Verdict for Home Theatre AI |
 | --- | --- | :---: | :---: | :---: | :---: | --- |
-| **`open-graph-scraper-lite`** | `6.14.x` / MIT | Yes | Yes | Yes | **Yes** (HTML input) | **SELECTED.** Keeps our custom DNS/private-IP per-hop SSRF fetcher (`fetchWithSafeRedirects`), adds `cheerio` + `chardet` + `iconv-lite` parsing for OG, Twitter Cards, JSON-LD, and HTML fallbacks without trusting external HTTP clients. |
-| `open-graph-scraper` | `6.14.2` / MIT | Yes | Yes | Yes | Yes | Full package bundles `undici` network fetcher; `-lite` avoids duplicating our SSRF-hardened fetcher and keeps serverless bundle lean. |
+| **`htmlparser2`** | `12.x` / MIT | Yes (streaming SAX) | Yes (streaming SAX) | Merged w/ JSON-LD parser | **Yes** (HTML input) | **SELECTED.** Replaced `open-graph-scraper-lite@3.0.0` after `npm audit --omit=dev --audit-level=high` flagged 10 GHSA DoS advisories (9 high, 1 moderate) in `cheerio@1.2.0` (`domutils`, `parse5`, `css-what`, `css-select`). Streaming SAX runs in $O(n)$ time / $O(1)$ stack depth with **0 vulnerabilities** and preserves our SSRF-hardened fetcher (`fetchWithSafeRedirects`). |
+| `open-graph-scraper-lite` | `3.0.0` / MIT | Yes | Yes | Yes | Yes | Rejected during CI security gate: bundles `cheerio@1.2.0` with 10 unpatched high/moderate DoS advisories on untrusted HTML. |
+| `open-graph-scraper` | `6.14.2` / MIT | Yes | Yes | Yes | Yes | Same `cheerio@1.2.0` advisories plus bundles `undici` network fetcher. |
 | `metascraper` | MIT | Yes | Yes | Yes | Yes | Strong rule-based chain, higher plugin count/dependency tree; overkill when combined with our domain-specific Reel/movie matcher. |
 | `unfurl.js` | MIT | Yes | Yes | Yes | No (URL only) | Cannot accept pre-fetched HTML — bypasses our per-hop DNS/IPv4/IPv6 SSRF guard. Rejected. |
 
@@ -49,7 +50,7 @@ Following the extraction hierarchy validated across `sharextract` v0.23 and `dea
    - Preserve `oembed.thumbnailUrl` (validated against `isAllowedThumbnailUrl`) for Vision fallback.
 3. **Tier 2 — 2-Pass Link-Preview User-Agent Retry (Zero Cookies, Zero Login Bypass):**
    - When Pass 1 returns empty/boilerplate HTML for Meta/TikTok/X hosts, retry once with a standard link-preview User-Agent (`WhatsApp/2.23.20.0`) so platforms return their public link-preview OG tags cleanly.
-4. **Tier 3 — Structured Metadata Parsing (`open-graph-scraper-lite` + JSON-LD + Hydration + oEmbed Discovery):**
+4. **Tier 3 — Structured Metadata Parsing (`htmlparser2` v12 streaming SAX + JSON-LD + Hydration + oEmbed Discovery):**
    - Parse OpenGraph (`og:*`), Twitter Cards (`twitter:*`), JSON-LD (`VideoObject`, `SocialMediaPosting`, `Movie`), TikTok public hydration JSON (`__UNIVERSAL_DATA_FOR_REHYDRATION__` / `SIGI_STATE`), and `<link rel="alternate" type="application/json+oembed">` discovery (strictly gated by `ALLOWED_OEMBED_HOSTS`).
 5. **Tier 4 — Gemini Multimodal Vision Fallback (Dual-Key `GEMINI_API_KEY_2` -> `GEMINI_API_KEY_1`):**
    - Triggered when text signals are missing **or weak/generic short-form filler** (e.g., hashtags/emojis only or `< 6` meaningful alpha chars).

@@ -14,7 +14,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { neon } from "@neondatabase/serverless";
-import ogs from "open-graph-scraper-lite";
+import { Parser } from "htmlparser2";
 import {
   ALLOWED_SHARE_HOSTS,
   classifySourcePlatform,
@@ -939,31 +939,73 @@ export function parseOpenGraphTags(html: string): ParsedOpenGraph {
 }
 
 /**
- * Extracts structured metadata using `open-graph-scraper-lite` (OpenGraph, Twitter Cards,
- * JSON-LD, HTML fallbacks) merged with our hardened regex/hydration/oEmbed-discovery parser.
+ * Extracts structured metadata using `htmlparser2` streaming SAX parsing (O(n) time, O(1) stack depth,
+ * zero `cheerio`/`parse5`/`css-select` DoS surface) merged with our hardened regex/hydration/oEmbed-discovery parser.
  * Never performs outbound network requests (preserving `fetchWithSafeRedirects` SSRF guards).
  */
 export async function extractStructuredMetadataFromHtml(html: string): Promise<ParsedOpenGraph> {
   const base = parseOpenGraphTags(html);
   if (!html || typeof html !== "string") return base;
   try {
-    const out = await ogs({
-      html: html.slice(0, MAX_HTML_BYTES),
-      jsonLDOptions: { throwOnJSONParseError: false, logOnJSONParseError: false },
-    });
-    if (!out.error && out.result) {
-      const r = out.result;
-      const ogsTitle = cleanMetaValue(String(r.ogTitle || r.twitterTitle || ""));
-      const ogsDesc = cleanMetaValue(String(r.ogDescription || r.twitterDescription || ""));
-      const ogsImgRaw = r.ogImage?.[0]?.url || r.twitterImage?.[0]?.url || "";
-      const ogsImg = typeof ogsImgRaw === "string" ? cleanMetaValue(ogsImgRaw) : "";
-      if (!base.title && ogsTitle && !isGenericBoilerplateTitle(ogsTitle)) base.title = ogsTitle;
-      if (!base.description && ogsDesc && !isGenericBoilerplateTitle(ogsDesc)) base.description = ogsDesc;
-      if (!base.image && ogsImg) base.image = ogsImg;
-      if (!base.url && r.ogUrl) base.url = cleanMetaValue(String(r.ogUrl));
-      if (!base.type && r.ogType) base.type = cleanMetaValue(String(r.ogType));
-      if (!base.siteName && r.ogSiteName) base.siteName = cleanMetaValue(String(r.ogSiteName));
-    }
+    const sliced = html.slice(0, MAX_HTML_BYTES);
+    let inTitle = false;
+    let titleBuf = "";
+    const metaFields: Partial<Record<"ogTitle" | "twTitle" | "ogDesc" | "twDesc" | "desc" | "ogImg" | "twImg" | "ogUrl" | "ogType" | "ogSiteName" | "oembedUrl", string>> = {};
+
+    const parser = new Parser(
+      {
+        onopentag(name, attribs) {
+          const tag = name.toLowerCase();
+          if (tag === "meta") {
+            const key = (attribs.property || attribs.name || "").trim().toLowerCase();
+            const content = cleanMetaValue(attribs.content || "");
+            if (!key || !content) return;
+            if (key === "og:title" && !metaFields.ogTitle) metaFields.ogTitle = content;
+            else if (key === "twitter:title" && !metaFields.twTitle) metaFields.twTitle = content;
+            else if (key === "og:description" && !metaFields.ogDesc) metaFields.ogDesc = content;
+            else if (key === "twitter:description" && !metaFields.twDesc) metaFields.twDesc = content;
+            else if (key === "description" && !metaFields.desc) metaFields.desc = content;
+            else if ((key === "og:image" || key === "og:image:secure_url") && !metaFields.ogImg) metaFields.ogImg = content;
+            else if (key === "twitter:image" && !metaFields.twImg) metaFields.twImg = content;
+            else if (key === "og:url" && !metaFields.ogUrl) metaFields.ogUrl = content;
+            else if (key === "og:type" && !metaFields.ogType) metaFields.ogType = content;
+            else if (key === "og:site_name" && !metaFields.ogSiteName) metaFields.ogSiteName = content;
+          } else if (tag === "title" && !titleBuf) {
+            inTitle = true;
+          } else if (tag === "link" && !metaFields.oembedUrl) {
+            const linkType = (attribs.type || "").toLowerCase();
+            const href = (attribs.href || "").trim();
+            if (linkType.includes("application/json+oembed") && href && isAllowedOEmbedUrl(href)) {
+              metaFields.oembedUrl = href;
+            }
+          }
+        },
+        ontext(text) {
+          if (inTitle && titleBuf.length < 300) {
+            titleBuf += text.slice(0, 300 - titleBuf.length);
+          }
+        },
+        onclosetag(name) {
+          if (name.toLowerCase() === "title") {
+            inTitle = false;
+          }
+        },
+      },
+      { decodeEntities: true }
+    );
+    parser.write(sliced);
+    parser.end();
+
+    const parsedTitle = cleanMetaValue(metaFields.ogTitle || metaFields.twTitle || titleBuf);
+    const parsedDesc = cleanMetaValue(metaFields.ogDesc || metaFields.twDesc || metaFields.desc || "");
+    const parsedImg = cleanMetaValue(metaFields.ogImg || metaFields.twImg || "");
+    if (!base.title && parsedTitle && !isGenericBoilerplateTitle(parsedTitle)) base.title = parsedTitle;
+    if (!base.description && parsedDesc && !isGenericBoilerplateTitle(parsedDesc)) base.description = parsedDesc;
+    if (!base.image && parsedImg) base.image = parsedImg;
+    if (!base.url && metaFields.ogUrl) base.url = metaFields.ogUrl;
+    if (!base.type && metaFields.ogType) base.type = metaFields.ogType;
+    if (!base.siteName && metaFields.ogSiteName) base.siteName = metaFields.ogSiteName;
+    if (!base.oembedDiscoveryUrl && metaFields.oembedUrl) base.oembedDiscoveryUrl = metaFields.oembedUrl;
   } catch {
     // Graceful fallback to `base` regex/JSON-LD parser
   }

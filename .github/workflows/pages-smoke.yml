@@ -187,7 +187,7 @@ jobs:
 
               page.goto(pages_url, wait_until="networkidle")
               assert page.locator("#ht-profile-gate").is_visible(), "Profile gate not visible"
-              assert "Who's watching?" in page.locator("#ht-gate-title").inner_text()
+              assert "Who's watching?" in page.locator("#ht-gate-title").inner_text().replace("\u2019", "'")
 
               # Primary profile starts open (zero default password hash); set a password, lock, and verify rejection
               page.locator("[data-set-pw-profile='primary']").click()

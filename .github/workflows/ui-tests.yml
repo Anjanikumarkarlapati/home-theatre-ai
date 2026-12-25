@@ -32,6 +32,7 @@ on:
       - "remote.html"
       - "voice-config.js"
       - "web/**"
+      - "package-lock.json"
       - "tests/test_nextjs_parity.py"
       - ".github/workflows/ui-tests.yml"
       - ".github/workflows/_python-tests.yml"

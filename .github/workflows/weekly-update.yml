@@ -128,6 +128,9 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          if [ -n "${DATABASE_URL:-}" ]; then
+            python -m pip install --quiet 'psycopg[binary]>=3.2'
+          fi
           python tools/daily_taste_picks.py
           python - <<'PY'
           import datetime, json, pathlib

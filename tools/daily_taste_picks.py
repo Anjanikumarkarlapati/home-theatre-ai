@@ -155,14 +155,41 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
                     (pid,),
                 )
                 for rank_idx, mid in enumerate(picks, start=1):
+                    mv = by_id.get(int(mid)) or {}
+                    title = str(mv.get("title") or f"Movie {mid}")[:200]
+                    media_type = "tv" if str(mv.get("media_type") or "movie").lower() == "tv" else "movie"
+                    score_val = round(max(0.0, 1.0 - rank_idx * 0.01), 4)
+                    match_pct = max(50, min(99, int(round(score_val * 100))))
                     cur.execute(
                         """
-                        INSERT INTO public.profile_recommendations (profile_id, surface, tmdb_id, rank, score, updated_at)
-                        VALUES (%s, 'home', %s, %s, %s, now())
+                        INSERT INTO public.profile_recommendations (
+                          profile_id, surface, tmdb_id, media_type, title,
+                          score, match_pct, reason, model_version, rank, is_stale, generated_at
+                        )
+                        VALUES (%s, 'home', %s, %s, %s, %s, %s, %s, %s, %s, false, now())
                         ON CONFLICT (profile_id, surface, tmdb_id)
-                        DO UPDATE SET rank = EXCLUDED.rank, score = EXCLUDED.score, updated_at = now()
+                        DO UPDATE SET
+                          media_type = EXCLUDED.media_type,
+                          title = EXCLUDED.title,
+                          score = EXCLUDED.score,
+                          match_pct = EXCLUDED.match_pct,
+                          reason = EXCLUDED.reason,
+                          model_version = EXCLUDED.model_version,
+                          rank = EXCLUDED.rank,
+                          is_stale = false,
+                          generated_at = now()
                         """,
-                        (pid, mid, rank_idx, round(1.0 - rank_idx * 0.01, 4)),
+                        (
+                            pid,
+                            mid,
+                            media_type,
+                            title,
+                            score_val,
+                            match_pct,
+                            "Daily taste pick (new OTT releases boosted)",
+                            "daily-cicd-v4",
+                            rank_idx,
+                        ),
                     )
                 updated_profiles += 1
             cur.execute(

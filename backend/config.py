@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -17,10 +18,21 @@ except ImportError:
         return False
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT_DIR / ".env", override=False)
 
-_LOCAL_DEV_FALLBACK_JWT_SECRET = "local-dev-only-insecure-ephemeral-secret-32b!"
+
+def load_runtime_dotenv() -> bool:
+    """Load root .env only during runtime execution (never during pytest or HT_DISABLE_DOTENV=1)."""
+    if os.getenv("HT_DISABLE_DOTENV", "").strip() == "1" or os.getenv("PYTEST_CURRENT_TEST"):
+        return False
+    if os.getenv("HT_ENV", "").strip().lower() == "test":
+        return False
+    return bool(load_dotenv(ROOT_DIR / ".env", override=False))
+
+
+load_runtime_dotenv()
+
 _MIN_JWT_SECRET_BYTES = 32
+_BANNED_PROD_JWT_SECRETS = frozenset({"local-dev-only-insecure-ephemeral-secret-32b!"})
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _TLS_DATABASE_MODES = frozenset({"require", "verify-ca", "verify-full"})
 
@@ -82,7 +94,7 @@ DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
 class Settings:
     database_url: str
     cors_origins: list[str]
-    env: str = "local"
+    env: str = "production"
     jwt_secret: str = ""
     cookie_secure: bool = False
     jwt_issuer: str = "home-theatre-ai"
@@ -103,24 +115,25 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         default_origins = ",".join(DEFAULT_CORS_ORIGINS)
-        env = os.getenv("HT_ENV", "local").strip().lower() or "local"
+        env = os.getenv("HT_ENV", "production").strip().lower() or "production"
+        is_dev = env in ("local", "test")
         raw_secret = os.getenv("HT_JWT_SECRET", "").strip()
 
-        if env != "local":
+        if not is_dev:
             if (
                 len(raw_secret.encode("utf-8")) < _MIN_JWT_SECRET_BYTES
-                or raw_secret == _LOCAL_DEV_FALLBACK_JWT_SECRET
+                or raw_secret in _BANNED_PROD_JWT_SECRETS
             ):
                 raise RuntimeError(
-                    "HT_JWT_SECRET must be a unique secret of at least 32 bytes when HT_ENV != 'local'."
+                    "HT_JWT_SECRET must be a unique secret of at least 32 bytes when HT_ENV != 'local'/'test'."
                 )
             jwt_secret = raw_secret
         else:
             if raw_secret and len(raw_secret.encode("utf-8")) < _MIN_JWT_SECRET_BYTES:
                 raise RuntimeError("HT_JWT_SECRET must be at least 32 bytes when set.")
-            jwt_secret = raw_secret or _LOCAL_DEV_FALLBACK_JWT_SECRET
+            jwt_secret = raw_secret or secrets.token_urlsafe(48)
 
-        cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(env != "local"))
+        cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(not is_dev))
         database_url = os.getenv("DATABASE_URL", "").strip()
         _validate_database_tls(database_url, env)
         origins: list[str] = []

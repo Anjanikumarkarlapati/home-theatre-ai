@@ -35,6 +35,7 @@ import {
   saveNeonProfileState,
   smartSearchCatalog,
   withBasePath,
+  type RemoteProfileState,
   type SmartSearchApiResponse,
 } from "@/lib/apiClient";
 import {
@@ -62,10 +63,16 @@ import {
 } from "@/lib/deviceProfile";
 import {
   applyWatchlistCrdtOp,
+  clearRatingTombstones,
+  clearWatchlistCrdt,
+  createWatchlistCrdt,
+  loadRatingTombstones,
   loadWatchlistCrdt,
   lwwValues,
   mergeRatingsWithHlc,
   mergeWatchlistCrdtStates,
+  reconcileWatchlistCrdtWithAuthoritativeRemote,
+  saveRatingTombstones,
   saveWatchlistCrdt,
   type WatchlistCrdtState,
 } from "@/lib/hlcSync";
@@ -75,13 +82,18 @@ import {
   getPlatformCapabilities,
 } from "@/lib/platformAdapter";
 import {
+  buildGoogleProfileId,
+  findOrCreateGoogleProfile,
   getNeonAuthSession,
   getNeonAuthToken,
   isNeonAuthConfigured,
   linkGuestProfileToGoogle,
+  normalizeGoogleEmail,
   PENDING_GUEST_TRANSFER_KEY,
+  setMemoryGoogleBridgeToken,
   signInWithGoogle,
   signOutNeonAuth,
+  type NeonAuthUser,
 } from "@/lib/neonAuth";
 import {
   buildNlgMovieContexts,
@@ -144,7 +156,11 @@ import {
   isTvBackKeyEvent,
   moveSpatialFocus,
 } from "@/lib/spatialNav";
-import { flushSyncQueue } from "@/lib/syncQueue";
+import {
+  createSingleFlightSaveQueue,
+  flushSyncQueue,
+  type SingleFlightSaveQueue,
+} from "@/lib/syncQueue";
 import {
   createInitialSyncState,
   loadSyncOptIn,
@@ -175,6 +191,40 @@ import {
 } from "@/lib/uiPreferences";
 
 const SHARE_HISTORY_PREFIX = "ht_share_history_v1_";
+const GOOGLE_DIRTY_KEY_PREFIX = "ht_google_dirty_v1_";
+
+function readGoogleDirtyFlag(profileId: string): boolean {
+  if (typeof window === "undefined" || !profileId) return false;
+  try {
+    return window.localStorage.getItem(`${GOOGLE_DIRTY_KEY_PREFIX}${profileId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setGoogleDirtyFlag(profileId: string, dirty: boolean): void {
+  if (typeof window === "undefined" || !profileId) return;
+  try {
+    const key = `${GOOGLE_DIRTY_KEY_PREFIX}${profileId}`;
+    if (dirty) window.localStorage.setItem(key, "1");
+    else window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function hasGuestSavedData(d: Profile["data"]): boolean {
+  return (
+    Object.keys(d.ratings || {}).length > 0 ||
+    (d.watchlist?.length || 0) > 0 ||
+    (d.watched?.length || 0) > 0 ||
+    (d.likes?.length || 0) > 0 ||
+    (d.dislikes?.length || 0) > 0 ||
+    (d.customItems?.length || 0) > 0 ||
+    (d.inProgress?.length || 0) > 0 ||
+    (d.pendingShares?.length || 0) > 0
+  );
+}
 
 function makeDeviceId(): string {
   if (typeof globalThis.crypto?.randomUUID === "function") {
@@ -226,6 +276,7 @@ export default function HomePage() {
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
+  const [pairMode, setPairMode] = useState<"voice" | "google-login">("voice");
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>(() => createInitialSyncState(false, 0));
   const [queuedImpressions, setQueuedImpressions] = useState<QueuedImpression[]>([]);
@@ -268,9 +319,20 @@ export default function HomePage() {
   const lastSavedStateSigRef = useRef<string>("");
   const googleTransferredRef = useRef<boolean>(false);
   const hasUnsavedGoogleMutationRef = useRef<boolean>(false);
+  const centralSaveQueueRef = useRef<SingleFlightSaveQueue<{
+    profile: Profile;
+    syncMode: "merge" | "authoritative";
+    onSaved?: (saved: RemoteProfileState) => void;
+  }> | null>(null);
+  const latestEnqueuedSigRef = useRef<string>("");
+  const latestMutatedSigRef = useRef<string>("");
+  const transferredWatchlistIdsRef = useRef<number[]>([]);
+  const profilesRef = useRef<Profile[]>([]);
+  const saveEpochRef = useRef<number>(0);
   const [googleAuthNeedsReconnect, setGoogleAuthNeedsReconnect] = useState(false);
   const deviceSyncIdRef = useRef<string>("");
   const watchlistCrdtRef = useRef<WatchlistCrdtState | null>(null);
+  const ratingTombstonesRef = useRef<Record<string, number>>({});
   const crossTabChannelRef = useRef<ReturnType<typeof createCrossTabSyncChannel> | null>(null);
 
   const platformCaps = useMemo(() => getPlatformCapabilities(), []);
@@ -286,6 +348,7 @@ export default function HomePage() {
     let unlocked: string | null = null;
     try {
       const loaded = loadProfiles();
+      profilesRef.current = loaded;
       setProfiles(loaded);
       unlocked = getUnlockedProfileId();
       if (unlocked && loaded.some((p) => p.id === unlocked)) {
@@ -299,7 +362,9 @@ export default function HomePage() {
       setTvOverride(loadTvOverrideMode());
       setSyncState(createInitialSyncState(loadSyncOptIn(), 0));
     } catch {
-      setProfiles([createDefaultPrimaryProfile()]);
+      const fallbackProfiles = [createDefaultPrimaryProfile()];
+      profilesRef.current = fallbackProfiles;
+      setProfiles(fallbackProfiles);
       setActiveProfileId(null);
       setUiPrefs(DEFAULT_UI_PREFERENCES);
       setTvOverride("auto");
@@ -344,12 +409,22 @@ export default function HomePage() {
           const linked = linkGuestProfileToGoogle(current, session.user, pendingTransferId);
           const { profile } = linked;
           googleTransferredRef.current = linked.copied;
+          if (linked.copied && pendingTransferId) {
+            setGoogleDirtyFlag(profile.id, true);
+            const sourceGuest = current.find((p) => p.id === pendingTransferId);
+            transferredWatchlistIdsRef.current = sourceGuest
+              ? [...(sourceGuest.data.watchlist || [])]
+              : [];
+          } else {
+            transferredWatchlistIdsRef.current = [];
+          }
           if (linked.isNew || linked.copied) {
             saveProfiles(linked.profiles);
+            profilesRef.current = linked.profiles;
             setProfiles(linked.profiles);
           }
           const unlockedProfile = unlocked ? current.find((p) => p.id === unlocked) : null;
-          if (!unlocked || (unlockedProfile && isGoogleProfile(unlockedProfile))) {
+          if (!unlocked || linked.copied || (unlockedProfile && isGoogleProfile(unlockedProfile))) {
             setUnlockedProfileId(profile.id);
             setActiveProfileId(profile.id);
           }
@@ -550,18 +625,11 @@ export default function HomePage() {
   const isGuest = useMemo(() => isGuestProfile(activeProfile), [activeProfile]);
 
   const guestMergeCandidate = useMemo(() => {
-    if (!activeProfile || isGuest) return null;
-    if (activeProfile.accountType !== "google" && !activeProfile.id.startsWith("google-")) {
-      return null;
-    }
+    if (!activeProfile || isGuest || !isGoogleProfile(activeProfile)) return null;
     return (
       profiles.find((p) => {
-        if (p.id === activeProfile.id || p.id.startsWith("google-")) return false;
-        const count =
-          Object.keys(p.data.ratings || {}).length +
-          (p.data.watchlist?.length || 0) +
-          (p.data.likes?.length || 0);
-        return count > 0;
+        if (p.id === activeProfile.id || isGoogleProfile(p)) return false;
+        return hasGuestSavedData(p.data);
       }) || null
     );
   }, [activeProfile, isGuest, profiles]);
@@ -606,7 +674,25 @@ export default function HomePage() {
     [activeProfile]
   );
 
+  const serializeCentralProfileState = useCallback((profile: Profile): string => {
+    const d = profile.data;
+    return JSON.stringify({
+      ratings: d.ratings || {},
+      ratingTs: d.ratingTs || {},
+      likes: d.likes || [],
+      dislikes: d.dislikes || [],
+      ignored: d.ignored || [],
+      watched: d.watched || [],
+      watchlist: d.watchlist || [],
+      inProgress: d.inProgress || [],
+      customItems: d.customItems || [],
+      pendingShares: d.pendingShares || [],
+      addons: d.addons || [],
+    });
+  }, []);
+
   const persistProfiles = useCallback((next: Profile[]) => {
+    profilesRef.current = next;
     setProfiles(next);
     saveProfiles(next);
   }, []);
@@ -616,18 +702,94 @@ export default function HomePage() {
     setActiveProfileId(profile.id);
   }, []);
 
+  const handleTvGoogleAuthenticated = useCallback(
+    ({
+      profileId,
+      user,
+      bridgeToken,
+    }: {
+      profileId: string;
+      user: NeonAuthUser;
+      bridgeToken: string;
+    }) => {
+      if (!setMemoryGoogleBridgeToken(bridgeToken)) {
+        showVoiceToast("Could not verify TV Google sign-in token. Please scan again.", 4000);
+        return;
+      }
+      const trimmedProfileId = profileId.trim();
+      const lowerProfileId = trimmedProfileId.toLowerCase();
+      const isEmailProfileId = Boolean(normalizeGoogleEmail(trimmedProfileId));
+      const canonicalEmail = isEmailProfileId ? lowerProfileId : user.email;
+      const canonicalUser: NeonAuthUser = {
+        ...user,
+        email: canonicalEmail,
+      };
+      const normalizedEmail = normalizeGoogleEmail(canonicalUser.email);
+      const legacySubId = buildGoogleProfileId(canonicalUser.id);
+      const resolvedId = isEmailProfileId
+        ? lowerProfileId
+        : buildGoogleProfileId(canonicalUser.id, canonicalUser.email);
+      const resolvedName = (
+        user.name && user.name.trim()
+          ? user.name.trim()
+          : (canonicalEmail || "Viewer").split("@")[0] || "Viewer"
+      ).slice(0, 32);
+
+      const prevProfiles = profilesRef.current;
+      const { profile } = findOrCreateGoogleProfile(prevProfiles, canonicalUser);
+      const normalizedProfile: Profile = {
+        ...profile,
+        id: resolvedId,
+      };
+      const matchIdx = prevProfiles.findIndex(
+        (p) =>
+          p.id === resolvedId ||
+          (Boolean(normalizedEmail) && normalizeGoogleEmail(p.email) === normalizedEmail) ||
+          p.id === legacySubId
+      );
+      const next =
+        matchIdx >= 0
+          ? prevProfiles.map((p, idx) => (idx === matchIdx ? normalizedProfile : p))
+          : [...prevProfiles, normalizedProfile];
+      saveProfiles(next);
+      profilesRef.current = next;
+      setProfiles(next);
+
+      saveEpochRef.current += 1;
+      centralSaveQueueRef.current?.clear();
+      latestEnqueuedSigRef.current = "";
+      latestMutatedSigRef.current = "";
+      watchlistCrdtRef.current = null;
+      ratingTombstonesRef.current = {};
+      transferredWatchlistIdsRef.current = [];
+      googleTransferredRef.current = false;
+      centralHydratedProfileRef.current = null;
+      hasUnsavedGoogleMutationRef.current = false;
+      lastSavedStateSigRef.current = "";
+      setGoogleAuthNeedsReconnect(false);
+      setUnlockedProfileId(resolvedId);
+      setActiveProfileId(resolvedId);
+      setPairOpen(false);
+      setPairMode("voice");
+      showVoiceToast(`Signed in as ${resolvedName} · Syncing your library`, 3800);
+    },
+    [showVoiceToast]
+  );
+
   const handleAddProfile = useCallback(
     (profile: Profile) => {
-      persistProfiles([...profiles, profile]);
+      persistProfiles([...profilesRef.current, profile]);
     },
-    [profiles, persistProfiles]
+    [persistProfiles]
   );
 
   const handleUpdateProfile = useCallback(
-    (nextProfile: Profile) => {
-      const existing = profiles.find((p) => p.id === nextProfile.id);
+    (nextProfile: Profile, opts?: { markDirty?: boolean }) => {
+      const markDirty = opts?.markDirty !== false;
+      const currentProfiles = profilesRef.current;
+      const existing = currentProfiles.find((p) => p.id === nextProfile.id);
       if (existing && isGoogleProfile(existing)) {
-        hasUnsavedGoogleMutationRef.current = true;
+        const prevSig = serializeCentralProfileState(existing);
         const locked: Profile = {
           ...nextProfile,
           id: existing.id,
@@ -636,12 +798,31 @@ export default function HomePage() {
           passwordHash: null,
           isPrimary: false,
         };
-        persistProfiles(profiles.map((p) => (p.id === existing.id ? locked : p)));
+        const nextSig = serializeCentralProfileState(locked);
+        if (markDirty) {
+          // Only mark dirty when synced central state actually changed (prevents sticky dirty flag on event-flush acks).
+          if (nextSig !== prevSig) {
+            latestMutatedSigRef.current = nextSig;
+            hasUnsavedGoogleMutationRef.current = true;
+            setGoogleDirtyFlag(existing.id, true);
+          }
+        } else if (!hasUnsavedGoogleMutationRef.current && !readGoogleDirtyFlag(existing.id)) {
+          // Cross-tab updates applied while clean must not trigger a competing authoritative PUT.
+          lastSavedStateSigRef.current = nextSig;
+          latestMutatedSigRef.current = nextSig;
+        }
+        if (activeProfileRef.current?.id === existing.id) {
+          activeProfileRef.current = locked;
+        }
+        persistProfiles(currentProfiles.map((p) => (p.id === existing.id ? locked : p)));
         return;
       }
-      persistProfiles(profiles.map((p) => (p.id === nextProfile.id ? nextProfile : p)));
+      if (activeProfileRef.current?.id === nextProfile.id) {
+        activeProfileRef.current = nextProfile;
+      }
+      persistProfiles(currentProfiles.map((p) => (p.id === nextProfile.id ? nextProfile : p)));
     },
-    [profiles, persistProfiles]
+    [persistProfiles, serializeCentralProfileState]
   );
 
   const handleMergeGuestHistory = useCallback(
@@ -664,13 +845,24 @@ export default function HomePage() {
   }, [activeProfile, isGuest, handleUpdateProfile]);
 
   const handleUpgradeToGoogle = useCallback(() => {
+    if (typeof window !== "undefined") {
+      try {
+        if (activeProfile && isGuestProfile(activeProfile) && hasGuestSavedData(activeProfile.data)) {
+          window.sessionStorage.setItem(PENDING_GUEST_TRANSFER_KEY, activeProfile.id);
+        } else {
+          window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
+        }
+      } catch {
+        // Session storage optional
+      }
+    }
     void signInWithGoogle().catch((err) => {
       showVoiceToast(
         err instanceof Error ? err.message : "Could not start Google sign-in.",
         3500
       );
     });
-  }, [showVoiceToast]);
+  }, [activeProfile, showVoiceToast]);
 
   const handleToggleSyncOptIn = useCallback(
     (enabled: boolean) => {
@@ -682,23 +874,6 @@ export default function HomePage() {
   );
 
   const storageMode = useMemo(() => getProfileStorageMode(activeProfile), [activeProfile]);
-
-  const serializeCentralProfileState = useCallback((profile: Profile): string => {
-    const d = profile.data;
-    return JSON.stringify({
-      ratings: d.ratings || {},
-      ratingTs: d.ratingTs || {},
-      likes: d.likes || [],
-      dislikes: d.dislikes || [],
-      ignored: d.ignored || [],
-      watched: d.watched || [],
-      watchlist: d.watchlist || [],
-      inProgress: d.inProgress || [],
-      customItems: d.customItems || [],
-      pendingShares: d.pendingShares || [],
-      addons: d.addons || [],
-    });
-  }, []);
 
   // Central Neon hydration for Google accounts vs strict device-local lock for Guest accounts
   useEffect(() => {
@@ -729,7 +904,8 @@ export default function HomePage() {
     if (centralHydratedProfileRef.current === activeProfile.id) return;
 
     let cancelled = false;
-    const profileSnapshot = activeProfile;
+    const profileSnapshot =
+      profilesRef.current.find((p) => p.id === activeProfile.id) || activeProfile;
 
     void (async () => {
       try {
@@ -740,7 +916,6 @@ export default function HomePage() {
         }
         if (!useExternalApi && !neonToken) {
           setGoogleAuthNeedsReconnect(true);
-          centralHydratedProfileRef.current = profileSnapshot.id;
           setSyncState((prev) =>
             transitionSyncMode(
               prev.optInEnabled ? prev : transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: true }),
@@ -786,53 +961,86 @@ export default function HomePage() {
           (profileSnapshot.data.pendingShares?.length || 0) > 0 ||
           (profileSnapshot.data.addons?.length || 0) > 0;
 
-        // Always merge remote + local state for Google accounts so updates, new builds,
-        // or switching devices NEVER silently wipe locally saved ratings, likes, or watchlist items.
         const remoteBase = applyRemoteProfileState(profileSnapshot, remote);
-        const mergedRatings = mergeRatingsWithHlc(
-          profileSnapshot.data.ratings || {},
-          profileSnapshot.data.ratingTs || {},
-          remoteBase.data.ratings || {},
-          remoteBase.data.ratingTs || {}
-        );
         const devId = deviceSyncIdRef.current || (deviceSyncIdRef.current = makeDeviceId());
         const localCrdt =
           watchlistCrdtRef.current ||
           loadWatchlistCrdt(profileSnapshot.id, profileSnapshot.data.watchlist || [], devId);
-        const remoteCrdt = loadWatchlistCrdt(
-          `remote_${profileSnapshot.id}`,
-          remoteBase.data.watchlist || [],
-          "neon_remote"
-        );
-        const mergedCrdt = mergeWatchlistCrdtStates(localCrdt, remoteCrdt, devId);
-        watchlistCrdtRef.current = mergedCrdt;
-        saveWatchlistCrdt(profileSnapshot.id, mergedCrdt);
-
-        const baseMerged = mergeProfileData(remoteBase.data, profileSnapshot.data);
-        const mergedWatchlistSet = new Set([
-          ...lwwValues(mergedCrdt.set),
-          ...(remoteBase.data.watchlist || []),
-          ...(baseMerged.watchlist || []),
-        ]);
-        const mergedData = {
-          ...baseMerged,
-          ratings: mergedRatings.ratings,
-          ratingTs: mergedRatings.ratingTs,
-          watchlist: Array.from(mergedWatchlistSet),
-        };
-        const mergedSig = serializeCentralProfileState({ ...profileSnapshot, data: mergedData });
-        const remoteSig = serializeCentralProfileState(remoteBase);
+        const localDirty =
+          hasUnsavedGoogleMutationRef.current || readGoogleDirtyFlag(profileSnapshot.id);
 
         let resolvedProfile: Profile;
-        if (googleTransferredRef.current || (!remoteHasData && localHasData) || (localHasData && mergedSig !== remoteSig)) {
-          const saved = await saveNeonProfileState(
-            canonicalRemoteId,
-            mergedData,
-            useExternalApi ? null : neonToken,
-            { syncMode: "merge" }
+        if (googleTransferredRef.current || (!remoteHasData && localHasData) || localDirty) {
+          // Merge remote + local only when this origin has an explicit guest transfer,
+          // Neon is still empty, or this origin has an unsaved local mutation.
+          const localTombs = {
+            ...loadRatingTombstones(profileSnapshot.id),
+            ...ratingTombstonesRef.current,
+          };
+          const mergedRatings = mergeRatingsWithHlc(
+            profileSnapshot.data.ratings || {},
+            profileSnapshot.data.ratingTs || {},
+            remoteBase.data.ratings || {},
+            remoteBase.data.ratingTs || {},
+            localTombs
           );
+          const remoteCrdt = createWatchlistCrdt(
+            remoteBase.data.watchlist || [],
+            "neon_remote",
+            0 // epoch-0 seed so local removal tombstones are never overwritten by Date.now()
+          );
+          let mergedCrdt = mergeWatchlistCrdtStates(localCrdt, remoteCrdt, devId);
+          if (googleTransferredRef.current && transferredWatchlistIdsRef.current.length > 0) {
+            for (const id of transferredWatchlistIdsRef.current) {
+              if (Number.isInteger(id) && id > 0) {
+                mergedCrdt = applyWatchlistCrdtOp(mergedCrdt, id, true, devId);
+              }
+            }
+          }
+          watchlistCrdtRef.current = mergedCrdt;
+          saveWatchlistCrdt(canonicalRemoteId, mergedCrdt);
+
+          const baseMerged = mergeProfileData(remoteBase.data, profileSnapshot.data);
+          const mergedWatchlistSet = new Set(lwwValues(mergedCrdt.set));
+          if (googleTransferredRef.current) {
+            for (const id of transferredWatchlistIdsRef.current) {
+              if (Number.isInteger(id) && id > 0) mergedWatchlistSet.add(id);
+            }
+          }
+          const mergedData = {
+            ...baseMerged,
+            ratings: mergedRatings.ratings,
+            ratingTs: mergedRatings.ratingTs,
+            watchlist: Array.from(mergedWatchlistSet),
+          };
+          const mergeTarget: Profile = {
+            ...profileSnapshot,
+            id: canonicalRemoteId,
+            email: canonicalRemoteId.includes("@") ? canonicalRemoteId : profileSnapshot.email,
+            accountType: "google",
+            passwordHash: null,
+            data: mergedData,
+          };
+          let saved: RemoteProfileState | null = null;
+          centralHydratedProfileRef.current = canonicalRemoteId;
+          latestEnqueuedSigRef.current = serializeCentralProfileState(mergeTarget);
+          await getCentralSaveQueue().enqueue({
+            profile: mergeTarget,
+            syncMode: "merge",
+            onSaved: (res) => {
+              saved = res;
+            },
+          });
           if (cancelled) return;
+          if (!saved) {
+            centralHydratedProfileRef.current = null;
+            return;
+          }
           googleTransferredRef.current = false;
+          transferredWatchlistIdsRef.current = [];
+          ratingTombstonesRef.current = {};
+          clearRatingTombstones(profileSnapshot.id);
+          clearRatingTombstones(canonicalRemoteId);
           resolvedProfile = applyRemoteProfileState(
             {
               ...profileSnapshot,
@@ -844,24 +1052,40 @@ export default function HomePage() {
             saved
           );
         } else {
+          // Clean load: treat Neon as authoritative so cleared ratings and removed
+          // watchlist items from other origins/tabs are never resurrected from local cache.
+          const reconciledCrdt = reconcileWatchlistCrdtWithAuthoritativeRemote(
+            localCrdt,
+            remoteBase.data.watchlist || [],
+            devId
+          );
+          watchlistCrdtRef.current = reconciledCrdt;
+          saveWatchlistCrdt(canonicalRemoteId, reconciledCrdt);
+          ratingTombstonesRef.current = {};
+          clearRatingTombstones(profileSnapshot.id);
+          clearRatingTombstones(canonicalRemoteId);
           resolvedProfile = {
             ...remoteBase,
             id: canonicalRemoteId,
             email: canonicalRemoteId.includes("@") ? canonicalRemoteId : remoteBase.email,
             accountType: "google",
             passwordHash: null,
-            data: mergedData,
           };
         }
 
         hasUnsavedGoogleMutationRef.current = false;
-        lastSavedStateSigRef.current = serializeCentralProfileState(resolvedProfile);
+        setGoogleDirtyFlag(profileSnapshot.id, false);
+        setGoogleDirtyFlag(resolvedProfile.id, false);
+        const resolvedSig = serializeCentralProfileState(resolvedProfile);
+        lastSavedStateSigRef.current = resolvedSig;
+        latestMutatedSigRef.current = resolvedSig;
         centralHydratedProfileRef.current = resolvedProfile.id;
-        setProfiles((prev) => {
-          const next = prev.map((p) => (p.id === profileSnapshot.id ? resolvedProfile : p));
-          saveProfiles(next);
-          return next;
-        });
+        const nextProfiles = profilesRef.current.map((p) =>
+          p.id === profileSnapshot.id ? resolvedProfile : p
+        );
+        saveProfiles(nextProfiles);
+        profilesRef.current = nextProfiles;
+        setProfiles(nextProfiles);
         if (resolvedProfile.id !== profileSnapshot.id) {
           setUnlockedProfileId(resolvedProfile.id);
           setActiveProfileId(resolvedProfile.id);
@@ -874,7 +1098,8 @@ export default function HomePage() {
         );
       } catch (err) {
         if (cancelled) return;
-        centralHydratedProfileRef.current = profileSnapshot.id;
+        // CRITICAL (C1): never mark profile hydrated on failed GET — otherwise the next local edit
+        // would send syncMode:"authoritative" and prune un-fetched server ratings/watchlist.
         setSyncState((prev) =>
           transitionSyncMode(
             prev.optInEnabled ? prev : transitionSyncMode(prev, { type: "OPT_IN_CHANGED", enabled: true }),
@@ -890,7 +1115,7 @@ export default function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, activeProfile, storageMode, deviceProfile.isTv, serializeCentralProfileState]);
+  }, [hydrated, activeProfile?.id, storageMode, deviceProfile.isTv, serializeCentralProfileState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cross-origin & multi-device auto-refresh: re-pull fresh Neon state on focus, visibilitychange,
   // online, and every 12s while visible. When clean (no unsaved local mutation), adopt remote state
@@ -910,72 +1135,124 @@ export default function HomePage() {
     const profileId = activeProfile.id;
     let cancelled = false;
     const refreshFromNeon = async (force = false) => {
-      if (cancelled || document.visibilityState === "hidden") return;
+      if (
+        cancelled ||
+        document.visibilityState === "hidden" ||
+        centralSaveQueueRef.current?.isBusy() ||
+        centralHydratedProfileRef.current !== profileId
+      ) {
+        return;
+      }
       const now = Date.now();
       if (!force && now - lastRemoteRefreshAtRef.current < 4000) return;
       lastRemoteRefreshAtRef.current = now;
       try {
         const useExternalApi = isApiBaseConfigured();
         const neonToken = useExternalApi ? null : await getNeonAuthToken();
-        if (cancelled) return;
+        if (cancelled || centralHydratedProfileRef.current !== profileId) return;
         if (!useExternalApi && !neonToken) {
           setGoogleAuthNeedsReconnect(true);
           return;
         }
         setGoogleAuthNeedsReconnect(false);
         const remote = await fetchNeonProfileState(profileId, neonToken);
-        if (cancelled) return;
+        if (
+          cancelled ||
+          centralSaveQueueRef.current?.isBusy() ||
+          centralHydratedProfileRef.current !== profileId
+        ) {
+          return;
+        }
         const canonicalRemoteId =
           typeof remote.profile_id === "string" && remote.profile_id.includes("@")
             ? remote.profile_id.trim().toLowerCase()
             : profileId;
-        setProfiles((prev) => {
-          const current = prev.find((p) => p.id === profileId);
-          if (!current) return prev;
-          const remoteBase = applyRemoteProfileState(
-            {
-              ...current,
-              id: canonicalRemoteId,
-              email: canonicalRemoteId.includes("@") ? canonicalRemoteId : current.email,
-              accountType: "google",
-              passwordHash: null,
-            },
-            remote
-          );
-          const nextProfile: Profile = hasUnsavedGoogleMutationRef.current
-            ? {
-                ...remoteBase,
-                data: {
-                  ...remoteBase.data,
-                  ...mergeRatingsWithHlc(
-                    current.data.ratings || {},
-                    current.data.ratingTs || {},
-                    remoteBase.data.ratings || {},
-                    remoteBase.data.ratingTs || {}
-                  ),
-                  watchlist: current.data.watchlist,
-                  watched: current.data.watched,
-                },
-              }
-            : remoteBase;
-          const prevSig = serializeCentralProfileState(current);
-          const nextSig = serializeCentralProfileState(nextProfile);
-          if (prevSig === nextSig && current.id === nextProfile.id) return prev;
-          if (!hasUnsavedGoogleMutationRef.current) {
-            lastSavedStateSigRef.current = nextSig;
+        const currentProfiles = profilesRef.current;
+        const current = currentProfiles.find((p) => p.id === profileId);
+        if (!current) return;
+
+        const remoteBase = applyRemoteProfileState(
+          {
+            ...current,
+            id: canonicalRemoteId,
+            email: canonicalRemoteId.includes("@") ? canonicalRemoteId : current.email,
+            accountType: "google",
+            passwordHash: null,
+          },
+          remote
+        );
+        const isDirty =
+          hasUnsavedGoogleMutationRef.current || readGoogleDirtyFlag(current.id);
+        const devId = deviceSyncIdRef.current || (deviceSyncIdRef.current = makeDeviceId());
+        const localCrdt =
+          watchlistCrdtRef.current ||
+          loadWatchlistCrdt(current.id, current.data.watchlist || [], devId);
+        let nextProfile: Profile;
+        if (isDirty) {
+          if (canonicalRemoteId !== profileId) {
+            setGoogleDirtyFlag(canonicalRemoteId, true);
+            setGoogleDirtyFlag(profileId, false);
           }
-          const next = prev.map((p) => (p.id === profileId ? nextProfile : p));
-          saveProfiles(next);
-          return next;
-        });
+          const remoteCrdt = createWatchlistCrdt(
+            remoteBase.data.watchlist || [],
+            "neon_remote",
+            0
+          );
+          const mergedCrdt = mergeWatchlistCrdtStates(localCrdt, remoteCrdt, devId);
+          watchlistCrdtRef.current = mergedCrdt;
+          saveWatchlistCrdt(canonicalRemoteId, mergedCrdt);
+          const mergedRatings = mergeRatingsWithHlc(
+            current.data.ratings || {},
+            current.data.ratingTs || {},
+            remoteBase.data.ratings || {},
+            remoteBase.data.ratingTs || {},
+            ratingTombstonesRef.current
+          );
+          nextProfile = {
+            ...remoteBase,
+            data: {
+              ...current.data,
+              ratings: mergedRatings.ratings,
+              ratingTs: mergedRatings.ratingTs,
+              watchlist: lwwValues(mergedCrdt.set),
+            },
+          };
+        } else {
+          const reconciledCrdt = reconcileWatchlistCrdtWithAuthoritativeRemote(
+            localCrdt,
+            remoteBase.data.watchlist || [],
+            devId
+          );
+          if (reconciledCrdt !== localCrdt || !watchlistCrdtRef.current) {
+            watchlistCrdtRef.current = reconciledCrdt;
+            saveWatchlistCrdt(canonicalRemoteId, reconciledCrdt);
+          }
+          ratingTombstonesRef.current = {};
+          clearRatingTombstones(canonicalRemoteId);
+          nextProfile = remoteBase;
+        }
+        const prevSig = serializeCentralProfileState(current);
+        const nextSig = serializeCentralProfileState(nextProfile);
+        if (prevSig !== nextSig || current.id !== nextProfile.id) {
+          if (!isDirty) {
+            lastSavedStateSigRef.current = nextSig;
+            latestMutatedSigRef.current = nextSig;
+          }
+          const nextProfiles = currentProfiles.map((p) => (p.id === profileId ? nextProfile : p));
+          saveProfiles(nextProfiles);
+          profilesRef.current = nextProfiles;
+          setProfiles(nextProfiles);
+        }
         if (canonicalRemoteId !== profileId) {
           centralHydratedProfileRef.current = canonicalRemoteId;
           setUnlockedProfileId(canonicalRemoteId);
           setActiveProfileId(canonicalRemoteId);
         }
-        setSyncState((prev) =>
-          transitionSyncMode(prev, { type: "SYNC_SUCCEEDED", syncedAt: Date.now() })
-        );
+        if (!isDirty) {
+          setSyncState((prev) =>
+            transitionSyncMode(prev, { type: "SYNC_SUCCEEDED", syncedAt: Date.now() })
+          );
+        }
       } catch {
         // Silent background refresh failure; manual/next mutation retries normally
       }
@@ -1000,6 +1277,83 @@ export default function HomePage() {
     };
   }, [hydrated, activeProfile?.id, storageMode, serializeCentralProfileState]);
 
+  // Serialized single-flight Neon save queue so slow PUT #1 can never overwrite newer PUT #2.
+  const getCentralSaveQueue = useCallback(() => {
+    if (!centralSaveQueueRef.current) {
+      centralSaveQueueRef.current = createSingleFlightSaveQueue<{
+        profile: Profile;
+        syncMode: "merge" | "authoritative";
+        onSaved?: (saved: RemoteProfileState) => void;
+      }>(async ({ profile: target, syncMode, onSaved }) => {
+        const epoch = saveEpochRef.current;
+        if (centralHydratedProfileRef.current !== target.id) return;
+        const targetSig = serializeCentralProfileState(target);
+        try {
+          const useExternalApi = isApiBaseConfigured();
+          const neonToken = useExternalApi ? null : await getNeonAuthToken();
+          if (epoch !== saveEpochRef.current || centralHydratedProfileRef.current !== target.id) {
+            return;
+          }
+          if (!useExternalApi && !neonToken) {
+            setGoogleAuthNeedsReconnect(true);
+            setSyncState((prev) =>
+              transitionSyncMode(prev, {
+                type: "SYNC_FAILED",
+                error: "Google session expired or blocked on this site — reconnect Google to sync",
+              })
+            );
+            return;
+          }
+          setGoogleAuthNeedsReconnect(false);
+          const saved = await saveNeonProfileState(target.id, target.data, neonToken, {
+            syncMode,
+          });
+          if (epoch !== saveEpochRef.current || centralHydratedProfileRef.current !== target.id) {
+            return;
+          }
+          onSaved?.(saved);
+          lastSavedStateSigRef.current = targetSig;
+          if (
+            syncMode === "authoritative" &&
+            latestEnqueuedSigRef.current === targetSig &&
+            latestMutatedSigRef.current === targetSig
+          ) {
+            hasUnsavedGoogleMutationRef.current = false;
+            setGoogleDirtyFlag(target.id, false);
+            ratingTombstonesRef.current = {};
+            clearRatingTombstones(target.id);
+          }
+          setSyncState((prev) =>
+            transitionSyncMode(prev, {
+              type: "SYNC_SUCCEEDED",
+              syncedAt: Date.now(),
+            })
+          );
+        } catch (err) {
+          if (epoch !== saveEpochRef.current) return;
+          setSyncState((prev) =>
+            transitionSyncMode(prev, {
+              type: "SYNC_FAILED",
+              error: err instanceof Error ? err.message : "Failed to save state to Neon",
+            })
+          );
+        }
+      });
+    }
+    return centralSaveQueueRef.current;
+  }, [serializeCentralProfileState]);
+
+  const enqueueCentralProfileSave = useCallback(
+    async (profile: Profile) => {
+      if (!isGoogleProfile(profile)) return;
+      if (!isApiBaseConfigured() && !isNeonAuthConfigured()) return;
+      if (centralHydratedProfileRef.current !== profile.id) return;
+      latestEnqueuedSigRef.current = serializeCentralProfileState(profile);
+      await getCentralSaveQueue().enqueue({ profile, syncMode: "authoritative" });
+    },
+    [getCentralSaveQueue, serializeCentralProfileState]
+  );
+
   // Debounced central Neon authoritative persistence for Google accounts (never fires for Guests)
   useEffect(() => {
     if (
@@ -1014,54 +1368,17 @@ export default function HomePage() {
     }
 
     const nextSig = serializeCentralProfileState(activeProfile);
-    if (nextSig === lastSavedStateSigRef.current) return;
+    if (!centralSaveQueueRef.current?.isBusy() && nextSig === lastSavedStateSigRef.current) return;
 
-    let cancelled = false;
     const targetProfile = activeProfile;
-    const timer = setTimeout(async () => {
-      try {
-        const useExternalApi = isApiBaseConfigured();
-        const neonToken = useExternalApi ? null : await getNeonAuthToken();
-        if (cancelled) return;
-        if (!useExternalApi && !neonToken) {
-          setGoogleAuthNeedsReconnect(true);
-          setSyncState((prev) =>
-            transitionSyncMode(prev, {
-              type: "SYNC_FAILED",
-              error: "Google session expired or blocked on this site — reconnect Google to sync",
-            })
-          );
-          return;
-        }
-        setGoogleAuthNeedsReconnect(false);
-        await saveNeonProfileState(targetProfile.id, targetProfile.data, neonToken, {
-          syncMode: "authoritative",
-        });
-        if (cancelled) return;
-        hasUnsavedGoogleMutationRef.current = false;
-        lastSavedStateSigRef.current = nextSig;
-        setSyncState((prev) =>
-          transitionSyncMode(prev, {
-            type: "SYNC_SUCCEEDED",
-            syncedAt: Date.now(),
-          })
-        );
-      } catch (err) {
-        if (cancelled) return;
-        setSyncState((prev) =>
-          transitionSyncMode(prev, {
-            type: "SYNC_FAILED",
-            error: err instanceof Error ? err.message : "Failed to save state to Neon",
-          })
-        );
-      }
-    }, 250);
+    const timer = setTimeout(() => {
+      void enqueueCentralProfileSave(targetProfile);
+    }, 350);
 
     return () => {
-      cancelled = true;
       clearTimeout(timer);
     };
-  }, [hydrated, activeProfile, storageMode, serializeCentralProfileState]);
+  }, [hydrated, activeProfile, storageMode, serializeCentralProfileState, enqueueCentralProfileSave]);
 
   // Opt-in idempotent sync flush (strictly disabled for device-local Guests)
   useEffect(() => {
@@ -1131,13 +1448,52 @@ export default function HomePage() {
     void logoutSession();
     void signOutNeonAuth();
     clearGoogleOfflineCache();
+    for (const p of profilesRef.current) {
+      if (isGoogleProfile(p)) {
+        setGoogleDirtyFlag(p.id, false);
+        clearWatchlistCrdt(p.id);
+        clearRatingTombstones(p.id);
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.removeItem(`${SHARE_HISTORY_PREFIX}${p.id}`);
+          } catch {
+            // ignore storage errors
+          }
+        }
+      }
+    }
+    if (activeProfileRef.current?.id) {
+      setGoogleDirtyFlag(activeProfileRef.current.id, false);
+      if (isGoogleProfile(activeProfileRef.current)) {
+        clearWatchlistCrdt(activeProfileRef.current.id);
+        clearRatingTombstones(activeProfileRef.current.id);
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.removeItem(`${SHARE_HISTORY_PREFIX}${activeProfileRef.current.id}`);
+          } catch {
+            // ignore storage errors
+          }
+        }
+      }
+    }
+    saveEpochRef.current += 1;
+    centralSaveQueueRef.current?.clear();
+    latestEnqueuedSigRef.current = "";
+    latestMutatedSigRef.current = "";
+    transferredWatchlistIdsRef.current = [];
     centralHydratedProfileRef.current = null;
     lastSavedStateSigRef.current = "";
+    hasUnsavedGoogleMutationRef.current = false;
+    watchlistCrdtRef.current = null;
+    ratingTombstonesRef.current = {};
+    lastRemoteRefreshAtRef.current = 0;
     googleTransferredRef.current = false;
-    setProfiles((prev) => {
-      const localOnly = prev.filter((p) => !isGoogleProfile(p));
-      return localOnly.length > 0 ? localOnly : [createDefaultPrimaryProfile()];
-    });
+    setGoogleAuthNeedsReconnect(false);
+    setQueuedImpressions([]);
+    const localOnly = profilesRef.current.filter((p) => !isGoogleProfile(p));
+    const nextProfiles = localOnly.length > 0 ? localOnly : [createDefaultPrimaryProfile()];
+    profilesRef.current = nextProfiles;
+    setProfiles(nextProfiles);
     setUnlockedProfileId(null);
     setActiveProfileId(null);
     setSelectedMovie(null);
@@ -1155,7 +1511,17 @@ export default function HomePage() {
   const handleRate = useCallback(
     (movie: Movie, stars: number) => {
       if (!activeProfile) return;
-      const updated = updateProfileRating(activeProfile, movie.id, stars);
+      const nowMs = Date.now();
+      const updated = updateProfileRating(activeProfile, movie.id, stars, nowMs);
+      const key = String(movie.id);
+      const nextTombs = { ...ratingTombstonesRef.current };
+      if (stars >= 1 && stars <= 5) {
+        delete nextTombs[key];
+      } else {
+        nextTombs[key] = nowMs;
+      }
+      ratingTombstonesRef.current = nextTombs;
+      saveRatingTombstones(activeProfile.id, nextTombs);
       handleUpdateProfile(updated);
       crossTabChannelRef.current?.post({
         profileId: activeProfile.id,
@@ -1163,19 +1529,30 @@ export default function HomePage() {
         payload: {
           ratings: updated.data.ratings,
           ratingTs: updated.data.ratingTs,
+          ratingTombstones: nextTombs,
         },
-        ts: Date.now(),
+        ts: nowMs,
       });
+      if (stars >= 1 && stars <= 5) {
+        showVoiceToast(`Rated "${movie.title}" ${Math.round(stars)}★`, 2400);
+      } else {
+        showVoiceToast(`Cleared rating for "${movie.title}"`, 2400);
+      }
     },
-    [activeProfile, handleUpdateProfile]
+    [activeProfile, handleUpdateProfile, showVoiceToast]
   );
 
   const handleToggleWatched = useCallback(
     (movie: Movie) => {
       if (!activeProfile) return;
+      const willBeWatched = !activeProfile.data.watched.includes(movie.id);
       handleUpdateProfile(toggleProfileListId(activeProfile, "watched", movie.id));
+      showVoiceToast(
+        willBeWatched ? "Marked as watched" : "Removed from watched",
+        2400
+      );
     },
-    [activeProfile, handleUpdateProfile]
+    [activeProfile, handleUpdateProfile, showVoiceToast]
   );
 
   const recordWatchlistHlcAndBroadcast = useCallback(
@@ -1219,30 +1596,9 @@ export default function HomePage() {
 
   const flushGoogleProfileStateNow = useCallback(
     async (profile: Profile) => {
-      if (!isGoogleProfile(profile)) return;
-      if (!isApiBaseConfigured() && !isNeonAuthConfigured()) return;
-      try {
-        const useExternalApi = isApiBaseConfigured();
-        const neonToken = useExternalApi ? null : await getNeonAuthToken();
-        if (!useExternalApi && !neonToken) return;
-        await saveNeonProfileState(profile.id, profile.data, neonToken);
-        lastSavedStateSigRef.current = serializeCentralProfileState(profile);
-        setSyncState((prev) =>
-          transitionSyncMode(prev, {
-            type: "SYNC_SUCCEEDED",
-            syncedAt: Date.now(),
-          })
-        );
-      } catch (err) {
-        setSyncState((prev) =>
-          transitionSyncMode(prev, {
-            type: "SYNC_FAILED",
-            error: err instanceof Error ? err.message : "Failed to save state to Neon",
-          })
-        );
-      }
+      await enqueueCentralProfileSave(profile);
     },
-    [serializeCentralProfileState]
+    [enqueueCentralProfileSave]
   );
 
   // Hydrate per-profile HLC watchlist CRDT & local share history
@@ -1254,6 +1610,7 @@ export default function HomePage() {
       activeProfile.data.watchlist || [],
       devId
     );
+    ratingTombstonesRef.current = loadRatingTombstones(activeProfile.id);
     if (typeof window !== "undefined") {
       try {
         const raw = window.localStorage.getItem(`${SHARE_HISTORY_PREFIX}${activeProfile.id}`);
@@ -1286,30 +1643,57 @@ export default function HomePage() {
         const merged = mergeWatchlistCrdtStates(local, incoming, devId);
         watchlistCrdtRef.current = merged;
         saveWatchlistCrdt(current.id, merged);
-        const nextWatchlist = lwwValues(merged.set);
-        handleUpdateProfileRef.current({
-          ...current,
-          data: { ...current.data, watchlist: nextWatchlist },
-        });
+        const nextWatchlistSet = new Set(lwwValues(merged.set));
+        // Preserve pre-CRDT items unknown to both addSet and removeSet.
+        for (const id of current.data.watchlist || []) {
+          const key = String(id);
+          if (!(key in merged.set.addSet) && !(key in merged.set.removeSet)) {
+            nextWatchlistSet.add(id);
+          }
+        }
+        handleUpdateProfileRef.current(
+          {
+            ...current,
+            data: { ...current.data, watchlist: Array.from(nextWatchlistSet) },
+          },
+          { markDirty: false }
+        );
       } else if (msg.type === "ratings_updated" && msg.payload && typeof msg.payload === "object") {
         const incoming = msg.payload as {
           ratings?: Record<string, number>;
           ratingTs?: Record<string, number>;
+          ratingTombstones?: Record<string, number>;
         };
+        const mergedTombs: Record<string, number> = { ...ratingTombstonesRef.current };
+        if (incoming.ratingTombstones && typeof incoming.ratingTombstones === "object") {
+          for (const [k, v] of Object.entries(incoming.ratingTombstones)) {
+            const ts = Number(v);
+            if (/^\d+$/.test(k) && Number.isFinite(ts) && ts > (mergedTombs[k] || 0)) {
+              mergedTombs[k] = ts;
+            }
+          }
+          ratingTombstonesRef.current = mergedTombs;
+          saveRatingTombstones(current.id, mergedTombs);
+        }
         const mergedRatings = mergeRatingsWithHlc(
           current.data.ratings || {},
           current.data.ratingTs || {},
           incoming.ratings || {},
-          incoming.ratingTs || {}
+          incoming.ratingTs || {},
+          ratingTombstonesRef.current,
+          incoming.ratingTombstones
         );
-        handleUpdateProfileRef.current({
-          ...current,
-          data: {
-            ...current.data,
-            ratings: mergedRatings.ratings,
-            ratingTs: mergedRatings.ratingTs,
+        handleUpdateProfileRef.current(
+          {
+            ...current,
+            data: {
+              ...current.data,
+              ratings: mergedRatings.ratings,
+              ratingTs: mergedRatings.ratingTs,
+            },
           },
-        });
+          { markDirty: false }
+        );
       }
     });
     crossTabChannelRef.current = ch;
@@ -1326,8 +1710,14 @@ export default function HomePage() {
       const updated = toggleProfileListId(activeProfile, "watchlist", movie.id);
       handleUpdateProfile(updated);
       recordWatchlistHlcAndBroadcast(activeProfile, movie.id, willBePresent);
+      showVoiceToast(
+        willBePresent
+          ? `Added "${movie.title}" to My List`
+          : `Removed "${movie.title}" from My List`,
+        2400
+      );
     },
-    [activeProfile, handleUpdateProfile, recordWatchlistHlcAndBroadcast]
+    [activeProfile, handleUpdateProfile, recordWatchlistHlcAndBroadcast, showVoiceToast]
   );
 
   const handleToggleDislike = useCallback(
@@ -1453,9 +1843,11 @@ export default function HomePage() {
 
         // applied.kind === "added": update My List + history + sync immediately
         const nowTs = Date.now();
-        const { movie, confidence, profile: updatedProfile } = applied;
+        const { movie, confidence, profile: updatedProfile, alreadyInWatchlist } = applied;
         handleUpdateProfileRef.current(updatedProfile);
-        recordWatchlistHlcAndBroadcast(updatedProfile, movie.id, true);
+        if (!alreadyInWatchlist) {
+          recordWatchlistHlcAndBroadcast(updatedProfile, movie.id, true);
+        }
         persistShareHistoryEntry(current.id, {
           url: validated.url,
           sourceHost: validated.sourceHost,
@@ -1471,13 +1863,17 @@ export default function HomePage() {
         setShareNoteInput("");
         setShareConfirm(null);
         setPendingShareConfirmId(null);
-        setUndoDismiss({
-          movie,
-          kind: "share_add",
-          note: `Added "${movie.title}" from ${validated.sourceHost}${guestTag}`,
-        });
-        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-        undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
+        if (alreadyInWatchlist) {
+          showVoiceToast(`"${movie.title}" is already in My List`, 4000);
+        } else {
+          setUndoDismiss({
+            movie,
+            kind: "share_add",
+            note: `Added "${movie.title}" from ${validated.sourceHost}${guestTag}`,
+          });
+          if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 6000);
+        }
       } finally {
         setShareBusy(false);
       }
@@ -1693,6 +2089,7 @@ export default function HomePage() {
   }, [handleProcessSocialShare, showVoiceToast]);
 
   const resetFilters = useCallback(() => {
+    setActiveLang("te");
     setActiveMood("ALL");
     setActivePlatform("ALL");
     setSearchQuery("");
@@ -1727,6 +2124,7 @@ export default function HomePage() {
   // Device-aware Apple TV Voice Search (Gemini Mic + Browser fallback -> Phone Remote on Smart TV)
   const handleTriggerVoice = useCallback(() => {
     if (deviceProfile.voiceMode === "phone_remote") {
+      setPairMode("voice");
       setPairOpen(true);
       return;
     }
@@ -1813,6 +2211,7 @@ export default function HomePage() {
   // 4-Direction Spatial D-pad Nav, `/` Search Shortcut, `1-9` TV Mood Jump, & Multi-Vendor Smart Back
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!activeProfile || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const isTextField =
         Boolean(target) &&
@@ -1907,7 +2306,10 @@ export default function HomePage() {
         const onRailCard =
           activeEl?.dataset.focusGroup === "rail" || activeEl?.dataset.railItem === "true";
         if (deviceProfile.isTv || onRailCard) {
-          const moved = moveSpatialFocus(action.type, { memory: railMemoryRef.current });
+          const moved = moveSpatialFocus(action.type, {
+            memory: railMemoryRef.current,
+            strictAxis: deviceProfile.isTv,
+          });
           if (moved) {
             e.preventDefault();
           }
@@ -1917,6 +2319,7 @@ export default function HomePage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activeProfile,
     selectedMovie,
     plusOpen,
     pairOpen,
@@ -2486,12 +2889,25 @@ export default function HomePage() {
           onAddProfile={handleAddProfile}
           onUpdateProfile={handleUpdateProfile}
           onSelectPrimaryLang={(lang) => setActiveLang(lang)}
-          onOpenTvCode={() => setPairOpen(true)}
+          onOpenTvCode={() => {
+            setPairMode("voice");
+            setPairOpen(true);
+          }}
+          onOpenGoogleQr={() => {
+            setPairMode("google-login");
+            setPairOpen(true);
+          }}
+          suspended={pairOpen}
         />
         <PairPhoneModal
           open={pairOpen}
           isTv={deviceProfile.isTv}
-          onClose={() => setPairOpen(false)}
+          mode={pairMode}
+          onGoogleAuthenticated={handleTvGoogleAuthenticated}
+          onClose={() => {
+            setPairOpen(false);
+            setPairMode("voice");
+          }}
         />
       </>
     );
@@ -3459,7 +3875,7 @@ export default function HomePage() {
           id="ht-voice-toast"
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-white/25 bg-[#181818] px-4 py-2.5 text-xs font-medium text-white shadow-xl md:bottom-6"
+          className="fixed bottom-20 left-1/2 z-[60] flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-white/25 bg-[#181818] px-4 py-2.5 text-xs font-medium text-white shadow-xl md:bottom-6"
         >
           <span>{voiceToast}</span>
           {isListeningVoice && (
@@ -3479,7 +3895,7 @@ export default function HomePage() {
           id="ht-undo-toast"
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-white/20 bg-[#181818] px-4 py-2.5 text-xs text-white shadow-xl md:bottom-6"
+          className="fixed bottom-20 left-1/2 z-[60] flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-white/20 bg-[#181818] px-4 py-2.5 text-xs text-white shadow-xl md:bottom-6"
         >
           <span>
             {undoDismiss.note || `Hidden “${undoDismiss.movie.title}”`}
@@ -3718,7 +4134,12 @@ export default function HomePage() {
       <PairPhoneModal
         open={pairOpen}
         isTv={deviceProfile.isTv}
-        onClose={() => setPairOpen(false)}
+        mode={pairMode}
+        onGoogleAuthenticated={handleTvGoogleAuthenticated}
+        onClose={() => {
+          setPairOpen(false);
+          setPairMode("voice");
+        }}
       />
 
       {!isGuest && (

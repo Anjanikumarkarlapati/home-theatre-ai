@@ -127,20 +127,44 @@ export interface WatchlistCrdtState {
 }
 
 const HLC_STORAGE_PREFIX = "ht_hlc_watchlist_v1_";
+const RATING_TOMBSTONE_PREFIX = "ht_hlc_rating_tomb_v1_";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function createWatchlistCrdt(
+  seedIds: number[],
+  deviceId: string,
+  seedNowMs = Date.now()
+): WatchlistCrdtState {
+  const set = createLwwSet(seedIds, deviceId, seedNowMs);
+  let clock: HlcTimestamp | null = null;
+  for (const ts of [...Object.values(set.addSet), ...Object.values(set.removeSet)]) {
+    if (!clock || compareHlc(ts, clock) > 0) clock = ts;
+  }
+  return { set, clock };
+}
 
 export function loadWatchlistCrdt(
   profileId: string,
   seedIds: number[],
-  deviceId: string
+  deviceId: string,
+  seedNowMs?: number
 ): WatchlistCrdtState {
   if (typeof window !== "undefined") {
     try {
       const raw = window.localStorage.getItem(`${HLC_STORAGE_PREFIX}${profileId}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<WatchlistCrdtState>;
-        if (parsed && parsed.set && parsed.set.addSet && parsed.set.removeSet) {
+        if (
+          isPlainObject(parsed) &&
+          isPlainObject(parsed.set) &&
+          isPlainObject(parsed.set.addSet) &&
+          isPlainObject(parsed.set.removeSet)
+        ) {
           return {
-            set: parsed.set,
+            set: parsed.set as unknown as LwwElementSet,
             clock: parsed.clock || null,
           };
         }
@@ -149,10 +173,7 @@ export function loadWatchlistCrdt(
       // Fall back to fresh CRDT seeded from current watchlist
     }
   }
-  const set = createLwwSet(seedIds, deviceId);
-  const entries = Object.values(set.addSet);
-  const clock = entries.length > 0 ? entries[entries.length - 1] : null;
-  return { set, clock };
+  return createWatchlistCrdt(seedIds, deviceId, seedNowMs ?? Date.now());
 }
 
 export function saveWatchlistCrdt(profileId: string, state: WatchlistCrdtState): void {
@@ -161,6 +182,58 @@ export function saveWatchlistCrdt(profileId: string, state: WatchlistCrdtState):
     window.localStorage.setItem(`${HLC_STORAGE_PREFIX}${profileId}`, JSON.stringify(state));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+export function clearWatchlistCrdt(profileId: string): void {
+  if (typeof window === "undefined" || !profileId) return;
+  try {
+    window.localStorage.removeItem(`${HLC_STORAGE_PREFIX}${profileId}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadRatingTombstones(profileId: string): Record<string, number> {
+  if (typeof window === "undefined" || !profileId) return {};
+  try {
+    const raw = window.localStorage.getItem(`${RATING_TOMBSTONE_PREFIX}${profileId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isPlainObject(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const ts = Number(v);
+      if (/^\d+$/.test(k) && Number.isFinite(ts) && ts > 0) {
+        out[k] = ts;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRatingTombstones(profileId: string, tombstones: Record<string, number>): void {
+  if (typeof window === "undefined" || !profileId) return;
+  try {
+    const key = `${RATING_TOMBSTONE_PREFIX}${profileId}`;
+    if (Object.keys(tombstones).length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(tombstones));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearRatingTombstones(profileId: string): void {
+  if (typeof window === "undefined" || !profileId) return;
+  try {
+    window.localStorage.removeItem(`${RATING_TOMBSTONE_PREFIX}${profileId}`);
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -191,14 +264,38 @@ export function mergeWatchlistCrdtStates(
   return { set: mergedSet, clock: nextClock };
 }
 
+export function reconcileWatchlistCrdtWithAuthoritativeRemote(
+  local: WatchlistCrdtState,
+  remoteIds: number[],
+  deviceId: string,
+  nowMs = Date.now()
+): WatchlistCrdtState {
+  const remoteSet = new Set(remoteIds.filter((id) => Number.isInteger(id) && id > 0));
+  let next = local;
+  for (const id of lwwValues(local.set)) {
+    if (!remoteSet.has(id)) {
+      next = applyWatchlistCrdtOp(next, id, false, deviceId, nowMs);
+    }
+  }
+  const presentAfterRemoves = new Set(lwwValues(next.set));
+  for (const id of Array.from(remoteSet).sort((a, b) => a - b)) {
+    if (!presentAfterRemoves.has(id)) {
+      next = applyWatchlistCrdtOp(next, id, true, deviceId, nowMs);
+    }
+  }
+  return next;
+}
+
 /**
- * Conflict-free LWW per-movie rating merge using per-item timestamps.
+ * Conflict-free LWW per-movie rating merge using per-item timestamps and optional clear tombstones.
  */
 export function mergeRatingsWithHlc(
   localRatings: Record<string, number>,
   localRatingTs: Record<string, number>,
   remoteRatings: Record<string, number>,
-  remoteRatingTs: Record<string, number>
+  remoteRatingTs: Record<string, number>,
+  localTombstones?: Record<string, number>,
+  remoteTombstones?: Record<string, number>
 ): { ratings: Record<string, number>; ratingTs: Record<string, number> } {
   const ratings: Record<string, number> = {};
   const ratingTs: Record<string, number> = {};
@@ -211,6 +308,14 @@ export function mergeRatingsWithHlc(
     const rVal = remoteRatings?.[k];
     const lTs = Number(localRatingTs?.[k] || 0);
     const rTs = Number(remoteRatingTs?.[k] || 0);
+    const tombTs = Math.max(
+      Number(localTombstones?.[k] || 0),
+      Number(remoteTombstones?.[k] || 0)
+    );
+    const bestRatingTs = Math.max(lVal !== undefined ? lTs : 0, rVal !== undefined ? rTs : 0);
+    if (tombTs > 0 && tombTs >= bestRatingTs) {
+      continue;
+    }
     if (lVal !== undefined && rVal === undefined) {
       ratings[k] = lVal;
       if (lTs > 0) ratingTs[k] = lTs;
@@ -221,8 +326,12 @@ export function mergeRatingsWithHlc(
       if (rTs > lTs) {
         ratings[k] = rVal;
         if (rTs > 0) ratingTs[k] = rTs;
-      } else {
+      } else if (lTs > rTs) {
         ratings[k] = lVal;
+        if (lTs > 0) ratingTs[k] = lTs;
+      } else {
+        // Commutative deterministic tie-break on equal timestamps
+        ratings[k] = Math.max(lVal, rVal);
         if (lTs > 0) ratingTs[k] = lTs;
       }
     }

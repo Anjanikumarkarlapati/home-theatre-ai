@@ -72,6 +72,14 @@ function isCrossOriginBridge(): boolean {
   return resolveBridgeApiBase().length > 0;
 }
 
+function isStaticExportBuild(): boolean {
+  // Next.js only inlines NEXT_PUBLIC_* into client bundles; check basePath too so Pages/Playwright skip /api/auth/google-session/.
+  return (
+    process.env.HT_STATIC_EXPORT === "1" ||
+    Boolean((process.env.NEXT_PUBLIC_BASE_PATH || "").trim())
+  );
+}
+
 function decodeBase64Url(input: string): string {
   const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
   if (typeof globalThis.atob === "function") {
@@ -93,9 +101,208 @@ function isUnexpiredJwt(candidate: unknown, skewSec = 15): candidate is string {
   }
 }
 
-export function clearMemoryGoogleBridgeToken(): void {
-  memoryBridgeToken = null;
+let bridgeEpoch = 0;
+let sameOriginBridgeSyncedJwt: string | null = null;
+
+function shouldSyncBridgeForJwt(jwt: string): boolean {
+  const clean = jwt.trim();
+  if (!isUnexpiredJwt(clean)) return false;
+  if (isUnexpiredJwt(memoryBridgeToken)) return false;
+  if (!isCrossOriginBridge() && sameOriginBridgeSyncedJwt === clean) return false;
+  return !isStaticExportBuild() || isCrossOriginBridge();
 }
+
+export function clearMemoryGoogleBridgeToken(): void {
+  bridgeEpoch += 1;
+  memoryBridgeToken = null;
+  sameOriginBridgeSyncedJwt = null;
+}
+
+export function setMemoryGoogleBridgeToken(token: string | null): boolean {
+  if (!token || !token.trim()) {
+    memoryBridgeToken = null;
+    sameOriginBridgeSyncedJwt = null;
+    return true;
+  }
+  if (isUnexpiredJwt(token, 0)) {
+    memoryBridgeToken = token.trim();
+    sameOriginBridgeSyncedJwt = null;
+    return true;
+  }
+  return false;
+}
+
+export function buildTvGoogleLoginUrl(code: string, origin?: string): string {
+  const cleanCode = String(code || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 6);
+  const resolvedOrigin = (
+    origin || (typeof window !== "undefined" ? window.location.origin : "")
+  ).replace(/\/+$/, "");
+  const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
+  return `${resolvedOrigin}${basePath}/remote/?mode=tv-login&code=${encodeURIComponent(cleanCode)}`;
+}
+
+export interface TvPairStartResult {
+  code: string;
+  pollSecret: string;
+  expiresInSec: number;
+}
+
+export type TvPairPollResult =
+  | { status: "pending" }
+  | { status: "expired" }
+  | {
+      status: "approved";
+      profileId: string;
+      user: NeonAuthUser;
+      bridgeToken: string;
+    };
+
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: unknown; message?: unknown };
+    if (typeof data.error === "string" && data.error.trim()) return data.error.trim();
+    if (typeof data.message === "string" && data.message.trim()) return data.message.trim();
+  } catch {
+    // Non-JSON error body
+  }
+  return fallback;
+}
+
+export async function startTvGooglePair(): Promise<TvPairStartResult> {
+  const base = resolveBridgeApiBase();
+  const crossOrigin = base.length > 0;
+  const res = await fetch(`${base}/api/auth/tv-pair/`, {
+    method: "POST",
+    mode: crossOrigin ? "cors" : undefined,
+    credentials: crossOrigin ? "omit" : "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, `Could not start TV QR sign-in (HTTP ${res.status}).`));
+  }
+  const data = (await res.json()) as {
+    code?: unknown;
+    pollSecret?: unknown;
+    expiresInSec?: unknown;
+  };
+  if (
+    typeof data.code !== "string" ||
+    !data.code.trim() ||
+    typeof data.pollSecret !== "string" ||
+    !data.pollSecret.trim()
+  ) {
+    throw new Error("Invalid TV QR sign-in response.");
+  }
+  const expiresInSec =
+    typeof data.expiresInSec === "number" && Number.isFinite(data.expiresInSec) && data.expiresInSec > 0
+      ? Math.floor(data.expiresInSec)
+      : 300;
+  return {
+    code: data.code.trim().toUpperCase(),
+    pollSecret: data.pollSecret.trim(),
+    expiresInSec,
+  };
+}
+
+export async function pollTvGooglePair(
+  code: string,
+  pollSecret: string
+): Promise<TvPairPollResult> {
+  const cleanCode = code.trim().toUpperCase();
+  const base = resolveBridgeApiBase();
+  const crossOrigin = base.length > 0;
+  const res = await fetch(`${base}/api/auth/tv-pair/?code=${encodeURIComponent(cleanCode)}`, {
+    method: "GET",
+    mode: crossOrigin ? "cors" : undefined,
+    credentials: crossOrigin ? "omit" : "same-origin",
+    headers: {
+      "X-TV-Poll-Secret": pollSecret,
+    },
+  });
+  if (res.status === 404) {
+    return { status: "expired" };
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, `TV sign-in status check failed (HTTP ${res.status}).`));
+  }
+  const data = (await res.json()) as {
+    status?: unknown;
+    profile_id?: unknown;
+    user?: Partial<NeonAuthUser> | null;
+    bridge_token?: unknown;
+  };
+  if (data.status === "pending") {
+    return { status: "pending" };
+  }
+  if (
+    data.status === "approved" &&
+    typeof data.profile_id === "string" &&
+    data.profile_id.trim() &&
+    data.user &&
+    typeof data.user.id === "string" &&
+    typeof data.user.email === "string" &&
+    typeof data.bridge_token === "string" &&
+    data.bridge_token.trim()
+  ) {
+    return {
+      status: "approved",
+      profileId: data.profile_id.trim(),
+      user: {
+        id: data.user.id,
+        email: data.user.email,
+        name: typeof data.user.name === "string" ? data.user.name : null,
+        image: typeof data.user.image === "string" ? data.user.image : null,
+      },
+      bridgeToken: data.bridge_token.trim(),
+    };
+  }
+  throw new Error("Invalid TV sign-in poll response.");
+}
+
+export async function approveTvGooglePair(
+  code: string,
+  bearerToken?: string | null
+): Promise<{ ok: boolean; code: string; user?: { name?: string; email?: string } }> {
+  const cleanCode = code.trim().toUpperCase();
+  const base = resolveBridgeApiBase();
+  const crossOrigin = base.length > 0;
+  const trimmedToken = typeof bearerToken === "string" ? bearerToken.trim() : "";
+  const res = await fetch(`${base}/api/auth/tv-pair/approve/`, {
+    method: "POST",
+    mode: crossOrigin ? "cors" : undefined,
+    credentials: crossOrigin ? "omit" : "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Requested-With": "HomeTheatreAI",
+      ...(trimmedToken ? { Authorization: `Bearer ${trimmedToken}` } : {}),
+    },
+    body: JSON.stringify({ code: cleanCode }),
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, `Could not approve TV sign-in (HTTP ${res.status}).`));
+  }
+  const data = (await res.json()) as {
+    ok?: unknown;
+    code?: unknown;
+    user?: { name?: string; email?: string };
+  };
+  return {
+    ok: Boolean(data.ok),
+    code: typeof data.code === "string" ? data.code : cleanCode,
+    ...(data.user && typeof data.user === "object" ? { user: data.user } : {}),
+  };
+}
+
+const inFlightBridgeExchanges = new Map<
+  string,
+  Promise<{ user: NeonAuthUser; bridgeToken: string | null } | null>
+>();
 
 async function exchangeOrRestoreGoogleBridge(
   neonJwt?: string | null
@@ -103,42 +310,63 @@ async function exchangeOrRestoreGoogleBridge(
   if (typeof window === "undefined" || typeof fetch !== "function") return null;
   const base = resolveBridgeApiBase();
   const crossOrigin = base.length > 0;
-  if (!neonJwt && crossOrigin) return null;
+  const cleanJwt = typeof neonJwt === "string" ? neonJwt.trim() : "";
+  if (!cleanJwt && crossOrigin) return null;
+
+  const startEpoch = bridgeEpoch;
+  const inflightKey = `${startEpoch}:${cleanJwt || "__cookie__"}`;
+  const existing = inFlightBridgeExchanges.get(inflightKey);
+  if (existing) return existing;
 
   const url = `${base}/api/auth/google-session/`;
-  try {
-    const res = await fetch(url, {
-      method: neonJwt ? "POST" : "GET",
-      mode: crossOrigin ? "cors" : undefined,
-      credentials: crossOrigin ? "omit" : "same-origin",
-      headers: {
-        "X-Requested-With": "HomeTheatreAI",
-        ...(neonJwt ? { Authorization: `Bearer ${neonJwt.trim()}` } : {}),
-      },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      authenticated?: boolean;
-      user?: Partial<NeonAuthUser> | null;
-      bridge_token?: unknown;
-    };
-    if (!data.authenticated || !data.user || typeof data.user.id !== "string" || typeof data.user.email !== "string") {
+  const request = (async () => {
+    try {
+      const res = await fetch(url, {
+        method: cleanJwt ? "POST" : "GET",
+        mode: crossOrigin ? "cors" : undefined,
+        credentials: crossOrigin ? "omit" : "same-origin",
+        headers: {
+          "X-Requested-With": "HomeTheatreAI",
+          ...(cleanJwt ? { Authorization: `Bearer ${cleanJwt}` } : {}),
+        },
+      });
+      if (!res.ok || startEpoch !== bridgeEpoch) return null;
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        user?: Partial<NeonAuthUser> | null;
+        bridge_token?: unknown;
+      };
+      if (startEpoch !== bridgeEpoch) return null;
+      if (!data.authenticated || !data.user || typeof data.user.id !== "string" || typeof data.user.email !== "string") {
+        return null;
+      }
+      const bt = isUnexpiredJwt(data.bridge_token, 0) ? data.bridge_token.trim() : null;
+      if (startEpoch === bridgeEpoch) {
+        if (bt) {
+          memoryBridgeToken = bt;
+          sameOriginBridgeSyncedJwt = null;
+        } else if (!crossOrigin && cleanJwt) {
+          sameOriginBridgeSyncedJwt = cleanJwt;
+        }
+      }
+      return {
+        user: {
+          id: data.user.id,
+          email: data.user.email,
+          name: typeof data.user.name === "string" ? data.user.name : null,
+          image: typeof data.user.image === "string" ? data.user.image : null,
+        },
+        bridgeToken: bt,
+      };
+    } catch {
       return null;
     }
-    const bt = isUnexpiredJwt(data.bridge_token, 0) ? data.bridge_token.trim() : null;
-    if (bt) memoryBridgeToken = bt;
-    return {
-      user: {
-        id: data.user.id,
-        email: data.user.email,
-        name: typeof data.user.name === "string" ? data.user.name : null,
-        image: typeof data.user.image === "string" ? data.user.image : null,
-      },
-      bridgeToken: bt,
-    };
-  } catch {
-    return null;
-  }
+  })().finally(() => {
+    inFlightBridgeExchanges.delete(inflightKey);
+  });
+
+  inFlightBridgeExchanges.set(inflightKey, request);
+  return request;
 }
 
 export function getNeonAuthUrl(): string {
@@ -203,7 +431,7 @@ export async function getNeonAuthSession(): Promise<NeonAuthSessionInfo | null> 
       const user = data?.user;
       if (user && typeof user.id === "string" && typeof user.email === "string") {
         const sessionJwt = data?.session?.token;
-        if (isUnexpiredJwt(sessionJwt)) {
+        if (typeof sessionJwt === "string" && shouldSyncBridgeForJwt(sessionJwt)) {
           void exchangeOrRestoreGoogleBridge(sessionJwt);
         }
         return {
@@ -220,7 +448,7 @@ export async function getNeonAuthSession(): Promise<NeonAuthSessionInfo | null> 
     }
   }
 
-  if (!isCrossOriginBridge()) {
+  if (!isCrossOriginBridge() && !isStaticExportBuild()) {
     const restored = await exchangeOrRestoreGoogleBridge(null);
     if (restored?.user) {
       return { user: restored.user };
@@ -242,8 +470,12 @@ export async function getNeonAuthToken(): Promise<string | null> {
         data?: { session?: { token?: unknown } };
       } | null)?.data?.session?.token;
       if (isUnexpiredJwt(sessionJwt)) {
-        if (!memoryBridgeToken) {
-          void exchangeOrRestoreGoogleBridge(sessionJwt);
+        if (shouldSyncBridgeForJwt(sessionJwt)) {
+          try {
+            await exchangeOrRestoreGoogleBridge(sessionJwt);
+          } catch {
+            // Swallow safely so callers still receive sessionJwt
+          }
         }
         return sessionJwt.trim();
       }
@@ -256,8 +488,12 @@ export async function getNeonAuthToken(): Promise<string | null> {
       const token = (res as { data?: { token?: unknown } } | null)?.data?.token;
       if (typeof token === "string" && token.trim().length > 0) {
         const trimmed = token.trim();
-        if (isUnexpiredJwt(trimmed)) {
-          void exchangeOrRestoreGoogleBridge(trimmed);
+        if (shouldSyncBridgeForJwt(trimmed)) {
+          try {
+            await exchangeOrRestoreGoogleBridge(trimmed);
+          } catch {
+            // Swallow safely so callers still receive trimmed
+          }
         }
         return trimmed;
       }
@@ -266,7 +502,7 @@ export async function getNeonAuthToken(): Promise<string | null> {
     }
   }
 
-  if (!isCrossOriginBridge()) {
+  if (!isCrossOriginBridge() && !isStaticExportBuild()) {
     const restored = await exchangeOrRestoreGoogleBridge(null);
     if (isUnexpiredJwt(restored?.bridgeToken)) {
       return restored.bridgeToken;
@@ -276,8 +512,15 @@ export async function getNeonAuthToken(): Promise<string | null> {
 }
 
 export async function signOutNeonAuth(): Promise<void> {
+  bridgeEpoch += 1;
   memoryBridgeToken = null;
-  if (!isCrossOriginBridge() && typeof window !== "undefined" && typeof fetch === "function") {
+  sameOriginBridgeSyncedJwt = null;
+  if (
+    !isCrossOriginBridge() &&
+    !isStaticExportBuild() &&
+    typeof window !== "undefined" &&
+    typeof fetch === "function"
+  ) {
     try {
       await fetch("/api/auth/google-session/", {
         method: "DELETE",

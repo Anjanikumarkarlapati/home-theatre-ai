@@ -13,7 +13,7 @@
 
 import { damerauLevenshtein, phoneticCollapse } from "./smartSearch";
 
-export type ShareTitleSource = "override" | "hint" | "headline" | "caption" | "hashtag";
+export type ShareTitleSource = "override" | "hint" | "headline" | "caption" | "hashtag" | "user_note";
 
 export interface ShareTitleHypothesis {
   title: string;
@@ -164,9 +164,12 @@ const LEADING_NOISE_RE =
   /^(?:(?:watch|must\s+watch|check\s+out|just\s+watched|watching|movie\s+recommendation|recommendation|recommended|pov|this\s+is|so\s+good|best|new|full|official|hd|4k)\b[\s:,-]*)+/i;
 
 const DESCRIPTOR_TAIL_RE =
-  /\b(?:official|new|latest|full|hd|4k|1080p|720p|480p|telugu|hindi|tamil|malayalam|kannada|english|movie|film|video|song|lyrical|lyrics|trailer|teaser|promo|clip|making|behind\s+the\s+scenes|first\s+look|motion\s+poster|glance|update|announcement|concept|reaction|review|explained|recap|scene|status|shorts?|reels?|glimpse|action|drama|comedy|romance|romantic|horror|thriller|suspense|survival|emotional|climax|blockbuster|masterpiece|(?:in\s+)?(?:telugu|hindi|tamil|malayalam|kannada|english)|on\s+(?:netflix|prime|hotstar|jiohotstar|aha|zee5|sonyliv|disney|youtube))\b[\s\S]*$/i;
+  /\b(?:official|new|latest|full|hd|4k|1080p|720p|480p|movie|film|video|song|lyrical|lyrics|trailer|teaser|promo|clip|making|behind\s+the\s+scenes|first\s+look|motion\s+poster|glance|update|announcement|concept|reaction|review|explained|recap|scene|status|shorts?|reels?|glimpse|action|drama|comedy|romance|romantic|horror|thriller|suspense|survival|emotional|climax|blockbuster|masterpiece|in\s+(?:telugu|hindi|tamil|malayalam|kannada|english)|on\s+(?:netflix|prime|hotstar|jiohotstar|aha|zee5|sonyliv|disney|youtube))\b[\s\S]*$/i;
 
-const TRAILING_LANGUAGE_RE = /\b(?:in\s+)?(?:telugu|hindi|tamil|malayalam|kannada|english)\b[\s\S]*$/i;
+const STANDALONE_LANGUAGE_ONLY_RE =
+  /^(?:official|new|latest|full|hd|4k|\s)*(?:telugu|hindi|tamil|malayalam|kannada|english)(?:\s+(?:trailer|teaser|movie|film|video|song|review|full|official|hd|4k))*\s*$/i;
+
+const TRAILING_LANGUAGE_RE = /\s+(?:in\s+)?(?:telugu|hindi|tamil|malayalam|kannada|english)\b[\s\S]*$/i;
 
 const SHOWCASE_SUFFIXES = new Set([
   "thunder",
@@ -198,9 +201,10 @@ const ROMAN_NUMERALS: Record<string, number> = {
 
 export function normalizeShareTitle(input: string): string {
   return String(input || "")
+    .normalize("NFKC")
     .toLowerCase()
     .replace(/['’`]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -224,6 +228,7 @@ export function isGenericCollisionTitle(normalizedTitle: string): boolean {
  * Four-digit years (e.g. "Kalki 2898 AD") are deliberately ignored.
  */
 export function sequelNumber(title: string): number {
+  const rawLower = String(title || "").normalize("NFKC").toLowerCase().trim();
   const t = normalizeShareTitle(title);
   if (!t) return 0;
 
@@ -237,15 +242,16 @@ export function sequelNumber(title: string): number {
     return ROMAN_NUMERALS[raw] || 0;
   }
 
+  // Check colon syntax on rawLower BEFORE normalizeShareTitle strips ':' ("Stree 2: Sarkate Ka Aatank" -> 2).
+  const beforeColon = rawLower.match(/(?:^|\s)(\d{1,2})\s*[:：]/);
+  if (beforeColon) {
+    const n = Number(beforeColon[1]);
+    if (n > 0 && n < 20) return n;
+  }
+
   const trailingDigits = t.match(/(?:^|\s)(\d{1,2})\s*$/);
   if (trailingDigits) {
     const n = Number(trailingDigits[1]);
-    return n > 0 && n < 20 ? n : 0;
-  }
-
-  const beforeColon = t.match(/(?:^|\s)(\d{1,2})\s*[:：]/);
-  if (beforeColon) {
-    const n = Number(beforeColon[1]);
     return n > 0 && n < 20 ? n : 0;
   }
 
@@ -257,7 +263,7 @@ export function sequelNumber(title: string): number {
     return n > 0 && n < 20 ? n : 0;
   }
 
-  const trailingRoman = t.match(/(?:^|\s)(ii|iii|iv|vi|vii|viii|ix)\s*$/);
+  const trailingRoman = t.match(/(?:^|\s)(ii|iii|iv|v|vi|vii|viii|ix)\s*$/);
   if (trailingRoman) {
     return ROMAN_NUMERALS[trailingRoman[1]] || 0;
   }
@@ -308,8 +314,18 @@ export function cleanHeadlineSegment(segment: string): string {
   s = stripParentheticals(s);
   s = s.replace(LEADING_NOISE_RE, "").trim();
 
-  // Trailing year e.g. "Dada 2026" -> "Dada"
-  s = s.replace(/\b(?:19[5-9]\d|20[0-3]\d)\s*$/, "").trim();
+  // Trailing year e.g. "Dada 2026" -> "Dada"; preserve year-titles ("1917", "Class of 1999").
+  const withoutTrailingYear = s.replace(/\s+\b(?:19[5-9]\d|20[0-3]\d)\s*$/, "").trim();
+  if (
+    withoutTrailingYear &&
+    !/\b(?:of|in|the|to|from|at|on|for|and|&)$/i.test(withoutTrailingYear)
+  ) {
+    s = withoutTrailingYear;
+  }
+
+  if (STANDALONE_LANGUAGE_ONLY_RE.test(s)) {
+    return "";
+  }
 
   // Cut from the first descriptor/genre/platform phrase to the end.
   const cut = s.replace(DESCRIPTOR_TAIL_RE, "").trim();
@@ -319,8 +335,15 @@ export function cleanHeadlineSegment(segment: string): string {
     return "";
   }
 
-  // "Manjummel Boys in Telugu" -> "Manjummel Boys"
-  s = s.replace(TRAILING_LANGUAGE_RE, "").trim();
+  // "Manjummel Boys in Telugu" -> "Manjummel Boys"; keep leading-language titles ("Hindi Medium", "English Vinglish").
+  const strippedTrailingLang = s.replace(TRAILING_LANGUAGE_RE, "").trim();
+  if (
+    strippedTrailingLang &&
+    strippedTrailingLang.length >= 2 &&
+    /\bin\s+(?:telugu|hindi|tamil|malayalam|kannada|english)\b/i.test(s)
+  ) {
+    s = strippedTrailingLang;
+  }
 
   s = s.replace(/^[\s\-–—:|]+|[\s\-–—:|]+$/g, "").replace(/\s+/g, " ").trim();
   return s;
@@ -410,7 +433,8 @@ function pickTitleFromHint(hint: string): string {
 export function extractShareTitleHypotheses(
   clueText: string,
   overrideQuery?: string,
-  extraHints?: string[]
+  extraHints?: string[],
+  userNote?: string
 ): ShareTitleHypothesis[] {
   const out: ShareTitleHypothesis[] = [];
   const seen = new Set<string>();
@@ -467,6 +491,16 @@ export function extractShareTitleHypotheses(
       if (normalizeShareTitle(cleaned).length >= 4) break;
     }
 
+    // User note: ranked AFTER the link's own headline so a wrong clue can never lead
+    // TMDB resolution or outrank link-content evidence. Down-weighted (0.8).
+    const note = String(userNote || "").trim();
+    if (note) {
+      const noteTitle = pickTitleFromHint(note);
+      if (noteTitle) {
+        pushHypothesis(out, seen, noteTitle, noteTitle, "user_note", true, 0.8);
+      }
+    }
+
     // When `|` separators exist, the text after the first pipe is cast/crew/platform noise.
     const captionZone = clue.includes("|") ? clue.split("|")[0].trim() : clue;
     const captionTitle = cleanHeadlineSegment(captionZone) || captionZone.slice(0, 140);
@@ -497,6 +531,18 @@ export function extractShareTitleHypotheses(
       const cleaned = cleanHeadlineSegment(spaced);
       if (cleaned && !NOISE_HASHTAGS.has(normalizeShareTitle(cleaned))) {
         pushHypothesis(out, seen, cleaned, cleaned, "hashtag", true, 0.88);
+      }
+    }
+  }
+
+  // Bare link + user note: the note is the only content — still user_note source (low weight),
+  // so matching works but stays conservative.
+  if (!clue) {
+    const note = String(userNote || "").trim();
+    if (note) {
+      const noteTitle = pickTitleFromHint(note);
+      if (noteTitle) {
+        pushHypothesis(out, seen, noteTitle, noteTitle, "user_note", true, 0.8);
       }
     }
   }

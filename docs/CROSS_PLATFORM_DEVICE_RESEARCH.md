@@ -91,3 +91,13 @@ To run reliably across **every major device ecosystem** (iOS, iPadOS, Android ph
 - [Tauri v2 Documentation — Mobile & Desktop Overview](https://v2.tauri.app/start/)
 - [web.dev — Web Share API](https://web.dev/articles/web-share)
 - [Capacitor Documentation — Cross-Platform Web-to-Native Runtime](https://capacitorjs.com/docs)
+
+## 8. 2026-12-26 Primary-Source Verification Addendum
+
+- **NotebookLM MCP Check:** `gemini-notebook` (`notebooks/c378d730-701a-4956-9f96-d109304d1b64`) returned `Unauthorized` (expired `ya29.` OAuth token; `ask_notebook` gated). No unverified NotebookLM claims were added.
+- **Primary-Source Web Check (W3C Web Share Target, Dec 2026):**
+  - **Chrome for Android & Samsung Internet:** Full `share_target` support (HTTPS + installed PWA required).
+  - **Safari / iOS & iPadOS:** **No** Web Share Target support (outgoing `navigator.share` only; incoming share sheet requires Capacitor + Swift Share Extension or Apple Shortcuts).
+  - **LG webOS & Samsung Tizen:** **No** standard Chromium PWA Web Share Target support; packaged `.ipk`/`.wgt` wrappers do not expose OS-level share sheets.
+  - **Android TV WebView:** Embedder-dependent; keep `android-tv-app/` focused on HTTPS-only D-pad browsing + OTT intent launches.
+- **Research vs Tested Boundary:** The table above summarizes primary documentation only; physical iPhone, Android share-sheet, LG webOS, Samsung Tizen, and Android TV hardware tests are tracked separately as `NOT_RUN` in [FULL_STATE_VERIFICATION_MATRIX.md](FULL_STATE_VERIFICATION_MATRIX.md).

@@ -341,7 +341,7 @@ def load_precomputed_recommendations(
               AND surface = %s
               AND is_stale = FALSE
               AND generated_at >= now() - (%s * INTERVAL '1 hour')
-            ORDER BY score DESC
+            ORDER BY rank ASC, score DESC
             LIMIT %s
             """,
             (profile_id, surface, int(max_age_hours), int(top_k)),
@@ -498,10 +498,10 @@ def persist_precomputed_surface(
     """Upsert top-K precomputed recommendations for a profile/surface and warm memory cache."""
     if replace_existing:
         cur.execute(
-            "DELETE FROM public.profile_recommendations WHERE profile_id = %s",
-            (profile_id,),
+            "DELETE FROM public.profile_recommendations WHERE profile_id = %s AND surface = %s",
+            (profile_id, surface),
         )
-    for item in items:
+    for rank_idx, item in enumerate(items):
         tmdb_id = int(item.get("tmdb_id") or 0)
         if tmdb_id <= 0:
             continue
@@ -511,12 +511,11 @@ def persist_precomputed_surface(
                 """
                 INSERT INTO public.profile_recommendations (
                   profile_id, tmdb_id, surface, media_type, title, score, match_pct,
-                  reason, anchor_tmdb_id, model_version, model_scores, is_stale
+                  reason, anchor_tmdb_id, model_version, model_scores, rank, is_stale
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE)
-                ON CONFLICT (profile_id, tmdb_id) DO UPDATE
-                SET surface = EXCLUDED.surface,
-                    media_type = EXCLUDED.media_type,
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE)
+                ON CONFLICT (profile_id, surface, tmdb_id) DO UPDATE
+                SET media_type = EXCLUDED.media_type,
                     title = EXCLUDED.title,
                     score = EXCLUDED.score,
                     match_pct = EXCLUDED.match_pct,
@@ -524,6 +523,7 @@ def persist_precomputed_surface(
                     anchor_tmdb_id = EXCLUDED.anchor_tmdb_id,
                     model_version = EXCLUDED.model_version,
                     model_scores = EXCLUDED.model_scores,
+                    rank = EXCLUDED.rank,
                     is_stale = FALSE,
                     generated_at = now()
                 """,
@@ -539,6 +539,7 @@ def persist_precomputed_surface(
                     item.get("anchor_tmdb_id"),
                     model_version,
                     Jsonb(item.get("model_scores") if isinstance(item.get("model_scores"), dict) else {}),
+                    rank_idx,
                 ),
             )
             cur.execute("RELEASE SAVEPOINT sp_upsert_rec")

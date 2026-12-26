@@ -8,9 +8,8 @@ import {
 import {
   applyCorsHeaders,
   handleCorsPreflight,
-  isAllowedOrigin,
-  rejectDisallowedOrigin,
 } from "@/lib/server/cors";
+import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
   GEMINI_DECISION_MODEL,
@@ -18,7 +17,6 @@ import {
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
 import { extractPrimaryTitleHeuristically } from "@/lib/shareIntelligence";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 import {
   extractMovieSignalsWithGemini,
   resolveTmdbCanonicalForTitles,
@@ -27,11 +25,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const shareMatchRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 25,
-});
+export const maxDuration = 45;
 
 export function OPTIONS(request: NextRequest) {
   return handleCorsPreflight(request);
@@ -59,22 +53,15 @@ interface CandidateSummary {
  *   Gemini Decisions API binary `is_movie_reference` (`noul`) gate before calibrating catalog candidates.
  */
 export async function POST(request: NextRequest) {
-  if (!isAllowedOrigin(request)) {
-    return rejectDisallowedOrigin(request);
-  }
-  const rate = shareMatchRateLimiter.check(getClientIp(request.headers));
-  if (!rate.allowed) {
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(
-        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before matching more links.` },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
-      )
-    );
-  }
+  const guard = await withLlmAuthAndLimits(request, {
+    routeKey: "share_match",
+    maxBodyBytes: 64 * 1024,
+    rpmLimit: 25,
+  });
+  if (!guard.ok) return guard.response;
   const startedAt = Date.now();
   try {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = parseJsonBytes(guard.rawBytes);
     if (!body) {
       return applyCorsHeaders(
         request,
@@ -280,7 +267,7 @@ export async function POST(request: NextRequest) {
         instructions: "Which catalog movie, if any, is specifically referenced by this shared social post?",
         criteria: criteriaMap,
       };
-      for (const c of candidates.slice(0, 5)) {
+      for (const c of candidates) {
         questions[`match_${c.id}`] = {
           type: "noul",
           instructions: `Is the shared social post specifically referencing "${c.title}" (${c.year || "?"})?`,

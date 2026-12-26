@@ -215,7 +215,7 @@ def _get_jwks_client(jwks_url: str) -> PyJWKClient:
     with _jwks_lock:
         client = _jwks_clients.get(jwks_url)
         if client is None:
-            client = PyJWKClient(jwks_url, cache_keys=True, lifespan=3600)
+            client = PyJWKClient(jwks_url, cache_keys=True, lifespan=3600, timeout=5)
             _jwks_clients[jwks_url] = client
         return client
 
@@ -279,8 +279,8 @@ def verify_neon_auth_jwt(
 
     if cfg.neon_auth_url:
         iss = str(payload.get("iss") or "").strip()
-        if iss and iss not in _expected_neon_issuers(cfg.neon_auth_url):
-            raise JWTAuthError("Unexpected Neon Auth token issuer.")
+        if not iss or iss not in _expected_neon_issuers(cfg.neon_auth_url):
+            raise JWTAuthError("Missing or unexpected Neon Auth token issuer.")
 
     sub = str(payload.get("sub") or "").strip()
     if not sub or len(sub) > 128:
@@ -288,6 +288,8 @@ def verify_neon_auth_jwt(
 
     email_raw = payload.get("email")
     email = str(email_raw).strip().lower()[:160] if isinstance(email_raw, str) and email_raw.strip() else ""
+    if email and payload.get("email_verified") is not True:
+        raise JWTAuthError("Neon Auth email address is not verified.")
     name_raw = payload.get("name")
     name = str(name_raw).strip()[:60] if isinstance(name_raw, str) and name_raw.strip() else ""
     pic_raw = payload.get("picture") or payload.get("image")

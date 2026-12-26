@@ -227,7 +227,7 @@ export function normalizeOttKey(name: string | undefined | null): OttPlatformKey
   if (!cleaned) return "other";
   const exact = ALIAS_INDEX.get(cleaned);
   if (exact) return exact;
-  if (cleaned.includes("prime")) return "prime";
+  if (cleaned.includes("prime") || /\bamazon\b/.test(cleaned)) return "prime";
   if (cleaned.includes("netflix")) return "netflix";
   if (cleaned.includes("hotstar") || cleaned.includes("jiocinema")) return "jiohotstar";
   if (cleaned.includes("zee5") || cleaned.includes("zee 5")) return "zee5";

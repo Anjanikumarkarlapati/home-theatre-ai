@@ -55,7 +55,7 @@
         },
         {
           "key": "Access-Control-Allow-Headers",
-          "value": "Authorization, Content-Type, X-Requested-With"
+          "value": "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret"
         },
         {
           "key": "Access-Control-Expose-Headers",

@@ -4,21 +4,21 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# --- Signing material (v3.3.1 security hardening) ---
-# Nothing secret is stored in the repo. CI injects the signing secrets:
-#   SIGNING_KEYSTORE_B64  base64(tv-release.keystore)  (GitHub secret)
-#   SIGNING_STORE_PASS    keystore password            (GitHub secret)
-#   SIGNING_KEY_PASS      key password                 (GitHub secret)
-# Local builds: export the same three variables before running this script.
+# --- Signing material (ephemeral tmpdir — never reads a repo-local keystore) ---
+# CI injects:
+#   SIGNING_KEYSTORE_B64  base64(rotated keystore outside git history)
+#   SIGNING_STORE_PASS    keystore password
+#   SIGNING_KEY_PASS      key password
+: "${SIGNING_KEYSTORE_B64:?Set SIGNING_KEYSTORE_B64 (rotated keystore outside repo)}"
 : "${SIGNING_STORE_PASS:?Set SIGNING_STORE_PASS (export locally, or a GitHub secret in CI)}"
 : "${SIGNING_KEY_PASS:?Set SIGNING_KEY_PASS (export locally, or a GitHub secret in CI)}"
 
-if [[ -n "${SIGNING_KEYSTORE_B64:-}" ]]; then
-  printf '%s' "$SIGNING_KEYSTORE_B64" | base64 -d > tv-release.keystore
-elif [[ ! -f tv-release.keystore ]]; then
-  echo "ERROR: no keystore. Set SIGNING_KEYSTORE_B64 or place tv-release.keystore here." >&2
-  exit 1
-fi
+TMP_KEY_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_KEY_DIR"' EXIT
+chmod 700 "$TMP_KEY_DIR"
+KEYSTORE_PATH="$TMP_KEY_DIR/release.keystore"
+printf '%s' "$SIGNING_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+chmod 600 "$KEYSTORE_PATH"
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 BUILD_TOOLS="$(ls -1d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
@@ -55,9 +55,9 @@ done < <(find build/classes -name '*.class' -print0)
 "$BUILD_TOOLS/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
 
 "$BUILD_TOOLS/apksigner" sign \
-  --ks tv-release.keystore \
-  --ks-pass "pass:$SIGNING_STORE_PASS" \
-  --key-pass "pass:$SIGNING_KEY_PASS" \
+  --ks "$KEYSTORE_PATH" \
+  --ks-pass "env:SIGNING_STORE_PASS" \
+  --key-pass "env:SIGNING_KEY_PASS" \
   --out HomeTheatreAI.apk \
   build/aligned.apk
 

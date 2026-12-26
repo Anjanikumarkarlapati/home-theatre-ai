@@ -56,7 +56,8 @@ export function isTvBackKeyEvent(e: Pick<KeyboardEvent, "key" | "keyCode">): boo
 export function findBestSpatialCandidate<T>(
   origin: RectLike,
   candidates: Array<SpatialCandidate<T>>,
-  direction: NavDirection
+  direction: NavDirection,
+  opts?: { strictAxis?: boolean }
 ): T | null {
   const oc = centerOf(origin);
   let best: T | null = null;
@@ -74,10 +75,16 @@ export function findBestSpatialCandidate<T>(
       primary = cc.x - oc.x;
       secondary = Math.abs(cc.y - oc.y);
       if (primary <= 4 || r.left < origin.left + 2) continue;
+      if (opts?.strictAxis && secondary > Math.max(origin.height, r.height) * 0.9 + 24) {
+        continue;
+      }
     } else if (direction === "left") {
       primary = oc.x - cc.x;
       secondary = Math.abs(cc.y - oc.y);
       if (primary <= 4 || r.right > origin.right - 2) continue;
+      if (opts?.strictAxis && secondary > Math.max(origin.height, r.height) * 0.9 + 24) {
+        continue;
+      }
     } else if (direction === "down") {
       primary = cc.y - oc.y;
       secondary = Math.abs(cc.x - oc.x);
@@ -249,6 +256,7 @@ export function moveSpatialFocus(
   opts: {
     container?: ParentNode;
     memory?: RailFocusMemory;
+    strictAxis?: boolean;
   } = {}
 ): HTMLElement | null {
   if (typeof document === "undefined") return null;
@@ -305,7 +313,9 @@ export function moveSpatialFocus(
     candidates.push({ item: el, rect, railId });
   }
 
-  let next = findBestSpatialCandidate(originRect, candidates, direction);
+  let next = findBestSpatialCandidate(originRect, candidates, direction, {
+    strictAxis: opts.strictAxis,
+  });
 
   // If moving vertically into another rail, prefer the remembered card in that rail
   if (next && (direction === "up" || direction === "down") && opts.memory) {

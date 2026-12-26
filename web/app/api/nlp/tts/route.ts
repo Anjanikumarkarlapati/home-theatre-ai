@@ -2,48 +2,35 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
-  isAllowedOrigin,
-  rejectDisallowedOrigin,
 } from "@/lib/server/cors";
+import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
   GEMINI_TTS_MODEL,
   MAX_TTS_CHARS,
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
-
-const ttsRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 20,
-});
 
 export function OPTIONS(request: NextRequest) {
   return handleCorsPreflight(request);
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedOrigin(request)) {
-    return rejectDisallowedOrigin(request);
-  }
-  const rate = ttsRateLimiter.check(getClientIp(request.headers));
-  if (!rate.allowed) {
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(
-        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before retrying.` },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
-      )
-    );
-  }
+  const guard = await withLlmAuthAndLimits(request, {
+    routeKey: "nlp_tts",
+    maxBodyBytes: 16 * 1024,
+    rpmLimit: 20,
+  });
+  if (!guard.ok) return guard.response;
   const startedAt = Date.now();
   try {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = parseJsonBytes(guard.rawBytes);
     if (!body || typeof body.text !== "string") {
       return applyCorsHeaders(
         request,

@@ -248,7 +248,8 @@ def exchange_google_session(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, display_name, COALESCE(token_version, 1) AS token_version
+            SELECT id, display_name, COALESCE(account_type, 'household') AS account_type,
+                   COALESCE(token_version, 1) AS token_version
             FROM public.profiles
             WHERE (%s IS NOT NULL AND (id = %s OR lower(google_email) = %s))
                OR google_user_id = %s
@@ -261,10 +262,17 @@ def exchange_google_session(
         existing = cur.fetchone()
         if existing:
             found_id = str(existing["id"])
+            existing_account_type = str(existing.get("account_type") or "household")
             resolved_id = email if email else found_id
-            token_version = int(existing.get("token_version") or 1)
+            converting_to_google = existing_account_type != "google" or bool(email and found_id != email)
+            token_version = int(existing.get("token_version") or 1) + (1 if converting_to_google else 0)
             resolved_name = str(existing.get("display_name") or display_name)
-            if email and found_id != email:
+            if converting_to_google:
+                # Close Google pre-hijack: clear any pre-existing password and revoke prior sessions.
+                cur.execute(
+                    "DELETE FROM public.profile_sessions WHERE profile_id = %s",
+                    (found_id,),
+                )
                 cur.execute(
                     """
                     UPDATE public.profiles
@@ -272,6 +280,8 @@ def exchange_google_session(
                         account_type = 'google',
                         auth_provider = 'google',
                         password_hash = NULL,
+                        password_updated_at = NULL,
+                        token_version = COALESCE(token_version, 1) + 1,
                         google_user_id = %s,
                         google_email = %s,
                         avatar_url = COALESCE(%s, avatar_url),
@@ -279,7 +289,7 @@ def exchange_google_session(
                         last_synced_at = now()
                     WHERE id = %s
                     """,
-                    (email, google_sub, email, avatar_url, found_id),
+                    (resolved_id, google_sub, email, avatar_url, found_id),
                 )
             else:
                 cur.execute(
@@ -498,9 +508,21 @@ def logout_session(
                   SELECT family_id FROM public.profile_sessions
                   WHERE refresh_token_hash = %s OR previous_token_hash = %s
                 )
+                RETURNING profile_id
                 """,
                 (token_hash, token_hash),
             )
+            revoked_rows = cur.fetchall() or []
+            revoked_profile_ids = sorted({str(r["profile_id"]) for r in revoked_rows if r.get("profile_id")})
+            if revoked_profile_ids:
+                cur.execute(
+                    """
+                    UPDATE public.profiles
+                    SET token_version = COALESCE(token_version, 1) + 1
+                    WHERE id = ANY(%s)
+                    """,
+                    (revoked_profile_ids,),
+                )
             conn.commit()
     _clear_refresh_cookie(response, cfg)
 

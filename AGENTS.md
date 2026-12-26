@@ -1,5 +1,10 @@
 # Home Theatre AI — Project Rules
 
+## TV Projection URL (Permanent Default)
+- Canonical TV projection URL: `https://anjanikumarkarlapati.github.io/home-theatre-ai/` (deployed from `web/` via `.github/workflows/deploy-pages.yml`).
+- Whenever the user says "TV", "see changes done in TV", "do this in TV", or "don't in TV", target this GitHub Pages projection and scope D-pad/overscan/focus/QR-login changes strictly to TV mode (`.ht-tv-mode` / `?tv=1` / TV UA) without altering desktop/mobile UX.
+- TV Google Sign-In uses the QR code phone-to-TV device authorization flow bridged to Vercel (`https://home-theatre-ai.vercel.app`) so Google account ratings, watchlist, watched, likes/dislikes, Continue Watching, and shared movies sync automatically via Neon.
+
 ## Git & Safety Boundaries
 - Never stage or commit `working.md`, `.env`, or cache files (`.catalog_cache.json`, `.gemini_cache.json`, `.embedding_cache.json`).
 - `android-tv-app/tv-release.keystore` is tracked on a public repo (`docs/REA_APP_ANALYSIS.md`); never print, copy, or re-expose keystore material.

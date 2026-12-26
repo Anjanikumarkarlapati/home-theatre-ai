@@ -3,12 +3,12 @@ import {
   buildGoogleProfileId,
   clearMemoryGoogleBridgeToken,
   findOrCreateGoogleProfile,
-  getNeonAuthClient,
   getNeonAuthToken,
   getNeonAuthUrl,
   isNeonAuthConfigured,
   linkGuestProfileToGoogle,
   resolveGoogleCallbackUrl,
+  setMemoryGoogleBridgeToken,
 } from "@/lib/neonAuth";
 import { createDefaultPrimaryProfile } from "@/lib/profileStore";
 
@@ -233,6 +233,286 @@ describe("neonAuth helpers", () => {
     } finally {
       globalThis.fetch = originalFetch;
       clearMemoryGoogleBridgeToken();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("re-exchanges an expired memoryBridgeToken when getSession() returns a fresh JWT and awaits bridge exchange on client.token() fallback", async () => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_NEON_AUTH_URL =
+      "https://ep-test-bridge-refresh.neonauth.aws.neon.tech/neondb/auth";
+
+    const makeJwt = (expOffsetSec: number, sub: string) => {
+      const exp = Math.floor(Date.now() / 1000) + expOffsetSec;
+      const payloadB64 = Buffer.from(JSON.stringify({ sub, exp })).toString("base64url");
+      return `eyJhbGciOiJFZERTQSJ9.${payloadB64}.sig`;
+    };
+
+    const expiringBridgeJwt = makeJwt(5, "old-bridge");
+    const freshSessionJwt = makeJwt(900, "fresh-user");
+    const renewedBridgeJwt = makeJwt(1200, "new-bridge");
+    const tokenFallbackJwt = makeJwt(900, "token-fallback-user");
+    const renewedViaFallback = makeJwt(1200, "new-bridge-2");
+
+    const getSessionMock = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "fresh-user", email: "anjani@example.com", name: "Anjani" },
+        session: { id: "sess-2", token: freshSessionJwt },
+      },
+      error: null,
+    });
+    const tokenMock = vi.fn().mockResolvedValue({
+      data: { token: tokenFallbackJwt },
+      error: null,
+    });
+
+    const origWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    let freshNeonAuth: typeof import("@/lib/neonAuth") | null = null;
+    try {
+      vi.doMock("@neon/auth", () => ({
+        createAuthClient: () => ({
+          getSession: getSessionMock,
+          token: tokenMock,
+          signIn: { social: vi.fn() },
+          signOut: vi.fn(),
+        }),
+      }));
+
+      freshNeonAuth = await import("@/lib/neonAuth");
+      freshNeonAuth.clearMemoryGoogleBridgeToken();
+      expect(freshNeonAuth.setMemoryGoogleBridgeToken(expiringBridgeJwt)).toBe(true);
+
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        writable: true,
+        value: {
+          location: {
+            hostname: "localhost",
+            origin: "http://localhost:3000",
+            href: "http://localhost:3000/",
+          },
+        },
+      });
+
+      const bridgeCalls: Array<{ method: string; auth: string | null }> = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("/api/auth/google-session/")) {
+          const headers = new Headers(init?.headers);
+          bridgeCalls.push({ method: String(init?.method || "GET"), auth: headers.get("Authorization") });
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: { id: "fresh-user", email: "anjani@example.com", name: "Anjani" },
+              bridge_token: renewedBridgeJwt,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const token = await freshNeonAuth.getNeonAuthToken();
+      expect(token).toBe(freshSessionJwt);
+      expect(bridgeCalls).toEqual([{ method: "POST", auth: `Bearer ${freshSessionJwt}` }]);
+      // Renewed bridge token is now cached in memory for subsequent calls
+      const cached = await freshNeonAuth.getNeonAuthToken();
+      expect(cached).toBe(renewedBridgeJwt);
+
+      // Now expire memoryBridgeToken again and force fallback to client.token()
+      const expiringAgain = makeJwt(5, "old-bridge-2");
+      expect(freshNeonAuth.setMemoryGoogleBridgeToken(expiringAgain)).toBe(true);
+      bridgeCalls.length = 0;
+
+      getSessionMock.mockResolvedValue({
+        data: {
+          user: { id: "token-fallback-user", email: "anjani@example.com", name: "Anjani" },
+          session: { id: "sess-3", token: "opaque-token" },
+        },
+        error: null,
+      });
+
+      let bridgeFinishedBeforeReturn = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("/api/auth/google-session/")) {
+          const headers = new Headers(init?.headers);
+          bridgeCalls.push({ method: String(init?.method || "GET"), auth: headers.get("Authorization") });
+          await new Promise((r) => setTimeout(r, 15));
+          bridgeFinishedBeforeReturn = true;
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: { id: "token-fallback-user", email: "anjani@example.com", name: "Anjani" },
+              bridge_token: renewedViaFallback,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const fallbackResult = await freshNeonAuth.getNeonAuthToken();
+      expect(fallbackResult).toBe(tokenFallbackJwt);
+      expect(bridgeFinishedBeforeReturn).toBe(true);
+      expect(bridgeCalls).toEqual([{ method: "POST", auth: `Bearer ${tokenFallbackJwt}` }]);
+
+      // In-flight bridge exchange must NEVER resurrect memoryBridgeToken after signOutNeonAuth()
+      freshNeonAuth.clearMemoryGoogleBridgeToken();
+      let markSlowStarted!: () => void;
+      const slowStarted = new Promise<void>((resolve) => {
+        markSlowStarted = resolve;
+      });
+      let releaseSlowExchange!: () => void;
+      let slowOnce = true;
+      const lateJwt = makeJwt(1800, "late-user");
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = String(init?.method || "GET");
+        if (url.includes("/api/auth/google-session/") && method === "DELETE") {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.includes("/api/auth/google-session/") && method === "POST") {
+          if (slowOnce) {
+            slowOnce = false;
+            markSlowStarted();
+            await new Promise<void>((resolve) => {
+              releaseSlowExchange = resolve;
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: { id: "late-user", email: "anjani@example.com", name: "Anjani" },
+              bridge_token: lateJwt,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const racingCall = freshNeonAuth.getNeonAuthToken();
+      await slowStarted;
+      await freshNeonAuth.signOutNeonAuth();
+      releaseSlowExchange();
+      await racingCall;
+
+      // Clear session/token mocks so getNeonAuthToken() only returns memoryBridgeToken if resurrected
+      getSessionMock.mockResolvedValue({ data: null, error: null });
+      tokenMock.mockResolvedValue({ data: null, error: null });
+      expect(await freshNeonAuth.getNeonAuthToken()).toBeNull();
+    } finally {
+      freshNeonAuth?.clearMemoryGoogleBridgeToken();
+      globalThis.fetch = originalFetch;
+      if (origWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          configurable: true,
+          writable: true,
+          value: origWindow,
+        });
+      }
+      vi.doUnmock("@neon/auth");
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("does not repeat POST /api/auth/google-session/ for the same JWT when same-origin omits bridge_token", async () => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_NEON_AUTH_URL =
+      "https://ep-test-same-origin-dedupe.neonauth.aws.neon.tech/neondb/auth";
+
+    const makeJwt = (expOffsetSec: number, sub: string) => {
+      const exp = Math.floor(Date.now() / 1000) + expOffsetSec;
+      const payloadB64 = Buffer.from(JSON.stringify({ sub, exp })).toString("base64url");
+      return `eyJhbGciOiJFZERTQSJ9.${payloadB64}.sig`;
+    };
+    const jwt1 = makeJwt(900, "same-origin-1");
+    const jwt2 = makeJwt(900, "same-origin-2");
+    const getSessionMock = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "same-origin-1", email: "user@example.com", name: "User" },
+        session: { id: "sess-so-1", token: jwt1 },
+      },
+      error: null,
+    });
+
+    const origWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    let freshNeonAuth: typeof import("@/lib/neonAuth") | null = null;
+    try {
+      vi.doMock("@neon/auth", () => ({
+        createAuthClient: () => ({
+          getSession: getSessionMock,
+          token: vi.fn().mockResolvedValue({ data: null, error: null }),
+          signIn: { social: vi.fn() },
+          signOut: vi.fn(),
+        }),
+      }));
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        writable: true,
+        value: {
+          location: {
+            hostname: "home-theatre-ai.vercel.app",
+            origin: "https://home-theatre-ai.vercel.app",
+            href: "https://home-theatre-ai.vercel.app/",
+          },
+        },
+      });
+      let postCount = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/api/auth/google-session/") && init?.method === "POST") {
+          postCount += 1;
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: { id: "same-origin-1", email: "user@example.com", name: "User" },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as unknown as typeof fetch;
+
+      freshNeonAuth = await import("@/lib/neonAuth");
+      freshNeonAuth.clearMemoryGoogleBridgeToken();
+
+      expect(await freshNeonAuth.getNeonAuthToken()).toBe(jwt1);
+      expect(await freshNeonAuth.getNeonAuthToken()).toBe(jwt1);
+      expect(postCount).toBe(1);
+
+      // Rotating to a new session JWT triggers one fresh bridge exchange
+      getSessionMock.mockResolvedValue({
+        data: {
+          user: { id: "same-origin-1", email: "user@example.com", name: "User" },
+          session: { id: "sess-so-2", token: jwt2 },
+        },
+        error: null,
+      });
+      expect(await freshNeonAuth.getNeonAuthToken()).toBe(jwt2);
+      expect(postCount).toBe(2);
+
+      // Sign-out clears dedupe state
+      await freshNeonAuth.signOutNeonAuth();
+      expect(await freshNeonAuth.getNeonAuthToken()).toBe(jwt2);
+      expect(postCount).toBe(3);
+    } finally {
+      freshNeonAuth?.clearMemoryGoogleBridgeToken();
+      globalThis.fetch = originalFetch;
+      if (origWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          configurable: true,
+          writable: true,
+          value: origWindow,
+        });
+      }
+      vi.doUnmock("@neon/auth");
       vi.restoreAllMocks();
     }
   });

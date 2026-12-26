@@ -145,7 +145,48 @@ Result: **0 failures / 5 links**, watchlist contained the five correct ids, and 
 
 **Model choice note:** the task called for any suitable model (LSTM, GRU, LLM, transformer, etc.). Because each share is an isolated text/image sample with no per-user sequence history, an LLM transformer extractor (`gemini-helium`) + LLM classifier/ranker (`gemini-decision-2`) + vision fallback + deterministic calibrated scorer with robust statistics is the right fit; an LSTM/GRU would add training cost and cold-start risk without new signal. LLM calls are cached via L1/L2 keyed by shortcode, and exact local catalog matches bypass all network/model calls. Observed model latency can reach tens of seconds during API congestion, so exact local matches (Mysaa) stay at ~0.25 s while LLM/TMDB resolutions trade latency for accuracy.
 
-### 7.4 Remaining limits
+### 7.4 Bare-link-only mode (no caption, no clue) — 2026-12-25 hardening
+
+When only the URL is shared (`userText === ""`), the resolver now runs a three-stage fallback before giving up:
+
+1. **TMDB retry/backoff** — `searchTmdbMovieSuggestion` retries 429/5xx/network failures up to 3 attempts (250 ms / 600 ms backoff, honoring `Retry-After`), so a transient TMDB hiccup no longer produces a sticky `canonical: null`.
+2. **Alias-resolution LLM** — `expandMovieAliasWithGemini` (temperature 0, cast/crew-grounded, strict schema) expands banner/acronym titles to the official TMDB title ("G2 THUNDER" + Adivi Sesh → "Goodachari 2"); the expanded title is then verified on TMDB (≥0.7 alias confidence + exact TMDB title match required). Returns "" when unsure — no guessing.
+3. **Computer-vision cross-check** — when text + alias both fail, Gemini Vision reads the literal poster/thumbnail title, its title is merged into the candidate set, TMDB is retried, and a text-vs-vision disagreement sets `signalConflict` (blocks auto-add).
+
+**Pipeline invariant (regression-tested):** `/api/resolve-shared-link` returning `canonical: null` with raw `tmdbSuggestions` (lookalikes such as "The Truth About G2") must NEVER be promoted to a canonical/external match by the client. Unverified suggestions are hints only; without a verified canonical the share routes to Pending Share Inbox — the wrong movie is never added.
+
+**Quota note (live run 2026-12-25 ~22:00 IST):** the configured Gemini keys are Free Tier (`20 requests/day` for `gemini-helium`). After the day's verification runs exhausted the quota, extraction/alias calls returned 429 after ~67 s of dual-key failover. Under quota exhaustion the flow degrades safely (pending inbox, never a wrong add), but correct identification requires available quota (paid tier or fresh keys). Live bare-link results before quota exhaustion: Dada → 1494621, King → 1145110, George Krish → 1618208, Mysaa → 1504630 (4/4 verified); G2 was the one link that needed the alias/vision stages and hit the exhausted quota mid-run.
+
+### 7.6 7-platform bare-link benchmark (2026-12-25)
+
+`web/__tests__/sharePlatformBenchmark.test.ts` runs the **real** resolver + matcher + pipeline + `applyShareDecision` state transition for all 7 platforms with realistic fixtures (oEmbed blockquote text for X/Reddit, OG description for Threads/Facebook, `__UNIVERSAL_DATA_FOR_REHYDRATION__` hydration for TikTok, login-shell + og:image → Gemini Vision for Instagram, oEmbed title for YouTube) — bare link, no caption, no clue. Assertions per platform: correct movie id in My List, zero forbidden lookalikes. Bonus case: YouTube bare link resolves with the **LLM completely unavailable** (deterministic headline heuristics + TMDB). 8/8 pass. Full evidence report: [SHARE_LINK_VERIFICATION.md](SHARE_LINK_VERIFICATION.md).
+
+**Residual known limits:** Instagram/Facebook identification without `META_OEMBED_TOKEN` depends on Gemini Vision (quota-gated); real-device share-sheet flows need manual verification; live spot-checks require available Gemini quota.
+
+### 7.7 Wrong user clue protection (2026-12-25)
+
+A user-typed clue ("note") is now an **untrusted hint ranked after the link's own content**, so a wrong clue can never flip the prediction:
+
+- `extractShareTitleHypotheses(..., userNote)` produces a `user_note` hypothesis at weight 0.8, ordered **after** the link's headline (before: the note ranked first and led TMDB resolution — a bare Mysaa link + clue "Dada" with the LLM down resolved TMDB to Dada).
+- The resolver (`resolveSharedLinkServer`) excludes the note title from TMDB resolution whenever link-content titles exist; the note is only resolved when the link produced no titles at all (bare link, no signals — where the note IS the user's content).
+- The matcher caps a **note-only** catalog match at the confirm tier (0.74, reason "user clue only") unless link content corroborates the same movie; on a bare link the note is treated as the user's content (unchanged auto-add).
+- The extraction prompt now labels the note "(may be wrong — the shared text is authoritative; prefer it when they conflict)" instead of "trusted".
+- Regression tests: wrong clue + LLM down (429 quota) → link movie wins, wrong movie never added; note-only match capped at confirm; corroborated note keeps full confidence; note ranks after headline in hypothesis order.
+
+### 7.8 NVIDIA NIM round-robin provider failover (2026-12-25/26)
+
+When both Gemini keys hit their Free-Tier daily limits (the exact live outage on 2026-12-25), the share pipeline now continues on NVIDIA NIM keys:
+
+- **3-tier chain:** Gemini K1 → Gemini K2 → **NIM round-robin** → safe Pending-Inbox degradation (never a wrong add). Wrapper: `web/lib/server/llmFailover.ts` (`runWithProviderFailover`); NIM client: `web/lib/server/nimServer.ts` (OpenAI-compatible `/v1/chat/completions`, guided JSON via `nvext.guided_json` with plain-JSON fallback, vision via data-URL `image_url` parts).
+- **Live key diagnostics (2026-12-26):** the user's NIM account exposes a **restricted 33-model catalog** (`GET /v1/models`) — no meta/llama chat models (410/404). Working picks discovered empirically: text `nvidia/nemotron-3.5-lightning-30b-a3b` (~0.9–2s with thinking disabled via `chat_template_kwargs: {thinking: false}`), vision `nvidia/nemotron-3.5-super-vl-120b-a12b`. Client timeouts no longer cool keys (only real 429s do); NIM timeout raised to 30s.
+- **Hallucination guard (grounding):** extracted/canonical titles must appear in the shared text they claim to come from (`titleGroundedInText`, token-level). Live proof: a Threads post about *Perusu* where NIM hallucinated "Hyderabad Blues" was demoted to a suggestion; heuristics led to the correct "Perusu" → TMDB 1416889 → correct external add. Alias truncations ("G2 THUNDER" → "G2") are rejected as no-ops.
+- **Round-robin + cooldowns:** `NVIDIA_NIM_API_KEYS` (comma-separated) rotates per call; only a real 429 cools a key (60s). All NIM keys failing → original Gemini error surfaced (route-level 429/503 formatting preserved).
+- **Gemini circuit breaker:** a daily-limit 429 puts the failing key into a 30-min in-memory cooldown (`GEMINI_KEY_COOLDOWN_MS`) — subsequent calls skip it instead of paying the SDK's ~60s retry bleed. Transient 503s never cool keys.
+- **Scope:** the 3 share-pipeline call sites only; Decisions API (`gemini-decision-2`) has no NIM equivalent and is skipped when Gemini is down (pipeline tolerates it). Voice/NLU unchanged.
+- **Live verification (real links, 2026-12-26):** 7/7 PASS — Dada/King/George Krish → correct TMDB external adds; Mysaa/Srimathi (real Threads post) → catalog adds; Perusu (real Threads post) → correct external add after the hallucination guard; Goodachari 2 → safe confirm on NIM (gemini-helium handles the alias at quota reset). Latency 0.4–6.3s. Tests: `web/__tests__/nimFailover.test.ts` (16) + suite 28 files / 202 tests.
+- Known limits: Goodachari 2 acronym expansion needs gemini-helium knowledge (quota-gated) — degrades to confirm-tier on NIM; IG/X/TikTok/Reddit raw post URLs were not discoverable via search indexes (news pages only) — production fixtures + the verified ladder cover them; the ladder routes weak real-world signals to Pending Inbox, never a wrong add.
+
+### 7.9 Remaining limits
 
 - TMDB-only movies depend on TMDB availability/metadata; if TMDB is down they route to Pending Share Inbox with the LLM-extracted title instead of guessing a catalog title.
 - Private/login-walled Reels or pure hashtag-only Shorts with no title still need the thumbnail/screenshot Vision fallback or a user clue.

@@ -170,6 +170,12 @@ export interface ShareMatchOptions {
   hintTitles?: string[];
   /** Canonical TMDB suggestions ordered best-first. */
   tmdbHints?: Array<Partial<CanonicalTmdbMatch> & { tmdbId?: number; title: string; year?: string }>;
+  /**
+   * User-typed movie clue. Treated as an UNTRUSTED hint ranked after the link's own
+   * content: a note-only match is capped at the confirm tier unless the link content
+   * corroborates it. On a bare link (no caption text) the note is the user's content.
+   */
+  userNote?: string;
 }
 
 export interface ShareMatchResolution {
@@ -771,17 +777,20 @@ export function matchSharePayloadToCatalog(
     .map((t) => String(t || "").trim())
     .filter(Boolean);
   const tmdbHints = options?.tmdbHints || [];
+  const userNote = (options?.userNote || "").trim();
   const effectiveOverride = (overrideQuery || "").trim();
-  const combinedSource = [effectiveOverride, payload.clueText, ...hintTitles]
+  const combinedSource = [effectiveOverride, payload.clueText, ...hintTitles, userNote]
     .filter(Boolean)
     .join(" ")
     .trim();
-  const hasExplicitUserClue = Boolean(effectiveOverride && effectiveOverride.length >= 2);
+  const hasExplicitUserClue = Boolean(
+    (effectiveOverride && effectiveOverride.length >= 2) || (userNote && userNote.length >= 2)
+  );
 
   // Reject non-movie Instagram Reels / YouTube Shorts / pure viral boilerplate BEFORE catalog matching
   const nonMovieCheck = assessNonMovieReelRisk(
     payload,
-    [effectiveOverride, ...hintTitles].filter(Boolean).join(" ") || undefined
+    [effectiveOverride, ...hintTitles, userNote].filter(Boolean).join(" ") || undefined
   );
   if (nonMovieCheck.isNonMovie) {
     return {
@@ -808,12 +817,13 @@ export function matchSharePayloadToCatalog(
   }
 
   const extractedQuery =
-    effectiveOverride || hintTitles[0] || extractCandidateTextFromShare(payload) || "";
+    effectiveOverride || hintTitles[0] || userNote || extractCandidateTextFromShare(payload) || "";
   const hasExternalHints = Boolean(effectiveOverride) || hintTitles.length > 0;
   const hypotheses = extractShareTitleHypotheses(
     payload.clueText,
     effectiveOverride,
-    hintTitles
+    hintTitles,
+    userNote || undefined
   ).map((h) => {
     if (
       hasExternalHints &&
@@ -848,7 +858,10 @@ export function matchSharePayloadToCatalog(
 
   const bestByMovie = new Map<number, ShareMatchCandidate>();
   for (const mv of catalog) {
-    let bestCand: ShareMatchCandidate | null = null;
+    const outcomes: Array<{
+      outcome: { confidence: number; reason: string };
+      source: ShareTitleHypothesis["source"];
+    }> = [];
     for (const hyp of hypotheses) {
       const outcome = scoreHypothesisAgainstMovie(mv, hyp, {
         hasMovieContext,
@@ -856,16 +869,38 @@ export function matchSharePayloadToCatalog(
         targetYear,
         tmdbHints,
       });
-      if (!outcome) continue;
-      if (!bestCand || outcome.confidence > bestCand.confidence) {
-        bestCand = {
-          movie: mv,
-          confidence: Number(outcome.confidence.toFixed(3)),
-          reason: outcome.reason,
-        };
+      if (outcome) {
+        outcomes.push({ outcome, source: hyp.source });
       }
     }
-    if (bestCand) bestByMovie.set(mv.id, bestCand);
+    if (outcomes.length === 0) continue;
+
+    // Link-content evidence outranks a user note on ties. A note-only match (the link's own
+    // content never corroborated this movie) is capped at the confirm tier so a wrong clue
+    // can never auto-add — except on a bare link, where the note IS the user's content.
+    const isBareLink = !payload.clueText && !payload.title;
+    const hasLinkCorroboration = outcomes.some(
+      (o) => o.source !== "user_note" && o.outcome.confidence > 0.35
+    );
+    outcomes.sort(
+      (a, b) =>
+        b.outcome.confidence - a.outcome.confidence ||
+        (a.source === "user_note" ? 1 : 0) - (b.source === "user_note" ? 1 : 0)
+    );
+    let bestOutcome = outcomes[0].outcome;
+    if (outcomes[0].source === "user_note" && !isBareLink && !hasLinkCorroboration) {
+      bestOutcome = {
+        confidence: Math.min(bestOutcome.confidence, 0.74),
+        reason: `${bestOutcome.reason} · user clue only`,
+      };
+    }
+
+    const bestCand: ShareMatchCandidate = {
+      movie: mv,
+      confidence: Number(bestOutcome.confidence.toFixed(3)),
+      reason: bestOutcome.reason,
+    };
+    bestByMovie.set(mv.id, bestCand);
   }
 
   const scored = Array.from(bestByMovie.values()).sort(
@@ -1335,7 +1370,8 @@ export async function resolveShareViaPipeline(
   const localRes = matchSharePayloadToCatalog(
     validated,
     params.catalog,
-    noteText ? `${validated.clueText} ${noteText}`.trim() : undefined
+    validated.clueText || undefined,
+    { userNote: noteText || undefined }
   );
 
   const localRejected = localRes.tier === "rejected_non_movie";
@@ -1347,6 +1383,7 @@ export async function resolveShareViaPipeline(
   let serverExtractedTitles: string[] = [];
   let canonical: CanonicalTmdbMatch | null = null;
   let externalMovie: Movie | null = null;
+  let serverSignalConflict = false;
 
   // A safe local exact match needs no extra network/Gemini round-trips.
   const localStrong = localRes.tier === "auto_add" && localRes.bestConfidence >= 0.9;
@@ -1387,10 +1424,11 @@ export async function resolveShareViaPipeline(
           reason?: string;
         };
 
-        const tmdbList = Array.isArray(resolved.tmdbSuggestions) ? resolved.tmdbSuggestions : [];
-        canonical =
-          normalizeServerCanonical(resolved.canonical) ||
-          normalizeServerCanonical(tmdbList[0]);
+        // NEVER fabricate a canonical match from unverified TMDB suggestions: a suggestion list
+        // without a server-verified canonical contains lookalikes ("The Truth About G2") that
+        // must not be auto-added. Suggestions stay hints-only via /api/share/match verification.
+        canonical = normalizeServerCanonical(resolved.canonical);
+        serverSignalConflict = Boolean(resolved.signalConflict);
 
         const heuristicTitles =
           resolved.extractedTitles && resolved.extractedTitles.length > 0
@@ -1400,24 +1438,28 @@ export async function resolveShareViaPipeline(
                 .slice(0, 2)
                 .map((h) => h.title);
 
+        const allowLlmTitles = resolved.llmExtraction?.isMovieReference !== false;
         serverExtractedTitles = uniqueStrings([
-          resolved.llmExtraction?.isMovieReference === false
-            ? undefined
-            : resolved.llmExtraction?.primaryTitle,
-          ...(resolved.llmExtraction?.alternativeTitles || []),
+          allowLlmTitles ? resolved.llmExtraction?.primaryTitle : undefined,
+          ...(allowLlmTitles ? resolved.llmExtraction?.alternativeTitles || [] : []),
           ...heuristicTitles,
           canonical?.title,
           canonical?.originalTitle,
-          !canonical && typeof tmdbList[0]?.title === "string" ? tmdbList[0].title : undefined,
         ]).slice(0, 6);
 
         const tmdbHints = canonical ? [canonical] : [];
-        const hintText = [noteText, ...serverExtractedTitles].filter(Boolean).join(" ").trim();
+        // The user note travels ONLY as options.userNote (untrusted, capped) — never as an
+        // override query, which would let a wrong clue outrank link-content evidence.
+        const hintText = serverExtractedTitles.join(" ").trim();
         const rematched = matchSharePayloadToCatalog(
           validated,
           params.catalog,
           hintText || undefined,
-          { hintTitles: serverExtractedTitles, tmdbHints }
+          {
+            hintTitles: serverExtractedTitles,
+            tmdbHints,
+            userNote: noteText || undefined,
+          }
         );
 
         let merged = mergeCandidateLists(localRes.candidates, rematched.candidates);
@@ -1565,11 +1607,15 @@ export async function resolveShareViaPipeline(
           finalRes = { ...finalRes, canonical };
         }
 
-        if (serverData.tier === "rejected_non_movie" && !externalMovie && !canonical) {
+        if (serverData.tier === "rejected_non_movie") {
           return {
             ok: false,
             validated,
-            resolution: finalRes,
+            resolution: {
+              ...finalRes,
+              tier: "rejected_non_movie",
+              canonical: null,
+            },
             error:
               serverData.reason ||
               "No movie reference detected in this shared post. Add a movie title clue if it references a film.",
@@ -1579,10 +1625,15 @@ export async function resolveShareViaPipeline(
         if (serverData.verifiedMatchId) {
           const hit = params.moviesById.get(serverData.verifiedMatchId);
           if (hit && typeof serverData.confidence === "number") {
+            const yearsCompatible =
+              !canonical?.year ||
+              !hit.year ||
+              Math.abs(Number(canonical.year) - Number(hit.year)) <= 1;
             const canonicalAgrees =
               !canonical ||
               canonical.tmdbId === serverData.verifiedMatchId ||
-              normalizeShareTitle(canonical.title) === normalizeShareTitle(hit.title);
+              (normalizeShareTitle(canonical.title) === normalizeShareTitle(hit.title) &&
+                yearsCompatible);
             if (canonicalAgrees) {
               const boosted: ShareMatchCandidate = {
                 movie: hit,
@@ -1657,7 +1708,7 @@ export async function resolveShareViaPipeline(
           canonical
         );
       }
-    } else if (!catalogHit && canonicalConf >= 0.8) {
+    } else if (!catalogHit && canonicalConf >= 0.8 && !serverSignalConflict) {
       externalMovie = externalMovieFromCanonical(canonical, validated.url).movie;
       serverResolvedTitleCandidate = `${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`;
       serverResolvedMetaNote = `Identified via TMDB: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""} · ${Math.round(canonicalConf * 100)}% match`;

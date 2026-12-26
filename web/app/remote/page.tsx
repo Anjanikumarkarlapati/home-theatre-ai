@@ -3,6 +3,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { getVoiceConfig, withBasePath } from "@/lib/apiClient";
 import { exchangePairingCode, isApiBaseConfigured } from "@/lib/authClient";
+import {
+  approveTvGooglePair,
+  getNeonAuthSession,
+  getNeonAuthToken,
+  isNeonAuthConfigured,
+  signInWithGoogle,
+  type NeonAuthUser,
+} from "@/lib/neonAuth";
 import { buildVoiceCommandPayload } from "@/lib/voicePayload";
 
 const QUICK_CHIPS = [
@@ -29,6 +37,22 @@ interface SpeechRecInstance {
 }
 
 export default function RemotePage() {
+  const [tvLoginMode, setTvLoginMode] = useState(false);
+  const [tvLoginSession, setTvLoginSession] = useState<{
+    sessionUser: NeonAuthUser | null;
+    token: string | null;
+    loading: boolean;
+    error: string | null;
+    approved: boolean;
+    approving: boolean;
+  }>({
+    sessionUser: null,
+    token: null,
+    loading: true,
+    error: null,
+    approved: false,
+    approving: false,
+  });
   const [code, setCode] = useState("");
   const [approvedCode, setApprovedCode] = useState("");
   const [text, setText] = useState("");
@@ -47,7 +71,53 @@ export default function RemotePage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const isTvLogin = params.get("mode") === "tv-login";
     const qCode = (params.get("code") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+    if (isTvLogin) {
+      setTvLoginMode(true);
+      if (qCode) setCode(qCode);
+      if (!isNeonAuthConfigured()) {
+        setTvLoginSession({
+          sessionUser: null,
+          token: null,
+          loading: false,
+          error: null,
+          approved: false,
+          approving: false,
+        });
+        return;
+      }
+      let cancelled = false;
+      void (async () => {
+        try {
+          const session = await getNeonAuthSession();
+          const token = await getNeonAuthToken();
+          if (cancelled) return;
+          setTvLoginSession({
+            sessionUser: session?.user ?? null,
+            token,
+            loading: false,
+            error: null,
+            approved: false,
+            approving: false,
+          });
+        } catch (err) {
+          if (cancelled) return;
+          setTvLoginSession({
+            sessionUser: null,
+            token: null,
+            loading: false,
+            error: err instanceof Error ? err.message : "Could not check Google sign-in.",
+            approved: false,
+            approving: false,
+          });
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     if (/^[A-Z0-9]{4,6}$/.test(qCode)) {
       setCode(qCode);
       setStatus(`TV #${qCode} detected. Tap "Approve Pairing" to enable remote commands.`);
@@ -80,6 +150,33 @@ export default function RemotePage() {
       channelRef.current = null;
     };
   }, []);
+
+  const handleTvGoogleSignIn = async () => {
+    setTvLoginSession((prev) => ({ ...prev, error: null }));
+    try {
+      await signInWithGoogle(window.location.href);
+    } catch (err) {
+      setTvLoginSession((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : "Could not start Google sign-in.",
+      }));
+    }
+  };
+
+  const handleApproveTvLogin = async () => {
+    if (!isCodeValid || !tvLoginSession.token) return;
+    setTvLoginSession((prev) => ({ ...prev, approving: true, error: null }));
+    try {
+      await approveTvGooglePair(code, tvLoginSession.token);
+      setTvLoginSession((prev) => ({ ...prev, approving: false, approved: true, error: null }));
+    } catch (err) {
+      setTvLoginSession((prev) => ({
+        ...prev,
+        approving: false,
+        error: err instanceof Error ? err.message : "Could not approve TV sign-in. Please try again.",
+      }));
+    }
+  };
 
   const handleApprovePairing = async () => {
     if (!isCodeValid) {
@@ -299,6 +396,112 @@ export default function RemotePage() {
       setStatus("Microphone unavailable.");
     }
   };
+
+  if (tvLoginMode) {
+    const configured = isNeonAuthConfigured();
+    return (
+      <main className="ht-gate-canvas flex min-h-screen flex-col items-center justify-center px-5 pt-[calc(24px+env(safe-area-inset-top))] pb-[calc(28px+env(safe-area-inset-bottom))] text-[#FFFFFF]">
+        <div className="flex w-full max-w-sm flex-col items-center gap-5 rounded-2xl border border-[#FFFFFF]/15 bg-[#181818] p-6 text-center shadow-2xl">
+          <div className="flex items-center gap-2.5">
+            <img
+              src={withBasePath("/logo.svg")}
+              alt="Home Theatre AI"
+              className="h-9 w-9 rounded-lg border border-[#FFFFFF]/15 bg-[#141414] p-1"
+            />
+            <div className="text-left">
+              <h1 className="text-lg font-bold tracking-tight">Sign in on TV</h1>
+              <p className="text-xs text-[#8C8C8C]">Confirm this code to sync your Google library</p>
+            </div>
+          </div>
+
+          <input
+            id="remote-code"
+            type="text"
+            inputMode="text"
+            autoCapitalize="characters"
+            maxLength={6}
+            value={code}
+            onChange={(e) => {
+              const next = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+              setCode(next);
+              setTvLoginSession((prev) => ({ ...prev, approved: false, error: null }));
+            }}
+            placeholder="TV code (6 chars)"
+            aria-label="TV sign-in code"
+            className="min-h-[52px] w-full rounded-xl border border-[#F5C518]/40 bg-[#0D0D0D] text-center text-2xl font-bold tracking-[0.35em] text-[#F5C518] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
+          />
+
+          {!configured ? (
+            <p className="text-sm text-[#B3B3B3]">
+              Google sign-in is not configured on this deployment.
+            </p>
+          ) : tvLoginSession.loading ? (
+            <p className="text-sm text-[#B3B3B3]">Checking Google sign-in...</p>
+          ) : !tvLoginSession.sessionUser || !tvLoginSession.token ? (
+            <div className="flex w-full flex-col gap-3">
+              <p className="text-xs text-[#B3B3B3]">
+                Sign in with your Google account to approve TV #{code || "------"}.
+              </p>
+              <button
+                id="remote-google-signin-btn"
+                type="button"
+                onClick={() => void handleTvGoogleSignIn()}
+                className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98]"
+              >
+                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
+                  <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
+                  <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
+                  <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z" />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+            </div>
+          ) : tvLoginSession.approved ? (
+            <p
+              id="remote-tv-login-status"
+              className="rounded-xl border border-[#46D369]/40 bg-[#46D369]/15 px-4 py-3 text-sm font-semibold text-[#46D369]"
+            >
+              TV #{code} signed in — your ratings &amp; watchlist are syncing automatically.
+            </p>
+          ) : (
+            <div className="flex w-full flex-col gap-3">
+              <div className="rounded-xl border border-[#FFFFFF]/12 bg-[#141414] px-4 py-3 text-left">
+                <p className="text-sm font-semibold text-white">
+                  {tvLoginSession.sessionUser.name || tvLoginSession.sessionUser.email}
+                </p>
+                <p className="truncate text-xs text-[#B3B3B3]">
+                  {tvLoginSession.sessionUser.email}
+                </p>
+              </div>
+              <button
+                id="remote-approve-tv-login-btn"
+                type="button"
+                disabled={!isCodeValid || tvLoginSession.approving}
+                onClick={() => void handleApproveTvLogin()}
+                className="min-h-[50px] w-full rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-50"
+              >
+                {tvLoginSession.approving ? "Signing in on TV…" : `Sign In on TV #${code || "------"}`}
+              </button>
+            </div>
+          )}
+
+          {tvLoginSession.error && (
+            <p role="alert" className="text-xs font-medium text-[#F40612]">
+              {tvLoginSession.error}
+            </p>
+          )}
+
+          <a
+            href={withBasePath("/")}
+            className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#8C8C8C] hover:text-[#FFFFFF]"
+          >
+            ← Back to Hub
+          </a>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="ht-gate-canvas flex min-h-screen flex-col items-center justify-center px-5 pt-[calc(24px+env(safe-area-inset-top))] pb-[calc(28px+env(safe-area-inset-bottom))] text-[#FFFFFF]">

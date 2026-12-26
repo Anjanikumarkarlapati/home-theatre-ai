@@ -81,7 +81,14 @@ export function buildTasteModel(
 
   const positiveIds = new Set<number>(data.likes);
   const negativeIds = new Set<number>(data.dislikes);
-  const excludedIds = new Set<number>([...data.dislikes, ...data.ignored, ...data.watched]);
+  // Unified exclusion contract: My List (watchlist) items are excluded from discovery rails
+  // while remaining active positive taste signals in step 4 below.
+  const excludedIds = new Set<number>([
+    ...data.dislikes,
+    ...data.ignored,
+    ...data.watched,
+    ...(data.watchlist || []),
+  ]);
 
   let anchorMovie: Movie | null = null;
   let anchorScore = -1;

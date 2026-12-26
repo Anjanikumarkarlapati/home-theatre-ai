@@ -200,6 +200,46 @@ describe("shareMatcher — regression for live Agent Reach mispredictions", () =
     expect(matched.topMatch?.movie.id).toBe(1494621);
   });
 
+  it("ranks a user note AFTER the link headline so a wrong clue never leads TMDB resolution", () => {
+    const hyps = extractShareTitleHypotheses(
+      "MYSAA Trailer (Telugu) | Rashmika | Rawindra Pulle",
+      undefined,
+      undefined,
+      "Dada"
+    );
+    const mysaaIdx = hyps.findIndex((h) => /mysaa/i.test(h.title));
+    const dadaIdx = hyps.findIndex((h) => /dada/i.test(h.title));
+    expect(mysaaIdx).toBeGreaterThanOrEqual(0);
+    expect(dadaIdx).toBeGreaterThan(mysaaIdx);
+    expect(hyps[dadaIdx]?.source).toBe("user_note");
+    expect(hyps[dadaIdx]?.weight).toBeLessThan(0.9);
+  });
+
+  it("caps a note-only catalog match at confirm tier when link content exists", () => {
+    const payload = extractAndValidateSharePayload({
+      text: "Must watch this weekend! https://www.youtube.com/watch?v=NacYvYkzUs0",
+    });
+    const catalog = [
+      ...CATALOG,
+      makeMovie({ id: 1494621, title: "Dada", year: "2026" }),
+    ];
+    const res = matchSharePayloadToCatalog(payload, catalog, undefined, { userNote: "Dada" });
+    // Link clue has content but does NOT corroborate "Dada" — note-only match must never auto-add.
+    expect(res.topMatch?.movie.title).toBe("Dada");
+    expect(res.tier).toBe("confirm");
+    expect(res.bestConfidence).toBeLessThan(0.8);
+  });
+
+  it("keeps full confidence when the link content corroborates the user note", () => {
+    const payload = extractAndValidateSharePayload({
+      text: "Dada trailer is out! https://www.youtube.com/watch?v=xxscwO4JyFQ",
+    });
+    const withDada = [...CATALOG, makeMovie({ id: 1494621, title: "Dada", year: "2026" })];
+    const res = matchSharePayloadToCatalog(payload, withDada, undefined, { userNote: "Dada" });
+    expect(res.tier).toBe("auto_add");
+    expect(res.topMatch?.movie.id).toBe(1494621);
+  });
+
   it("blocks sequel mismatches (Goodachari 2 must not auto-add Goodachari)", () => {
     const payload = extractAndValidateSharePayload({
       text: "G2 THUNDER | Adivi Sesh | Emraan Hashmi | Wamiqa Gabbi | Vinay Sirigineedi https://www.youtube.com/watch?v=zE9yQVobnp4",

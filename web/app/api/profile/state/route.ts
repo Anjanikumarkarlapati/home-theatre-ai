@@ -49,12 +49,13 @@ function errorResponse(
           ...(extraHeaders || {}),
         },
       }
-    )
+    ),
+    { credentials: true }
   );
 }
 
 export function OPTIONS(request: NextRequest) {
-  return handleCorsPreflight(request);
+  return handleCorsPreflight(request, { credentials: true });
 }
 
 export async function GET(request: NextRequest) {
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
       });
       if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
     }
-    return applyCorsHeaders(request, res);
+    return applyCorsHeaders(request, res, { credentials: true });
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -141,7 +142,7 @@ export async function PUT(request: NextRequest) {
       });
       if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
     }
-    return applyCorsHeaders(request, res);
+    return applyCorsHeaders(request, res, { credentials: true });
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -150,7 +151,15 @@ export async function PUT(request: NextRequest) {
     return errorResponse(
       request,
       status,
-      status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not save profile state."
+      status === 503
+        ? "Database unavailable."
+        : status === 403
+          ? "Forbidden."
+          : status === 409
+            ? err instanceof Error
+              ? err.message
+              : "Blocked suspicious mass clear."
+            : "Could not save profile state."
     );
   }
 }

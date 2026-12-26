@@ -191,6 +191,15 @@
 .ht-tv-mode button,
 .ht-tv-mode a[role="button"] {
   min-height: var(--tv-min-target);
+  scroll-margin-bottom: 96px;
+}
+
+/* Zero compositor blur in Smart TV mode for smooth 60fps low-RAM GPU scrolling */
+.ht-tv-mode *,
+.ht-tv-mode *::before,
+.ht-tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .ht-tv-mode #ht-hero .text-xs,
@@ -211,6 +220,13 @@
 
 .ht-tv-mode main h2.ht-section-title {
   font-size: var(--type-section);
+}
+
+.ht-tv-mode #ht-profile-gate button:focus-visible,
+.ht-tv-mode #ht-pair-modal button:focus-visible,
+.ht-tv-mode #ht-pair-modal a:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
 }
 
 html {
@@ -718,7 +734,8 @@ select {
     opacity: 0.92;
   }
 
-  .ht-card-focus:hover .ht-card-hover-actions {
+  .group\/card:hover .ht-card-hover-actions,
+  .group\/card:focus-within .ht-card-hover-actions {
     opacity: 1;
     transform: translate3d(0, 0, 0);
   }

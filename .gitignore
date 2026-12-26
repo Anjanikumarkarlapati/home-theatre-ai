@@ -41,3 +41,7 @@ graphify-out/
 
 
 .vercel
+working.md
+scratch/
+frontend/dist/
+.superpowers/

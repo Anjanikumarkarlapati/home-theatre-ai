@@ -2,23 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
-  isAllowedOrigin,
-  rejectDisallowedOrigin,
 } from "@/lib/server/cors";
+import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
   GEMINI_DECISION_MODEL,
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const rerankRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 30,
-});
+export const maxDuration = 30;
 
 export function OPTIONS(request: NextRequest) {
   return handleCorsPreflight(request);
@@ -70,22 +64,15 @@ function sanitizeCandidate(raw: unknown): CandidateInput | null {
  * Returns calibrated probability-weighted rerank scores without generating any text tokens.
  */
 export async function POST(request: NextRequest) {
-  if (!isAllowedOrigin(request)) {
-    return rejectDisallowedOrigin(request);
-  }
-  const rate = rerankRateLimiter.check(getClientIp(request.headers));
-  if (!rate.allowed) {
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(
-        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before reranking again.` },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
-      )
-    );
-  }
+  const guard = await withLlmAuthAndLimits(request, {
+    routeKey: "recs_rerank",
+    maxBodyBytes: 64 * 1024,
+    rpmLimit: 30,
+  });
+  if (!guard.ok) return guard.response;
   const startedAt = Date.now();
   try {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = parseJsonBytes(guard.rawBytes);
     if (!body || !Array.isArray(body.candidates)) {
       return applyCorsHeaders(
         request,
@@ -223,8 +210,10 @@ export async function POST(request: NextRequest) {
           hasDislikeContext && typeof answers[`veto_${c.id}`]?.noul === "number"
             ? Math.max(0, Math.min(1, answers[`veto_${c.id}`].noul!))
             : 0.0;
-        const base = typeof c.baseScore === "number" ? c.baseScore : 0.5;
-        const rawCombined = base * 0.45 + rubricNorm * 0.45 + categoryFit * 0.1;
+        // Clamp client-supplied baseScore so untrusted positional priors cannot hijack Decisions reranking.
+        const rawBase = typeof c.baseScore === "number" ? c.baseScore : 0.5;
+        const base = Math.max(0.25, Math.min(0.75, rawBase));
+        const rawCombined = base * 0.2 + rubricNorm * 0.65 + categoryFit * 0.15;
         // Soft-veto factor smoothly suppresses disliked-vibe matches without breaking list length
         const combinedScore = Number((rawCombined * (1 - 0.55 * vetoProb)).toFixed(5));
 

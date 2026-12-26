@@ -33,7 +33,14 @@ def _mirror_event_to_state(
     meta = ev.meta or {}
     title = str(meta.get("title") or "")[:200]
     if ev.event_type == "rate" and ev.tmdb_id > 0 and ev.value is not None:
-        stars = max(1, min(5, round(float(ev.value))))
+        raw_val = float(ev.value)
+        if raw_val <= 0:
+            cur.execute(
+                "DELETE FROM public.profile_ratings WHERE profile_id = %s AND tmdb_id = %s",
+                (owner_profile_id, ev.tmdb_id),
+            )
+            return
+        stars = max(1, min(5, round(raw_val)))
         cur.execute(
             """
             INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, title, stars, review, source)
@@ -58,7 +65,7 @@ def _mirror_event_to_state(
             "like": "like",
             "dislike": "dislike",
             "ignore": "ignored",
-            "dismiss": "dislike",
+            "dismiss": "ignored",
             "watchlist_add": "watchlist",
             "watch": "watched",
         }
@@ -136,7 +143,7 @@ def ingest_events_batch(
                   profile_id, event_type, tmdb_id, media_type, value, meta, device_class, client_event_id, created_at
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()))
-                ON CONFLICT (client_event_id) DO NOTHING
+                ON CONFLICT (profile_id, client_event_id) DO NOTHING
                 RETURNING id
                 """,
                 (

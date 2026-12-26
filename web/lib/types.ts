@@ -140,6 +140,10 @@ export interface QueuedImpression {
   dwell_ms: number;
   clicked: boolean;
   shown_at: number;
+  model_version?: string;
+  score?: number;
+  is_explore?: boolean;
+  propensity?: number;
   synced?: boolean;
 }
 

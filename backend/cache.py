@@ -27,6 +27,19 @@ def _escape_redis_glob(raw: str) -> str:
     return _REDIS_GLOB_RE.sub(r"\\\1", raw)
 
 
+_INCR_WINDOW_LUA = """
+local c = redis.call('INCR', KEYS[1])
+if c == 1 or redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return c
+"""
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    return (host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+
+
 def _is_safe_redis_url(raw_url: str) -> bool:
     if not raw_url or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_url):
         return False
@@ -74,15 +87,23 @@ class HybridCache:
         with self._lock:
             if self._initialized:
                 return self._redis
-            self._initialized = True
             if not self._redis_url:
+                self._initialized = True
                 return None
             if not _is_safe_redis_url(self._redis_url):
                 logger.warning("REDIS_URL uses unsupported scheme or invalid characters; using in-memory cache fallback.")
+                self._initialized = True
                 return None
-            env = os.getenv("HT_ENV", "local").strip().lower() or "local"
-            if env not in ("local", "test") and urlparse(self._redis_url).scheme.lower() == "redis":
-                logger.warning("REDIS_URL is non-TLS (redis://) while HT_ENV=%s; prefer rediss://.", env)
+            parsed = urlparse(self._redis_url)
+            env = os.getenv("HT_ENV", "production").strip().lower() or "production"
+            if (
+                env not in ("local", "test")
+                and parsed.scheme.lower() == "redis"
+                and not _is_loopback_host(parsed.hostname)
+            ):
+                logger.warning("Refusing non-TLS redis:// URL outside local/test (HT_ENV=%s); require rediss://.", env)
+                self._initialized = True
+                return None
             try:
                 import redis  # type: ignore[import-not-found]
 
@@ -96,10 +117,12 @@ class HybridCache:
                 )
                 client.ping()
                 self._redis = client
+                self._initialized = True
                 logger.info("Connected to Redis cache backend.")
             except Exception as exc:
                 logger.warning("Redis unavailable (%s); using bounded in-memory cache fallback.", type(exc).__name__)
                 self._redis = None
+                self._initialized = False
                 self._redis_failed_until = time.monotonic() + 30.0
             return self._redis
 
@@ -214,6 +237,9 @@ class HybridCache:
         fk = self._full_key(f"rl:{key}")
         ttl = max(1, min(int(window_seconds), 7 * 86400))
         try:
+            if hasattr(client, "eval"):
+                count = client.eval(_INCR_WINDOW_LUA, 1, fk, ttl)
+                return int(count)
             pipe = client.pipeline()
             pipe.incr(fk)
             pipe.ttl(fk)

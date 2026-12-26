@@ -395,7 +395,7 @@ def build_user_state(events: Iterable[Mapping[str, Any]] | None) -> dict[str, An
         "watchlist_ids": watchlist,
         "launched_ids": launched,
         "ratings": ratings,
-        "excluded_ids": seen | disliked | ignored,
+        "excluded_ids": seen | liked | disliked | ignored | watchlist | set(ratings.keys()),
         "labeled_events": labeled_events,
         "pos_sequence": active_pos_seq,
         "pos_ids": pos_ids,

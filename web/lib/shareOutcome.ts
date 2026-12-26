@@ -27,6 +27,7 @@ export type AppliedShareOutcome =
       movie: Movie;
       confidence: number;
       source: "catalog" | "tmdb";
+      alreadyInWatchlist: boolean;
     }
   | { kind: "confirm"; profile: Profile; resolution: ShareMatchResolution }
   | { kind: "pending"; profile: Profile; candidateTitle?: string; note?: string }
@@ -59,7 +60,7 @@ export function applyShareDecision(
   if (outcome.action === "add_external") {
     const { item, movie } = externalMovieFromCanonical(outcome.canonical, validated.url, nowMs);
     const withCustom = upsertCustomMovieItem(profile, item);
-    const { profile: updated } = ensureWatchlistContains(withCustom, movie.id, nowMs, {
+    const { profile: updated, added } = ensureWatchlistContains(withCustom, movie.id, nowMs, {
       source: "social_share_tmdb",
       platform: validated.sourcePlatform,
       host: validated.sourceHost,
@@ -73,11 +74,12 @@ export function applyShareDecision(
       movie,
       confidence: outcome.canonical.matchConfidence,
       source: "tmdb",
+      alreadyInWatchlist: !added,
     };
   }
 
   if (outcome.action === "add_catalog") {
-    const { profile: updated } = ensureWatchlistContains(profile, outcome.movie.id, nowMs, {
+    const { profile: updated, added } = ensureWatchlistContains(profile, outcome.movie.id, nowMs, {
       source: "social_share",
       platform: validated.sourcePlatform,
       host: validated.sourceHost,
@@ -89,6 +91,7 @@ export function applyShareDecision(
       movie: outcome.movie,
       confidence: outcome.candidate.confidence,
       source: "catalog",
+      alreadyInWatchlist: !added,
     };
   }
 

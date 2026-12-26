@@ -2,25 +2,24 @@
  * Shared CORS + Origin allowlist enforcement for Next.js API routes.
  *
  * Security invariants:
- * - Strict exact allowlist + anchored preview regex (no loose substring matching).
- * - Never emits wildcard `Access-Control-Allow-Origin: *` alongside credentials.
- * - Rejects unexpected cross-origin `Origin` headers with HTTP 403.
- * - Allows same-origin requests and absent `Origin` headers (server-to-server / curl / SSR).
+ * - Strict env-driven exact allowlist (`API_ALLOWED_ORIGINS` + optional `API_ALLOWED_PREVIEW_ORIGINS`).
+ * - No broad third-party `home-theatre-*.vercel.app` wildcard regex.
+ * - Never emits wildcard `Access-Control-Allow-Origin: *`.
+ * - `Access-Control-Allow-Credentials: true` is strictly opt-in for cookie-auth routes only.
+ * - Rejects unexpected cross-origin `Origin` headers (and `Origin: null`) with HTTP 403.
  */
 
 import { NextResponse } from "next/server";
 
-const ALLOWED_EXACT_ORIGINS = new Set([
+export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
   "https://home-theatre-ai.vercel.app",
   "https://anjanikumarkarlapati.github.io",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
-]);
-
-const ALLOWED_VERCEL_PREVIEW_RE = /^https:\/\/home-theatre-[a-z0-9-]+\.vercel\.app$/;
+];
 
 const CORS_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With";
+const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret";
 const CORS_EXPOSE_HEADERS = "Retry-After";
 
 function parseCanonicalOrigin(rawOrigin: string): string | null {
@@ -37,23 +36,58 @@ function parseCanonicalOrigin(rawOrigin: string): string | null {
   }
 }
 
+function getAllowedOriginSet(): Set<string> {
+  const origins = new Set<string>();
+  const envExact = (process.env.API_ALLOWED_ORIGINS || "").trim();
+  const baseList = envExact
+    ? envExact.split(",").map((s) => s.trim()).filter(Boolean)
+    : DEFAULT_ALLOWED_ORIGINS;
+
+  for (const item of baseList) {
+    const canonical = parseCanonicalOrigin(item);
+    if (canonical) origins.add(canonical);
+  }
+
+  const previewList = (process.env.API_ALLOWED_PREVIEW_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const item of previewList) {
+    const canonical = parseCanonicalOrigin(item);
+    if (canonical) origins.add(canonical);
+  }
+
+  // Allow only THIS deployment's exact Vercel hostnames (never other accounts' home-theatre-* projects).
+  for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]) {
+    const clean = (host || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    if (clean) {
+      const canonical = parseCanonicalOrigin(`https://${clean}`);
+      if (canonical) origins.add(canonical);
+    }
+  }
+
+  return origins;
+}
+
 export function isExplicitlyAllowedOrigin(rawOrigin: string): boolean {
   const canonical = parseCanonicalOrigin(rawOrigin);
   if (!canonical) return false;
-  if (ALLOWED_EXACT_ORIGINS.has(canonical)) return true;
-  return ALLOWED_VERCEL_PREVIEW_RE.test(canonical);
+  return getAllowedOriginSet().has(canonical);
 }
 
 /**
  * Checks whether the incoming request's `Origin` header is permitted.
- * - Absent `Origin` -> allowed (same-origin GET/HEAD, server-to-server, CLI probes).
+ * - Absent `Origin` -> allowed only when `opts.requireOrigin` is false/omitted.
  * - Same `Origin` as `req.url` -> allowed.
- * - Allowlisted exact origin or strict Vercel preview regex -> allowed.
- * - Anything else (including `Origin: null` or spoofing substrings) -> rejected.
+ * - Exact allowlisted origin -> allowed.
+ * - Anything else (including `Origin: null` or spoofing lookalikes) -> rejected.
  */
-export function isAllowedOrigin(req: Request): boolean {
+export function isAllowedOrigin(
+  req: Request,
+  opts?: { requireOrigin?: boolean }
+): boolean {
   const rawOrigin = req.headers.get("origin");
-  if (!rawOrigin) return true;
+  if (!rawOrigin) return !opts?.requireOrigin;
 
   const canonical = parseCanonicalOrigin(rawOrigin);
   if (!canonical) return false;
@@ -69,9 +103,14 @@ export function isAllowedOrigin(req: Request): boolean {
 }
 
 /**
- * Attaches dynamic CORS headers (never wildcard `*`) and `Vary: Origin` to a Response.
+ * Attaches dynamic CORS headers (never wildcard `*`) and `Vary: Origin`.
+ * Credentials header is emitted ONLY when `opts.credentials === true`.
  */
-export function applyCorsHeaders<T extends Response>(req: Request, res: T): T {
+export function applyCorsHeaders<T extends Response>(
+  req: Request,
+  res: T,
+  opts?: { credentials?: boolean }
+): T {
   const existingVary = res.headers.get("Vary");
   if (!existingVary) {
     res.headers.set("Vary", "Origin");
@@ -84,7 +123,9 @@ export function applyCorsHeaders<T extends Response>(req: Request, res: T): T {
     const canonical = parseCanonicalOrigin(rawOrigin);
     if (canonical) {
       res.headers.set("Access-Control-Allow-Origin", canonical);
-      res.headers.set("Access-Control-Allow-Credentials", "true");
+      if (opts?.credentials === true) {
+        res.headers.set("Access-Control-Allow-Credentials", "true");
+      }
       res.headers.set("Access-Control-Allow-Methods", CORS_ALLOW_METHODS);
       res.headers.set("Access-Control-Allow-Headers", CORS_ALLOW_HEADERS);
       res.headers.set("Access-Control-Expose-Headers", CORS_EXPOSE_HEADERS);
@@ -96,7 +137,7 @@ export function applyCorsHeaders<T extends Response>(req: Request, res: T): T {
 }
 
 /**
- * Returns HTTP 403 for unexpected cross-origin requests without granting CORS headers.
+ * Returns HTTP 403 for unexpected cross-origin or disallowed origin-less requests.
  */
 export function rejectDisallowedOrigin(_req: Request): NextResponse {
   return NextResponse.json(
@@ -115,7 +156,10 @@ export function rejectDisallowedOrigin(_req: Request): NextResponse {
 /**
  * Handles CORS `OPTIONS` preflight requests against the strict origin allowlist.
  */
-export function handleCorsPreflight(req: Request): NextResponse {
+export function handleCorsPreflight(
+  req: Request,
+  opts?: { credentials?: boolean }
+): NextResponse {
   if (!isAllowedOrigin(req)) {
     return rejectDisallowedOrigin(req);
   }
@@ -125,5 +169,5 @@ export function handleCorsPreflight(req: Request): NextResponse {
       "X-Content-Type-Options": "nosniff",
     },
   });
-  return applyCorsHeaders(req, res);
+  return applyCorsHeaders(req, res, opts);
 }

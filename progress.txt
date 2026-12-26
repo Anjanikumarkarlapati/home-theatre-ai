@@ -159,3 +159,56 @@
   - web/__tests__/shareIntelligence.test.ts (new), web/__tests__/shareServerAccuracy.test.ts (new), web/__tests__/sharePipelineAccuracy.test.ts (new)
   - docs/SOCIAL_LINK_WATCHLIST_RESEARCH.md, docs/plans/2026-12-25-social-share-movie-accuracy.md
   Verification: tsc --noEmit PASS; web vitest 27 files / 172+ tests PASS; next build PASS; live Agent Reach 5-link eval (real Gemini + TMDB): 5/5 correct, watchlist ids [1504630, 811946, 1618208, 1145110, 1494621]
+
+[2026-12-25T22:10:00Z] Task 59: Bare-link-only (no clue) reliability — TMDB 3-attempt retry/backoff + Retry-After, bare-link alias-resolution LLM (temperature 0, cast-grounded, TMDB-verified), bare-link Gemini Vision cross-check with signalConflict, pipeline no-fabrication invariant (unverified TMDB suggestions never become canonical/external adds)
+  Files changed:
+  - web/lib/server/sharedLinkResolver.ts (expandMovieAliasWithGemini + bare-link alias/vision stages + userText param + retry/backoff + cache v2 fields)
+  - web/app/api/resolve-shared-link/route.ts (userText passthrough)
+  - web/lib/shareMatcher.ts (no-fabrication canonical invariant)
+  - web/__tests__/shareServerAccuracy.test.ts (+3), web/__tests__/sharePipelineAccuracy.test.ts (+1)
+  - docs/SOCIAL_LINK_WATCHLIST_RESEARCH.md SS7.4, docs/plans/2026-12-25-social-share-movie-accuracy.md
+  Verification: tsc PASS; web vitest 26 files / 174 tests PASS (neonAuth.test.ts excluded - parallel session in-flight edits, unrelated); next build PASS
+  Live bare-link (URL only): Dada/King/George Krish/Mysaa 4/4 verified pre-quota; G2 blocked by Free-Tier Gemini quota (20 req/day exhausted) - degrades safely to Pending Share Inbox, never a wrong add (fabrication bug fixed + regression-tested)
+
+[2026-12-25T22:25:00Z] Task 60: 7-platform bare-link benchmark + verifier report (goal-loop round: all social platforms, no clue)
+  Files changed:
+  - web/__tests__/sharePlatformBenchmark.test.ts (new: 8 cases - youtube/x/threads/facebook/instagram/tiktok/reddit bare links + zero-LLM youtube path; real resolver+pipeline+state transition, realistic platform fixtures)
+  - docs/SHARE_LINK_VERIFICATION.md (new: gsd-style verification - 8/8 truths verified, key links wired, human-needed = live re-run after Gemini quota reset + real-device PWA share flow)
+  - docs/SOCIAL_LINK_WATCHLIST_RESEARCH.md SS7.6, docs/plans/2026-12-25-social-share-movie-accuracy.md status
+  Verification: sharePlatformBenchmark 8/8 PASS; web suite 27 files / 182 tests PASS (excl. parallel-session neonAuth); tsc PASS; next build PASS
+  Framework check: temperature confirmed in @google/genai generation config types
+  Benchmark fixture lesson: TikTok hydration JSON must have balanced braces (fixture bug found+fixed; resolver verified correct)
+
+[2026-12-25T22:40:00Z] Task 61: Wrong user clue protection (spec: link content > user note, always)
+  Files changed:
+  - web/lib/shareIntelligence.ts (user_note hypothesis source, weight 0.8, ranked AFTER link headline)
+  - web/lib/shareMatcher.ts (ShareMatchOptions.userNote; note-only match capped at confirm 0.74 unless link content corroborates; bare link + note = user content; pipeline call sites pass note only via userNote, never as override query)
+  - web/lib/server/sharedLinkResolver.ts (note excluded from TMDB resolution while link titles exist; note resolved only when link produced no titles; extraction prompt: note is untrusted, shared text authoritative)
+  - web/__tests__/shareIntelligence.test.ts (+3), web/__tests__/sharePipelineAccuracy.test.ts (+1 wrong-clue-with-LLM-down regression)
+  - docs/SOCIAL_LINK_WATCHLIST_RESEARCH.md SS7.7, docs/SHARE_LINK_VERIFICATION.md (human-needed +3)
+  Verification: web suite 27 files / 186 tests PASS (1 pre-existing argon2-timing flake in libs.test.ts under parallel load, passes standalone); tsc PASS; next build PASS
+  Live bug fixed: bare Mysaa link + clue 'Dada' with LLM down previously resolved TMDB to Dada (note ranked first); now link content wins, wrong movie never added
+
+[2026-12-25T23:00:00Z] Task 62: NVIDIA NIM round-robin LLM failover (3-tier: Gemini K1 > K2 > NIM keys > safe degradation)
+  Files changed:
+  - web/lib/server/nimServer.ts (new: OpenAI-compatible NIM client, guided JSON nvext + plain fallback, vision data-URL, key round-robin + 60s cooldown, zero key leakage)
+  - web/lib/server/llmFailover.ts (new: runWithProviderFailover - Gemini closure > NIM closure > original error)
+  - web/lib/server/geminiServer.ts (+circuit breaker: 429 daily-limit keys cool 30min (GEMINI_KEY_COOLDOWN_MS), skipped on subsequent calls - kills ~67s retry bleed; 503 never cools)
+  - web/lib/server/sharedLinkResolver.ts (3 LLM call sites rewired: extract/alias/vision use runWithProviderFailover with NIM closures from same semantic inputs; fetchImpl threaded; provider guards accept NIM)
+  - web/__tests__/nimFailover.test.ts (new: 15 tests)
+  - .env.example (+NVIDIA_NIM_API_KEY/NVIDIA_NIM_API_KEYS/BASE_URL/models/cooldowns), docs SS7.8, verifier report human-needed #0, plan file status updated
+  Verification: tsc clean; web suite 28 files / 201 tests PASS (incl. 15 new failover tests); next build PASS
+  Flow: Gemini K1 > K2 > NIM round-robin > {ok:false} > heuristic+TMDB > Pending Inbox (never wrong add)
+  User action: paste NIM key into .env (NVIDIA_NIM_API_KEY or comma-separated NVIDIA_NIM_API_KEYS); live spot check via scratch/eval_share_live_bare.ts
+
+[2026-12-26T00:10:00Z] Task 63: NIM live verification on real links + hallucination guard + model selection fixes
+  Live run (scratch/eval_share_live_multi.ts, real Agent Reach YouTube x5 + real Threads posts x2): 7/7 PASS, 0.4-6.3s
+  Bugs found+fixed during verification:
+  - [Rule 1] NIM key pool: client timeouts/network errors wrongly cooled keys (poisoned the pool) -> only real 429s cool now; NIM timeout 10s->30s
+  - [Rule 1] User's NIM account has restricted 33-model catalog (no meta/* chat models, 410/404) -> probed /v1/models, picked working models empirically: nvidia/nemotron-3.5-lightning-30b-a3b (text, ~0.9-2s) + nvidia/nemotron-3.5-super-vl-120b-a12b (vision); nemotron reasoning disabled via chat_template_kwargs {thinking:false}; reasoning_content JSON-tail fallback
+  - [Rule 1] HALLUCINATION GUARD: NIM hallucinated 'Hyderabad Blues' from a Perusu Threads post -> wrong external add; added titleGroundedInText grounding check (canonical demoted to suggestion if title absent from shared text) + LLM-primary demotion (heuristics lead when ungrounded) -> Perusu now resolves correctly
+  - [Rule 1] Truncation guard: alias 'G2 THUNDER'->'G2' rejected as no-op (titleIsTruncationOf)
+  - [Rule 1] Threads live fix: Meta pages serve OG tags only to specific UAs across 0.7-0.9MB docs (old 300KB cap truncated them) -> MAX_HTML_BYTES 1MB + 3-pass UA ladder (custom > WhatsApp > no-UA) + threads username-only og:title strip
+  Files changed: web/lib/server/nimServer.ts, web/lib/server/llmFailover.ts, web/lib/server/geminiServer.ts, web/lib/server/sharedLinkResolver.ts, web/__tests__/nimFailover.test.ts (16), .env.example, docs SS7.8/SHARE_LINK_VERIFICATION.md, plan file
+  Verification: tsc clean; 28 files / 202 tests PASS; next build PASS; live 7/7 PASS (Dada/King/GeorgeKrish->external, Mysaa/Srimathi->catalog, Perusu->external correct, G2->safe confirm)
+  Known limits: G2 acronym expansion needs gemini-helium (quota-gated) -> confirm-tier on NIM (safe); IG/X/TikTok/Reddit raw post URLs not discoverable via search indexes (news pages only) - covered by fixtures + safe ladder

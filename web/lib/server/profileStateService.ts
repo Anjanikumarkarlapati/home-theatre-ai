@@ -54,6 +54,7 @@ export type ProfileSyncMode = "merge" | "authoritative";
 
 export interface SanitizedProfileStatePayload {
   syncMode: ProfileSyncMode;
+  confirmMassClear: boolean;
   ratings: Record<string, number>;
   ratingTs: Record<string, number>;
   likes: number[];
@@ -67,7 +68,33 @@ export interface SanitizedProfileStatePayload {
   addons: string[];
 }
 
-export interface CentralProfileStateResponse extends Omit<SanitizedProfileStatePayload, "syncMode"> {
+export interface ProfileCollectionCounts {
+  ratings: number;
+  watchlist: number;
+  watched: number;
+}
+
+const MASS_WIPE_THRESHOLD = 3;
+
+/**
+ * Circuit breaker blocking silent mass wipes (e.g., buggy client sending an empty
+ * authoritative snapshot when the server holds >= 3 items) unless explicitly confirmed.
+ */
+export function detectSuspiciousMassWipe(
+  existing: ProfileCollectionCounts,
+  incoming: ProfileCollectionCounts,
+  confirmMassClear: boolean
+): string | null {
+  if (confirmMassClear) return null;
+  for (const key of ["ratings", "watchlist", "watched"] as const) {
+    if (existing[key] >= MASS_WIPE_THRESHOLD && incoming[key] === 0) {
+      return `Refusing to clear all ${key} (${existing[key]} -> 0) without explicit confirmation.`;
+    }
+  }
+  return null;
+}
+
+export interface CentralProfileStateResponse extends Omit<SanitizedProfileStatePayload, "syncMode" | "confirmMassClear"> {
   profile_id: string;
   account_type: "google" | "household";
   storage_scope: "neon_central";
@@ -300,9 +327,11 @@ export function sanitizeProfileStatePayload(rawBody: unknown): SanitizedProfileS
 
   const syncMode: ProfileSyncMode =
     body.syncMode === "authoritative" ? "authoritative" : "merge";
+  const confirmMassClear = body.confirmMassClear === true;
 
   return {
     syncMode,
+    confirmMassClear,
     ratings,
     ratingTs,
     likes: sanitizeIdList(body.likes),
@@ -500,11 +529,15 @@ export async function readCentralProfileState(profileId: string): Promise<Centra
       })
     ),
     customItems: (customRows as Array<{ tmdb_id: number; payload: Record<string, unknown>; added_ms: number | string }>).map(
-      (r) => ({
-        id: Number(r.tmdb_id),
-        added_at: Math.round(Number(r.added_ms) || Date.now()),
-        payload: r.payload && typeof r.payload === "object" ? r.payload : {},
-      })
+      (r) => {
+        const flatPayload = r.payload && typeof r.payload === "object" ? r.payload : {};
+        return {
+          ...flatPayload,
+          id: Number(r.tmdb_id),
+          added_at: Math.round(Number(r.added_ms) || Date.now()),
+          payload: flatPayload,
+        };
+      }
     ),
     pendingShares: (
       shareRows as Array<{
@@ -520,11 +553,16 @@ export async function readCentralProfileState(profileId: string): Promise<Centra
     ).map((r) => ({
       id: String(r.id),
       url: String(r.url),
+      sourceHost: String(r.source_host || "social"),
+      rawText: String(r.raw_text || ""),
+      title: String(r.title || ""),
+      extractedCandidate: String(r.extracted_candidate || ""),
+      note: String(r.note || ""),
+      createdAt: Math.round(Number(r.created_ms) || Date.now()),
+      // Keep snake_case mirrors for backward compatibility with older clients during rollout.
       source_host: String(r.source_host || "social"),
       raw_text: String(r.raw_text || ""),
-      title: String(r.title || ""),
       extracted_candidate: String(r.extracted_candidate || ""),
-      note: String(r.note || ""),
       created_at: Math.round(Number(r.created_ms) || Date.now()),
     })),
     addons: (addonRows as Array<{ addon_label: string }>).map((r) => String(r.addon_label)),
@@ -539,6 +577,33 @@ export async function mergeCentralProfileState(
     throw Object.assign(new Error("Guest profiles cannot write to Neon."), { status: 403 });
   }
   const sql = getSql();
+
+  // 0. Guard BEFORE any write so a blocked authoritative mass-wipe returns 409 with zero mutations.
+  if (payload.syncMode === "authoritative") {
+    const countRows = await sql`
+      SELECT
+        (SELECT COUNT(*)::int FROM public.profile_ratings WHERE profile_id = ${profileId}) AS ratings,
+        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'watchlist') AS watchlist,
+        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'watched') AS watched
+    `;
+    const crow = (countRows[0] || {}) as Partial<ProfileCollectionCounts>;
+    const wipeError = detectSuspiciousMassWipe(
+      {
+        ratings: Number(crow.ratings) || 0,
+        watchlist: Number(crow.watchlist) || 0,
+        watched: Number(crow.watched) || 0,
+      },
+      {
+        ratings: Object.keys(payload.ratings).length,
+        watchlist: payload.watchlist.length,
+        watched: payload.watched.length,
+      },
+      payload.confirmMassClear
+    );
+    if (wipeError) {
+      throw Object.assign(new Error(wipeError), { status: 409 });
+    }
+  }
 
   // 1. Non-destructive timestamp-guarded rating upserts
   for (const [tmdbKey, stars] of Object.entries(payload.ratings)) {
@@ -629,8 +694,7 @@ export async function mergeCentralProfileState(
     `;
   }
 
-  // 7. Authoritative pruning: when saving an authenticated user mutation, propagate
-  //    cleared ratings, un-watched toggles, removed watchlist items, and dismissed shares.
+  // 7. Authoritative pruning (already guarded by mass-wipe circuit breaker in step 0).
   if (payload.syncMode === "authoritative") {
     const ratedIds = Object.keys(payload.ratings)
       .map(Number)
@@ -667,6 +731,30 @@ export async function mergeCentralProfileState(
       await sql`
         DELETE FROM public.profile_pending_shares
         WHERE profile_id = ${profileId} AND NOT (url = ANY(${shareUrls}::text[]))
+      `;
+    }
+
+    const inProgressIds = payload.inProgress
+      .map((i) => Number(i.movie_id))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (inProgressIds.length === 0) {
+      await sql`DELETE FROM public.profile_in_progress WHERE profile_id = ${profileId}`;
+    } else {
+      await sql`
+        DELETE FROM public.profile_in_progress
+        WHERE profile_id = ${profileId} AND NOT (tmdb_id = ANY(${inProgressIds}::int[]))
+      `;
+    }
+
+    const customIds = payload.customItems
+      .map((c) => Number(c.id))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (customIds.length === 0) {
+      await sql`DELETE FROM public.custom_items WHERE profile_id = ${profileId}`;
+    } else {
+      await sql`
+        DELETE FROM public.custom_items
+        WHERE profile_id = ${profileId} AND NOT (tmdb_id = ANY(${customIds}::int[]))
       `;
     }
   }

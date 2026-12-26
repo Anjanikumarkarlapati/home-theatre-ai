@@ -260,6 +260,226 @@ describe("share server accuracy — LLM extraction + TMDB canonicalization", () 
     expect(second.cached).not.toBe(true);
   });
 
+  it("expands a bare-link banner title via the alias LLM, then verifies on TMDB", async () => {
+    process.env.TMDB_API_KEY = "test-tmdb-key";
+    const tmdbQueries: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube.com/oembed")) {
+        return new Response(
+          JSON.stringify({
+            title:
+              "G2 THUNDER | Adivi Sesh | Emraan Hashmi | Wamiqa Gabbi | Vinay Sirigineedi | PMF, AAA & AK",
+            author_name: "People Media Factory",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.includes("youtube.com/watch")) {
+        return new Response("<html><head><title>YouTube</title></head></html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        });
+      }
+      if (url.includes("api.themoviedb.org")) {
+        const u = new URL(url);
+        const q = u.searchParams.get("query") || "";
+        tmdbQueries.push(q);
+        if (q === "Goodachari 2") {
+          return new Response(
+            JSON.stringify({
+              results: [{ id: 811946, title: "Goodachari 2", original_language: "te", popularity: 2 }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            results: [{ id: 154600, title: "G-2", original_language: "en", popularity: 1 }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const createSpy = vi.fn(async (params: Record<string, unknown>) => {
+      const sys = String(params.system_instruction || "");
+      if (sys.includes("resolve short marketing")) {
+        expect(params.generation_config).toMatchObject({ temperature: 0 });
+        return {
+          output_text: JSON.stringify({
+            officialTitle: "Goodachari 2",
+            alternativeTitles: [],
+            confidence: 0.95,
+            evidence: "Adivi Sesh's G2 franchise sequel",
+          }),
+        };
+      }
+      return {
+        output_text: JSON.stringify({
+          isMovieReference: true,
+          primaryTitle: "G2 THUNDER",
+          alternativeTitles: ["G2"],
+          year: "",
+          language: "Telugu",
+          castHints: ["Adivi Sesh"],
+          confidence: 0.92,
+          evidence: "G2 THUNDER",
+        }),
+      };
+    });
+    const mockAi: GeminiInteractionsClientLike = { interactions: { create: createSpy } };
+
+    const res = await resolveSharedLinkServer({
+      url: "https://www.youtube.com/watch?v=zE9yQVobnp4",
+      userText: "", // bare link: no caption, no clue
+      fetchImpl: mockFetch,
+      aiClient: mockAi,
+      bypassCache: true,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.aliasExpansion?.officialTitle).toBe("Goodachari 2");
+    expect(res.canonical?.tmdbId).toBe(811946);
+    expect(res.extractedTitles?.[0]).toBe("Goodachari 2");
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(tmdbQueries).toContain("Goodachari 2");
+    // The unexpanded banner title must not win canonicalization.
+    expect(res.canonical?.title).toBe("Goodachari 2");
+  });
+
+  it("falls back to thumbnail vision on a bare link when text + alias both fail", async () => {
+    process.env.TMDB_API_KEY = "test-tmdb-key";
+    const fakePng = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452" + "00".repeat(120),
+      "hex"
+    );
+    const tmdbQueries: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube.com/oembed")) {
+        return new Response(
+          JSON.stringify({
+            title: "G2 THUNDER | Adivi Sesh | Emraan Hashmi",
+            author_name: "People Media Factory",
+            thumbnail_url: "https://i.ytimg.com/vi/zE9yQVobnp4/hqdefault.jpg",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.includes("youtube.com/watch")) {
+        return new Response("<html><head><title>YouTube</title></head></html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        });
+      }
+      if (url.includes("i.ytimg.com")) {
+        return new Response(new Uint8Array(fakePng), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
+      if (url.includes("api.themoviedb.org")) {
+        const u = new URL(url);
+        const q = u.searchParams.get("query") || "";
+        tmdbQueries.push(q);
+        if (q === "Goodachari 2") {
+          return new Response(
+            JSON.stringify({
+              results: [{ id: 811946, title: "Goodachari 2", original_language: "te" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ results: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const createSpy = vi.fn(async (params: Record<string, unknown>) => {
+      const sys = String(params.system_instruction || "");
+      if (sys.includes("resolve short marketing")) {
+        // Model is unsure -> no alias expansion.
+        return {
+          output_text: JSON.stringify({
+            officialTitle: "",
+            alternativeTitles: [],
+            confidence: 0.2,
+            evidence: "not unique",
+          }),
+        };
+      }
+      const input = JSON.stringify(params.input || []);
+      if (input.includes('"type":"image"') || input.includes('"type": "image"')) {
+        return {
+          output_text: JSON.stringify({
+            movie_title: "Goodachari 2",
+            year: "",
+            language: "Telugu",
+            actors: ["Adivi Sesh"],
+            confidence: 0.88,
+            evidence: "Sequel poster text visible in thumbnail",
+          }),
+        };
+      }
+      return {
+        output_text: JSON.stringify({
+          isMovieReference: true,
+          primaryTitle: "G2 THUNDER",
+          alternativeTitles: [],
+          year: "",
+          language: "Telugu",
+          castHints: ["Adivi Sesh"],
+          confidence: 0.9,
+          evidence: "G2 THUNDER",
+        }),
+      };
+    });
+    const mockAi: GeminiInteractionsClientLike = { interactions: { create: createSpy } };
+
+    const res = await resolveSharedLinkServer({
+      url: "https://www.youtube.com/watch?v=zE9yQVobnp4",
+      userText: "", // bare link
+      fetchImpl: mockFetch,
+      aiClient: mockAi,
+      bypassCache: true,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(createSpy).toHaveBeenCalledTimes(3); // extraction + alias (unsure) + vision cross-check
+    expect(res.vision?.movie_title).toBe("Goodachari 2");
+    expect(res.canonical?.tmdbId).toBe(811946);
+    expect(tmdbQueries).toContain("Goodachari 2");
+  });
+
+  it("retries transient TMDB failures with backoff before giving up", async () => {
+    process.env.TMDB_API_KEY = "test-tmdb-key";
+    let tmdbCalls = 0;
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("api.themoviedb.org")) {
+        tmdbCalls += 1;
+        if (tmdbCalls <= 2) {
+          return new Response("temporarily unavailable", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            results: [{ id: 1618208, title: "George Krish", release_date: "2027-01-14" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const res = await searchTmdbMovieSuggestion("George Krish", undefined, mockFetch);
+    expect(tmdbCalls).toBe(3);
+    expect(res[0]?.tmdbId).toBe(1618208);
+  });
+
   it("orders short acronym titles behind their expanded alternative for TMDB lookup", async () => {
     expect(orderTitlesForTmdb(["G2", "Goodachari 2"])).toEqual(["Goodachari 2", "G2"]);
     process.env.TMDB_API_KEY = "test-tmdb-key";

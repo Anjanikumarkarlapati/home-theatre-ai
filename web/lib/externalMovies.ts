@@ -58,6 +58,19 @@ export function isExternalSocialItem(item: CustomMovieItem): boolean {
   return item.source === "social_share_tmdb";
 }
 
+function todayIsoInIst(nowMs: number = Date.now()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(nowMs));
+  } catch {
+    return new Date(nowMs + 330 * 60 * 1000).toISOString().slice(0, 10);
+  }
+}
+
 export function externalMovieFromCanonical(
   canonical: CanonicalTmdbMatch,
   sourceUrl?: string,
@@ -76,7 +89,7 @@ export function externalMovieFromCanonical(
   const posterUrl = canonical.posterPath
     ? `https://image.tmdb.org/t/p/w500${canonical.posterPath}`
     : undefined;
-  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const today = todayIsoInIst(nowMs);
 
   const item: CustomMovieItem = {
     id: canonical.tmdbId,
@@ -110,7 +123,9 @@ export function customItemToMovie(item: CustomMovieItem): Movie {
     original_title: item.original_title,
     release_date: item.release_date,
     year: item.year || (item.release_date || "").slice(0, 4),
-    is_released: item.is_released ?? true,
+    is_released: item.release_date
+      ? item.release_date <= todayIsoInIst()
+      : (item.is_released ?? true),
     score: item.score || (scoreNum !== undefined ? String(scoreNum) : ""),
     score_num: scoreNum,
     bayesian_quality: scoreNum !== undefined ? Math.max(0, Math.min(1, scoreNum / 10)) : 0.5,

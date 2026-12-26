@@ -102,7 +102,10 @@ export function isGuestProfile(profile: Profile | null | undefined): boolean {
  */
 export function getProfileStorageMode(profile: Profile | null | undefined): ProfileStorageMode {
   if (!profile || isGuestProfile(profile)) return "device_local";
-  return "neon_central";
+  if (isGoogleProfile(profile)) return "neon_central";
+  // Household/PIN profiles stay strictly device_local on Vercel/Pages unless an external FastAPI URL is configured.
+  const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+  return /^https?:\/\//i.test(apiBase) ? "neon_central" : "device_local";
 }
 
 export function createGuestProfile(name = "Guest"): Profile {
@@ -269,7 +272,12 @@ function sanitizeCustomItems(arr: unknown): CustomMovieItem[] {
   const out: CustomMovieItem[] = [];
   for (const raw of arr.slice(0, 500)) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-    const rec = raw as Record<string, unknown>;
+    const outer = raw as Record<string, unknown>;
+    const nested =
+      outer.payload && typeof outer.payload === "object" && !Array.isArray(outer.payload)
+        ? (outer.payload as Record<string, unknown>)
+        : null;
+    const rec: Record<string, unknown> = nested ? { ...nested, ...outer } : outer;
     const id = Number(rec.id);
     const title = typeof rec.title === "string" ? rec.title.trim().slice(0, 120) : "";
     if (!Number.isInteger(id) || !title) continue;
@@ -353,18 +361,22 @@ function sanitizePendingShares(arr: unknown): PendingShareItem[] {
     const url = typeof rec.url === "string" ? rec.url.trim().slice(0, 500) : "";
     if (!id || !url || seen.has(id)) continue;
     seen.add(id);
+    const rawHost = rec.sourceHost ?? rec.source_host;
+    const rawTextVal = rec.rawText ?? rec.raw_text;
+    const extractedVal = rec.extractedCandidate ?? rec.extracted_candidate;
+    const createdVal = Number(rec.createdAt ?? rec.created_at);
     out.push({
       id,
       url,
       sourceHost:
-        typeof rec.sourceHost === "string" && rec.sourceHost.trim()
-          ? rec.sourceHost.trim().slice(0, 80)
+        typeof rawHost === "string" && rawHost.trim()
+          ? rawHost.trim().slice(0, 80)
           : "social",
-      rawText: typeof rec.rawText === "string" ? rec.rawText.slice(0, 600) : undefined,
+      rawText: typeof rawTextVal === "string" ? rawTextVal.slice(0, 600) : undefined,
       title: typeof rec.title === "string" ? rec.title.slice(0, 200) : undefined,
       extractedCandidate:
-        typeof rec.extractedCandidate === "string" ? rec.extractedCandidate.slice(0, 160) : undefined,
-      createdAt: Number.isFinite(Number(rec.createdAt)) ? Number(rec.createdAt) : Date.now(),
+        typeof extractedVal === "string" ? extractedVal.slice(0, 160) : undefined,
+      createdAt: Number.isFinite(createdVal) && createdVal > 0 ? createdVal : Date.now(),
       note: typeof rec.note === "string" ? rec.note.slice(0, 240) : undefined,
     });
   }
@@ -464,7 +476,7 @@ export function mergeProfileData(base: ProfileData, incoming: ProfileData): Prof
   }
   const seenCustom = new Set<number>();
   const mergedCustom: CustomMovieItem[] = [];
-  for (const item of [...(base.customItems || []), ...(incoming.customItems || [])]) {
+  for (const item of sanitizeCustomItems([...(base.customItems || []), ...(incoming.customItems || [])])) {
     if (seenCustom.has(item.id)) continue;
     seenCustom.add(item.id);
     mergedCustom.push(item);
@@ -752,6 +764,8 @@ export function updateProfileRating(
   } else {
     delete nextRatings[key];
     delete nextTs[key];
+    likes.delete(movieId);
+    dislikes.delete(movieId);
   }
 
   const event: RatingEvent = {
@@ -932,7 +946,8 @@ export function addCustomItem(
 ): Profile {
   const newItem: CustomMovieItem = {
     ...item,
-    id: -Math.floor(Date.now() % 1000000000),
+    // Positive reserved int32 space (1.9B..1.99B) so FastAPI gt=0 and Neon sync accept manual custom items.
+    id: 1_900_000_000 + (Math.floor(Date.now()) % 99_999_999),
     added_at: Date.now(),
   };
   return {

@@ -1,6 +1,6 @@
 # Social Share → Movie Identification Accuracy Implementation Plan
 
-**Status:** Implemented 2026-12-25 — unit suites `shareIntelligence.test.ts`, `shareServerAccuracy.test.ts`, `sharePipelineAccuracy.test.ts`, `resolveSharedLink.test.ts`, `shareMatcherAndPwa.test.ts`, `uxMicAndShareFixes.test.ts` pass; full web Vitest suite passes; `tsc --noEmit` and `next build` pass; live Agent Reach 5-link eval 5/5 correct (see `docs/SOCIAL_LINK_WATCHLIST_RESEARCH.md` §7).
+**Status:** Implemented 2026-12-25 — unit suites `shareIntelligence.test.ts`, `shareServerAccuracy.test.ts`, `sharePipelineAccuracy.test.ts`, `sharePlatformBenchmark.test.ts` (7-platform bare-link benchmark), `resolveSharedLink.test.ts`, `shareMatcherAndPwa.test.ts`, `uxMicAndShareFixes.test.ts` pass; full web Vitest suite passes (27 files / 182 tests, excl. parallel-session neonAuth work); `tsc --noEmit` and `next build` pass; live Agent Reach 5-link eval 5/5 correct (full-payload) + 4/4 bare-link pre-quota; verifier report: `docs/SHARE_LINK_VERIFICATION.md` (passed_with_human_needed — live re-run after Gemini quota reset).
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 

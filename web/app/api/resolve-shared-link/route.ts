@@ -3,30 +3,31 @@ import { extractAndValidateSharePayload } from "@/lib/shareMatcher";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
-  isAllowedOrigin,
-  rejectDisallowedOrigin,
 } from "@/lib/server/cors";
-import { getClientIp } from "@/lib/server/rateLimit";
+import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
-  checkSharedLinkRateLimit,
   isAllowedShareTargetUrl,
   resolveScreenshotServer,
   resolveSharedLinkServer,
 } from "@/lib/server/sharedLinkResolver";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export function OPTIONS(req: NextRequest) {
   return handleCorsPreflight(req);
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAllowedOrigin(req)) {
-    return rejectDisallowedOrigin(req);
-  }
+  const guard = await withLlmAuthAndLimits(req, {
+    routeKey: "resolve_shared_link",
+    maxBodyBytes: 4 * 1024 * 1024, // caps base64 screenshot payloads pre-parse
+    rpmLimit: 20,
+  });
+  if (!guard.ok) return guard.response;
   try {
-    const rate = checkSharedLinkRateLimit(getClientIp(req.headers));
-    if (!rate.allowed) {
+    const parsedBody = parseJsonBytes(guard.rawBytes);
+    if (!parsedBody) {
       return applyCorsHeaders(
         req,
         NextResponse.json(
@@ -35,17 +36,13 @@ export async function POST(req: NextRequest) {
             mode: "pending",
             tier: "pending",
             source: "no_public_signals",
-            reason: `Rate limit reached. Please wait ${rate.retryAfterSec}s before resolving more links.`,
+            reason: "Invalid JSON payload.",
           },
-          {
-            status: 429,
-            headers: { "Retry-After": String(rate.retryAfterSec) },
-          }
+          { status: 400, headers: { "Cache-Control": "no-store" } }
         )
       );
     }
-
-    const body = (await req.json()) as {
+    const body = parsedBody as {
       mode?: "link" | "screenshot";
       url?: string;
       text?: string;
@@ -114,6 +111,7 @@ export async function POST(req: NextRequest) {
     const result = await resolveSharedLinkServer({
       url: validated.url,
       note: typeof body?.note === "string" ? body.note.slice(0, 200) : undefined,
+      userText: validated.clueText,
     });
 
     return applyCorsHeaders(req, NextResponse.json(result, { status: 200 }));

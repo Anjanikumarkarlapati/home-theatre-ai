@@ -10,6 +10,7 @@ import {
   addCustomItem,
   exportProfileJson,
   importProfileJson,
+  isGoogleProfile,
   isGuestProfile,
   parseRatingsCsv,
   updateProfileRating,
@@ -79,7 +80,7 @@ export function PlusProfileModal({
   onLockSwitch,
 }: PlusProfileModalProps) {
   const isGuest = isGuestProfile(profile);
-  const isGoogle = profile.accountType === "google" || profile.id.startsWith("google-");
+  const isGoogle = isGoogleProfile(profile);
 
   const [tab, setTab] = useState<"display" | "library" | "security">("display");
   const [confirmGuestReset, setConfirmGuestReset] = useState(false);
@@ -288,10 +289,22 @@ export function PlusProfileModal({
   const ratedCount = Object.keys(profile.data.ratings || {}).length;
   const watchedCount = profile.data.watched?.length || 0;
   const watchlistCount = profile.data.watchlist?.length || 0;
+  const countUniqueSavedItems = (data: Profile["data"]): number => {
+    const ids = new Set<string>();
+    for (const k of Object.keys(data.ratings || {})) {
+      if (k) ids.add(k);
+    }
+    for (const id of data.watchlist || []) ids.add(String(id));
+    for (const id of data.watched || []) ids.add(String(id));
+    for (const id of data.likes || []) ids.add(String(id));
+    for (const id of data.dislikes || []) ids.add(String(id));
+    for (const item of data.customItems || []) ids.add(String(item.id));
+    for (const entry of data.inProgress || []) ids.add(String(entry.movie_id));
+    return ids.size + (data.pendingShares?.length || 0);
+  };
+  const guestSavedCount = countUniqueSavedItems(profile.data);
   const guestCandidateCount = guestMergeCandidate
-    ? Object.keys(guestMergeCandidate.data.ratings || {}).length +
-      (guestMergeCandidate.data.watchlist?.length || 0) +
-      (guestMergeCandidate.data.likes?.length || 0)
+    ? countUniqueSavedItems(guestMergeCandidate.data)
     : 0;
 
   const renderDisplayAndNavSettings = () => (
@@ -622,7 +635,9 @@ export function PlusProfileModal({
                   onClick={onSignInGoogle}
                   className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#141414] hover:bg-[#E5E5E5]"
                 >
-                  Sign in with Google
+                  {guestSavedCount > 0
+                    ? `Sign in with Google & import ${guestSavedCount} ${guestSavedCount === 1 ? "item" : "items"}`
+                    : "Sign in with Google"}
                 </button>
               )}
             </div>

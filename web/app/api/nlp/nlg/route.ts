@@ -4,24 +4,18 @@ import type { NlgMovieContext, NluConstraints } from "@/lib/nlpTypes";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
-  isAllowedOrigin,
-  rejectDisallowedOrigin,
 } from "@/lib/server/cors";
+import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
   GEMINI_TEXT_MODEL,
   MAX_QUERY_CHARS,
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const nlgRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 30,
-});
+export const maxDuration = 30;
 
 export function OPTIONS(request: NextRequest) {
   return handleCorsPreflight(request);
@@ -72,22 +66,15 @@ function sanitizeMovieContextList(raw: unknown, maxItems: number): NlgMovieConte
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedOrigin(request)) {
-    return rejectDisallowedOrigin(request);
-  }
-  const rate = nlgRateLimiter.check(getClientIp(request.headers));
-  if (!rate.allowed) {
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(
-        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before retrying.` },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
-      )
-    );
-  }
+  const guard = await withLlmAuthAndLimits(request, {
+    routeKey: "nlp_nlg",
+    maxBodyBytes: 64 * 1024,
+    rpmLimit: 30,
+  });
+  if (!guard.ok) return guard.response;
   const startedAt = Date.now();
   try {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = parseJsonBytes(guard.rawBytes);
     if (!body || typeof body.query !== "string") {
       return applyCorsHeaders(
         request,

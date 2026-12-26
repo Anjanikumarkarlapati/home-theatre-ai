@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
-  isAllowedOrigin,
-  rejectDisallowedOrigin,
 } from "@/lib/server/cors";
+import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
   GEMINI_TRANSCRIBE_FALLBACK_MODEL,
@@ -13,15 +12,10 @@ import {
   normalizeAudioMime,
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const transcribeRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 15,
-});
+export const maxDuration = 45;
 
 const LANG_HINT_MAP: Record<string, string> = {
   auto: "auto-detect between English, Telugu, and Hindi",
@@ -43,19 +37,12 @@ export function OPTIONS(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAllowedOrigin(request)) {
-    return rejectDisallowedOrigin(request);
-  }
-  const rate = transcribeRateLimiter.check(getClientIp(request.headers));
-  if (!rate.allowed) {
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(
-        { error: `Rate limit reached. Please wait ${rate.retryAfterSec}s before transcribing again.` },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
-      )
-    );
-  }
+  const guard = await withLlmAuthAndLimits(request, {
+    routeKey: "nlp_transcribe",
+    maxBodyBytes: Math.ceil(MAX_AUDIO_BYTES * 1.45),
+    rpmLimit: 15,
+  });
+  if (!guard.ok) return guard.response;
   const startedAt = Date.now();
   try {
     const contentType = request.headers.get("content-type") || "";
@@ -64,7 +51,9 @@ export async function POST(request: NextRequest) {
     let languageHint = "auto";
 
     if (contentType.includes("multipart/form-data")) {
-      const formData = await request.formData();
+      const formData = await new Response(guard.rawBytes, {
+        headers: { "content-type": contentType },
+      }).formData();
       const file = formData.get("audio");
       const hintRaw = formData.get("languageHint");
       if (typeof hintRaw === "string" && hintRaw.trim()) {
@@ -95,7 +84,7 @@ export async function POST(request: NextRequest) {
       const bytes = Buffer.from(await file.arrayBuffer());
       base64Audio = bytes.toString("base64");
     } else {
-      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const body = parseJsonBytes(guard.rawBytes);
       if (!body || typeof body.audioBase64 !== "string" || !body.audioBase64.trim()) {
         return applyCorsHeaders(
           request,

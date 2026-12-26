@@ -68,11 +68,15 @@ export async function flushSyncQueue(params: {
   const errors: string[] = [];
 
   if (pendingEvents.length > 0) {
+    const EVENT_TYPE_MAP: Record<string, string> = {
+      watchlist: "watchlist_add",
+      unwatchlist: "watchlist_remove",
+    };
     try {
       const payload = pendingEvents.map((ev) => ({
         client_event_id: ev.client_event_id,
         tmdb_id: ev.item_id,
-        event_type: ev.type,
+        event_type: EVENT_TYPE_MAP[ev.type] ?? ev.type,
         value: ev.value ?? null,
         meta: ev.meta ?? {},
         occurred_at: new Date(ev.ts).toISOString(),
@@ -102,6 +106,10 @@ export async function flushSyncQueue(params: {
         dwell_ms: imp.dwell_ms,
         clicked: imp.clicked,
         shown_at: new Date(imp.shown_at).toISOString(),
+        model_version: imp.model_version || "client-taste-v1",
+        ...(typeof imp.score === "number" ? { score: imp.score } : {}),
+        ...(typeof imp.is_explore === "boolean" ? { is_explore: imp.is_explore } : {}),
+        ...(typeof imp.propensity === "number" ? { propensity: imp.propensity } : {}),
       }));
       const res = await transport.sendImpressions(payload);
       if (Array.isArray(res?.acked_ids)) {
@@ -137,5 +145,65 @@ export async function flushSyncQueue(params: {
     events: nextEvents,
     impressions: nextImpressions,
     error: errors.length > 0 ? errors.join("; ") : null,
+  };
+}
+
+export interface SingleFlightSaveQueue<T> {
+  enqueue: (item: T) => Promise<void>;
+  isBusy: () => boolean;
+  clear: () => void;
+}
+
+/**
+ * Serialized single-flight save queue that allows at most one save in flight
+ * and coalesces intermediate enqueued items so the latest state always lands last.
+ */
+export function createSingleFlightSaveQueue<T>(
+  saveFn: (item: T) => Promise<void>
+): SingleFlightSaveQueue<T> {
+  let inFlight = false;
+  let hasPending = false;
+  let pending: T | undefined;
+  let drainPromise: Promise<void> | null = null;
+  let epoch = 0;
+
+  const drain = async (runEpoch: number): Promise<void> => {
+    try {
+      while (hasPending && runEpoch === epoch) {
+        const current = pending as T;
+        hasPending = false;
+        pending = undefined;
+        await saveFn(current);
+      }
+    } finally {
+      if (runEpoch === epoch) {
+        hasPending = false;
+        pending = undefined;
+        inFlight = false;
+        drainPromise = null;
+      }
+    }
+  };
+
+  return {
+    enqueue(item: T): Promise<void> {
+      pending = item;
+      hasPending = true;
+      if (!inFlight) {
+        inFlight = true;
+        drainPromise = drain(epoch);
+      }
+      return drainPromise ?? Promise.resolve();
+    },
+    isBusy(): boolean {
+      return inFlight;
+    },
+    clear(): void {
+      epoch += 1;
+      hasPending = false;
+      pending = undefined;
+      inFlight = false;
+      drainPromise = null;
+    },
   };
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import { customItemToMovie, externalMovieFromCanonical } from "../lib/externalMovies";
 import { ensureWatchlistContains, upsertCustomMovieItem } from "../lib/profileStore";
 import { applyShareDecision } from "../lib/shareOutcome";
@@ -7,10 +7,20 @@ import {
   extractAndValidateSharePayload,
   matchSharePayloadToCatalog,
   resolveShareViaPipeline,
+  type CanonicalTmdbMatch,
   type ResolveSharePipelineResult,
 } from "../lib/shareMatcher";
-import type { CanonicalTmdbMatch } from "../lib/shareMatcher";
+import {
+  resolveSharedLinkServer,
+  type GeminiInteractionsClientLike,
+} from "../lib/server/sharedLinkResolver";
 import type { Movie, Profile } from "../lib/types";
+
+const originalTmdbKey = process.env.TMDB_API_KEY;
+afterEach(() => {
+  if (originalTmdbKey === undefined) delete process.env.TMDB_API_KEY;
+  else process.env.TMDB_API_KEY = originalTmdbKey;
+});
 
 function makeMovie(overrides: Partial<Movie> & { id: number; title: string }): Movie {
   return {
@@ -249,6 +259,164 @@ describe("share pipeline accuracy — tier gating and external TMDB movies", () 
     expect(matchCalls).toBe(1);
     expect(res.externalMovie?.title).toBe("George Krish");
     expect(decideShareOutcome(res).action).toBe("add_external");
+  });
+
+  it("never fabricates a canonical match from unverified TMDB suggestions", async () => {
+    let resolveCalls = 0;
+    let matchCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("resolve-shared-link")) {
+        resolveCalls += 1;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            mode: "text_signals",
+            extractedTitles: ["G2 THUNDER", "G2"],
+            // Server could NOT verify a canonical match — suggestions are lookalikes only.
+            canonical: null,
+            tmdbSuggestions: [
+              { tmdbId: 1626096, title: "The Truth About G2", year: "2012", matchConfidence: 0.85 },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      matchCalls += 1;
+      return new Response(
+        JSON.stringify({
+          tier: "pending",
+          verifiedMatchId: null,
+          confidence: 0.3,
+          extractedTitles: ["G2 THUNDER"],
+          canonical: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+
+    const res = await resolveShareViaPipeline({
+      raw: { url: "https://www.youtube.com/watch?v=zE9yQVobnp4" },
+      catalog: CATALOG,
+      moviesById: byId,
+      resolveEndpointUrl: "https://home-theatre-ai.vercel.app/api/resolve-shared-link/",
+      matchEndpointUrl: "https://home-theatre-ai.vercel.app/api/share/match/",
+      isSignedIn: true,
+      fetchImpl: fetchMock,
+      fallbackCandidates: () => [],
+    });
+
+    expect(resolveCalls).toBe(1);
+    expect(matchCalls).toBe(1);
+    expect(res.canonical).toBeNull();
+    expect(res.externalMovie).toBeNull();
+    expect(res.resolution?.topMatch).toBeNull();
+    expect(res.resolution?.candidates.some((c) => c.movie.title === "The Truth About G2")).toBe(false);
+    const decision = decideShareOutcome(res);
+    expect(decision.action).toBe("pending");
+  });
+
+  it("wrong user clue cannot override link content even with the LLM down (quota condition)", async () => {
+    process.env.TMDB_API_KEY = "test-tmdb-key";
+    // Bare Mysaa trailer link + a WRONG clue "Dada". Extraction LLM rejects (simulated 429 quota).
+    // Link oEmbed title "MYSAA Trailer..." is the only link content. Expected: Mysaa wins, Dada never added.
+    const tmdbQueries: string[] = [];
+    const platformFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("api.themoviedb.org")) {
+        const q = (new URL(url).searchParams.get("query") || "").toLowerCase();
+        tmdbQueries.push(q);
+        if (q === "mysaa") {
+          return new Response(
+            JSON.stringify({ results: [{ id: 1504630, title: "Mysaa", release_date: "2026-12-31", original_language: "te" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        if (q === "dada") {
+          return new Response(
+            JSON.stringify({ results: [{ id: 1494621, title: "Dada", release_date: "2026-12-24", original_language: "te" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ results: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("youtube.com/oembed")) {
+        return new Response(
+          JSON.stringify({
+            title: "MYSAA Trailer (Telugu) | Rashmika | Rawindra Pulle | UnFormula Films",
+            author_name: "UnFormula Films",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("<html><head><title>YouTube</title></head></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }) as unknown as typeof fetch;
+
+    const rejectingAi: GeminiInteractionsClientLike = {
+      interactions: {
+        create: vi.fn(async () => {
+          throw new Error("429 Rate limit exceeded for model gemini-helium (limit: 20 requests per day on Free Tier).");
+        }),
+      },
+    };
+
+    // Production-parity pipeline mock: route /api/resolve-shared-link through the REAL
+    // resolver with the note from the request body, and the rejecting LLM (quota condition).
+    const pipelineFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("resolve-shared-link")) {
+        const body = JSON.parse(String(init?.body || "{}")) as { url?: string; note?: string };
+        const resolved = await resolveSharedLinkServer({
+          url: body.url || "https://www.youtube.com/watch?v=NacYvYkzUs0",
+          note: body.note,
+          userText: "",
+          fetchImpl: platformFetch,
+          aiClient: rejectingAi,
+          bypassCache: true,
+        });
+        return new Response(JSON.stringify(resolved), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ tier: "pending", verifiedMatchId: null, confidence: 0.3 }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+
+    const res = await resolveShareViaPipeline({
+      raw: { url: "https://www.youtube.com/watch?v=NacYvYkzUs0" },
+      extraNote: "Dada",
+      catalog: [
+        ...CATALOG,
+        makeMovie({ id: 1494621, title: "Dada", year: "2026" }),
+      ],
+      moviesById: byId,
+      resolveEndpointUrl: "https://home-theatre-ai.vercel.app/api/resolve-shared-link/",
+      matchEndpointUrl: "https://home-theatre-ai.vercel.app/api/share/match/",
+      isSignedIn: true,
+      fetchImpl: pipelineFetch,
+      fallbackCandidates: () => [],
+    });
+
+    // Link content must win: Mysaa in My List, Dada never added.
+    expect(tmdbQueries[0]?.toLowerCase()).toBe("mysaa");
+    expect(res.canonical?.tmdbId).toBe(1504630);
+    expect(res.externalMovie ?? res.resolution?.topMatch?.movie?.id ?? null).not.toBe(1494621);
+    const decision = decideShareOutcome(res);
+    expect(decision.action).not.toBe("pending");
+    if (decision.action === "add_catalog") {
+      expect(decision.movie.id).toBe(1504630);
+    } else if (decision.action === "add_external") {
+      expect(decision.canonical.tmdbId).toBe(1504630);
+    }
   });
 
   it("verifies a catalog TMDB hit (Mysaa) and returns add_catalog", async () => {

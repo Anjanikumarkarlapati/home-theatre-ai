@@ -294,7 +294,7 @@ function MovieCardInner({
               e.stopPropagation();
               onQuickToggleWatchlist(movie);
             }}
-            className={`ht-card-hover-actions absolute left-2 top-2 z-10 hidden h-8 w-8 items-center justify-center rounded-full text-xs font-bold ring-1 transition-colors pointer-fine:flex ${
+            className={`ht-card-hover-actions absolute left-2 top-2 z-20 hidden h-8 w-8 items-center justify-center rounded-full text-xs font-bold ring-1 transition-colors pointer-fine:flex ${
               inWatchlist
                 ? "bg-[#E50914] text-white ring-white/30"
                 : "bg-black/75 text-white ring-white/25 hover:bg-white hover:text-black"
@@ -313,7 +313,7 @@ function MovieCardInner({
               e.stopPropagation();
               onDismiss(movie);
             }}
-            className="absolute right-1.5 top-1.5 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/78 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-80"
+            className="absolute right-1.5 top-1.5 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-black/78 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-80"
           >
             ×
           </button>

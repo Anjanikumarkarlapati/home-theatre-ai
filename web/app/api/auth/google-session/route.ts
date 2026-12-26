@@ -32,7 +32,7 @@ const SECURITY_HEADERS = {
 } as const;
 
 export function OPTIONS(request: NextRequest) {
-  return handleCorsPreflight(request);
+  return handleCorsPreflight(request, { credentials: true });
 }
 
 async function handleSessionRequest(request: NextRequest) {
@@ -52,12 +52,13 @@ async function handleSessionRequest(request: NextRequest) {
             "Retry-After": String(rate.retryAfterSec),
           },
         }
-      )
+      ),
+      { credentials: true }
     );
   }
 
   const resolved = await resolveRequestGoogleIdentity(request, {
-    requireCsrfForCookie: request.method === "POST",
+    requireCsrfForCookie: true,
   });
   if (!resolved) {
     if (request.method === "GET") {
@@ -66,7 +67,8 @@ async function handleSessionRequest(request: NextRequest) {
         NextResponse.json(
           { authenticated: false, user: null },
           { status: 200, headers: SECURITY_HEADERS }
-        )
+        ),
+        { credentials: true }
       );
     }
     return applyCorsHeaders(
@@ -74,7 +76,8 @@ async function handleSessionRequest(request: NextRequest) {
       NextResponse.json(
         { authenticated: false, error: "Valid Google session token required." },
         { status: 401, headers: SECURITY_HEADERS }
-      )
+      ),
+      { credentials: true }
     );
   }
 
@@ -84,7 +87,19 @@ async function handleSessionRequest(request: NextRequest) {
       ...resolved.identity,
       email: profileId.includes("@") ? profileId : resolved.identity.email,
     };
+    const isCrossOriginReq = (() => {
+      const origin = request.headers.get("origin");
+      if (!origin) return false;
+      try {
+        return new URL(origin).origin !== new URL(request.url).origin;
+      } catch {
+        return false;
+      }
+    })();
     const bridgeToken = await issueGoogleBridgeToken(enrichedIdentity);
+    const shortBridgeToken = isCrossOriginReq
+      ? await issueGoogleBridgeToken(enrichedIdentity, 900)
+      : null;
     const res = NextResponse.json(
       {
         authenticated: true,
@@ -95,14 +110,14 @@ async function handleSessionRequest(request: NextRequest) {
           name: enrichedIdentity.displayName,
           image: enrichedIdentity.avatarUrl,
         },
-        bridge_token: bridgeToken,
+        ...(shortBridgeToken ? { bridge_token: shortBridgeToken } : {}),
       },
       { status: 200, headers: SECURITY_HEADERS }
     );
     if (bridgeToken) {
       attachGoogleBridgeCookie(res, bridgeToken);
     }
-    return applyCorsHeaders(request, res);
+    return applyCorsHeaders(request, res, { credentials: true });
   } catch (err) {
     const status =
       typeof err === "object" &&
@@ -119,7 +134,8 @@ async function handleSessionRequest(request: NextRequest) {
           error: status === 403 ? "Forbidden." : "Could not establish Google session.",
         },
         { status, headers: SECURITY_HEADERS }
-      )
+      ),
+      { credentials: true }
     );
   }
 }
@@ -142,10 +158,11 @@ export function DELETE(request: NextRequest) {
       NextResponse.json(
         { error: "Missing CSRF header." },
         { status: 403, headers: SECURITY_HEADERS }
-      )
+      ),
+      { credentials: true }
     );
   }
   const res = NextResponse.json({ ok: true }, { status: 200, headers: SECURITY_HEADERS });
   clearGoogleBridgeCookie(res);
-  return applyCorsHeaders(request, res);
+  return applyCorsHeaders(request, res, { credentials: true });
 }

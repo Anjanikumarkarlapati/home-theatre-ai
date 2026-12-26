@@ -55,6 +55,23 @@ from backend.schemas import (
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 _MAX_PROFILES = 50
+_MASS_WIPE_THRESHOLD = 3
+
+
+def detect_suspicious_mass_wipe(
+    existing: dict[str, int],
+    incoming: dict[str, int],
+    confirm_mass_clear: bool,
+) -> str | None:
+    """Block accidental >= 3 -> 0 clears unless explicitly confirmed."""
+    if confirm_mass_clear:
+        return None
+    for key in ("ratings", "watchlist", "watched"):
+        cur = int(existing.get(key, 0) or 0)
+        nxt = int(incoming.get(key, 0) or 0)
+        if cur >= _MASS_WIPE_THRESHOLD and nxt == 0:
+            return f"Refusing to clear all {key} ({cur} -> 0) without explicit confirmation."
+    return None
 _ALLOWED_PROFILE_UPDATE_COLS = frozenset(
     {
         "display_name",
@@ -124,6 +141,11 @@ def create_profile(
                 detail="Maximum household profile limit reached.",
             )
         profile_id = body.id or f"prof_{_slugify(body.display_name, 'user')[:20]}_{secrets.token_hex(2)}"
+        if "@" in profile_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Household profile IDs cannot be email addresses.",
+            )
         if is_guest_profile_id(profile_id):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1209,6 +1231,33 @@ def save_profile_state(
             )
 
         if body.sync_mode == "authoritative":
+            cur.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*)::int FROM public.profile_ratings WHERE profile_id = %s) AS ratings,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'watchlist') AS watchlist,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'watched') AS watched
+                """,
+                (profile_id, profile_id, profile_id),
+            )
+            crow = cur.fetchone() or {}
+            wipe_error = detect_suspicious_mass_wipe(
+                {
+                    "ratings": int(crow.get("ratings") or 0),
+                    "watchlist": int(crow.get("watchlist") or 0),
+                    "watched": int(crow.get("watched") or 0),
+                },
+                {
+                    "ratings": len(body.ratings),
+                    "watchlist": len(body.watchlist),
+                    "watched": len(body.watched),
+                },
+                bool(body.confirm_mass_clear),
+            )
+            if wipe_error:
+                conn.rollback()
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=wipe_error)
+
             rated_ids = [int(k) for k in body.ratings.keys() if int(k) > 0]
             if not rated_ids:
                 cur.execute("DELETE FROM public.profile_ratings WHERE profile_id = %s", (profile_id,))

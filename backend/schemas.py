@@ -7,11 +7,13 @@ import math
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from recsys_contract import CONTRACT
 
 MAX_JSONB_BYTES = int(CONTRACT.get("max_event_meta_bytes", 4096))
+MAX_EPOCH_MS = 4_102_444_800_000  # 2100-01-01T00:00:00Z
+HOUSEHOLD_PROFILE_ID_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
 PROFILE_ID_PATTERN = r"^(?:[a-zA-Z0-9_-]{1,64}|[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,188}\.[a-z]{2,24})$"
 ADDON_KEY_PATTERN = r"^[a-zA-Z0-9_-]{1,64}$"
 HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{3,8}$"
@@ -36,6 +38,7 @@ EventType = Literal[
     "ott_launch",
     "search",
     "skip",
+    "movie_open",
     "profile_info_update",
 ]
 
@@ -150,7 +153,7 @@ class ProfileBase(_ApiModel):
 
 
 class ProfileCreate(ProfileBase):
-    id: str | None = Field(default=None, min_length=1, max_length=64, pattern=PROFILE_ID_PATTERN)
+    id: str | None = Field(default=None, min_length=1, max_length=64, pattern=HOUSEHOLD_PROFILE_ID_PATTERN)
     password: str | None = Field(default=None, min_length=8, max_length=128)
     confirm_password: str | None = Field(default=None, min_length=1, max_length=128, alias="confirmPassword")
 
@@ -409,17 +412,17 @@ class ProfileOverviewResponse(_ApiModel):
 class ProfileStateInProgressItem(_ApiModel):
     movie_id: int = Field(..., gt=0, le=2_147_483_647)
     platform: str = Field(default="OTT", min_length=1, max_length=64)
-    launched_at: int = Field(default=0, ge=0)
+    launched_at: int = Field(default=0, ge=0, le=MAX_EPOCH_MS)
 
 
 class ProfileStatePendingShareItem(_ApiModel):
     id: str = Field(..., min_length=1, max_length=64)
-    url: str = Field(..., min_length=1, max_length=500)
+    url: str = Field(..., min_length=1, max_length=500, pattern=r"^https?://\S+$")
     source_host: str = Field(default="social", min_length=1, max_length=80, alias="sourceHost")
     raw_text: str | None = Field(default=None, max_length=600, alias="rawText")
     title: str | None = Field(default=None, max_length=200)
     extracted_candidate: str | None = Field(default=None, max_length=160, alias="extractedCandidate")
-    created_at: int = Field(default=0, ge=0, alias="createdAt")
+    created_at: int = Field(default=0, ge=0, le=MAX_EPOCH_MS, alias="createdAt")
     note: str | None = Field(default=None, max_length=240)
 
 
@@ -431,11 +434,12 @@ class ProfileStateCustomItem(_ApiModel):
     lang_code: str = Field(default="te", max_length=8)
     stars: int | None = Field(default=None, ge=1, le=5)
     note: str | None = Field(default=None, max_length=240)
-    added_at: int = Field(default=0, ge=0)
+    added_at: int = Field(default=0, ge=0, le=MAX_EPOCH_MS)
 
 
 class ProfileStatePayload(_ApiModel):
     sync_mode: Literal["merge", "authoritative"] = Field(default="merge", alias="syncMode")
+    confirm_mass_clear: bool = Field(default=False, alias="confirmMassClear")
     ratings: dict[str, int] = Field(default_factory=dict)
     rating_ts: dict[str, int] = Field(default_factory=dict, alias="ratingTs")
     likes: list[int] = Field(default_factory=list, max_length=5000)
@@ -514,7 +518,10 @@ class EventIn(_ApiModel):
     meta: dict[str, Any] = Field(default_factory=dict)
     device_class: str = Field(default="web", max_length=40, alias="deviceClass")
     client_event_id: str = Field(..., min_length=1, max_length=160, alias="clientEventId")
-    created_at: datetime | None = Field(default=None, alias="createdAt")
+    created_at: datetime | None = Field(
+        default=None,
+        validation_alias=AliasChoices("created_at", "createdAt", "occurred_at", "occurredAt"),
+    )
 
     @field_validator("value")
     @classmethod

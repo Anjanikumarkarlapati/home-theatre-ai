@@ -91,6 +91,7 @@ export function createImpressionTracker(opts: ImpressionTrackerOptions): Impress
           dwell_ms: Math.max(dwellMs, shownAt - startedAt),
           clicked: false,
           shown_at: shownAt,
+          model_version: "client-taste-v1",
           synced: false,
         };
         recordedByKey.set(key, imp);

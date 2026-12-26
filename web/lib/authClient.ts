@@ -110,7 +110,10 @@ export function setAccessToken(token: string | null): void {
   accessToken = token && token.trim().length > 0 ? token.trim() : null;
 }
 
+let logoutGeneration = 0;
+
 export function clearAuthState(): void {
+  logoutGeneration += 1;
   accessToken = null;
   refreshPromise = null;
 }
@@ -118,6 +121,7 @@ export function clearAuthState(): void {
 /**
  * Single-flight refresh mutex: concurrent 401 callers share one POST /api/v1/auth/refresh
  * network call so refresh token rotation never triggers false replay revocation.
+ * Captures logoutGeneration so an in-flight refresh can never resurrect a token after sign-out.
  */
 export async function refreshAccessToken(): Promise<string | null> {
   const apiBase = getAuthApiBase();
@@ -126,6 +130,7 @@ export async function refreshAccessToken(): Promise<string | null> {
     return null;
   }
   if (refreshPromise) return refreshPromise;
+  const gen = logoutGeneration;
 
   refreshPromise = (async () => {
     try {
@@ -138,11 +143,13 @@ export async function refreshAccessToken(): Promise<string | null> {
           ...CSRF_HEADER,
         },
       });
+      if (gen !== logoutGeneration) return null;
       if (!res.ok) {
         accessToken = null;
         return null;
       }
       const data = (await res.json()) as Partial<AuthTokenResponse>;
+      if (gen !== logoutGeneration) return null;
       if (typeof data.access_token === "string" && data.access_token.trim().length > 0) {
         accessToken = data.access_token.trim();
         return accessToken;
@@ -152,7 +159,9 @@ export async function refreshAccessToken(): Promise<string | null> {
     } catch {
       return null;
     } finally {
-      refreshPromise = null;
+      if (gen === logoutGeneration) {
+        refreshPromise = null;
+      }
     }
   })();
 

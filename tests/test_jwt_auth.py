@@ -337,10 +337,8 @@ def test_extract_client_ip_uses_rightmost_trusted_hop(monkeypatch: pytest.Monkey
 
 
 def test_prod_rejects_dev_fallback_secret_and_origin_null(monkeypatch: pytest.MonkeyPatch) -> None:
-    from backend.config import _LOCAL_DEV_FALLBACK_JWT_SECRET
-
     monkeypatch.setenv("HT_ENV", "production")
-    monkeypatch.setenv("HT_JWT_SECRET", _LOCAL_DEV_FALLBACK_JWT_SECRET)
+    monkeypatch.setenv("HT_JWT_SECRET", "local-dev-only-insecure-ephemeral-secret-32b!")
     with pytest.raises(RuntimeError):
         get_settings()
 

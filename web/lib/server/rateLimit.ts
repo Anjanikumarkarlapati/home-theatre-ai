@@ -1,8 +1,6 @@
 /**
- * Shared per-IP in-memory fixed-window rate limiter for Next.js API routes.
- *
- * shortcut: in-memory Map resets on serverless cold starts and is per-instance;
- * upgrade to Redis/Upstash if distributed multi-region enforcement is needed.
+ * Shared per-IP in-memory fixed-window rate limiter (L1 tier).
+ * Cost-bearing LLM routes layer `distributedStore.ts` (Redis REST -> Neon L2 -> L1).
  */
 
 export interface RateLimitResult {
@@ -24,8 +22,8 @@ export interface RateLimiter {
 const DEFAULT_MAX_TRACKED_IPS = 500;
 
 /**
- * Extracts the best client IP identifier from request headers.
- * Prefers `x-vercel-forwarded-for`, then `x-real-ip`, then the first hop of `x-forwarded-for`.
+ * Extracts the client IP from platform-trusted headers only on Vercel
+ * (`x-vercel-forwarded-for`, then `x-real-ip`); falls back to `x-forwarded-for` locally.
  */
 export function getClientIp(headers: Pick<Headers, "get">): string {
   const vercelFwd = headers.get("x-vercel-forwarded-for");
@@ -37,10 +35,12 @@ export function getClientIp(headers: Pick<Headers, "get">): string {
   const realIp = headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
 
-  const fwd = headers.get("x-forwarded-for");
-  if (fwd) {
-    const first = fwd.split(",")[0]?.trim();
-    if (first) return first;
+  if (!process.env.VERCEL) {
+    const fwd = headers.get("x-forwarded-for");
+    if (fwd) {
+      const first = fwd.split(",")[0]?.trim();
+      if (first) return first;
+    }
   }
 
   return "local";
@@ -60,8 +60,14 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
 
       if (!existing || now >= existing.resetAt) {
         if (buckets.size >= maxTrackedIps) {
-          const oldest = buckets.keys().next().value;
-          if (oldest) buckets.delete(oldest);
+          for (const [k, v] of buckets) {
+            if (now >= v.resetAt) buckets.delete(k);
+          }
+          while (buckets.size >= maxTrackedIps) {
+            const oldest = buckets.keys().next().value;
+            if (!oldest) break;
+            buckets.delete(oldest);
+          }
         }
         buckets.set(key, { count: 1, resetAt: now + windowMs });
         return { allowed: true, retryAfterSec: 0 };

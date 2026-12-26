@@ -1,4 +1,11 @@
+import { createHash } from "node:crypto";
 import { GoogleGenAI } from "@google/genai";
+import {
+  clearDistributedMemoryStore,
+  distributedGetCooldown,
+  distributedSetCooldown,
+  getSyncMemoryCooldown,
+} from "./distributedStore";
 
 export const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB (~15s Opus/WebM or WAV clip)
 export const MAX_QUERY_CHARS = 400;
@@ -45,6 +52,32 @@ export function hasAnyGeminiKey(): boolean {
   );
 }
 
+/** Returns a non-reversible 16-hex SHA-256 fingerprint for safe cooldown/log keying. */
+export function fingerprintApiKey(apiKey: string): string {
+  return createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
+
+/**
+ * Returns full ordered, deduplicated key candidates for a task role:
+ * - interactive (voice/NLU/NLG/TTS/STT): [K1, K2, legacy]
+ * - ranking (Decisions, share extract/alias/vision): [K2, K1, legacy]
+ */
+export function resolveRoleKeyList(role: GeminiTaskRole): string[] {
+  const k1 = process.env.GEMINI_API_KEY_1?.trim() || "";
+  const k2 = process.env.GEMINI_API_KEY_2?.trim() || "";
+  const legacy = process.env.GEMINI_API_KEY?.trim() || "";
+
+  const ordered =
+    role === "interactive" ? [k1, k2, legacy] : [k2, k1, legacy];
+  const unique: string[] = [];
+  for (const key of ordered) {
+    if (key && !unique.includes(key)) {
+      unique.push(key);
+    }
+  }
+  return unique;
+}
+
 /**
  * Returns ordered, deduplicated [primary, secondary] key candidates for a task role.
  * Never logs or exposes key values in errors.
@@ -53,18 +86,7 @@ function resolveRoleKeyCandidates(role: GeminiTaskRole): {
   primaryKey: string;
   secondaryKey: string | null;
 } {
-  const k1 = process.env.GEMINI_API_KEY_1?.trim() || "";
-  const k2 = process.env.GEMINI_API_KEY_2?.trim() || "";
-  const legacy = process.env.GEMINI_API_KEY?.trim() || "";
-
-  const ordered =
-    role === "interactive" ? [k1, legacy, k2] : [k2, legacy, k1];
-  const unique: string[] = [];
-  for (const key of ordered) {
-    if (key && !unique.includes(key)) {
-      unique.push(key);
-    }
-  }
+  const unique = resolveRoleKeyList(role);
 
   if (unique.length === 0) {
     const err = new Error("GEMINI_API_KEY is not configured on the server.");
@@ -105,6 +127,7 @@ function getOrCreateClient(
     apiKey,
     ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
+      timeout: 15_000,
       headers: {
         "User-Agent": "aistudio-build",
       },
@@ -160,9 +183,87 @@ export function isRetryableGeminiFailoverError(err: unknown): boolean {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Per-key 429 circuit breaker (kills the ~67s daily-limit retry bleed)
+// ---------------------------------------------------------------------------
+
+const GEMINI_KEY_COOLDOWN_MS_DEFAULT = 30 * 60 * 1000;
+const geminiKeyCooldowns = new Map<string, number>();
+
+function geminiCooldownMs(): number {
+  const raw = Number(process.env.GEMINI_KEY_COOLDOWN_MS);
+  return Number.isFinite(raw) && raw >= 1000 ? raw : GEMINI_KEY_COOLDOWN_MS_DEFAULT;
+}
+
+function parseRetryAfterMs(err: unknown): number | null {
+  if (typeof err !== "object" || err === null) return null;
+  const rec = err as { headers?: { get?: (k: string) => string | null } };
+  const raw = rec.headers?.get?.("retry-after");
+  if (!raw) return null;
+  const sec = Number(raw);
+  if (Number.isFinite(sec) && sec > 0) return Math.min(sec * 1000, 30 * 60 * 1000);
+  return null;
+}
+
+/** 429-style errors (daily limit / resource exhausted) — cooldown-eligible. 503 is transient and is not. */
+function isGeminiRateLimitError(err: unknown): boolean {
+  if (typeof err === "object" && err !== null) {
+    const rec = err as { status?: unknown; statusCode?: unknown };
+    const status =
+      typeof rec.status === "number"
+        ? rec.status
+        : typeof rec.statusCode === "number"
+          ? rec.statusCode
+          : 0;
+    if (status === 429) return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+  return (
+    msg.includes("resource_exhausted") ||
+    (msg.includes("rate limit") && !msg.includes("503")) ||
+    msg.includes("free tier")
+  );
+}
+
+function keyForRoleSlot(role: GeminiTaskRole, slot: GeminiKeySlot): string {
+  const keys = resolveRoleKeyList(role);
+  const idx = slot === "primary" ? 0 : 1;
+  return keys[idx] || "";
+}
+
+export function isGeminiKeyCooling(role: GeminiTaskRole, slot: GeminiKeySlot): boolean {
+  const rawKey = keyForRoleSlot(role, slot);
+  const id = rawKey ? fingerprintApiKey(rawKey) : `${role}:${slot}`;
+  const localUntil = geminiKeyCooldowns.get(id);
+  if (localUntil !== undefined) {
+    if (Date.now() <= localUntil) return true;
+    geminiKeyCooldowns.delete(id);
+  }
+  return getSyncMemoryCooldown(`gem:${id}`) !== null;
+}
+
+export function markGeminiKeyCooling(
+  role: GeminiTaskRole,
+  slot: GeminiKeySlot,
+  ms: number = geminiCooldownMs()
+): void {
+  const rawKey = keyForRoleSlot(role, slot);
+  const id = rawKey ? fingerprintApiKey(rawKey) : `${role}:${slot}`;
+  const duration = Math.max(1000, ms);
+  geminiKeyCooldowns.set(id, Date.now() + duration);
+  void distributedSetCooldown(`gem:${id}`, duration, "429");
+}
+
+export function clearGeminiKeyCooldowns(): void {
+  geminiKeyCooldowns.clear();
+  clearDistributedMemoryStore();
+}
+
 /**
- * Executes a Gemini API call on the role's primary key and automatically retries once
- * on the distinct secondary key if the primary throws HTTP 429 or 503.
+ * Executes a Gemini API call iterating ALL deduplicated keys in role priority order:
+ * - interactive: [K1, K2, legacy]
+ * - ranking:     [K2, K1, legacy]
+ * Cooldowns are keyed by SHA-256 key fingerprint (shared across roles + distributed store).
  * Never logs key values.
  */
 export async function withGeminiKeyFailover<T>(
@@ -170,25 +271,55 @@ export async function withGeminiKeyFailover<T>(
   fn: (ai: GoogleGenAI, slot: GeminiKeySlot) => Promise<T>,
   options?: { apiVersion?: GeminiApiVersion }
 ): Promise<T> {
-  const primaryClient = createGeminiClientForSlot("primary", role, options?.apiVersion);
-  if (!primaryClient) {
+  const keyList = resolveRoleKeyList(role);
+  if (keyList.length === 0) {
     const err = new Error("GEMINI_API_KEY is not configured on the server.");
     (err as Error & { status?: number }).status = 503;
     throw err;
   }
 
-  try {
-    return await fn(primaryClient, "primary");
-  } catch (err) {
-    if (!isRetryableGeminiFailoverError(err)) {
-      throw err;
+  let lastErr: unknown = null;
+
+  for (let i = 0; i < keyList.length; i += 1) {
+    const key = keyList[i];
+    const keyHash = fingerprintApiKey(key);
+    const localUntil = geminiKeyCooldowns.get(keyHash);
+    if (localUntil !== undefined && Date.now() <= localUntil) {
+      continue;
     }
-    const secondaryClient = createGeminiClientForSlot("secondary", role, options?.apiVersion);
-    if (!secondaryClient) {
-      throw err;
+    const distUntil = await distributedGetCooldown(`gem:${keyHash}`);
+    if (distUntil !== null && distUntil > Date.now()) {
+      geminiKeyCooldowns.set(keyHash, distUntil);
+      continue;
     }
-    return await fn(secondaryClient, "secondary");
+
+    const slot: GeminiKeySlot = i === 0 ? "primary" : "secondary";
+    const cacheSlot = `${role}:h_${keyHash}:${options?.apiVersion ?? "default"}`;
+    const client = getOrCreateClient(cacheSlot, key, options?.apiVersion);
+    try {
+      return await fn(client, slot);
+    } catch (err) {
+      lastErr = err;
+      if (isGeminiRateLimitError(err)) {
+        const retryAfter = parseRetryAfterMs(err);
+        const duration = retryAfter ?? geminiCooldownMs();
+        geminiKeyCooldowns.set(keyHash, Date.now() + duration);
+        void distributedSetCooldown(`gem:${keyHash}`, duration, "429");
+      }
+      if (!isRetryableGeminiFailoverError(err)) {
+        throw err; // non-retryable (e.g. 400): do not burn other keys
+      }
+    }
   }
+
+  if (lastErr) {
+    throw lastErr;
+  }
+  const exhausted = new Error(
+    "All Gemini API keys for this task role are rate limited or cooling down."
+  );
+  (exhausted as Error & { status?: number }).status = 429;
+  throw exhausted;
 }
 
 export function getGeminiClients(): {
@@ -224,16 +355,25 @@ export function normalizeAudioMime(rawMime: string): string | null {
 
 export function formatGeminiError(err: unknown): { status: number; message: string } {
   const statusFromErr =
-    typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
-      ? (err as { status: number }).status
+    typeof err === "object" && err !== null
+      ? Number((err as { status?: unknown; statusCode?: unknown; code?: unknown }).status ??
+          (err as { statusCode?: unknown }).statusCode ??
+          (err as { code?: unknown }).code ??
+          0)
       : 0;
   const rawMsg = err instanceof Error ? err.message : String(err ?? "Unknown error");
   const lower = rawMsg.toLowerCase();
 
-  if (statusFromErr === 503 || lower.includes("gemini_api_key is not configured")) {
+  if (lower.includes("gemini_api_key is not configured")) {
     return {
       status: 503,
       message: "Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.",
+    };
+  }
+  if (statusFromErr === 503 || lower.includes("service unavailable") || lower.includes("overloaded")) {
+    return {
+      status: 503,
+      message: "The AI service is temporarily unavailable. Please try again shortly.",
     };
   }
   if (statusFromErr === 401 || statusFromErr === 403 || lower.includes("api_key_invalid") || lower.includes("permission_denied")) {

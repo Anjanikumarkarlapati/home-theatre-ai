@@ -57,8 +57,10 @@ export function MovieDetailModal({
   const { sheetRef: dialogRef, dragHandlers } = useSpringSheetDismiss<HTMLDivElement>(onClose);
   const primaryCtaRef = useRef<HTMLButtonElement>(null);
 
+  const movieId = movie?.id ?? null;
+
   useEffect(() => {
-    if (!movie) return;
+    if (movieId === null) return;
     const cleanupTrap = trapFocusInContainer(dialogRef.current);
     const frame = window.requestAnimationFrame(() => {
       primaryCtaRef.current?.focus();
@@ -75,7 +77,7 @@ export function MovieDetailModal({
       cleanupTrap();
       window.removeEventListener("keydown", onKey);
     };
-  }, [movie, onClose]);
+  }, [movieId, onClose]);
 
   const alike = useMemo(() => {
     if (!movie || isDisliked || (userRating >= 1 && userRating <= 2)) return [];
@@ -354,8 +356,9 @@ export function MovieDetailModal({
                     key={star}
                     type="button"
                     data-value={star}
-                    aria-label={`Rate ${star} stars`}
-                    onClick={() => onRate(movie, star)}
+                    aria-label={star === userRating ? `Clear ${star}-star rating` : `Rate ${star} stars`}
+                    aria-pressed={filled}
+                    onClick={() => onRate(movie, star === userRating ? 0 : star)}
                     className={`ht-rate-star flex h-11 w-11 items-center justify-center rounded-xl text-lg transition-colors ${
                       filled
                         ? "bg-[#F5C518]/20 text-[#F5C518] ring-1 ring-[#F5C518]/60"
@@ -366,6 +369,17 @@ export function MovieDetailModal({
                   </button>
                 );
               })}
+              {userRating > 0 && (
+                <button
+                  id="ht-rate-clear-btn"
+                  type="button"
+                  aria-label="Clear rating"
+                  onClick={() => onRate(movie, 0)}
+                  className="ml-1 inline-flex min-h-[44px] items-center rounded-xl bg-[#232323] px-3 text-xs font-medium text-[#B3B3B3] ring-1 ring-white/10 transition-colors hover:bg-[#2E2E2E] hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           </div>
 

@@ -51,14 +51,16 @@ def _vec_literal(vec: list[float] | np.ndarray) -> str:
 
 
 def _load_gemini_key_pool(dotenv: dict[str, str]) -> list[str]:
-    """Load deduplicated Gemini keys in task order (GEMINI_API_KEY_2 primary for embeddings)."""
+    """Load deduplicated build keys for bulk embeddings (never steals live K2 ranking quota first)."""
     candidates = [
-        os.getenv("GEMINI_API_KEY_2", ""),
-        dotenv.get("GEMINI_API_KEY_2", ""),
-        os.getenv("GEMINI_API_KEY_1", ""),
-        dotenv.get("GEMINI_API_KEY_1", ""),
+        os.getenv("GEMINI_BUILD_API_KEY", ""),
+        dotenv.get("GEMINI_BUILD_API_KEY", ""),
         os.getenv("GEMINI_API_KEY", ""),
         dotenv.get("GEMINI_API_KEY", ""),
+        os.getenv("GEMINI_API_KEY_1", ""),
+        dotenv.get("GEMINI_API_KEY_1", ""),
+        os.getenv("GEMINI_API_KEY_2", ""),
+        dotenv.get("GEMINI_API_KEY_2", ""),
     ]
     pool: list[str] = []
     for raw in candidates:

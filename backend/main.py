@@ -93,15 +93,6 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(RequestBodyLimitMiddleware)
     cors_origins = list(cfg.cors_origins) if cfg.cors_origins else list(DEFAULT_CORS_ORIGINS)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cors_origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
-        expose_headers=["Retry-After"],
-        max_age=600,
-    )
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
@@ -152,7 +143,9 @@ def create_app() -> FastAPI:
             or path.startswith("/api/v1/events")
             or path.startswith("/api/v1/impressions")
             or path.startswith("/api/v1/assistant")
+            or path.startswith("/api/v1/nlp")
             or path.startswith("/api/v1/catalog/hybrid-search")
+            or path.startswith("/api/v1/catalog/smart-search")
             or path.endswith("/export")
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -163,12 +156,31 @@ def create_app() -> FastAPI:
             )
         return response
 
+    # Registered last so CORSMiddleware is outermost — even 413/400 middleware responses carry CORS headers.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        expose_headers=["Retry-After"],
+        max_age=600,
+    )
+
     @app.exception_handler(RequestValidationError)
     async def request_validation_error_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
-        # Sanitize non-finite floats (NaN/Infinity) so validation errors always return 422 JSON cleanly.
+        # Never echo input/ctx/url so passwords, tokens, and secrets never bounce back in 422 bodies.
+        scrubbed = [
+            {
+                "type": str(err.get("type") or "value_error"),
+                "loc": _sanitize_json(err.get("loc") or ()),
+                "msg": str(err.get("msg") or "Invalid input."),
+            }
+            for err in exc.errors()
+        ]
         return JSONResponse(
             status_code=422,
-            content={"detail": _sanitize_json(exc.errors())},
+            content={"detail": scrubbed},
         )
 
     @app.exception_handler(psycopg.Error)

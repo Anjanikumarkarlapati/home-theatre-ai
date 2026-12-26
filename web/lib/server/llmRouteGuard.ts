@@ -1,0 +1,171 @@
+/**
+ * Shared security guard for all cost-bearing Next.js LLM routes:
+ * - Enforces allowlisted browser `Origin` OR a verified Google session/bridge JWT
+ *   (blocks anonymous origin-less curl/bot quota burn).
+ * - Checks Content-Length AND actual raw body byte length BEFORE JSON/formData parsing.
+ * - Enforces distributed per-IP RPM limit + global daily Guest LLM budget via
+ *   Redis REST -> Neon Postgres L2 -> bounded L1 memory map.
+ */
+
+import { type NextRequest, NextResponse } from "next/server";
+import {
+  applyCorsHeaders,
+  isAllowedOrigin,
+  rejectDisallowedOrigin,
+} from "./cors";
+import { distributedIncrementWindow } from "./distributedStore";
+import { resolveRequestGoogleIdentity } from "./googleSessionBridge";
+import { getClientIp } from "./rateLimit";
+
+const DEFAULT_DAILY_GUEST_CAP = 300;
+const DAY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MINUTE_WINDOW_MS = 60 * 1000;
+
+export interface LlmGuardOptions {
+  routeKey: string;
+  maxBodyBytes: number;
+  rpmLimit: number;
+  dailyGuestCap?: number;
+}
+
+export type LlmGuardResult =
+  | { ok: true; rawBytes: ArrayBuffer; authenticated: boolean; clientIp: string }
+  | { ok: false; response: NextResponse };
+
+function utcDayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function guardErrorResponse(
+  request: Request,
+  status: number,
+  error: string,
+  extraHeaders?: Record<string, string>
+): NextResponse {
+  return applyCorsHeaders(
+    request,
+    NextResponse.json(
+      { error },
+      {
+        status,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          ...(extraHeaders || {}),
+        },
+      }
+    ),
+    { credentials: false }
+  );
+}
+
+export async function withLlmAuthAndLimits(
+  request: NextRequest,
+  opts: LlmGuardOptions
+): Promise<LlmGuardResult> {
+  // 1. Origin allowlist OR authenticated session JWT (no anonymous origin-less CLI relays)
+  let authenticated = false;
+  const hasOriginHeader = Boolean(request.headers.get("origin"));
+
+  if (hasOriginHeader) {
+    if (!isAllowedOrigin(request, { requireOrigin: true })) {
+      return { ok: false, response: rejectDisallowedOrigin(request) };
+    }
+    const authHeader = request.headers.get("authorization");
+    if (authHeader) {
+      const resolved = await resolveRequestGoogleIdentity(request, {
+        requireCsrfForCookie: false,
+      }).catch(() => null);
+      authenticated = Boolean(resolved);
+    }
+  } else {
+    const resolved = await resolveRequestGoogleIdentity(request, {
+      requireCsrfForCookie: true,
+    }).catch(() => null);
+    if (!resolved) {
+      return { ok: false, response: rejectDisallowedOrigin(request) };
+    }
+    authenticated = true;
+  }
+
+  // 2. Distributed per-IP RPM check (Redis -> Neon -> L1)
+  const clientIp = getClientIp(request.headers);
+  const rpm = await distributedIncrementWindow(
+    `rl:${opts.routeKey}:${clientIp}`,
+    MINUTE_WINDOW_MS
+  );
+  if (rpm.count > opts.rpmLimit) {
+    const retryAfterSec = Math.max(1, Math.ceil((rpm.resetAtMs - Date.now()) / 1000));
+    return {
+      ok: false,
+      response: guardErrorResponse(
+        request,
+        429,
+        `Rate limit reached. Please wait ${retryAfterSec}s before retrying.`,
+        { "Retry-After": String(retryAfterSec) }
+      ),
+    };
+  }
+
+  // 3. Shared daily Guest LLM quota cap (protects free/paid Gemini + NIM keys)
+  if (!authenticated) {
+    const dailyCap =
+      opts.dailyGuestCap ??
+      (Number(process.env.LLM_DAILY_GUEST_BUDGET) > 0
+        ? Math.floor(Number(process.env.LLM_DAILY_GUEST_BUDGET))
+        : DEFAULT_DAILY_GUEST_CAP);
+    const daily = await distributedIncrementWindow(
+      `guest_daily:${utcDayKey()}`,
+      DAY_WINDOW_MS
+    );
+    if (daily.count > dailyCap) {
+      const retryAfterSec = Math.max(60, Math.ceil((daily.resetAtMs - Date.now()) / 1000));
+      return {
+        ok: false,
+        response: guardErrorResponse(
+          request,
+          429,
+          "Daily Guest AI budget reached. Sign in with Google or try again tomorrow.",
+          { "Retry-After": String(retryAfterSec) }
+        ),
+      };
+    }
+  }
+
+  // 4. Pre-parse body byte cap (Content-Length header AND streamed ArrayBuffer length)
+  const contentLength = request.headers.get("content-length");
+  if (contentLength) {
+    const parsedLen = Number(contentLength);
+    if (!Number.isFinite(parsedLen) || parsedLen < 0) {
+      return { ok: false, response: guardErrorResponse(request, 400, "Invalid Content-Length header.") };
+    }
+    if (parsedLen > opts.maxBodyBytes) {
+      return { ok: false, response: guardErrorResponse(request, 413, "Request payload is too large.") };
+    }
+  }
+
+  let rawBytes: ArrayBuffer;
+  try {
+    rawBytes = await request.arrayBuffer();
+  } catch {
+    return { ok: false, response: guardErrorResponse(request, 400, "Could not read request body.") };
+  }
+  if (rawBytes.byteLength > opts.maxBodyBytes) {
+    return { ok: false, response: guardErrorResponse(request, 413, "Request payload is too large.") };
+  }
+
+  return { ok: true, rawBytes, authenticated, clientIp };
+}
+
+export function parseJsonBytes(rawBytes: ArrayBuffer): Record<string, unknown> | null {
+  try {
+    const text = new TextDecoder("utf-8").decode(rawBytes);
+    if (!text.trim()) return null;
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}

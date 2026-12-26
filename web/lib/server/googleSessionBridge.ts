@@ -32,7 +32,8 @@ function getBridgeSecretKey(): Uint8Array | null {
 }
 
 export async function issueGoogleBridgeToken(
-  identity: VerifiedGoogleIdentity
+  identity: VerifiedGoogleIdentity,
+  ttlSec: number = BRIDGE_TTL_SEC
 ): Promise<string | null> {
   const secretKey = getBridgeSecretKey();
   if (!secretKey) return null;
@@ -40,6 +41,7 @@ export async function issueGoogleBridgeToken(
   const canonicalEmail = normalizeCanonicalGoogleEmail(identity.email);
   if (!canonicalEmail) return null;
 
+  const safeTtl = Math.max(60, Math.min(Math.floor(ttlSec), BRIDGE_TTL_SEC));
   const nowSec = Math.floor(Date.now() / 1000);
   return new SignJWT({
     email: canonicalEmail,
@@ -55,7 +57,7 @@ export async function issueGoogleBridgeToken(
     .setIssuer(BRIDGE_ISSUER)
     .setAudience(BRIDGE_AUDIENCE)
     .setIssuedAt(nowSec)
-    .setExpirationTime(nowSec + BRIDGE_TTL_SEC)
+    .setExpirationTime(nowSec + safeTtl)
     .sign(secretKey);
 }
 

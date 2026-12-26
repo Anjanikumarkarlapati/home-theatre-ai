@@ -5,8 +5,11 @@ import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
 import { AuthError, isApiBaseConfigured, loginProfile } from "@/lib/authClient";
 import {
+  buildGoogleProfileId,
+  getNeonAuthSession,
   getNeonAuthToken,
   isNeonAuthConfigured,
+  normalizeGoogleEmail,
   PENDING_GUEST_TRANSFER_KEY,
   signInWithGoogle,
 } from "@/lib/neonAuth";
@@ -19,6 +22,7 @@ import {
   updateProfileRating,
 } from "@/lib/profileStore";
 import { ApiError, setProfilePasswordRemote, withBasePath } from "@/lib/apiClient";
+import { moveSpatialFocus, type NavDirection } from "@/lib/spatialNav";
 import { useCardParallax } from "@/lib/useApplePhysics";
 import type { Movie, Profile } from "@/lib/types";
 
@@ -31,6 +35,8 @@ interface ProfileGateProps {
   onUpdateProfile?: (profile: Profile) => void;
   onSelectPrimaryLang?: (lang: "all" | "te" | "hi" | "en") => void;
   onOpenTvCode?: () => void;
+  onOpenGoogleQr?: () => void;
+  suspended?: boolean;
 }
 
 const ONBOARD_LANGS: Array<{ key: "te" | "hi" | "en"; label: string }> = [
@@ -56,6 +62,8 @@ export function ProfileGate({
   onUpdateProfile,
   onSelectPrimaryLang,
   onOpenTvCode,
+  onOpenGoogleQr,
+  suspended = false,
 }: ProfileGateProps) {
   const [selected, setSelected] = useState<Profile | null>(null);
   const avatarParallax = useCardParallax<HTMLButtonElement>(4.5);
@@ -88,6 +96,7 @@ export function ProfileGate({
   const [favQuery, setFavQuery] = useState("");
   const [favMovieIds, setFavMovieIds] = useState<number[]>([]);
 
+  const gateRef = useRef<HTMLDivElement>(null);
   const pwInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -95,6 +104,58 @@ export function ProfileGate({
       pwInputRef.current.focus();
     }
   }, [selected]);
+
+  // TV-exclusive auto-focus onto primary gate control when entering or returning to the picker
+  useEffect(() => {
+    if (!isTv || suspended || selected || showAdd || settingPwFor) return;
+    const gate = gateRef.current;
+    if (!gate) return;
+    document.documentElement.dataset.inputMode = "dpad";
+    const active = document.activeElement;
+    if (!active || active === document.body || !gate.contains(active)) {
+      const primary =
+        gate.querySelector<HTMLElement>("#ht-gate-tv-qr-btn") ||
+        gate.querySelector<HTMLElement>("#ht-gate-tv-code-btn") ||
+        gate.querySelector<HTMLElement>("[data-profile-id]") ||
+        gate.querySelector<HTMLElement>("#ht-gate-add-btn");
+      primary?.focus();
+    }
+  }, [isTv, suspended, selected, showAdd, settingPwFor]);
+
+  // TV-exclusive 4-way D-pad spatial navigation scoped strictly to #ht-profile-gate
+  useEffect(() => {
+    if (!isTv || suspended || selected || showAdd || settingPwFor) return;
+    const dirMap: Record<string, NavDirection> = {
+      ArrowUp: "up",
+      ArrowDown: "down",
+      ArrowLeft: "left",
+      ArrowRight: "right",
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const dir = dirMap[event.key];
+      if (!dir) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      const moved = moveSpatialFocus(dir, {
+        container: gateRef.current || undefined,
+        strictAxis: true,
+      });
+      if (moved) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isTv, suspended, selected, showAdd, settingPwFor]);
 
   // Separate Signed-In Accounts (Google & password-locked Household) from Guest profiles
   const { accountProfiles, guestProfiles } = useMemo(() => {
@@ -150,21 +211,40 @@ export function ProfileGate({
     setSettingPwFor(null);
     if (isGoogleProfile(p) && !isApiBaseConfigured() && isNeonAuthConfigured()) {
       setBusy(true);
-      void getNeonAuthToken()
-        .then(async (token) => {
-          if (token) {
+      setGoogleError(null);
+      void (async () => {
+        try {
+          const session = await getNeonAuthSession();
+          if (session?.user) {
+            const sessionEmail = normalizeGoogleEmail(session.user.email);
+            const profileEmail = normalizeGoogleEmail(p.email);
+            const matchesProfile =
+              (Boolean(sessionEmail) && Boolean(profileEmail) && sessionEmail === profileEmail) ||
+              buildGoogleProfileId(session.user.id, session.user.email) === p.id;
+            if (!matchesProfile) {
+              setGoogleError(
+                `Signed in as ${session.user.email}. Click Continue with Google to switch to ${p.email || p.name}.`
+              );
+              return;
+            }
+            // Verify token availability/bridge exchange after confirming matching account identity.
+            await getNeonAuthToken();
             onUnlock(p);
             return;
           }
-          setError("Verifying your Google account on this site to keep ratings synced...");
+          try {
+            window.sessionStorage.removeItem(PENDING_GUEST_TRANSFER_KEY);
+          } catch {
+            // Session storage optional
+          }
+          setGoogleError("Verifying your Google account on this site to keep ratings synced...");
           await signInWithGoogle();
-        })
-        .catch(() => {
-          setError("Could not verify Google session. Click Continue with Google to sync.");
-        })
-        .finally(() => {
+        } catch {
+          setGoogleError("Could not verify Google session. Click Continue with Google to sync.");
+        } finally {
           setBusy(false);
-        });
+        }
+      })();
       return;
     }
     if (!p.passwordHash) {
@@ -361,11 +441,11 @@ export function ProfileGate({
 
   const renderProfileAvatar = (p: Profile, idx: number, compact = false) => {
     const grad = AVATAR_SURFACES[idx % AVATAR_SURFACES.length];
-    const isGoogle = p.accountType === "google" || p.id.startsWith("google-");
+    const isGoogle = isGoogleProfile(p);
     const sizeClass = compact
       ? "h-11 w-11 text-base"
       : isTv
-        ? "h-36 w-36 text-5xl"
+        ? "h-24 w-24 text-4xl"
         : "h-28 w-28 sm:h-32 sm:w-32 text-4xl";
 
     return (
@@ -419,15 +499,18 @@ export function ProfileGate({
 
   return (
     <div
+      ref={gateRef}
       id="ht-profile-gate"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ht-gate-title"
-      className="ht-gate-canvas fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto px-5 py-10 text-white"
+      className={`ht-gate-canvas fixed inset-0 z-50 flex flex-col items-center overflow-y-auto px-5 text-white ${
+        isTv ? "py-6" : "justify-center py-10"
+      }`}
     >
-      <div className="mx-auto flex w-full max-w-4xl flex-col items-center text-center">
+      <div className="my-auto mx-auto flex w-full max-w-4xl flex-col items-center text-center">
         {/* Minimal Apple TV brand lockup */}
-        <div className="mb-8 flex items-center gap-3">
+        <div className={`flex items-center gap-3 ${isTv ? "mb-4" : "mb-8"}`}>
           <img
             src={withBasePath("/logo.svg")}
             alt="Home Theatre AI"
@@ -456,7 +539,7 @@ export function ProfileGate({
           <>
             {/* Primary Sign-In Bar (Google direct OAuth on browser, Phone Code on TV) */}
             {(neonGoogleEnabled || onOpenTvCode) && (
-              <div className="mt-8 flex w-full max-w-sm flex-col items-center gap-2.5">
+              <div className={`flex w-full max-w-sm flex-col items-center gap-2.5 ${isTv ? "mt-5" : "mt-8"}`}>
                 {neonGoogleEnabled && !isTv && (
                   <button
                     type="button"
@@ -475,9 +558,28 @@ export function ProfileGate({
                   </button>
                 )}
 
+                {neonGoogleEnabled && isTv && onOpenGoogleQr && (
+                  <button
+                    type="button"
+                    id="ht-gate-tv-qr-btn"
+                    onClick={onOpenGoogleQr}
+                    className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98]"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
+                      <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
+                      <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
+                      <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z" />
+                    </svg>
+                    <span>Sign in with Google via QR Code</span>
+                  </button>
+                )}
+
                 {neonGoogleEnabled && isTv && (
                   <p className="max-w-xs text-xs text-[#B3B3B3]">
-                    For security, sign in with Google on your phone browser or pair using a TV code.
+                    {onOpenGoogleQr
+                      ? "Scan with your phone to sign in with Google and auto-sync your library."
+                      : "For security, sign in with Google on your phone browser or pair using a TV code."}
                   </p>
                 )}
 
@@ -501,18 +603,19 @@ export function ProfileGate({
             )}
 
             {/* Signed-In Accounts & Household Profiles Picker */}
-            <div className="mt-10 grid w-full grid-cols-2 justify-items-center gap-6 sm:flex sm:flex-wrap sm:justify-center sm:gap-9">
+            <div className={`grid w-full grid-cols-2 justify-items-center gap-6 sm:flex sm:flex-wrap sm:justify-center sm:gap-9 ${isTv ? "mt-6" : "mt-10"}`}>
               {accountProfiles.map((p, idx) => (
                 <div key={p.id} className="flex flex-col items-center">
                   <button
                     type="button"
                     data-profile-id={p.id}
                     aria-label={p.name}
+                    disabled={busy || googleBusy}
                     onClick={() => handleSelectProfile(p)}
                     onPointerEnter={avatarParallax.onPointerEnter}
                     onPointerMove={avatarParallax.onPointerMove}
                     onPointerLeave={avatarParallax.onPointerLeave}
-                    className="ht-avatar-card group relative flex flex-col items-center justify-center rounded-full shadow-[0_16px_38px_rgba(0,0,0,0.68)] ring-1 ring-white/15"
+                    className="ht-avatar-card group relative flex flex-col items-center justify-center rounded-full shadow-[0_16px_38px_rgba(0,0,0,0.68)] ring-1 ring-white/15 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {renderProfileAvatar(p, idx)}
                     <span className="sr-only">{p.name}</span>
@@ -520,7 +623,7 @@ export function ProfileGate({
                   <div className="mt-4 flex flex-col items-center">
                     <span className="text-base font-semibold text-white sm:text-lg">{p.name}</span>
                     <span className="mt-0.5 max-w-[160px] truncate text-xs text-[#B3B3B3]">
-                      {p.accountType === "google" || p.id.startsWith("google-")
+                      {isGoogleProfile(p)
                         ? p.email || "Google Account"
                         : "Household Account"}
                     </span>
@@ -541,12 +644,12 @@ export function ProfileGate({
                   }}
                   aria-label="Add profile"
                   className={`ht-avatar-card flex items-center justify-center rounded-full border border-dashed border-white/28 bg-[#181818] text-4xl font-light text-[#B3B3B3] transition-colors hover:border-white/60 hover:text-white ${
-                    isTv ? "h-36 w-36" : "h-28 w-28 sm:h-32 sm:w-32"
+                    isTv ? "h-24 w-24" : "h-28 w-28 sm:h-32 sm:w-32"
                   }`}
                 >
                   +
                 </button>
-                <span className="mt-4 text-base font-medium text-[#B3B3B3] sm:text-lg">
+                <span className={`text-base font-medium text-[#B3B3B3] sm:text-lg ${isTv ? "mt-2.5" : "mt-4"}`}>
                   Add profile
                 </span>
               </div>
@@ -555,13 +658,13 @@ export function ProfileGate({
             {/* Distinct, Subtly Separated Guest Access Section */}
             <div
               id="ht-gate-guest-section"
-              className="mt-10 w-full max-w-xl border-t border-white/[0.08] pt-7"
+              className={`w-full max-w-xl border-t border-white/[0.08] ${isTv ? "mt-6 pt-5" : "mt-10 pt-7"}`}
             >
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8C8C8C]">
                 Guest Access · Saved only in this browser
               </p>
 
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+              <div className={`flex flex-wrap items-center justify-center gap-3 ${isTv ? "mt-2.5" : "mt-4"}`}>
                 {guestProfiles.map((p, idx) => (
                   <div
                     key={p.id}
@@ -570,8 +673,9 @@ export function ProfileGate({
                     <button
                       type="button"
                       data-profile-id={p.id}
+                      disabled={busy || googleBusy}
                       onClick={() => handleSelectProfile(p)}
-                      className="flex min-h-[44px] items-center gap-3 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06]"
+                      className="flex min-h-[44px] items-center gap-3 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {renderProfileAvatar(p, idx + 1, true)}
                       <div>

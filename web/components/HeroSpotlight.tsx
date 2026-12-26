@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import { formatDubbedLabel, resolveMovieArtwork } from "@/lib/artworkSegregation";
 import {
@@ -34,6 +34,19 @@ interface HeroSpotlightProps {
  * - Strictly 2 primary CTAs inside #ht-hero (#ht-hero-play-btn + #ht-hero-details-btn).
  * - Optional calm crossfade rotation governed by user Auto-Play Hero setting.
  */
+export function resolvePreservedHeroIndex(
+  poolIds: number[],
+  currentId: number | null,
+  fallbackIndex: number
+): number {
+  if (poolIds.length === 0) return 0;
+  if (currentId !== null) {
+    const idx = poolIds.indexOf(currentId);
+    if (idx >= 0) return idx;
+  }
+  return Math.max(0, Math.min(fallbackIndex, poolIds.length - 1));
+}
+
 export function HeroSpotlight({
   movie,
   slides,
@@ -44,15 +57,33 @@ export function HeroSpotlight({
   onOttLaunch,
 }: HeroSpotlightProps) {
   const pool = slides && slides.length > 0 ? slides.slice(0, 5) : movie ? [movie] : [];
+  const poolIds = pool.map((m) => m.id);
+  const poolSignature = poolIds.join(",");
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
-  const poolSignature = pool.map((m) => m.id).join(",");
+  const activeMovieIdRef = useRef<number | null>(null);
   const playMag = useMagneticHover<HTMLButtonElement>(2.5);
   const detailsMag = useMagneticHover<HTMLButtonElement>(2.5);
 
+  const resolvedIndex = resolvePreservedHeroIndex(
+    poolIds,
+    activeMovieIdRef.current,
+    activeIndex
+  );
+  const resolvedMovieId = pool[resolvedIndex]?.id ?? null;
+
   useEffect(() => {
-    setActiveIndex(0);
-  }, [poolSignature]);
+    activeMovieIdRef.current = resolvedMovieId;
+    if (activeIndex !== resolvedIndex) {
+      setActiveIndex(resolvedIndex);
+    }
+  }, [resolvedIndex, resolvedMovieId, activeIndex]);
+
+  const selectSlide = (idx: number) => {
+    const safeIdx = Math.max(0, Math.min(idx, Math.max(pool.length - 1, 0)));
+    activeMovieIdRef.current = pool[safeIdx]?.id ?? null;
+    setActiveIndex(safeIdx);
+  };
 
   useEffect(() => {
     if (!autoPlayHero || paused || pool.length <= 1) return;
@@ -63,14 +94,19 @@ export function HeroSpotlight({
       return;
     }
     const timer = window.setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % pool.length);
+      const ids = poolSignature ? poolSignature.split(",").map(Number) : [];
+      if (ids.length <= 1) return;
+      const currentIdx = resolvePreservedHeroIndex(ids, activeMovieIdRef.current, 0);
+      const nextIdx = (currentIdx + 1) % ids.length;
+      activeMovieIdRef.current = ids[nextIdx] ?? null;
+      setActiveIndex(nextIdx);
     }, 9000);
     return () => window.clearInterval(timer);
-  }, [autoPlayHero, paused, pool.length]);
+  }, [autoPlayHero, paused, pool.length, poolSignature]);
 
   if (pool.length === 0) return null;
 
-  const activeMovie = pool[activeIndex % pool.length];
+  const activeMovie = pool[resolvedIndex];
   const ott = assessIndianOttAvailability(activeMovie, preferredPlatform);
   const actions = resolveMovieOttActions(activeMovie);
   const primaryAction = ott.availableInIndia
@@ -228,7 +264,7 @@ export function HeroSpotlight({
         >
           <div className="flex items-center gap-2" role="tablist" aria-label="Featured titles">
             {pool.map((item, idx) => {
-              const selected = idx === activeIndex;
+              const selected = idx === resolvedIndex;
               return (
                 <button
                   key={item.id}
@@ -236,7 +272,7 @@ export function HeroSpotlight({
                   role="tab"
                   aria-selected={selected}
                   aria-label={`Show ${item.title}`}
-                  onClick={() => setActiveIndex(idx)}
+                  onClick={() => selectSlide(idx)}
                   className="flex min-h-[32px] items-center px-0.5"
                 >
                   <span
@@ -252,7 +288,7 @@ export function HeroSpotlight({
             <button
               type="button"
               aria-label="Previous featured movie"
-              onClick={() => setActiveIndex((i) => (i - 1 + pool.length) % pool.length)}
+              onClick={() => selectSlide((resolvedIndex - 1 + pool.length) % pool.length)}
               className="ht-glass-elevated flex h-8 w-8 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d]"
             >
               ‹
@@ -260,7 +296,7 @@ export function HeroSpotlight({
             <button
               type="button"
               aria-label="Next featured movie"
-              onClick={() => setActiveIndex((i) => (i + 1) % pool.length)}
+              onClick={() => selectSlide((resolvedIndex + 1) % pool.length)}
               className="ht-glass-elevated flex h-8 w-8 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d]"
             >
               ›

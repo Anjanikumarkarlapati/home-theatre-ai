@@ -155,8 +155,18 @@ def evaluate_and_select_champion(
                 ),
             }
 
-    # 2. Check challenger promotion
-    champ_score = _composite(champ_metrics) if champ_metrics is not None else 0.0
+    # 2. Check challenger promotion (hold if champion metrics are missing or below sample floor)
+    if champ_metrics is None or int(champ_metrics.get("impressions") or 0) < min_impressions:
+        return {
+            "action": "keep",
+            "previous_champion": current_champion,
+            "selected_champion": current_champion,
+            "reason": (
+                f"Holding {current_champion}: insufficient champion impressions for comparison."
+            ),
+        }
+
+    champ_score = _composite(champ_metrics)
     best_challenger: str | None = None
     best_challenger_score = champ_score
 

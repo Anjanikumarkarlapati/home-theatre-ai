@@ -128,4 +128,4 @@ jobs:
           else
             python -m playwright install --with-deps chromium
           fi
-          python -m pytest tests/test_nextjs_parity.py -q
+          python -m pytest tests/test_nextjs_parity.py tests/test_cineq_e2e_mobile_tv_security.py -q

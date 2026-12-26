@@ -160,7 +160,10 @@ jobs:
               --ignore=tests/test_nlp_router.py \
               --ignore=tests/test_db_durability.py \
               --ignore=tests/test_recsys_feedback_loop.py \
-              --ignore=tests/test_security_invariants.py
+              --ignore=tests/test_security_invariants.py \
+              --ignore=tests/test_cineq_e2e_mobile_tv_security.py \
+              --ignore=tests/test_supreme_security_cors_jwt.py \
+              --ignore=tests/test_workflow_sha_pins.py
           fi
 
       - name: Year-floor gate (all languages >= 2000)

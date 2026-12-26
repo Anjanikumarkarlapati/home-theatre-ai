@@ -3926,7 +3926,6 @@ export default function HomePage() {
                   }
                   onOpenMovie={(m, pos) => openMovie(m, "new_this_week", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
                   onViewAll={
                     newThisWeekResult.movies.length > 0
                       ? () =>

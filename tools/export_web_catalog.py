@@ -29,6 +29,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from ott_freshness import (
+    OTT_SEEN_DATES_PATH,
+    build_new_this_week_ott,
+    has_verified_telugu_dub,
+    load_ott_seen_dates,
+    save_ott_seen_dates,
+    stamp_ott_first_seen,
+)
+
 try:
     from generate_feed import _is_publishable_movie, _normalize_legacy_feeds
 except ModuleNotFoundError:
@@ -90,6 +99,7 @@ def classify_ott_arrivals_and_upcoming(
             ott_live,
             key=lambda x: (
                 str(x.get("ott_first_seen_at") or x.get("release_date") or ""),
+                1 if (str(x.get("lang_code") or "").lower() == "te" or has_verified_telugu_dub(x)) else 0,
                 float(x.get("bayesian_quality") or 0.0),
             ),
             reverse=True,
@@ -164,6 +174,15 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     out["is_ott_available"] = len(out["platforms"]) > 0
     if out.get("ott_first_seen_at"):
         out["ott_first_seen_at"] = str(out["ott_first_seen_at"])[:10]
+    if out.get("ott_verified_at"):
+        out["ott_verified_at"] = str(out["ott_verified_at"])[:10]
+    if out.get("ott_platform_added_at"):
+        out["ott_platform_added_at"] = str(out["ott_platform_added_at"])[:10]
+    if out.get("release_freshness_date"):
+        out["release_freshness_date"] = str(out["release_freshness_date"])[:10]
+    for flag in ("is_released_today", "ott_added_today", "is_released_this_week", "ott_added_this_week"):
+        if flag in out:
+            out[flag] = bool(out.get(flag))
     if isinstance(out.get("collection_id"), int) and out["collection_id"] > 0:
         out["collection_id"] = int(out["collection_id"])
     elif isinstance(out.get("belongs_to_collection"), dict) and out["belongs_to_collection"].get("id"):
@@ -340,6 +359,22 @@ def export_web_catalog(
         ):
             dubbed_and_south.append(mv)
 
+    # Stamp ott_first_seen_at / ott_verified_at and build strictly OTT-verified New This Week shelf
+    seen_state = load_ott_seen_dates(OTT_SEEN_DATES_PATH)
+    was_initialized = bool(str(seen_state.get("initialized_on") or "").strip())
+    stamp_ott_first_seen(enriched, seen_state, build_day, allow_new_today=was_initialized)
+    if out_dir.resolve() == DEFAULT_OUT_DIR.resolve() and not was_initialized:
+        save_ott_seen_dates(OTT_SEEN_DATES_PATH, seen_state)
+
+    ntw_items, released_today, ntw_fallback, ntw_window = build_new_this_week_ott(
+        enriched,
+        build_day,
+        window_days=7,
+        fallback_days=30,
+        limit=30,
+    )
+    new_this_week = [int(m["id"]) for m in ntw_items]
+
     # Curated ID lists for fast initial rails without duplicating movie payloads
     new_arrivals, upcoming_ott = classify_ott_arrivals_and_upcoming(enriched, build_day)
     classics_2000s = [
@@ -382,7 +417,8 @@ def export_web_catalog(
             [
                 x
                 for x in enriched
-                if x.get("is_dub") or "telugu_dubbed" in x["categories"]
+                if has_verified_telugu_dub(x)
+                and (len(x.get("platforms") or []) > 0 or x["lang_code"] in ("ml", "ta", "kn"))
             ],
             key=lambda x: (float(x.get("bayesian_quality") or 0.0), int(x.get("year") or 0)),
             reverse=True,
@@ -420,6 +456,10 @@ def export_web_catalog(
         "total_movies": len(enriched),
         "counts_by_lang": dict(sorted(counts_by_lang.items())),
         "menu": menu,
+        "new_this_week": new_this_week,
+        "released_today": released_today,
+        "new_this_week_fallback": ntw_fallback,
+        "new_this_week_window": ntw_window,
         "new_arrivals": new_arrivals,
         "upcoming_ott": upcoming_ott,
         "classics_2000s": classics_2000s,
@@ -444,6 +484,9 @@ def export_web_catalog(
         "build_day": build_day.isoformat(),
         "total_movies": len(enriched),
         "counts_by_lang": dict(counts_by_lang),
+        "new_this_week": len(new_this_week),
+        "released_today": len(released_today),
+        "new_this_week_fallback": ntw_fallback,
         "telugu_dubbed_ml": len(telugu_dubbed_ml),
         "telugu_dubbed_ta": len(telugu_dubbed_ta),
         "underrated_gems": len(underrated_gems),

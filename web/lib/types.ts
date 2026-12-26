@@ -61,6 +61,13 @@ export interface Movie {
   is_lang_verified?: boolean;
   is_ott_available?: boolean;
   ott_first_seen_at?: string | null;
+  ott_verified_at?: string | null;
+  ott_platform_added_at?: string | null;
+  is_released_today?: boolean;
+  ott_added_today?: boolean;
+  is_released_this_week?: boolean;
+  ott_added_this_week?: boolean;
+  release_freshness_date?: string | null;
   collection_id?: number | null;
   collection_name?: string | null;
   is_new?: boolean;
@@ -90,12 +97,26 @@ export interface MenuItem {
   color: string;
 }
 
+export interface NewThisWeekWindowMeta {
+  today: string;
+  week_start: string;
+  window_days: number;
+  ott_verified_count: number;
+  today_count: number;
+  dubbed_count: number;
+  fallback_used: boolean;
+}
+
 export interface CatalogMeta {
   build_day: string;
   total_movies: number;
   counts_by_lang: Record<string, number>;
   menu: MenuItem[];
   new_arrivals: number[];
+  new_this_week?: number[];
+  released_today?: number[];
+  new_this_week_fallback?: boolean;
+  new_this_week_window?: NewThisWeekWindowMeta;
   upcoming_ott?: number[];
   active_ist_festival?: {
     key: string;

@@ -67,6 +67,10 @@ import {
 } from "@/lib/categoryRails";
 import { buildComebackRail } from "@/lib/comebackCatalog";
 import { buildIndianFestivalRail } from "@/lib/festivalCatalog";
+import {
+  filterNewThisWeekMovies,
+  type NewThisWeekFilter,
+} from "@/lib/newThisWeek";
 import { isFestivalEligibleLanguage } from "@/lib/seasonalCalendar";
 import { buildRailEditorialCopy } from "@/lib/nlg";
 import { rerankWithDecisionApi } from "@/lib/decisionClient";
@@ -283,6 +287,7 @@ export default function HomePage() {
   const [activeMood, setActiveMood] = useState("ALL");
   const [activePlatform, setActivePlatform] = useState("ALL");
   const [homeDubFilter, setHomeDubFilter] = useState<"all" | "ml" | "ta">("all");
+  const [newThisWeekFilter, setNewThisWeekFilter] = useState<NewThisWeekFilter>("all");
   const [ottPickerOpen, setOttPickerOpen] = useState(false);
   const [showcaseModal, setShowcaseModal] = useState<{
     title: string;
@@ -3094,8 +3099,38 @@ export default function HomePage() {
     return filteredMovies.filter((m) => idSet.has(m.id));
   }, [meta, filteredMovies]);
 
+  const newThisWeekResult = useMemo(() => {
+    const watchedIds = new Set(activeProfile?.data.watched || []);
+    const ratedIds = new Set(
+      Object.keys(activeProfile?.data.ratings || {})
+        .map((k) => Number(k))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    const dislikedIds = new Set(activeProfile?.data.dislikes || []);
+    const ignoredIds = new Set(activeProfile?.data.ignored || []);
+    return filterNewThisWeekMovies(activeCatalog, meta, {
+      watchedIds,
+      ratedIds,
+      dislikedIds,
+      ignoredIds,
+      activePlatform,
+      filter: newThisWeekFilter,
+      limit: 30,
+    });
+  }, [activeCatalog, meta, activeProfile, activePlatform, newThisWeekFilter]);
+
   const heroSlides = useMemo(() => {
-    const pool = newArrivals.length > 0 ? newArrivals : filteredMovies;
+    const weeklyPremieres = !newThisWeekResult.fallbackUsed
+      ? newThisWeekResult.allUnwatched
+      : [];
+    const basePool = newArrivals.length > 0 ? newArrivals : filteredMovies;
+    const seen = new Set<number>();
+    const pool: Movie[] = [];
+    for (const m of [...weeklyPremieres, ...basePool]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      pool.push(m);
+    }
     if (pool.length === 0) return [];
     const verified = pool.filter((m) => {
       const d = derivedIndex.get(m.id);
@@ -3103,7 +3138,7 @@ export default function HomePage() {
     });
     const source = verified.length > 0 ? verified : pool;
     return source.slice(0, 5);
-  }, [newArrivals, filteredMovies, derivedIndex]);
+  }, [newThisWeekResult, newArrivals, filteredMovies, derivedIndex]);
 
   const heroMovie = heroSlides[0] || null;
 
@@ -3813,6 +3848,102 @@ export default function HomePage() {
                   )}
                 </div>
               </section>
+
+              {/* 0. New This Week · Telugu & Dubbed (strictly OTT-verified, unwatched, #1 top rail) */}
+              {(newThisWeekResult.allUnwatched.length > 0 || newThisWeekResult.movies.length > 0) && (
+                <MovieRail
+                  id="section-new_this_week"
+                  railId="rail-new_this_week"
+                  title="New This Week · Telugu & Dubbed"
+                  subtitle={
+                    newThisWeekResult.fallbackUsed
+                      ? `Updated ${newThisWeekResult.referenceDate} IST · Latest ${newThisWeekResult.allUnwatched.length} OTT-verified Telugu & Dubbed drops`
+                      : `Updated ${newThisWeekResult.referenceDate} IST · ${newThisWeekResult.todayCount} today · ${newThisWeekResult.allUnwatched.length} unwatched · OTT verified`
+                  }
+                  accentColor="#E50914"
+                  initialVisibleCount={10}
+                  movies={newThisWeekResult.movies}
+                  badgesById={newThisWeekResult.badgesById}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  emptyMessage={
+                    newThisWeekFilter === "today"
+                      ? "No new OTT-verified Telugu or Telugu-dubbed releases dropped today yet. Tap All to browse this week's latest arrivals."
+                      : newThisWeekFilter === "dubbed"
+                        ? "No unwatched Telugu-dubbed releases in this window. Tap All or Telugu to browse the latest drops."
+                        : "No unwatched releases match this filter right now. Tap All to see every fresh OTT drop."
+                  }
+                  headerAccessory={
+                    <div
+                      id="ht-new-this-week-chips"
+                      role="group"
+                      aria-label="Filter New This Week releases"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      {(
+                        [
+                          { id: "all", label: "All", count: newThisWeekResult.allUnwatched.length },
+                          { id: "today", label: "Today", count: newThisWeekResult.todayCount },
+                          { id: "this_week", label: "This Week", count: newThisWeekResult.thisWeekCount },
+                          { id: "telugu", label: "Telugu", count: newThisWeekResult.teluguCount },
+                          { id: "dubbed", label: "Telugu Dubbed", count: newThisWeekResult.dubbedCount },
+                        ] as const
+                      ).map((chip) => {
+                        const active = newThisWeekFilter === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            data-ntw-filter={chip.id}
+                            aria-pressed={active}
+                            onClick={() => setNewThisWeekFilter(chip.id)}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition-colors sm:min-h-[40px] pointer-fine:min-h-[34px] ${
+                              active
+                                ? chip.id === "today"
+                                  ? "border-[#E50914] bg-[#E50914] text-white"
+                                  : "border-[#F5C518] bg-[#F5C518] text-[#111111]"
+                                : "border-white/15 bg-[#181818] text-[#E5E5E5] hover:border-white/35 hover:bg-[#242424]"
+                            }`}
+                          >
+                            <span>{chip.label}</span>
+                            <span
+                              className={`ht-tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                                active
+                                  ? chip.id === "today"
+                                    ? "bg-white/20 text-white"
+                                    : "bg-black/15 text-[#111111]"
+                                  : "bg-white/10 text-[#B3B3B3]"
+                              }`}
+                            >
+                              {chip.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  }
+                  onOpenMovie={(m, pos) => openMovie(m, "new_this_week", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onDismissMovie={handleDismissMovie}
+                  onViewAll={
+                    newThisWeekResult.movies.length > 0
+                      ? () =>
+                          setShowcaseModal({
+                            title: "New This Week · Telugu & Dubbed",
+                            subtitle: `OTT-verified Telugu originals & dubbed releases · Updated ${newThisWeekResult.referenceDate} IST`,
+                            accentColor: "#E50914",
+                            movies: newThisWeekResult.movies,
+                          })
+                      : undefined
+                  }
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart("new_this_week", id, pos)
+                  }
+                  onFocusEnd={(id) => trackerRef.current?.onFocusEnd("new_this_week", id)}
+                />
+              )}
 
               {/* 1. Continue Watching (Netflix + Prime immediate resume) */}
               {continueWatchingCards.length > 0 && (

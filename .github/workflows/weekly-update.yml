@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "generate_feed.py"
+      - "ott_freshness.py"
       - "telugu_classifier.py"
       - "gemini_enrich.py"
       - "social_pulse.py"
@@ -17,9 +18,11 @@ on:
       - "backend/requirements-pipeline.txt"
       - ".github/workflows/weekly-update.yml"
   schedule:
-    # Daily at 00:00 IST (18:30 UTC): refresh every movie, rebuild the "Just Added"
-    # rail, re-rank all mood/genre rails and refresh live Reddit/Agent Reach pulse.
+    # Daily at 00:00 IST (18:30 UTC): refresh every movie, rebuild the "New This Week"
+    # and "Just Added" rails, re-rank all mood/genre rails and refresh live social pulse.
     - cron: "30 18 * * *"
+    # Daily at 12:00 IST (06:30 UTC): catch midday digital/OTT premieres and Telugu dubs.
+    - cron: "30 6 * * *"
     # Twice weekly, six hours later, for the full Gemini + link-verification rebuild.
     - cron: "0 0 * * 0,3"
     # Monthly: month rollover — the Telugu releases calendar resets on the 1st.
@@ -305,6 +308,61 @@ jobs:
           grep -q 'ht-taste-home-paddles' index.html
           python -m pytest tests/test_recommendation_experience_build.py tests/test_new_arrivals_build.py tests/test_taste_home_build.py tests/test_rating_alike_build.py tests/test_recommender.py -q
 
+      - name: New This Week OTT verification gate
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          from ott_freshness import is_telugu_or_dub
+
+          meta = json.loads(pathlib.Path("web/public/data/meta.json").read_text(encoding="utf-8"))
+          catalog = json.loads(pathlib.Path("web/public/data/catalog.json").read_text(encoding="utf-8"))
+          by_id = {int(m["id"]): m for m in catalog if isinstance(m, dict) and m.get("id")}
+
+          for key in ("new_this_week", "released_today", "new_this_week_window"):
+              assert key in meta, f"missing {key!r} in web/public/data/meta.json"
+
+          win = meta["new_this_week_window"]
+          assert isinstance(win, dict) and win.get("today"), f"bad new_this_week_window: {win!r}"
+          ntw_ids = [int(i) for i in meta["new_this_week"]]
+          today_ids = [int(i) for i in meta["released_today"]]
+          assert len(ntw_ids) == len(set(ntw_ids)), "duplicate IDs in new_this_week"
+          assert len(ntw_ids) > 0, "new_this_week must not be empty"
+          assert set(today_ids).issubset(set(ntw_ids)), "released_today must be a subset of new_this_week"
+
+          for mid in ntw_ids:
+              m = by_id.get(mid)
+              assert m is not None, f"new_this_week ID {mid} missing from catalog.json"
+              assert m.get("is_released") is True, f"unreleased movie in new_this_week: {mid}"
+              yr_raw = str(m.get("year") or m.get("release_date") or "")[:4]
+              assert yr_raw.isdigit() and int(yr_raw) >= 2000, f"pre-2000 movie in new_this_week: {mid}"
+              assert len(m.get("platforms") or []) > 0, f"non-OTT movie in new_this_week: {mid}"
+              assert is_telugu_or_dub(m), f"non-Telugu/non-dub movie in new_this_week: {mid} ({m.get('original_language')})"
+              for act in m.get("actions") or []:
+                  url = str(act.get("launch_url") or "")
+                  assert url.startswith("https://"), f"non-HTTPS action URL for {mid}: {url!r}"
+
+          html = pathlib.Path("index.html").read_text(encoding="utf-8")
+          i_ntw = html.find('id="section-new_this_week"')
+          i_cw = html.find('id="section-continue_watching"')
+          i_arr = html.find('id="section-new_arrivals"')
+          assert i_ntw != -1, "index.html missing id=\"section-new_this_week\""
+          if i_cw != -1:
+              assert i_ntw < i_cw, "section-new_this_week must appear before section-continue_watching"
+          if i_arr != -1:
+              assert i_ntw < i_arr, "section-new_this_week must appear before section-new_arrivals"
+
+          seen_path = pathlib.Path("data/ott_seen_dates.json")
+          assert seen_path.exists(), "data/ott_seen_dates.json was not generated"
+          seen_data = json.loads(seen_path.read_text(encoding="utf-8"))
+          assert isinstance(seen_data.get("items"), dict) and len(seen_data["items"]) > 0, "ott_seen_dates.json is empty"
+
+          print(
+              f"OK: new_this_week gate passed ({len(ntw_ids)} verified, "
+              f"today={len(today_ids)}, dubbed={win.get('dubbed_count')}, "
+              f"fallback={win.get('fallback_used')}, seen_entries={len(seen_data['items'])})"
+          )
+          PY
+
       - name: Sync new movies to Neon/Postgres (optional CD)
         env:
           # This secret must be a dedicated catalog writer, never the API or migration role.
@@ -322,9 +380,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main
-          git add index.html web/public/data/*.json
+          git add index.html web/public/data/*.json data/ott_seen_dates.json
           if git diff --cached --quiet; then
-            echo "No changes to index.html or web/public/data/*.json"
+            echo "No changes to index.html, web/public/data/*.json, or data/ott_seen_dates.json"
           else
             git commit -m "chore: update Telugu OTT moods, monthly releases & social pulse"
             git push

@@ -116,6 +116,7 @@ jobs:
             python -m py_compile \
               recommender.py \
               generate_feed.py \
+              ott_freshness.py \
               agent_reach_sources.py \
               embeddings.py \
               gemini_enrich.py \

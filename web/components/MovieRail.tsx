@@ -23,6 +23,8 @@ interface MovieRailProps {
   preferredPlatform?: string;
   subtitlesById?: Record<number, string>;
   badge?: string;
+  badgesById?: Record<number, string>;
+  emptyMessage?: string;
   showProgress?: boolean;
   ratings: Record<string, number>;
   onOpenMovie: (movie: Movie, position?: number) => void;
@@ -49,6 +51,8 @@ export function MovieRail({
   preferredPlatform,
   subtitlesById,
   badge,
+  badgesById,
+  emptyMessage,
   showProgress = false,
   ratings,
   onOpenMovie,
@@ -62,7 +66,7 @@ export function MovieRail({
   const leftMag = useMagneticHover<HTMLButtonElement>(2.5);
   const rightMag = useMagneticHover<HTMLButtonElement>(2.5);
 
-  if (movies.length === 0) return null;
+  if (movies.length === 0 && !emptyMessage) return null;
 
   const isLandscape = variant === "landscape";
 
@@ -145,7 +149,15 @@ export function MovieRail({
         </div>
       </div>
 
-      {expanded ? (
+      {movies.length === 0 ? (
+        <div
+          id={railId}
+          data-rail-id={railId}
+          className="rounded-2xl border border-dashed border-white/15 bg-[#0D0D0D] px-5 py-6 text-sm text-[#B3B3B3]"
+        >
+          {emptyMessage}
+        </div>
+      ) : expanded ? (
         <div
           id={railId}
           data-rail-id={railId}
@@ -166,7 +178,7 @@ export function MovieRail({
               fluidWidth
               preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
-              badge={badge}
+              badge={badgesById?.[mv.id] ?? badge}
               showProgress={showProgress}
               subtitle={subtitlesById?.[mv.id]}
               onOpen={(m) => onOpenMovie(m, idx)}
@@ -194,7 +206,7 @@ export function MovieRail({
               inWatchlist={watchlistIds?.has(mv.id)}
               preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
-              badge={badge}
+              badge={badgesById?.[mv.id] ?? badge}
               showProgress={showProgress}
               subtitle={subtitlesById?.[mv.id]}
               onOpen={(m) => onOpenMovie(m, idx)}

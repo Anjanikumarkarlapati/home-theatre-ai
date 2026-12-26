@@ -148,6 +148,45 @@ jobs:
               sys.exit(1)
           PY
 
+      - name: New This Week OTT verification gate (live meta.json & catalog.json)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, sys
+
+          meta = json.load(open("/tmp/meta.json", encoding="utf-8"))
+          catalog = json.load(open("/tmp/catalog.json", encoding="utf-8"))
+          by_id = {int(m["id"]): m for m in catalog if isinstance(m, dict) and m.get("id")}
+
+          for field in ("new_this_week", "released_today", "new_this_week_window"):
+              assert field in meta, f"missing {field!r} in live meta.json"
+
+          win = meta["new_this_week_window"]
+          assert isinstance(win, dict) and win.get("today"), f"invalid new_this_week_window: {win!r}"
+
+          ntw_ids = [int(i) for i in meta["new_this_week"]]
+          assert len(ntw_ids) == len(set(ntw_ids)), "duplicate IDs in live new_this_week"
+          assert len(ntw_ids) > 0, "live new_this_week is unexpectedly empty"
+
+          for mid in ntw_ids:
+              m = by_id.get(mid)
+              assert m is not None, f"new_this_week ID {mid} missing from live catalog.json"
+              assert m.get("is_released") is True, f"unreleased title in new_this_week: {mid} {m.get('title')}"
+              yr_raw = str(m.get("year") or m.get("release_date") or "")[:4]
+              assert yr_raw.isdigit() and int(yr_raw) >= 2000, f"pre-2000 title in new_this_week: {mid}"
+              plats = m.get("platforms") or []
+              assert len(plats) > 0, f"non-OTT title in new_this_week: {mid} {m.get('title')}"
+              for act in m.get("actions") or []:
+                  url = str(act.get("launch_url") or "")
+                  assert url.startswith("https://"), f"non-HTTPS action URL for {mid}: {url!r}"
+
+          print(
+              f"OK [live new_this_week]: {len(ntw_ids)} OTT-verified titles, "
+              f"today={win.get('today_count')}, dubbed={win.get('dubbed_count')}, "
+              f"fallback={win.get('fallback_used')}, ref={win.get('today')}"
+          )
+          PY
+
       - name: Verify live Next.js app gate, unlock, rating re-rank & mobile layout (Playwright)
         shell: bash
         env:
@@ -181,7 +220,7 @@ jobs:
 
           with sync_playwright() as p:
               browser = p.chromium.launch()
-              page = browser.new_page(viewport={"width": 1280, "height": 800})
+              page = browser.new_page(viewport={"width": 1280, "height": 720})
               page.on("pageerror", lambda e: errors.append(str(e)))
               page.on("response", lambda r: failed_404s.append(f"{r.status} {r.url}") if r.status >= 400 else None)
 
@@ -219,8 +258,69 @@ jobs:
               page.locator("#ht-gate-password-form button[type='submit']").click()
               page.wait_for_selector("#ht-hero", timeout=10000)
 
-              # Rating re-rank check
+              # Smart TV 1280x720 overflow & #1 top rail position checks
+              tv_overflow = page.evaluate(
+                  "() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })"
+              )
+              assert tv_overflow["sw"] <= tv_overflow["iw"] + 1, (
+                  f"TV 1280x720 horizontal overflow on /: {tv_overflow}"
+              )
+              page.wait_for_selector("#section-new_this_week", timeout=10000)
               page.wait_for_selector("#rail-new_arrivals .ht-card", timeout=10000)
+              positions = page.evaluate("""() => {
+                  const top = (id) => {
+                      const el = document.getElementById(id);
+                      return el ? el.getBoundingClientRect().top : null;
+                  };
+                  return {
+                      ntw: top('section-new_this_week'),
+                      cw: top('section-continue_watching'),
+                      taste: top('section-taste-home'),
+                      arr: top('section-new_arrivals'),
+                  };
+              }""")
+              assert positions["ntw"] is not None, "missing #section-new_this_week"
+              assert positions["arr"] is not None and positions["ntw"] < positions["arr"], (
+                  f"New This Week must sit above Just Added: {positions}"
+              )
+              if positions["cw"] is not None:
+                  assert positions["ntw"] < positions["cw"], (
+                      f"New This Week must sit above Continue Watching: {positions}"
+                  )
+              if positions["taste"] is not None:
+                  assert positions["ntw"] < positions["taste"], (
+                      f"New This Week must sit above Taste Home: {positions}"
+                  )
+
+              # Verify filter chips toggle cleanly
+              page.locator("[data-ntw-filter='dubbed']").click()
+              page.wait_for_timeout(100)
+              page.locator("[data-ntw-filter='today']").click()
+              page.wait_for_timeout(100)
+              page.locator("[data-ntw-filter='all']").click()
+              page.wait_for_timeout(100)
+
+              # Verify rating a card from #rail-new_this_week removes it immediately
+              ntw_cards_before = page.locator("#rail-new_this_week .ht-card").evaluate_all(
+                  "els => els.map(e => e.getAttribute('data-movie-id'))"
+              )
+              if ntw_cards_before:
+                  ntw_first = page.locator("#rail-new_this_week .ht-card").first
+                  ntw_rated_id = ntw_first.get_attribute("data-movie-id")
+                  ntw_first.click()
+                  page.wait_for_selector("#ht-modal-backdrop", timeout=5000)
+                  page.locator("#ht-rate-stars .ht-rate-star[data-value='5']").click()
+                  page.wait_for_timeout(250)
+                  page.keyboard.press("Escape")
+                  page.wait_for_selector("#ht-modal-backdrop", state="detached", timeout=5000)
+                  ntw_cards_after = page.locator("#rail-new_this_week .ht-card").evaluate_all(
+                      "els => els.map(e => e.getAttribute('data-movie-id'))"
+                  )
+                  assert ntw_rated_id not in ntw_cards_after, (
+                      f"Rated movie {ntw_rated_id} stayed in #rail-new_this_week"
+                  )
+
+              # Rating re-rank check
               card = page.locator("#rail-new_arrivals .ht-card").first
               rated_5_id = card.get_attribute("data-movie-id")
               card.click()
@@ -253,13 +353,14 @@ jobs:
               )
               assert disliked_id not in picks_after, "disliked movie leaked back into Taste Home"
               assert picks_after != picks_before, "rating 1/5 did not re-rank #rail-taste_home"
-              print(f"Gate, unlock & live re-rank OK: {count_text}")
+              print(f"Gate, top-rail, unlock & live re-rank OK: {count_text} pos={positions} tv={tv_overflow}")
 
               # Mobile 390x844 overflow checks on / and /remote/
               mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
               mobile_page.on("pageerror", lambda e: errors.append(str(e)))
               mobile_page.goto(pages_url, wait_until="networkidle")
               finish_temp_profile(mobile_page, "MobileSmoke", "")
+              mobile_page.wait_for_selector("#section-new_this_week", timeout=10000)
               mobile_page.wait_for_selector("#rail-new_arrivals .ht-card", timeout=10000)
               overflow = mobile_page.evaluate(
                   "() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })"

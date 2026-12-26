@@ -37,6 +37,7 @@ export type CategoryLangScope = "all" | "te" | "hi" | "en";
  * Preserves existing 2:3 poster rails and visual design — governs ONLY data/config row ordering.
  */
 export type HomeRailSlotKey =
+  | "new_this_week"
   | "continue_watching"
   | "festival_spotlight"
   | "indian_festivals"
@@ -61,6 +62,7 @@ export interface HomeRailOrderEntry {
 }
 
 export const HOME_RAIL_ORDER_CONFIG: readonly HomeRailOrderEntry[] = [
+  { slot: "new_this_week", label: "New This Week · Telugu & Dubbed", inspiration: "hybrid" },
   { slot: "continue_watching", label: "Continue Watching", inspiration: "hybrid" },
   { slot: "festival_spotlight", label: "Active Seasonal / Festival Spotlight", inspiration: "hybrid" },
   { slot: "indian_festivals", label: "Indian Festivals", inspiration: "hybrid" },

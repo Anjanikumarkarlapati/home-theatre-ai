@@ -1343,6 +1343,117 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
     )
     fresh_ott = enricher.enrich_batch(fresh_sorted, limit=16, require_ott=True)
 
+    # 1b. Daily Indian Digital/OTT Releases (release_type=4, last 30 days):
+    #     Catches Telugu movies whose theatrical premiere was weeks/months ago
+    #     and landed on OTT today/this week, plus recent TA/ML/KN/HI/EN titles
+    #     with verified Telugu audio/dub evidence.
+    recent_digital_pool: dict[int, dict[str, Any]] = {}
+    digital_since = (today - timedelta(days=30)).isoformat()
+    for page in (1, 2):
+        payload = _tmdb_get(
+            session,
+            api_key,
+            "/discover/movie",
+            {
+                "region": "IN",
+                "watch_region": "IN",
+                "with_release_type": "4",
+                "with_watch_monetization_types": "flatrate|free|ads",
+                "with_watch_providers": all_provider_ids,
+                "with_original_language": "te",
+                "release_date.gte": digital_since,
+                "release_date.lte": today.isoformat(),
+                "sort_by": "release_date.desc",
+                "include_adult": "false",
+                "page": page,
+            },
+        )
+        for m in payload.get("results") or []:
+            if m.get("id") and m.get("original_language") == "te":
+                recent_digital_pool.setdefault(int(m["id"]), dict(m))
+
+    recent_digital_sorted = sorted(
+        recent_digital_pool.values(),
+        key=lambda m: (str(m.get("release_date") or ""), _rank_score(m)),
+        reverse=True,
+    )
+    recent_ott_te = enricher.enrich_batch(recent_digital_sorted, limit=24, require_ott=True)
+    _append_deduped(fresh_ott, recent_ott_te)
+
+    # Discover recent TA/ML/KN/HI/EN digital OTT drops in India and keep ONLY
+    # those with verified Telugu audio/dub evidence (TMDB spoken_languages or
+    # explicit JustWatch Telugu offer URL/slug).
+    dub_candidate_pool: dict[int, dict[str, Any]] = {}
+    for src_lang in ("ta", "ml", "kn", "hi", "en"):
+        payload = _tmdb_get(
+            session,
+            api_key,
+            "/discover/movie",
+            {
+                "region": "IN",
+                "watch_region": "IN",
+                "with_release_type": "4",
+                "with_watch_monetization_types": "flatrate|free|ads",
+                "with_watch_providers": all_provider_ids,
+                "with_original_language": src_lang,
+                "release_date.gte": digital_since,
+                "release_date.lte": today.isoformat(),
+                "sort_by": "release_date.desc",
+                "include_adult": "false",
+                "page": 1,
+            },
+        )
+        for m in payload.get("results") or []:
+            if m.get("id") and m.get("original_language") == src_lang:
+                dub_candidate_pool.setdefault(int(m["id"]), dict(m))
+
+    recent_dub_candidates = sorted(
+        dub_candidate_pool.values(),
+        key=lambda m: (str(m.get("release_date") or ""), _rank_score(m)),
+        reverse=True,
+    )[:36]
+    enriched_dub_candidates = enricher.enrich_batch(recent_dub_candidates, limit=30, require_ott=True)
+    recent_telugu_dubs: list[dict[str, Any]] = []
+    dub_detail_ids = [int(m["id"]) for m in enriched_dub_candidates if m.get("id")]
+    spoken_map: dict[int, list[str]] = {}
+    if dub_detail_ids:
+        def _fetch_spoken(mid: int) -> tuple[int, list[str]]:
+            det = _tmdb_get(session, api_key, f"/movie/{mid}")
+            langs = [
+                str(sp.get("iso_639_1") or "").strip().lower()
+                for sp in (det.get("spoken_languages") or [])
+                if isinstance(sp, dict) and sp.get("iso_639_1")
+            ]
+            return mid, langs
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for mid, langs in ex.map(_fetch_spoken, dub_detail_ids):
+                spoken_map[mid] = langs
+
+    for item in enriched_dub_candidates:
+        mid = int(item.get("id") or 0)
+        src_lang = str(item.get("original_language") or "").lower()
+        if not src_lang or src_lang == "te" or not item.get("platforms"):
+            continue
+        spoken = spoken_map.get(mid) or []
+        dl_blob = " ".join(
+            f"{info.get('web_url', '')} {info.get('launch_url', '')} {info.get('tv_url', '')}".lower()
+            for info in (item.get("deeplinks") or {}).values()
+        )
+        has_te_evidence = ("te" in spoken) or bool(re.search(r"(?<!\w)telugu(?!\w)", dl_blob))
+        if has_te_evidence:
+            item["is_dub"] = True
+            item["is_dubbed"] = True
+            item["dub_lang"] = "te"
+            audio_set = {src_lang, "te", *[l for l in spoken if l]}
+            item["audio_langs"] = sorted(audio_set)
+            item["audio_languages"] = sorted(audio_set)
+            cats = list(item.get("categories") or [])
+            if "telugu_dubbed" not in cats:
+                cats.append("telugu_dubbed")
+            item["categories"] = cats
+            recent_telugu_dubs.append(item)
+
     for lang in ("hi", "en"):
         lang_fresh_pool: dict[int, dict[str, Any]] = {}
         lang_fresh_seed_ids: set[int] = set()
@@ -1968,6 +2079,7 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
         "current_month": current_month,
         "hero": hero_movie,
         "fresh_ott": fresh_ott,
+        "recent_telugu_dubs": recent_telugu_dubs,
         "social_trending": social_trending,
         "classics_2000s": classics_2000s,
         "mood_rails": mood_rails,
@@ -1975,6 +2087,60 @@ def build_telugu_catalog(session: requests.Session, api_key: str) -> dict[str, A
         "genre_expansion": genre_expansion,
         "genre_expansion_report": genre_expansion_report,
     }
+
+
+from ott_freshness import (  # noqa: E402
+    OTT_SEEN_DATES_PATH,
+    build_new_this_week_ott as _build_new_this_week_ott_core,
+    has_verified_telugu_dub,
+    is_telugu_or_dub,
+    ist_today as _ist_today,
+    load_ott_seen_dates,
+    parse_iso_day as _parse_iso_day,
+    save_ott_seen_dates,
+    stamp_ott_first_seen,
+)
+
+
+def _has_valid_ott_mapping(movie: dict[str, Any]) -> bool:
+    """Return True iff every platform listed has an allowlisted HTTPS OTT action/deeplink."""
+    plats = [str(p).strip() for p in (movie.get("platforms") or []) if str(p).strip()]
+    if not plats:
+        return False
+    dls = ensure_movie_deeplinks(movie)
+    if not dls:
+        return False
+    for p in plats:
+        info = dls.get(p)
+        if not isinstance(info, dict):
+            return False
+        url = str(info.get("web_url") or info.get("launch_url") or "").strip()
+        if not url.startswith("https://"):
+            return False
+        if p in PLATFORM_ALLOWED_HOSTS and not _is_host_allowed_for_platform(p, url):
+            return False
+    movie["deeplinks"] = dls
+    return True
+
+
+def build_new_this_week_ott(
+    movies: Iterable[dict[str, Any]],
+    build_day: date,
+    *,
+    window_days: int = 7,
+    fallback_days: int = 30,
+    limit: int = 30,
+) -> tuple[list[dict[str, Any]], list[int], bool, dict[str, Any]]:
+    """Build strictly OTT-verified ``New This Week · Telugu & Dubbed`` using host-allowlisted links."""
+    return _build_new_this_week_ott_core(
+        movies,
+        build_day,
+        window_days=window_days,
+        fallback_days=fallback_days,
+        limit=limit,
+        validate_movie=lambda m: _is_publishable_movie(m, build_day),
+        validate_ott=_has_valid_ott_mapping,
+    )
 
 
 def _resolve_build_day(
@@ -1993,7 +2159,13 @@ def _resolve_build_day(
     return real_today
 
 
-def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> dict[str, Any]:
+def finalize_catalog(
+    catalog: dict[str, Any],
+    *,
+    today: date | None = None,
+    ott_seen_state: dict[str, Any] | None = None,
+    persist_ott_seen: bool = False,
+) -> dict[str, Any]:
     """Classifier pass: tag every title, then rebuild the rails it feeds.
 
     Runs after TMDB/JustWatch/Wikipedia collection and after Gemini enrichment, so the
@@ -2002,7 +2174,7 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
     """
     build_day = _resolve_build_day(catalog, today=today)
     outlier_counts: dict[str, int] = {}
-    for key in ("fresh_ott", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "genre_expansion", "nov_spotlight"):
+    for key in ("fresh_ott", "recent_telugu_dubs", "social_trending", "classics_2000s", "edge_of_seat", "new_arrivals", "new_this_week", "genre_expansion", "nov_spotlight"):
         if isinstance(catalog.get(key), list):
             modern_items = [m for m in catalog[key] if _is_publishable_movie(m, build_day)]
             dropped_old = len(catalog[key]) - len(modern_items)
@@ -2160,6 +2332,59 @@ def finalize_catalog(catalog: dict[str, Any], *, today: date | None = None) -> d
 
     catalog["new_arrivals"] = interleaved
     catalog["new_arrivals_day"] = build_day.isoformat()
+
+    # 1b. Stamp ott_first_seen_at / ott_verified_at across all publishable movies
+    #     and build the strictly OTT-verified "New This Week · Telugu & Dubbed" rail.
+    all_catalog_movies: list[dict[str, Any]] = []
+    for _bk in (
+        "fresh_ott",
+        "recent_telugu_dubs",
+        "new_arrivals",
+        "social_trending",
+        "nov_spotlight",
+        "classics_2000s",
+        "edge_of_seat",
+        "genre_expansion",
+        "telugu_dubbed_ml",
+        "telugu_dubbed_ta",
+        "underrated_gems_te_ml_ta",
+    ):
+        for _m in (catalog.get(_bk) or []):
+            if isinstance(_m, dict):
+                all_catalog_movies.append(_m)
+    for _mv in (mood_rails or {}).values():
+        for _m in (_mv or []):
+            if isinstance(_m, dict):
+                all_catalog_movies.append(_m)
+    for _mv in (catalog.get("monthly") or {}).values():
+        for _m in (_mv or []):
+            if isinstance(_m, dict):
+                all_catalog_movies.append(_m)
+
+    seen_state = ott_seen_state if ott_seen_state is not None else (
+        load_ott_seen_dates() if persist_ott_seen else {"initialized_on": "", "items": {}}
+    )
+    stamp_ott_first_seen(all_catalog_movies, seen_state, build_day, allow_new_today=True)
+    if persist_ott_seen:
+        save_ott_seen_dates(OTT_SEEN_DATES_PATH, seen_state)
+
+    ntw_items, ntw_today_ids, ntw_fallback, ntw_window = build_new_this_week_ott(
+        all_catalog_movies,
+        build_day,
+        window_days=7,
+        fallback_days=30,
+        limit=30,
+    )
+    catalog["new_this_week"] = ntw_items
+    catalog["released_today"] = ntw_today_ids
+    catalog["new_this_week_fallback"] = ntw_fallback
+    catalog["new_this_week_window"] = ntw_window
+
+    # Promote an OTT-verified New This Week Telugu/dubbed premiere with backdrop as hero when present.
+    ntw_heroes = [m for m in ntw_items if m.get("backdrop_url") and is_telugu(m)]
+    if ntw_heroes and not ntw_fallback:
+        catalog["hero"] = ntw_heroes[0]
+
     new_top6_ids: set[int] = {
         int(m["id"]) for m in (catalog.get("new_arrivals") or [])[:6] if m.get("id")
     }
@@ -2609,6 +2834,14 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "why": str(m.get("why") or ""),
         "freshness": round(float(m.get("freshness") or 0.0), 3),
         "is_new": bool(m.get("is_new")),
+        "ott_first_seen_at": str(m.get("ott_first_seen_at") or "")[:10] or None,
+        "ott_verified_at": str(m.get("ott_verified_at") or "")[:10] or None,
+        "ott_platform_added_at": str(m.get("ott_platform_added_at") or "")[:10] or None,
+        "is_released_today": bool(m.get("is_released_today")),
+        "ott_added_today": bool(m.get("ott_added_today")),
+        "is_released_this_week": bool(m.get("is_released_this_week")),
+        "ott_added_this_week": bool(m.get("ott_added_this_week")),
+        "release_freshness_date": str(m.get("release_freshness_date") or "")[:10] or None,
         "overview": str(m.get("overview") or f"{lang_label} feature film."),
         "director": str(m.get("director") or ""),
         "cast": str(m.get("cast") or ""),
@@ -2891,6 +3124,8 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
 
     if catalog.get("hero"):
         _register_list([catalog["hero"]])
+    _register_list(catalog.get("new_this_week") or [], "new_this_week")
+    _register_list(catalog.get("recent_telugu_dubs") or [], "telugu_dubbed")
     _register_list(catalog.get("new_arrivals") or [], "new_arrivals")
     _register_list(catalog.get("fresh_ott") or [], "fresh_ott")
     _register_list(catalog.get("nov_spotlight") or [], "nov_spotlight")
@@ -3115,7 +3350,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     # rendered rail/monthly card in the default view (a platform appearing only on
     # unrendered genre_expansion entries must never lead to an empty grid).
     _rail_rendered_cats = {
-        "new_arrivals", "fresh_ott", "nov_spotlight", "edge_of_seat",
+        "new_this_week", "new_arrivals", "fresh_ott", "nov_spotlight", "edge_of_seat",
         "social_trending", "classics_2000s",
     } | {f"mood_{mk}" for mk in (catalog.get("mood_rails") or {})} | {
         f"month_{mk}" for mk in (catalog.get("monthly") or {})
@@ -3139,6 +3374,39 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
             f'<button type="button" class="ht-chip" data-filter-plat="{html.escape(plat)}" '
             f'data-platform="{html.escape(plat)}" aria-label="Filter {html.escape(plat)} titles">{html.escape(plat)}</button>'
         )
+
+    # First rail on Home page: New This Week & Today (OTT-verified Telugu + Telugu-dubbed)
+    ntw_items = list(catalog.get("new_this_week") or [])
+    ntw_window = catalog.get("new_this_week_window") or {}
+    ntw_today_cnt = int(ntw_window.get("today_count") or 0)
+    ntw_dub_cnt = int(ntw_window.get("dubbed_count") or 0)
+    ntw_fallback = bool(catalog.get("new_this_week_fallback"))
+    if ntw_items:
+        ntw_sub_parts = [f"Updated {html.escape(str(ntw_window.get('today') or render_day))} IST"]
+        if ntw_today_cnt:
+            ntw_sub_parts.append(f"{ntw_today_cnt} today")
+        ntw_sub_parts.append(f"{len(ntw_items)} recent OTT-verified" if ntw_fallback else f"{len(ntw_items)} this week OTT-verified")
+        if ntw_dub_cnt:
+            ntw_sub_parts.append(f"{ntw_dub_cnt} Telugu dubbed")
+        ntw_cards = "\n".join(_render_card(m, "new_this_week") for m in ntw_items)
+        new_this_week_html = f"""
+      <section class="ht-rail-section" id="section-new_this_week" data-mood-section="ALL" data-new-this-week="1" data-ntw-fallback="{'1' if ntw_fallback else '0'}">
+        <div class="ht-rail-header">
+          <div>
+            <h2>New This Week · Telugu &amp; Dubbed</h2>
+            <p class="ht-rail-sub" id="ht-new-this-week-sub">{" · ".join(ntw_sub_parts)}</p>
+          </div>
+          <div class="ht-rail-paddles" aria-hidden="true">
+            <button type="button" class="ht-paddle" data-rail-scroll="-1" data-target-rail="rail-new_this_week" tabindex="-1" title="Scroll left"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" class="ht-paddle" data-rail-scroll="1" data-target-rail="rail-new_this_week" tabindex="-1" title="Scroll right"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
+        </div>
+        <div class="ht-rail" id="rail-new_this_week" data-tv-row="rail">
+          {ntw_cards}
+        </div>
+      </section>"""
+    else:
+        new_this_week_html = ""
 
     # "Just Added" is rebuilt by finalize_catalog; legacy/unit-test fixtures that
     # skip finalize still get the rail from their freshest titles.
@@ -15447,7 +15715,7 @@ def main() -> None:
         # rails can be re-ranked (spotlight ordering, edge ranking) without a
         # second multi-minute model pass.
         os.environ.setdefault("HT_NLI_MAX", "0")
-        finalize_catalog(catalog)
+        finalize_catalog(catalog, ott_seen_state=load_ott_seen_dates())
         print(
             f"render-only: reused {cache_path.name} ({cache_path.stat().st_size // 1024} KB), "
             "rails re-ranked from cached classifier scores"
@@ -15461,7 +15729,7 @@ def main() -> None:
         if os.getenv("HT_VERIFY_LINKS", "1").strip() != "0":
             checked_cnt, pruned_items = verify_and_prune_live_links(catalog, session)
             print(f"live-links: checked={checked_cnt} pruned={len(pruned_items)} {pruned_items[:10]}")
-        metrics = finalize_catalog(catalog)
+        metrics = finalize_catalog(catalog, persist_ott_seen=True)
         engine = metrics.get("_engine", "rules")
         print(
             f"classifier: engine={engine} telugu_verified={metrics['nov_stats']['telugu_verified']} "

@@ -1,0 +1,7944 @@
+{
+  "initialized_on": "2026-12-22",
+  "items": {
+    "1005331": {
+      "first_seen": "2024-12-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "100681": {
+      "first_seen": "2012-06-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1007074": {
+      "first_seen": "2023-11-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "Sun NXT"
+      ]
+    },
+    "1007757": {
+      "first_seen": "2026-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1008042": {
+      "first_seen": "2023-08-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "101299": {
+      "first_seen": "2013-11-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1013850": {
+      "first_seen": "2025-01-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "1014214": {
+      "first_seen": "2024-11-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1015981": {
+      "first_seen": "2025-09-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "10191": {
+      "first_seen": "2010-04-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1020951": {
+      "first_seen": "2024-06-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1022453": {
+      "first_seen": "2026-01-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1022789": {
+      "first_seen": "2024-06-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "102382": {
+      "first_seen": "2014-04-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix",
+        "SonyLIV"
+      ]
+    },
+    "1025125": {
+      "first_seen": "2024-09-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "102632": {
+      "first_seen": "2012-06-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "102651": {
+      "first_seen": "2014-05-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1029827": {
+      "first_seen": "2022-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1030109": {
+      "first_seen": "2024-02-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1031218": {
+      "first_seen": "2023-06-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1032863": {
+      "first_seen": "2026-09-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1032892": {
+      "first_seen": "2026-01-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1034158": {
+      "first_seen": "2024-03-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1034590": {
+      "first_seen": "2023-04-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1034716": {
+      "first_seen": "2026-01-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1038392": {
+      "first_seen": "2025-09-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1039482": {
+      "first_seen": "2024-03-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1044558": {
+      "first_seen": "2023-11-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1045385": {
+      "first_seen": "2023-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1045931": {
+      "first_seen": "2024-03-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1049064": {
+      "first_seen": "2026-09-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "10528": {
+      "first_seen": "2009-12-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1052873": {
+      "first_seen": "2023-11-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1054867": {
+      "first_seen": "2025-09-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "JioHotstar"
+      ]
+    },
+    "1057265": {
+      "first_seen": "2026-06-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "10591": {
+      "first_seen": "2005-06-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "YouTube"
+      ]
+    },
+    "1060046": {
+      "first_seen": "2025-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1061474": {
+      "first_seen": "2025-07-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Netflix"
+      ]
+    },
+    "1062722": {
+      "first_seen": "2025-11-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1063708": {
+      "first_seen": "2023-12-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1064213": {
+      "first_seen": "2024-10-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1065426": {
+      "first_seen": "2025-07-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1065913": {
+      "first_seen": "2023-03-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Vi Movies & TV"
+      ]
+    },
+    "1065918": {
+      "first_seen": "2023-09-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "106646": {
+      "first_seen": "2013-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "10681": {
+      "first_seen": "2008-08-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1068452": {
+      "first_seen": "2023-12-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1069945": {
+      "first_seen": "2024-02-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1072693": {
+      "first_seen": "2024-08-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "10757": {
+      "first_seen": "2001-12-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "1078605": {
+      "first_seen": "2025-08-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "107937": {
+      "first_seen": "2003-05-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1080365": {
+      "first_seen": "2025-09-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1081003": {
+      "first_seen": "2026-06-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1083381": {
+      "first_seen": "2026-05-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "1084187": {
+      "first_seen": "2026-03-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1084199": {
+      "first_seen": "2025-01-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1084242": {
+      "first_seen": "2025-11-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1084244": {
+      "first_seen": "2026-06-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1084577": {
+      "first_seen": "2026-04-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1084812": {
+      "first_seen": "2024-04-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "1086729": {
+      "first_seen": "2024-04-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1092632": {
+      "first_seen": "2023-03-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1092654": {
+      "first_seen": "2023-03-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1093012": {
+      "first_seen": "2023-11-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1100099": {
+      "first_seen": "2024-10-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV",
+        "Lionsgate Play",
+        "YouTube"
+      ]
+    },
+    "1100988": {
+      "first_seen": "2025-06-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV"
+      ]
+    },
+    "1103708": {
+      "first_seen": "2023-06-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1107009": {
+      "first_seen": "2026-01-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "1107166": {
+      "first_seen": "2026-02-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1108427": {
+      "first_seen": "2026-07-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1110390": {
+      "first_seen": "2024-02-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1112426": {
+      "first_seen": "2024-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1115239": {
+      "first_seen": "2023-06-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "1115544": {
+      "first_seen": "2026-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "11172": {
+      "first_seen": "2007-02-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "YouTube"
+      ]
+    },
+    "1118224": {
+      "first_seen": "2024-06-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1119449": {
+      "first_seen": "2026-02-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1122030": {
+      "first_seen": "2026-07-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1122573": {
+      "first_seen": "2026-05-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1123960": {
+      "first_seen": "2023-06-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1124": {
+      "first_seen": "2006-10-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1124838": {
+      "first_seen": "2025-07-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1131943": {
+      "first_seen": "2026-11-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "11324": {
+      "first_seen": "2010-02-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1136423": {
+      "first_seen": "2024-09-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1136867": {
+      "first_seen": "2025-06-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV"
+      ]
+    },
+    "1137339": {
+      "first_seen": "2025-04-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1137350": {
+      "first_seen": "2025-06-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "1137888": {
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1141320": {
+      "first_seen": "2024-04-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "aha"
+      ]
+    },
+    "1143407": {
+      "first_seen": "2025-01-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1147546": {
+      "first_seen": "2025-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1148172": {
+      "first_seen": "2024-10-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1149791": {
+      "first_seen": "2024-02-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV",
+        "aha"
+      ]
+    },
+    "1150089": {
+      "first_seen": "2023-07-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "115067": {
+      "first_seen": "2004-01-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "11518": {
+      "first_seen": "2000-10-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1158915": {
+      "first_seen": "2024-07-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "1159559": {
+      "first_seen": "2026-02-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1159831": {
+      "first_seen": "2026-03-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1160018": {
+      "first_seen": "2024-07-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "116149": {
+      "first_seen": "2014-11-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "YouTube"
+      ]
+    },
+    "1163194": {
+      "first_seen": "2024-03-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1163258": {
+      "first_seen": "2023-10-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1164370": {
+      "first_seen": "2023-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "1166133": {
+      "first_seen": "2024-02-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Vi Movies & TV"
+      ]
+    },
+    "116745": {
+      "first_seen": "2013-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "YouTube"
+      ]
+    },
+    "1168190": {
+      "first_seen": "2026-01-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1169516": {
+      "first_seen": "2026-06-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "117058": {
+      "first_seen": "2007-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1171094": {
+      "first_seen": "2026-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1171099": {
+      "first_seen": "2024-06-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1171101": {
+      "first_seen": "2025-06-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1171145": {
+      "first_seen": "2026-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "117361": {
+      "first_seen": "2007-12-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "117691": {
+      "first_seen": "2012-06-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV",
+        "Vi Movies & TV",
+        "YouTube"
+      ]
+    },
+    "118032": {
+      "first_seen": "2012-06-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "11807": {
+      "first_seen": "2007-10-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1181893": {
+      "first_seen": "2023-10-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1184889": {
+      "first_seen": "2024-10-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1184918": {
+      "first_seen": "2026-02-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "118628": {
+      "first_seen": "2012-09-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "1187058": {
+      "first_seen": "2024-06-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1187075": {
+      "first_seen": "2023-10-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1187619": {
+      "first_seen": "2024-03-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1190511": {
+      "first_seen": "2025-06-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "119123": {
+      "first_seen": "2011-06-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1193501": {
+      "first_seen": "2026-01-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1193626": {
+      "first_seen": "2023-12-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1194915": {
+      "first_seen": "2024-08-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1195430": {
+      "first_seen": "2025-01-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1196348": {
+      "first_seen": "2025-11-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1196364": {
+      "first_seen": "2025-10-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1196943": {
+      "first_seen": "2025-02-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1196946": {
+      "first_seen": "2026-01-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1198994": {
+      "first_seen": "2026-01-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "12": {
+      "first_seen": "2003-10-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "120": {
+      "first_seen": "2001-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1201012": {
+      "first_seen": "2025-02-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1201015": {
+      "first_seen": "2024-03-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1202033": {
+      "first_seen": "2026-06-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1202235": {
+      "first_seen": "2025-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "120467": {
+      "first_seen": "2014-02-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1205515": {
+      "first_seen": "2025-06-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1206050": {
+      "first_seen": "2024-06-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1208735": {
+      "first_seen": "2025-02-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1209511": {
+      "first_seen": "2026-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "121": {
+      "first_seen": "2002-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1212763": {
+      "first_seen": "2026-07-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1213898": {
+      "first_seen": "2026-01-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1215889": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "122": {
+      "first_seen": "2003-12-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1220522": {
+      "first_seen": "2026-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1220538": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1222140": {
+      "first_seen": "2024-06-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1222479": {
+      "first_seen": "2025-09-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1225915": {
+      "first_seen": "2025-04-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1226572": {
+      "first_seen": "2025-02-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1226863": {
+      "first_seen": "2026-04-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1227128": {
+      "first_seen": "2025-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1227241": {
+      "first_seen": "2026-06-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "SonyLIV"
+      ]
+    },
+    "1227739": {
+      "first_seen": "2025-09-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1227877": {
+      "first_seen": "2026-05-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1228710": {
+      "first_seen": "2026-05-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "122906": {
+      "first_seen": "2019-04-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1232569": {
+      "first_seen": "2026-07-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1233413": {
+      "first_seen": "2025-04-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1233531": {
+      "first_seen": "2024-02-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "1233575": {
+      "first_seen": "2025-03-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "1234139": {
+      "first_seen": "2026-10-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1235877": {
+      "first_seen": "2026-07-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1236045": {
+      "first_seen": "2026-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1236153": {
+      "first_seen": "2026-01-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1238167": {
+      "first_seen": "2024-12-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1239134": {
+      "first_seen": "2026-04-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1239511": {
+      "first_seen": "2024-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1241634": {
+      "first_seen": "2025-07-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1241693": {
+      "first_seen": "2026-02-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1241982": {
+      "first_seen": "2024-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1241983": {
+      "first_seen": "2025-11-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1242332": {
+      "first_seen": "2026-04-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1245700": {
+      "first_seen": "2024-09-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1248454": {
+      "first_seen": "2025-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1248487": {
+      "first_seen": "2024-03-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1249902": {
+      "first_seen": "2024-09-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1252455": {
+      "first_seen": "2024-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1257693": {
+      "first_seen": "2025-04-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1261763": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1262547": {
+      "first_seen": "2026-03-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1263029": {
+      "first_seen": "2025-07-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1263031": {
+      "first_seen": "2024-11-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1263037": {
+      "first_seen": "2026-01-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1265609": {
+      "first_seen": "2026-02-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1266127": {
+      "first_seen": "2026-03-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "126889": {
+      "first_seen": "2017-05-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1269325": {
+      "first_seen": "2026-10-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1272837": {
+      "first_seen": "2026-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1273221": {
+      "first_seen": "2026-06-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "127501": {
+      "first_seen": "2012-09-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1275574": {
+      "first_seen": "2026-02-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1275779": {
+      "first_seen": "2026-06-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1279493": {
+      "first_seen": "2026-06-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1282440": {
+      "first_seen": "2026-01-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1284041": {
+      "first_seen": "2026-08-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1284465": {
+      "first_seen": "2026-06-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1288341": {
+      "first_seen": "2026-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1290417": {
+      "first_seen": "2026-04-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1290954": {
+      "first_seen": "2025-01-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Vi Movies & TV",
+        "aha"
+      ]
+    },
+    "1291335": {
+      "first_seen": "2026-02-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1291608": {
+      "first_seen": "2025-12-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1292415": {
+      "first_seen": "2026-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1292695": {
+      "first_seen": "2026-03-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1293550": {
+      "first_seen": "2026-06-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1294189": {
+      "first_seen": "2026-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1297842": {
+      "first_seen": "2026-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1299652": {
+      "first_seen": "2024-11-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1301421": {
+      "first_seen": "2026-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1303331": {
+      "first_seen": "2026-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1304313": {
+      "first_seen": "2026-04-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1306368": {
+      "first_seen": "2026-01-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1314481": {
+      "first_seen": "2026-04-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1315303": {
+      "first_seen": "2026-01-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1315772": {
+      "first_seen": "2026-06-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1316092": {
+      "first_seen": "2026-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "131631": {
+      "first_seen": "2014-11-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1317288": {
+      "first_seen": "2026-01-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV"
+      ]
+    },
+    "1317672": {
+      "first_seen": "2026-02-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1317872": {
+      "first_seen": "2026-09-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1318447": {
+      "first_seen": "2026-04-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1318621": {
+      "first_seen": "2026-07-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1320660": {
+      "first_seen": "2026-05-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "132316": {
+      "first_seen": "2012-11-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1327688": {
+      "first_seen": "2026-02-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1327690": {
+      "first_seen": "2026-02-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1327819": {
+      "first_seen": "2026-03-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1327835": {
+      "first_seen": "2026-11-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1329287": {
+      "first_seen": "2024-09-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1330021": {
+      "first_seen": "2026-05-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1330078": {
+      "first_seen": "2024-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1339713": {
+      "first_seen": "2026-05-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1339876": {
+      "first_seen": "2026-01-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "13476": {
+      "first_seen": "2004-01-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1351908": {
+      "first_seen": "2026-06-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1352962": {
+      "first_seen": "2024-09-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "1353436": {
+      "first_seen": "2024-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1355228": {
+      "first_seen": "2026-09-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "135718": {
+      "first_seen": "2012-09-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1358005": {
+      "first_seen": "2026-06-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1363988": {
+      "first_seen": "2026-06-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1367220": {
+      "first_seen": "2026-05-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1367642": {
+      "first_seen": "2026-03-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1368166": {
+      "first_seen": "2025-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1368314": {
+      "first_seen": "2026-05-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1368881": {
+      "first_seen": "2026-05-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1371023": {
+      "first_seen": "2026-05-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1376856": {
+      "first_seen": "2026-09-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1378537": {
+      "first_seen": "2026-09-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1379537": {
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1380291": {
+      "first_seen": "2026-05-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1380316": {
+      "first_seen": "2026-05-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1380920": {
+      "first_seen": "2025-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "1381078": {
+      "first_seen": "2026-10-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1386315": {
+      "first_seen": "2026-09-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "138843": {
+      "first_seen": "2013-07-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1389149": {
+      "first_seen": "2026-02-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1389158": {
+      "first_seen": "2025-06-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1389172": {
+      "first_seen": "2026-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1389379": {
+      "first_seen": "2026-10-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1390300": {
+      "first_seen": "2026-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1392469": {
+      "first_seen": "2026-06-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1395215": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "13969": {
+      "first_seen": "2004-09-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Vi Movies & TV"
+      ]
+    },
+    "1402181": {
+      "first_seen": "2026-11-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1403737": {
+      "first_seen": "2026-02-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "14070": {
+      "first_seen": "2008-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "14072": {
+      "first_seen": "2008-12-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "14073": {
+      "first_seen": "2008-02-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1407432": {
+      "first_seen": "2026-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1407437": {
+      "first_seen": "2025-11-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1408158": {
+      "first_seen": "2026-09-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1408162": {
+      "first_seen": "2026-08-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1408170": {
+      "first_seen": "2026-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "141": {
+      "first_seen": "2001-01-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "14134": {
+      "first_seen": "2004-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1415974": {
+      "first_seen": "2025-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "14160": {
+      "first_seen": "2009-09-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "14163": {
+      "first_seen": "2007-08-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1416391": {
+      "first_seen": "2026-04-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "14165": {
+      "first_seen": "2007-04-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1417849": {
+      "first_seen": "2026-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "14194": {
+      "first_seen": "2006-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1422": {
+      "first_seen": "2007-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1422562": {
+      "first_seen": "2026-01-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1423251": {
+      "first_seen": "2026-04-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1423253": {
+      "first_seen": "2026-08-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1424217": {
+      "first_seen": "2025-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1428294": {
+      "first_seen": "2026-03-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1428295": {
+      "first_seen": "2026-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1428301": {
+      "first_seen": "2025-05-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1430077": {
+      "first_seen": "2026-04-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1431068": {
+      "first_seen": "2026-06-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1431071": {
+      "first_seen": "2026-05-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1431738": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "1432631": {
+      "first_seen": "2026-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1433117": {
+      "first_seen": "2026-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1435606": {
+      "first_seen": "2026-02-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1437195": {
+      "first_seen": "2026-09-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1438392": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "14394": {
+      "first_seen": "2008-06-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "14395": {
+      "first_seen": "2006-08-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "1439584": {
+      "first_seen": "2026-05-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "aha"
+      ]
+    },
+    "1439713": {
+      "first_seen": "2026-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1439747": {
+      "first_seen": "2025-09-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "1439930": {
+      "first_seen": "2026-05-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1440050": {
+      "first_seen": "2026-05-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1440700": {
+      "first_seen": "2025-09-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1440735": {
+      "first_seen": "2026-02-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1441149": {
+      "first_seen": "2026-02-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1441228": {
+      "first_seen": "2026-08-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1442077": {
+      "first_seen": "2026-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1442396": {
+      "first_seen": "2026-07-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1442975": {
+      "first_seen": "2026-01-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1443136": {
+      "first_seen": "2026-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "1443961": {
+      "first_seen": "2026-07-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1444466": {
+      "first_seen": "2026-08-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1444973": {
+      "first_seen": "2025-11-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "1446616": {
+      "first_seen": "2026-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1447853": {
+      "first_seen": "2026-09-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1449364": {
+      "first_seen": "2025-05-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1450527": {
+      "first_seen": "2026-03-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1451078": {
+      "first_seen": "2026-04-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1451944": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1453407": {
+      "first_seen": "2026-10-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1456196": {
+      "first_seen": "2026-10-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1457939": {
+      "first_seen": "2026-01-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1458300": {
+      "first_seen": "2026-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1458857": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "146233": {
+      "first_seen": "2013-09-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1464795": {
+      "first_seen": "2026-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1464883": {
+      "first_seen": "2026-01-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1465943": {
+      "first_seen": "2026-09-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1468683": {
+      "first_seen": "2026-07-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "14705": {
+      "first_seen": "2006-07-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1473091": {
+      "first_seen": "2026-08-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "14752": {
+      "first_seen": "2001-08-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1475803": {
+      "first_seen": "2026-06-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1476682": {
+      "first_seen": "2026-07-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1477317": {
+      "first_seen": "2026-06-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1477712": {
+      "first_seen": "2026-08-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1478484": {
+      "first_seen": "2026-08-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1479832": {
+      "first_seen": "2026-08-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Sun NXT"
+      ]
+    },
+    "1480158": {
+      "first_seen": "2026-11-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1480387": {
+      "first_seen": "2026-03-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1481041": {
+      "first_seen": "2026-04-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1481343": {
+      "first_seen": "2026-07-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1482547": {
+      "first_seen": "2026-08-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "148265": {
+      "first_seen": "2012-07-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1484827": {
+      "first_seen": "2025-02-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1484913": {
+      "first_seen": "2026-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "148884": {
+      "first_seen": "2004-10-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1489543": {
+      "first_seen": "2026-08-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1492640": {
+      "first_seen": "2026-09-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1493400": {
+      "first_seen": "2026-08-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1493572": {
+      "first_seen": "2026-11-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "1493859": {
+      "first_seen": "2026-03-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1496785": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1504358": {
+      "first_seen": "2026-08-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1505305": {
+      "first_seen": "2026-09-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "150540": {
+      "first_seen": "2015-06-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1506560": {
+      "first_seen": "2026-09-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1506833": {
+      "first_seen": "2026-08-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "150689": {
+      "first_seen": "2015-03-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1508564": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1508577": {
+      "first_seen": "2026-01-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "1509599": {
+      "first_seen": "2026-07-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1510769": {
+      "first_seen": "2026-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1511417": {
+      "first_seen": "2025-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1512084": {
+      "first_seen": "2026-07-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1514863": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1515692": {
+      "first_seen": "2026-10-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1515729": {
+      "first_seen": "2026-05-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1516698": {
+      "first_seen": "2026-08-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1518204": {
+      "first_seen": "2026-11-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1522079": {
+      "first_seen": "2026-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1522689": {
+      "first_seen": "2026-09-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1528499": {
+      "first_seen": "2026-06-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1529088": {
+      "first_seen": "2025-08-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1529372": {
+      "first_seen": "2026-09-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1531852": {
+      "first_seen": "2026-02-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1533735": {
+      "first_seen": "2026-03-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1538273": {
+      "first_seen": "2026-08-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1538457": {
+      "first_seen": "2026-09-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "1541705": {
+      "first_seen": "2026-04-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1542352": {
+      "first_seen": "2026-03-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1543469": {
+      "first_seen": "2026-11-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1547712": {
+      "first_seen": "2026-03-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1548113": {
+      "first_seen": "2026-02-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "154913": {
+      "first_seen": "2004-10-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "155": {
+      "first_seen": "2008-07-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1551025": {
+      "first_seen": "2026-11-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1552958": {
+      "first_seen": "2026-03-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1555215": {
+      "first_seen": "2026-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1555847": {
+      "first_seen": "2026-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1555860": {
+      "first_seen": "2026-04-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "155730": {
+      "first_seen": "2012-09-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1559980": {
+      "first_seen": "2026-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1560208": {
+      "first_seen": "2026-09-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1560520": {
+      "first_seen": "2026-08-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1561726": {
+      "first_seen": "2026-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1566740": {
+      "first_seen": "2026-02-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1570488": {
+      "first_seen": "2026-11-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "157129": {
+      "first_seen": "2013-01-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "157336": {
+      "first_seen": "2014-11-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "1574560": {
+      "first_seen": "2026-09-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1576377": {
+      "first_seen": "2026-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "15774": {
+      "first_seen": "2004-12-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1578079": {
+      "first_seen": "2026-09-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1581": {
+      "first_seen": "2006-12-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "1582770": {
+      "first_seen": "2026-03-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "158519": {
+      "first_seen": "2012-11-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1587124": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1588626": {
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1592679": {
+      "first_seen": "2026-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1593350": {
+      "first_seen": "2026-10-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1594670": {
+      "first_seen": "2026-01-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1595124": {
+      "first_seen": "2026-11-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1595507": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1596270": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "15974": {
+      "first_seen": "2008-05-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1602337": {
+      "first_seen": "2026-06-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1602783": {
+      "first_seen": "2026-02-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1604274": {
+      "first_seen": "2026-09-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1606527": {
+      "first_seen": "2026-10-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1607762": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "161": {
+      "first_seen": "2001-12-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1610413": {
+      "first_seen": "2026-01-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1610840": {
+      "first_seen": "2026-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1611767": {
+      "first_seen": "2026-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1612018": {
+      "first_seen": "2026-06-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1617536": {
+      "first_seen": "2026-01-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1618200": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1620668": {
+      "first_seen": "2026-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1623125": {
+      "first_seen": "2026-04-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1625582": {
+      "first_seen": "2026-02-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1626170": {
+      "first_seen": "2026-06-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1626188": {
+      "first_seen": "2026-08-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1626530": {
+      "first_seen": "2026-01-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1628367": {
+      "first_seen": "2026-05-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1628578": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1630661": {
+      "first_seen": "2026-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1632599": {
+      "first_seen": "2026-02-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1634301": {
+      "first_seen": "2026-02-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "16345": {
+      "first_seen": "2009-02-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1637319": {
+      "first_seen": "2026-03-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1637705": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1639138": {
+      "first_seen": "2026-02-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1640396": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1641319": {
+      "first_seen": "2026-04-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1642850": {
+      "first_seen": "2026-07-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1647142": {
+      "first_seen": "2026-03-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1649866": {
+      "first_seen": "2026-03-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1649874": {
+      "first_seen": "2026-06-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1653208": {
+      "first_seen": "2026-05-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1654566": {
+      "first_seen": "2026-09-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1658163": {
+      "first_seen": "2026-03-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1658804": {
+      "first_seen": "2026-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1666787": {
+      "first_seen": "2026-11-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1669281": {
+      "first_seen": "2026-09-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1669290": {
+      "first_seen": "2026-02-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1678386": {
+      "first_seen": "2026-03-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1682974": {
+      "first_seen": "2026-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1685630": {
+      "first_seen": "2026-04-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1685882": {
+      "first_seen": "2026-08-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "16869": {
+      "first_seen": "2009-08-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1686999": {
+      "first_seen": "2026-09-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1688062": {
+      "first_seen": "2026-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "aha"
+      ]
+    },
+    "1688804": {
+      "first_seen": "2026-08-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1690504": {
+      "first_seen": "2026-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1690876": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT",
+        "aha"
+      ]
+    },
+    "1691219": {
+      "first_seen": "2026-05-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1695285": {
+      "first_seen": "2026-04-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1696236": {
+      "first_seen": "2026-05-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "170": {
+      "first_seen": "2014-03-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "SonyLIV"
+      ]
+    },
+    "1703675": {
+      "first_seen": "2026-05-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1707620": {
+      "first_seen": "2026-05-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1709391": {
+      "first_seen": "2026-08-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "SonyLIV"
+      ]
+    },
+    "1712850": {
+      "first_seen": "2026-06-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1713420": {
+      "first_seen": "2026-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1713546": {
+      "first_seen": "2026-05-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1715686": {
+      "first_seen": "2026-11-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1716604": {
+      "first_seen": "2026-11-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1720201": {
+      "first_seen": "2026-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1721204": {
+      "first_seen": "2026-05-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1722860": {
+      "first_seen": "2026-06-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1723460": {
+      "first_seen": "2026-07-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1726": {
+      "first_seen": "2008-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1727033": {
+      "first_seen": "2026-09-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1727563": {
+      "first_seen": "2026-08-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1727734": {
+      "first_seen": "2026-10-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1728113": {
+      "first_seen": "2026-08-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1728763": {
+      "first_seen": "2026-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1728951": {
+      "first_seen": "2026-07-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1731494": {
+      "first_seen": "2026-07-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1731694": {
+      "first_seen": "2026-09-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1732097": {
+      "first_seen": "2026-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1732324": {
+      "first_seen": "2026-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "aha"
+      ]
+    },
+    "1732625": {
+      "first_seen": "2026-08-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1733512": {
+      "first_seen": "2026-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "1734011": {
+      "first_seen": "2026-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1737773": {
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1739202": {
+      "first_seen": "2026-09-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1740614": {
+      "first_seen": "2026-07-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1740877": {
+      "first_seen": "2026-08-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1741006": {
+      "first_seen": "2026-06-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1741770": {
+      "first_seen": "2026-07-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "aha"
+      ]
+    },
+    "1742434": {
+      "first_seen": "2026-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1744681": {
+      "first_seen": "2026-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "1747034": {
+      "first_seen": "2026-08-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "17478": {
+      "first_seen": "2004-08-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1748499": {
+      "first_seen": "2026-08-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1749087": {
+      "first_seen": "2026-05-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "17501": {
+      "first_seen": "2006-10-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1750432": {
+      "first_seen": "2026-09-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1750516": {
+      "first_seen": "2026-08-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1751736": {
+      "first_seen": "2026-08-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1752159": {
+      "first_seen": "2026-09-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1755818": {
+      "first_seen": "2026-11-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1756307": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1757305": {
+      "first_seen": "2026-05-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "1760262": {
+      "first_seen": "2026-09-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1760311": {
+      "first_seen": "2026-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1760576": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "176104": {
+      "first_seen": "2012-09-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1762506": {
+      "first_seen": "2026-09-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1763900": {
+      "first_seen": "2026-09-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1764131": {
+      "first_seen": "2026-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1771844": {
+      "first_seen": "2026-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1772904": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT",
+        "aha"
+      ]
+    },
+    "178476": {
+      "first_seen": "2013-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "178682": {
+      "first_seen": "2013-06-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1786905": {
+      "first_seen": "2026-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1790935": {
+      "first_seen": "2026-10-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1791730": {
+      "first_seen": "2026-11-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1798383": {
+      "first_seen": "2026-11-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1799104": {
+      "first_seen": "2026-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "1799441": {
+      "first_seen": "2026-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1799967": {
+      "first_seen": "2026-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "1800255": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "1802464": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1802674": {
+      "first_seen": "2026-10-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1802703": {
+      "first_seen": "2026-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1804941": {
+      "first_seen": "2026-11-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1804968": {
+      "first_seen": "2026-11-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1810711": {
+      "first_seen": "2026-11-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1811599": {
+      "first_seen": "2026-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1811964": {
+      "first_seen": "2026-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1813355": {
+      "first_seen": "2026-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1817236": {
+      "first_seen": "2026-11-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1817736": {
+      "first_seen": "2026-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "181884": {
+      "first_seen": "2013-03-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "1818957": {
+      "first_seen": "2026-12-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1820172": {
+      "first_seen": "2026-11-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1822873": {
+      "first_seen": "2026-11-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "18239": {
+      "first_seen": "2009-11-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1823907": {
+      "first_seen": "2026-11-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "18240": {
+      "first_seen": "2009-06-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "1824177": {
+      "first_seen": "2026-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "1826442": {
+      "first_seen": "2026-11-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "185008": {
+      "first_seen": "2013-05-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "18673": {
+      "first_seen": "2009-04-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "18785": {
+      "first_seen": "2009-06-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "189227": {
+      "first_seen": "2013-05-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "19025": {
+      "first_seen": "2007-10-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "191562": {
+      "first_seen": "2013-05-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "191714": {
+      "first_seen": "2013-09-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "191726": {
+      "first_seen": "2014-12-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "193197": {
+      "first_seen": "2013-01-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix",
+        "aha"
+      ]
+    },
+    "1933": {
+      "first_seen": "2001-08-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "1949": {
+      "first_seen": "2007-07-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "19625": {
+      "first_seen": "2003-12-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "19637": {
+      "first_seen": "2006-06-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "19670": {
+      "first_seen": "2006-07-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "19703": {
+      "first_seen": "2008-09-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "19913": {
+      "first_seen": "2009-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "199160": {
+      "first_seen": "2007-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "19951": {
+      "first_seen": "2008-09-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "19978": {
+      "first_seen": "2005-06-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "19995": {
+      "first_seen": "2009-12-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "200402": {
+      "first_seen": "2013-06-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "20130": {
+      "first_seen": "2009-11-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "20294": {
+      "first_seen": "2007-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "20359": {
+      "first_seen": "2006-06-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "20413": {
+      "first_seen": "2007-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "20453": {
+      "first_seen": "2009-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "YouTube"
+      ]
+    },
+    "205022": {
+      "first_seen": "2013-08-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "2062": {
+      "first_seen": "2019-11-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "211105": {
+      "first_seen": "2004-07-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "21175": {
+      "first_seen": "2004-06-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "21297": {
+      "first_seen": "2009-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "216015": {
+      "first_seen": "2015-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "21614": {
+      "first_seen": "2000-03-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "22": {
+      "first_seen": "2003-07-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "224061": {
+      "first_seen": "2013-09-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix",
+        "ZEE5",
+        "aha"
+      ]
+    },
+    "224947": {
+      "first_seen": "2003-05-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "224953": {
+      "first_seen": "2006-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "23381": {
+      "first_seen": "2006-04-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "238674": {
+      "first_seen": "2005-02-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "23971": {
+      "first_seen": "2004-12-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "24": {
+      "first_seen": "2003-10-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "24428": {
+      "first_seen": "2012-04-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "244786": {
+      "first_seen": "2014-10-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV",
+        "YouTube"
+      ]
+    },
+    "247645": {
+      "first_seen": "2014-03-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "249772": {
+      "first_seen": "2014-01-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "2501": {
+      "first_seen": "2002-06-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "253533": {
+      "first_seen": "2014-05-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "25516": {
+      "first_seen": "2003-08-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "256040": {
+      "first_seen": "2015-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix",
+        "SonyLIV"
+      ]
+    },
+    "25868": {
+      "first_seen": "2009-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "25882": {
+      "first_seen": "2002-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "26022": {
+      "first_seen": "2010-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "262227": {
+      "first_seen": "2014-04-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Sun NXT"
+      ]
+    },
+    "269149": {
+      "first_seen": "2016-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "269658": {
+      "first_seen": "2013-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "271677": {
+      "first_seen": "2003-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "272": {
+      "first_seen": "2005-06-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "27205": {
+      "first_seen": "2010-07-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "277432": {
+      "first_seen": "2014-10-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "279450": {
+      "first_seen": "2014-07-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "284837": {
+      "first_seen": "2014-08-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "297222": {
+      "first_seen": "2014-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "299534": {
+      "first_seen": "2019-04-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "299536": {
+      "first_seen": "2018-04-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "299692": {
+      "first_seen": "2014-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "300214": {
+      "first_seen": "2014-10-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT",
+        "aha"
+      ]
+    },
+    "300669": {
+      "first_seen": "2016-09-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "SonyLIV"
+      ]
+    },
+    "301687": {
+      "first_seen": "2005-03-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "303313": {
+      "first_seen": "2026-12-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "311777": {
+      "first_seen": "2003-04-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "313369": {
+      "first_seen": "2016-12-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "31350": {
+      "first_seen": "2003-04-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "315162": {
+      "first_seen": "2022-12-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "320295": {
+      "first_seen": "2015-04-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "321612": {
+      "first_seen": "2017-03-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "324857": {
+      "first_seen": "2018-12-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "SonyLIV"
+      ]
+    },
+    "325389": {
+      "first_seen": "2015-01-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "325699": {
+      "first_seen": "2015-02-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "32740": {
+      "first_seen": "2006-06-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "329865": {
+      "first_seen": "2016-11-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Lionsgate Play",
+        "YouTube"
+      ]
+    },
+    "331482": {
+      "first_seen": "2020-01-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "SonyLIV"
+      ]
+    },
+    "332831": {
+      "first_seen": "2015-03-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "332835": {
+      "first_seen": "2015-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "333876": {
+      "first_seen": "2015-04-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "335392": {
+      "first_seen": "2015-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "335984": {
+      "first_seen": "2017-10-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "SonyLIV"
+      ]
+    },
+    "336203": {
+      "first_seen": "2015-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "337167": {
+      "first_seen": "2018-01-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "337404": {
+      "first_seen": "2021-05-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "339274": {
+      "first_seen": "2015-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "339877": {
+      "first_seen": "2017-06-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "34016": {
+      "first_seen": "2010-03-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "YouTube"
+      ]
+    },
+    "344823": {
+      "first_seen": "2015-05-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "345940": {
+      "first_seen": "2018-08-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "346364": {
+      "first_seen": "2017-09-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "346648": {
+      "first_seen": "2018-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "34764": {
+      "first_seen": "2010-02-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "348892": {
+      "first_seen": "2015-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "350312": {
+      "first_seen": "2017-04-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix",
+        "SonyLIV"
+      ]
+    },
+    "352173": {
+      "first_seen": "2015-07-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "353464": {
+      "first_seen": "2015-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "353533": {
+      "first_seen": "2015-08-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "354912": {
+      "first_seen": "2017-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "3580": {
+      "first_seen": "2008-10-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "359724": {
+      "first_seen": "2019-11-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "360814": {
+      "first_seen": "2016-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "360920": {
+      "first_seen": "2018-11-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "361743": {
+      "first_seen": "2022-05-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "363152": {
+      "first_seen": "2015-12-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "364795": {
+      "first_seen": "2015-10-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "36557": {
+      "first_seen": "2006-12-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "367553": {
+      "first_seen": "2015-09-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "368006": {
+      "first_seen": "2016-05-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "369925": {
+      "first_seen": "2016-03-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "370112": {
+      "first_seen": "2002-06-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "371676": {
+      "first_seen": "2015-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "37172": {
+      "first_seen": "2005-08-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "372399": {
+      "first_seen": "2016-06-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "374173": {
+      "first_seen": "2016-03-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "377213": {
+      "first_seen": "2016-06-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV",
+        "Vi Movies & TV",
+        "YouTube"
+      ]
+    },
+    "377985": {
+      "first_seen": "2016-04-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "37799": {
+      "first_seen": "2010-11-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "SonyLIV",
+        "YouTube",
+        "ZEE5"
+      ]
+    },
+    "378774": {
+      "first_seen": "2016-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "378777": {
+      "first_seen": "2016-01-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "379697": {
+      "first_seen": "2015-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "38": {
+      "first_seen": "2004-03-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV",
+        "YouTube"
+      ]
+    },
+    "381418": {
+      "first_seen": "2016-02-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "382614": {
+      "first_seen": "2017-06-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "383281": {
+      "first_seen": "2000-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "385687": {
+      "first_seen": "2023-05-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "386427": {
+      "first_seen": "2016-02-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "38677": {
+      "first_seen": "2010-01-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "aha"
+      ]
+    },
+    "391629": {
+      "first_seen": "2016-04-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "392344": {
+      "first_seen": "2016-09-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "393": {
+      "first_seen": "2004-04-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "393841": {
+      "first_seen": "2016-07-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "398818": {
+      "first_seen": "2017-10-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "399068": {
+      "first_seen": "2016-05-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV"
+      ]
+    },
+    "401285": {
+      "first_seen": "2017-07-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "402431": {
+      "first_seen": "2024-11-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "402672": {
+      "first_seen": "2016-08-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "404378": {
+      "first_seen": "2016-11-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "40909": {
+      "first_seen": "2006-06-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "aha"
+      ]
+    },
+    "410508": {
+      "first_seen": "2016-08-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "410994": {
+      "first_seen": "2016-10-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "413547": {
+      "first_seen": "2016-12-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "414523": {
+      "first_seen": "2016-12-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV",
+        "YouTube",
+        "ZEE5"
+      ]
+    },
+    "414906": {
+      "first_seen": "2022-03-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "415358": {
+      "first_seen": "2016-09-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Vi Movies & TV",
+        "YouTube"
+      ]
+    },
+    "419245": {
+      "first_seen": "2016-09-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "419430": {
+      "first_seen": "2017-02-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "422592": {
+      "first_seen": "2016-10-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "423108": {
+      "first_seen": "2021-05-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "4251": {
+      "first_seen": "2004-11-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "4253": {
+      "first_seen": "2004-05-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "4254": {
+      "first_seen": "2003-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "426063": {
+      "first_seen": "2024-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "426558": {
+      "first_seen": "2016-11-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "426614": {
+      "first_seen": "2016-11-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5",
+        "aha"
+      ]
+    },
+    "43216": {
+      "first_seen": "2010-04-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "432527": {
+      "first_seen": "2018-01-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "434295": {
+      "first_seen": "2016-12-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "4348": {
+      "first_seen": "2025-07-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "435410": {
+      "first_seen": "2017-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "438631": {
+      "first_seen": "2021-09-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "441909": {
+      "first_seen": "2017-12-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "442405": {
+      "first_seen": "2017-02-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "4435": {
+      "first_seen": "2001-09-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "Sun NXT"
+      ]
+    },
+    "447332": {
+      "first_seen": "2018-05-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "44972": {
+      "first_seen": "2010-09-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "44977": {
+      "first_seen": "2013-12-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "45316": {
+      "first_seen": "2010-06-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "454292": {
+      "first_seen": "2019-08-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "454639": {
+      "first_seen": "2026-06-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "455207": {
+      "first_seen": "2018-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "458641": {
+      "first_seen": "2017-05-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "459713": {
+      "first_seen": "2018-05-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "460713": {
+      "first_seen": "2018-05-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "461126": {
+      "first_seen": "2018-03-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "462718": {
+      "first_seen": "2018-09-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "46404": {
+      "first_seen": "2007-09-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "464458": {
+      "first_seen": "2017-11-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "465099": {
+      "first_seen": "2017-07-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "467106": {
+      "first_seen": "2017-08-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "467649": {
+      "first_seen": "2017-07-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix",
+        "aha"
+      ]
+    },
+    "471331": {
+      "first_seen": "2017-09-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "471469": {
+      "first_seen": "2017-08-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "472123": {
+      "first_seen": "2017-10-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "474350": {
+      "first_seen": "2019-09-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "475557": {
+      "first_seen": "2019-10-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "4771": {
+      "first_seen": "2007-09-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "480810": {
+      "first_seen": "2017-11-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "480812": {
+      "first_seen": "2017-10-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "48184": {
+      "first_seen": "2006-12-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "484423": {
+      "first_seen": "2017-11-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "485789": {
+      "first_seen": "2018-01-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "489999": {
+      "first_seen": "2018-08-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "SonyLIV"
+      ]
+    },
+    "49026": {
+      "first_seen": "2012-07-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "491629": {
+      "first_seen": "2018-05-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "4922": {
+      "first_seen": "2008-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "492261": {
+      "first_seen": "2017-12-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "492358": {
+      "first_seen": "2017-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "493922": {
+      "first_seen": "2018-06-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "494061": {
+      "first_seen": "2017-12-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "496327": {
+      "first_seen": "2018-09-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "496328": {
+      "first_seen": "2018-06-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "496331": {
+      "first_seen": "2022-09-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "496495": {
+      "first_seen": "2019-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "500527": {
+      "first_seen": "2018-02-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "501929": {
+      "first_seen": "2021-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "50646": {
+      "first_seen": "2011-07-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "50725": {
+      "first_seen": "2011-03-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "508887": {
+      "first_seen": "2018-04-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "517508": {
+      "first_seen": "2018-10-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "520393": {
+      "first_seen": "2018-11-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "522212": {
+      "first_seen": "2019-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "530154": {
+      "first_seen": "2018-06-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "53122": {
+      "first_seen": "2005-04-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Sun NXT",
+        "Vi Movies & TV",
+        "YouTube"
+      ]
+    },
+    "532789": {
+      "first_seen": "2018-06-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "533535": {
+      "first_seen": "2024-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "533991": {
+      "first_seen": "2018-08-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "534075": {
+      "first_seen": "2019-07-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "534780": {
+      "first_seen": "2018-10-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "535172": {
+      "first_seen": "2020-01-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "538858": {
+      "first_seen": "2018-10-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "540189": {
+      "first_seen": "2018-08-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "540396": {
+      "first_seen": "2018-08-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "540468": {
+      "first_seen": "2018-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "540620": {
+      "first_seen": "2018-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "541487": {
+      "first_seen": "2019-05-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "544795": {
+      "first_seen": "2018-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "YouTube"
+      ]
+    },
+    "545611": {
+      "first_seen": "2022-09-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Vi Movies & TV"
+      ]
+    },
+    "546554": {
+      "first_seen": "2019-11-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "546573": {
+      "first_seen": "2018-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "547654": {
+      "first_seen": "2018-10-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "54892": {
+      "first_seen": "2010-10-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "549509": {
+      "first_seen": "2025-02-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "JioHotstar",
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "55212": {
+      "first_seen": "2002-02-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "55283": {
+      "first_seen": "2010-02-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "554600": {
+      "first_seen": "2019-01-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "560964": {
+      "first_seen": "2019-03-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "566139": {
+      "first_seen": "2018-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "566486": {
+      "first_seen": "2018-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "566914": {
+      "first_seen": "2019-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "569094": {
+      "first_seen": "2023-06-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "56986": {
+      "first_seen": "2010-10-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "57010": {
+      "first_seen": "2011-01-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "571610": {
+      "first_seen": "2019-04-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "574475": {
+      "first_seen": "2025-05-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "575265": {
+      "first_seen": "2025-05-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "576845": {
+      "first_seen": "2021-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "579974": {
+      "first_seen": "2022-03-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "581361": {
+      "first_seen": "2019-03-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "584850": {
+      "first_seen": "2020-01-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "585": {
+      "first_seen": "2001-11-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "585268": {
+      "first_seen": "2019-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "587792": {
+      "first_seen": "2020-07-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "588708": {
+      "first_seen": "2019-03-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "589615": {
+      "first_seen": "2020-07-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "590012": {
+      "first_seen": "2019-04-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "592898": {
+      "first_seen": "2019-04-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "594669": {
+      "first_seen": "2020-03-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "594673": {
+      "first_seen": "2019-04-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "596650": {
+      "first_seen": "2019-09-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "598826": {
+      "first_seen": "2021-10-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "601643": {
+      "first_seen": "2020-01-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "605153": {
+      "first_seen": "2022-06-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "606718": {
+      "first_seen": "2021-02-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "607141": {
+      "first_seen": "2025-03-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "607310": {
+      "first_seen": "2019-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "60740": {
+      "first_seen": "2011-04-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "60807": {
+      "first_seen": "2009-05-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "609108": {
+      "first_seen": "2019-07-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "609118": {
+      "first_seen": "2019-07-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "610482": {
+      "first_seen": "2019-06-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "610505": {
+      "first_seen": "2019-06-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "611359": {
+      "first_seen": "2023-03-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "611754": {
+      "first_seen": "2019-06-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "61202": {
+      "first_seen": "2011-07-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "612402": {
+      "first_seen": "2019-09-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "613703": {
+      "first_seen": "2022-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Vi Movies & TV"
+      ]
+    },
+    "614945": {
+      "first_seen": "2026-06-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "617126": {
+      "first_seen": "2025-07-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "627070": {
+      "first_seen": "2019-10-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "628241": {
+      "first_seen": "2020-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "634649": {
+      "first_seen": "2021-12-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "SonyLIV"
+      ]
+    },
+    "63469": {
+      "first_seen": "2010-05-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Sun NXT"
+      ]
+    },
+    "63654": {
+      "first_seen": "2011-04-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "640": {
+      "first_seen": "2020-04-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "640421": {
+      "first_seen": "2019-10-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV"
+      ]
+    },
+    "640559": {
+      "first_seen": "2019-10-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "643534": {
+      "first_seen": "2019-12-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "648705": {
+      "first_seen": "2020-10-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "653457": {
+      "first_seen": "2021-07-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "657593": {
+      "first_seen": "2020-01-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "Vi Movies & TV"
+      ]
+    },
+    "657644": {
+      "first_seen": "2021-12-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "657853": {
+      "first_seen": "2019-12-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "658113": {
+      "first_seen": "2020-01-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "658412": {
+      "first_seen": "2020-11-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "659086": {
+      "first_seen": "2019-12-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "661043": {
+      "first_seen": "2020-02-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "661374": {
+      "first_seen": "2022-12-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "661539": {
+      "first_seen": "2025-02-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "664332": {
+      "first_seen": "2022-02-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "666277": {
+      "first_seen": "2023-06-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "668340": {
+      "first_seen": "2024-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "671": {
+      "first_seen": "2001-11-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "672": {
+      "first_seen": "2002-11-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "673": {
+      "first_seen": "2004-05-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "673392": {
+      "first_seen": "2022-03-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix",
+        "ZEE5"
+      ]
+    },
+    "673732": {
+      "first_seen": "2021-04-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "674": {
+      "first_seen": "2005-11-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "674779": {
+      "first_seen": "2020-02-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "678391": {
+      "first_seen": "2020-02-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "679045": {
+      "first_seen": "2020-07-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "680493": {
+      "first_seen": "2026-01-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "681433": {
+      "first_seen": "2020-03-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "682507": {
+      "first_seen": "2022-07-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "SonyLIV"
+      ]
+    },
+    "683342": {
+      "first_seen": "2021-01-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "687163": {
+      "first_seen": "2026-03-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "690565": {
+      "first_seen": "2020-10-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "aha"
+      ]
+    },
+    "690957": {
+      "first_seen": "2021-12-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "693134": {
+      "first_seen": "2024-03-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "695962": {
+      "first_seen": "2022-05-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "695969": {
+      "first_seen": "2021-06-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "69636": {
+      "first_seen": "2005-10-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "Vi Movies & TV"
+      ]
+    },
+    "696393": {
+      "first_seen": "2026-01-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "696506": {
+      "first_seen": "2025-03-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Netflix"
+      ]
+    },
+    "6977": {
+      "first_seen": "2008-01-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "698687": {
+      "first_seen": "2024-09-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "69891": {
+      "first_seen": "2011-07-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "701387": {
+      "first_seen": "2025-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "70160": {
+      "first_seen": "2012-03-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "702550": {
+      "first_seen": "2020-12-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "711643": {
+      "first_seen": "2021-11-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "714338": {
+      "first_seen": "2020-06-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "71562": {
+      "first_seen": "2010-10-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "718821": {
+      "first_seen": "2024-07-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Netflix",
+        "YouTube"
+      ]
+    },
+    "72190": {
+      "first_seen": "2013-06-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "72440": {
+      "first_seen": "2011-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "727121": {
+      "first_seen": "2025-07-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "734253": {
+      "first_seen": "2023-06-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "734780": {
+      "first_seen": "2021-05-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "73578": {
+      "first_seen": "2008-04-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "73583": {
+      "first_seen": "2008-06-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "74154": {
+      "first_seen": "2005-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "744676": {
+      "first_seen": "2020-10-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "74481": {
+      "first_seen": "2003-06-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "744991": {
+      "first_seen": "2021-01-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "746036": {
+      "first_seen": "2024-05-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "755898": {
+      "first_seen": "2025-07-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "762504": {
+      "first_seen": "2022-08-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "76341": {
+      "first_seen": "2015-05-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "765718": {
+      "first_seen": "2020-11-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "76600": {
+      "first_seen": "2022-12-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "768362": {
+      "first_seen": "2023-01-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "77": {
+      "first_seen": "2000-10-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "77043": {
+      "first_seen": "2007-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "770906": {
+      "first_seen": "2023-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "773303": {
+      "first_seen": "2021-02-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "774806": {
+      "first_seen": "2022-03-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "77864": {
+      "first_seen": "2011-09-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "781732": {
+      "first_seen": "2023-12-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "784572": {
+      "first_seen": "2021-01-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "784651": {
+      "first_seen": "2024-01-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "786": {
+      "first_seen": "2001-03-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "SonyLIV"
+      ]
+    },
+    "786892": {
+      "first_seen": "2024-05-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "787163": {
+      "first_seen": "2022-08-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "78827": {
+      "first_seen": "2002-10-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "7913": {
+      "first_seen": "2006-01-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "79210": {
+      "first_seen": "2005-09-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "792307": {
+      "first_seen": "2024-03-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "YouTube"
+      ]
+    },
+    "79464": {
+      "first_seen": "2011-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "796011": {
+      "first_seen": "2021-07-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "796207": {
+      "first_seen": "2022-08-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "796368": {
+      "first_seen": "2021-03-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "798159": {
+      "first_seen": "2021-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "799155": {
+      "first_seen": "2022-04-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "799177": {
+      "first_seen": "2022-11-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "799676": {
+      "first_seen": "2021-12-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "799882": {
+      "first_seen": "2026-02-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "801058": {
+      "first_seen": "2021-03-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "801505": {
+      "first_seen": "2021-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "SonyLIV",
+        "ZEE5"
+      ]
+    },
+    "801688": {
+      "first_seen": "2024-06-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "802065": {
+      "first_seen": "2022-05-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix",
+        "SonyLIV",
+        "aha"
+      ]
+    },
+    "802735": {
+      "first_seen": "2021-08-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "80276": {
+      "first_seen": "2011-09-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "80539": {
+      "first_seen": "2011-12-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "807072": {
+      "first_seen": "2021-04-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "8079": {
+      "first_seen": "2007-11-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "808": {
+      "first_seen": "2001-05-18",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "80805": {
+      "first_seen": "2003-07-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "80826": {
+      "first_seen": "2007-04-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "80862": {
+      "first_seen": "2005-06-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "80880": {
+      "first_seen": "2004-05-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "80889": {
+      "first_seen": "2008-09-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "809": {
+      "first_seen": "2004-05-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "80921": {
+      "first_seen": "2000-04-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "80949": {
+      "first_seen": "2005-07-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Sun NXT"
+      ]
+    },
+    "80994": {
+      "first_seen": "2008-02-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "810190": {
+      "first_seen": "2021-03-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Vi Movies & TV",
+        "ZEE5"
+      ]
+    },
+    "81064": {
+      "first_seen": "2000-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "81083": {
+      "first_seen": "2002-12-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "81085": {
+      "first_seen": "2007-12-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "81088": {
+      "first_seen": "2004-12-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "811938": {
+      "first_seen": "2021-09-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "811941": {
+      "first_seen": "2024-09-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "811944": {
+      "first_seen": "2025-01-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "811945": {
+      "first_seen": "2022-12-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "812583": {
+      "first_seen": "2025-12-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "816590": {
+      "first_seen": "2023-04-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "817866": {
+      "first_seen": "2022-10-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "82255": {
+      "first_seen": "2001-09-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "82322": {
+      "first_seen": "2004-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "82825": {
+      "first_seen": "2012-03-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "829280": {
+      "first_seen": "2022-11-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "829402": {
+      "first_seen": "2024-06-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "834654": {
+      "first_seen": "2022-06-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "834664": {
+      "first_seen": "2024-02-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "836263": {
+      "first_seen": "2021-06-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "8363": {
+      "first_seen": "2007-08-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "83889": {
+      "first_seen": "2012-01-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "8390": {
+      "first_seen": "2008-02-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "Vi Movies & TV",
+        "YouTube"
+      ]
+    },
+    "840430": {
+      "first_seen": "2025-02-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "YouTube",
+        "ZEE5"
+      ]
+    },
+    "8453": {
+      "first_seen": "2006-05-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "847767": {
+      "first_seen": "2021-11-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "848116": {
+      "first_seen": "2023-07-28",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "857346": {
+      "first_seen": "2022-05-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "857598": {
+      "first_seen": "2024-12-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "858017": {
+      "first_seen": "2024-05-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "YouTube"
+      ]
+    },
+    "85813": {
+      "first_seen": "2001-02-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "85985": {
+      "first_seen": "2012-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "860508": {
+      "first_seen": "2026-08-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "862946": {
+      "first_seen": "2022-09-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "863530": {
+      "first_seen": "2022-08-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "864692": {
+      "first_seen": "2023-01-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "865497": {
+      "first_seen": "2022-01-14",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "866440": {
+      "first_seen": "2023-05-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV",
+        "Vi Movies & TV"
+      ]
+    },
+    "86718": {
+      "first_seen": "2011-10-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "868660": {
+      "first_seen": "2024-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "868668": {
+      "first_seen": "2026-03-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "869760": {
+      "first_seen": "2024-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "872585": {
+      "first_seen": "2023-07-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "872906": {
+      "first_seen": "2023-09-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "87513": {
+      "first_seen": "2026-07-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "875546": {
+      "first_seen": "2021-10-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Vi Movies & TV",
+        "ZEE5"
+      ]
+    },
+    "875828": {
+      "first_seen": "2026-03-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "87614": {
+      "first_seen": "2004-09-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "878926": {
+      "first_seen": "2023-10-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "880018": {
+      "first_seen": "2022-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "881099": {
+      "first_seen": "2022-01-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "SonyLIV"
+      ]
+    },
+    "882598": {
+      "first_seen": "2022-09-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "885184": {
+      "first_seen": "2023-03-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "886385": {
+      "first_seen": "2024-03-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar",
+        "ZEE5"
+      ]
+    },
+    "886440": {
+      "first_seen": "2021-10-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "8871": {
+      "first_seen": "2000-11-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "888710": {
+      "first_seen": "2023-08-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Netflix"
+      ]
+    },
+    "890116": {
+      "first_seen": "2024-01-12",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "891445": {
+      "first_seen": "2022-08-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "894200": {
+      "first_seen": "2023-12-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "894762": {
+      "first_seen": "2022-08-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "ZEE5"
+      ]
+    },
+    "894803": {
+      "first_seen": "2022-08-05",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "JioHotstar"
+      ]
+    },
+    "8966": {
+      "first_seen": "2008-11-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "9000017": {
+      "first_seen": "2026-04-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "9000041": {
+      "first_seen": "2026-10-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "900222": {
+      "first_seen": "2022-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "9007": {
+      "first_seen": "2005-09-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "910784": {
+      "first_seen": "2024-08-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "911430": {
+      "first_seen": "2025-06-27",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV"
+      ]
+    },
+    "913761": {
+      "first_seen": "2021-12-10",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "915831": {
+      "first_seen": "2022-11-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "919031": {
+      "first_seen": "2023-06-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "921643": {
+      "first_seen": "2022-09-16",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "926867": {
+      "first_seen": "2026-11-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "927342": {
+      "first_seen": "2024-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "927547": {
+      "first_seen": "2024-09-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar",
+        "Vi Movies & TV"
+      ]
+    },
+    "929590": {
+      "first_seen": "2024-04-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Apple TV",
+        "ZEE5"
+      ]
+    },
+    "931285": {
+      "first_seen": "2026-05-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "933260": {
+      "first_seen": "2024-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "MUBI"
+      ]
+    },
+    "934419": {
+      "first_seen": "2022-11-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "934433": {
+      "first_seen": "2023-03-08",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "9358": {
+      "first_seen": "2003-01-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Netflix"
+      ]
+    },
+    "936075": {
+      "first_seen": "2026-04-22",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "936622": {
+      "first_seen": "2024-04-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "937036": {
+      "first_seen": "2022-02-11",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "SonyLIV"
+      ]
+    },
+    "937287": {
+      "first_seen": "2024-04-26",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Apple TV",
+        "YouTube"
+      ]
+    },
+    "94372": {
+      "first_seen": "2012-02-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "945482": {
+      "first_seen": "2022-12-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "945961": {
+      "first_seen": "2024-08-23",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "946025": {
+      "first_seen": "2023-05-19",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "947891": {
+      "first_seen": "2024-09-13",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "94965": {
+      "first_seen": "2003-01-15",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "Sun NXT"
+      ]
+    },
+    "949838": {
+      "first_seen": "2026-07-20",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "950028": {
+      "first_seen": "2026-06-25",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "950071": {
+      "first_seen": "2023-09-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "956757": {
+      "first_seen": "2022-09-02",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "960876": {
+      "first_seen": "2023-12-21",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "965150": {
+      "first_seen": "2023-01-06",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "MUBI"
+      ]
+    },
+    "965483": {
+      "first_seen": "2026-01-09",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "ZEE5"
+      ]
+    },
+    "965489": {
+      "first_seen": "2023-09-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "965606": {
+      "first_seen": "2023-03-30",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "9693": {
+      "first_seen": "2018-10-31",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video",
+        "MUBI"
+      ]
+    },
+    "969681": {
+      "first_seen": "2026-07-29",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "97342": {
+      "first_seen": "2010-06-04",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT"
+      ]
+    },
+    "97343": {
+      "first_seen": "2003-09-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Sun NXT",
+        "ZEE5"
+      ]
+    },
+    "974576": {
+      "first_seen": "2025-02-07",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "976121": {
+      "first_seen": "2023-02-03",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    },
+    "98": {
+      "first_seen": "2000-09-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "980431": {
+      "first_seen": "2026-07-24",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Amazon Prime Video"
+      ]
+    },
+    "980599": {
+      "first_seen": "2024-11-01",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "Netflix"
+      ]
+    },
+    "9806": {
+      "first_seen": "2004-12-17",
+      "last_seen": "2026-12-22",
+      "platforms": [
+        "JioHotstar"
+      ]
+    }
+  }
+}

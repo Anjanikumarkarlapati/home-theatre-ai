@@ -218,9 +218,10 @@ describe("Dubbed taxonomy & language-separated OTT categories", () => {
       expect(rail.movies.some((m) => isMalayalamTeluguDub(m))).toBe(false);
     }
 
-    // Verify Netflix + Prime Home cadence puts Top 10 Trending & Because You Watched ahead of My List & Muse
+    // Verify Netflix + Prime Home cadence puts New This Week #1 above Continue Watching, Taste, Trending & Muse
     const slotOrder = HOME_RAIL_ORDER_CONFIG.map((e) => e.slot);
-    expect(slotOrder.indexOf("continue_watching")).toBe(0);
+    expect(slotOrder.indexOf("new_this_week")).toBe(0);
+    expect(slotOrder.indexOf("continue_watching")).toBe(1);
     expect(slotOrder.indexOf("taste_home")).toBeLessThan(slotOrder.indexOf("trending_velocity"));
     expect(slotOrder.indexOf("trending_velocity")).toBeLessThan(slotOrder.indexOf("watchlist"));
     expect(slotOrder.indexOf("category_rails")).toBeLessThan(slotOrder.indexOf("muse"));

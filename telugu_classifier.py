@@ -131,7 +131,8 @@ TENSION_TERMS: tuple[str, ...] = (
 COMEDY_TERMS: tuple[str, ...] = (
     "funny", "comedy", "laugh", "joke", "wedding", "friend", "buddy", "chaos", "confusion",
     "prank", "rom-com", "mischief", "entangle", "hilarious", "satire", "slapstick", "parody",
-    "banter", "comic", "dhamaal", "hungama", "golmaal",
+    "banter", "comic", "comical", "witty", "breezy", "pose as", "poses as", "impersonat",
+    "dhamaal", "hungama", "golmaal",
 )
 FAMILY_TERMS: tuple[str, ...] = (
     "family", "mother", "father", "son", "daughter", "village", "tradition", "festival",

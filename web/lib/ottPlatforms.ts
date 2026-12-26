@@ -182,7 +182,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     shortLabel: "ETV Win",
     brandColor: "#EF4444",
     brandBg: "#260B0B",
-    androidPackage: "com.etvwin.android",
+    androidPackage: "com.etvwin.mobile",
     aliases: ["etv win", "etvwin"],
     searchUrl: (q) => `https://www.etvwin.com/search?q=${enc(q)}`,
   },

@@ -57,6 +57,7 @@ function MovieCardInner({
   userRating,
   inWatchlist = false,
   subtitle,
+  badge,
   showProgress = false,
   fluidWidth = false,
   onOpen,
@@ -212,6 +213,27 @@ function MovieCardInner({
                 <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
                 <span className="truncate">{ott.primaryShortLabel}</span>
               </div>
+            )}
+
+            {badge && (
+              <span
+                data-card-badge={badge}
+                className={`pointer-events-none absolute z-10 rounded-md px-2 py-0.5 text-[11px] font-bold tracking-[0.02em] shadow ${
+                  isLandscape
+                    ? onQuickToggleWatchlist
+                      ? "left-12 top-2"
+                      : "left-2 top-2"
+                    : "bottom-2 left-2"
+                } ${
+                  badge === "Today"
+                    ? "bg-[#E50914] text-white"
+                    : badge === "This Week"
+                      ? "bg-[#F5C518] text-[#111111]"
+                      : "bg-[#111111]/92 text-white ring-1 ring-white/25"
+                }`}
+              >
+                {badge}
+              </span>
             )}
 
             {userRating && userRating > 0 && (

@@ -73,6 +73,9 @@ jobs:
             tests/test_surface_rankers.py \
             tests/test_docs_canonical_frontend.py \
             tests/test_nlp_router.py \
+            tests/test_db_durability.py \
+            tests/test_recsys_feedback_loop.py \
+            tests/test_security_invariants.py \
             -q
 
   https-deploy-gate:

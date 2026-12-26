@@ -216,14 +216,15 @@ export async function fetchNeonProfileState(
   if (isGuestProfileId(profileId)) {
     throw new ApiError("Guest accounts are device-local only and do not sync to Neon.", 403);
   }
-  if (!getApiBase() && neonToken) {
+  if (!getApiBase() && (neonToken || !isCrossOriginWebApi())) {
     const res = await fetch(getWebApiUrl("/api/profile/state/"), {
       method: "GET",
       mode: isCrossOriginWebApi() ? "cors" : undefined,
       credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
       headers: {
         ...buildJsonHeaders(),
-        Authorization: `Bearer ${neonToken.trim()}`,
+        "X-Requested-With": "HomeTheatreAI",
+        ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
       },
     });
     if (!res.ok) throw new ApiError(`Profile state fetch failed (${res.status})`, res.status);
@@ -263,14 +264,15 @@ export async function saveNeonProfileState(
     pendingShares: data.pendingShares || [],
     addons: data.addons || [],
   });
-  if (!getApiBase() && neonToken) {
+  if (!getApiBase() && (neonToken || !isCrossOriginWebApi())) {
     const res = await fetch(getWebApiUrl("/api/profile/state/"), {
       method: "PUT",
       mode: isCrossOriginWebApi() ? "cors" : undefined,
       credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
       headers: {
         ...buildJsonHeaders(),
-        Authorization: `Bearer ${neonToken.trim()}`,
+        "X-Requested-With": "HomeTheatreAI",
+        ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
       },
       body: payload,
     });

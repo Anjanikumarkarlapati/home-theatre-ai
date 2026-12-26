@@ -1,7 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildGoogleProfileId,
+  clearMemoryGoogleBridgeToken,
   findOrCreateGoogleProfile,
+  getNeonAuthClient,
+  getNeonAuthToken,
   getNeonAuthUrl,
   isNeonAuthConfigured,
   linkGuestProfileToGoogle,
@@ -182,5 +185,55 @@ describe("neonAuth helpers", () => {
     expect(result.profile.data.ratings["456"]).toBe(4);
     expect(result.profiles.filter((profile) => profile.id === existing.id)).toHaveLength(1);
     expect(result.profiles.find((profile) => profile.id === guest.id)).toEqual(guest);
+  });
+
+  it("extracts unexpired JWT from getSession().data.session.token even when client.token() fails", async () => {
+    clearMemoryGoogleBridgeToken();
+    process.env.NEXT_PUBLIC_NEON_AUTH_URL =
+      "https://ep-test-brave-sync.neonauth.aws.neon.tech/neondb/auth";
+
+    const exp = Math.floor(Date.now() / 1000) + 900;
+    const payloadB64 = Buffer.from(JSON.stringify({ sub: "user-brave", exp }))
+      .toString("base64url");
+    const fakeJwt = `eyJhbGciOiJFZERTQSJ9.${payloadB64}.signature`;
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/get-session")) {
+        return new Response(
+          JSON.stringify({
+            user: { id: "user-brave", email: "anjani@example.com", name: "Anjani Kumar" },
+            session: { id: "sess-1", token: "opaque-token" },
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "set-auth-jwt": fakeJwt,
+            },
+          }
+        );
+      }
+      if (url.includes("/token")) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ authenticated: false, user: null }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const token = await getNeonAuthToken();
+      expect(token).toBe(fakeJwt);
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearMemoryGoogleBridgeToken();
+      vi.restoreAllMocks();
+    }
   });
 });

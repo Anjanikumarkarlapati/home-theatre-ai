@@ -7,11 +7,15 @@ import {
 } from "@/lib/server/cors";
 import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
 import {
+  attachGoogleBridgeCookie,
+  issueGoogleBridgeToken,
+  resolveRequestGoogleIdentity,
+} from "@/lib/server/googleSessionBridge";
+import {
   ensureGoogleProfileRow,
   mergeCentralProfileState,
   readCentralProfileState,
   sanitizeProfileStatePayload,
-  verifyNeonAuthBearerToken,
 } from "@/lib/server/profileStateService";
 
 export const runtime = "nodejs";
@@ -64,18 +68,25 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const identity = await verifyNeonAuthBearerToken(request.headers.get("authorization"));
-  if (!identity) {
+  const resolved = await resolveRequestGoogleIdentity(request, {
+    requireCsrfForCookie: false,
+  });
+  if (!resolved) {
     return errorResponse(request, 401, "Valid Google session token required.");
   }
 
   try {
-    const profileId = await ensureGoogleProfileRow(identity);
+    const profileId = await ensureGoogleProfileRow(resolved.identity);
     const state = await readCentralProfileState(profileId);
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(state, { status: 200, headers: SECURITY_HEADERS })
-    );
+    const res = NextResponse.json(state, { status: 200, headers: SECURITY_HEADERS });
+    if (resolved.via === "neon_jwt") {
+      const bridgeToken = await issueGoogleBridgeToken({
+        ...resolved.identity,
+        email: profileId.includes("@") ? profileId : resolved.identity.email,
+      });
+      if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
+    }
+    return applyCorsHeaders(request, res);
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -100,8 +111,10 @@ export async function PUT(request: NextRequest) {
     });
   }
 
-  const identity = await verifyNeonAuthBearerToken(request.headers.get("authorization"));
-  if (!identity) {
+  const resolved = await resolveRequestGoogleIdentity(request, {
+    requireCsrfForCookie: true,
+  });
+  if (!resolved) {
     return errorResponse(request, 401, "Valid Google session token required.");
   }
 
@@ -117,13 +130,18 @@ export async function PUT(request: NextRequest) {
   }
 
   try {
-    const profileId = await ensureGoogleProfileRow(identity);
+    const profileId = await ensureGoogleProfileRow(resolved.identity);
     const sanitized = sanitizeProfileStatePayload(rawBody);
     const updated = await mergeCentralProfileState(profileId, sanitized);
-    return applyCorsHeaders(
-      request,
-      NextResponse.json(updated, { status: 200, headers: SECURITY_HEADERS })
-    );
+    const res = NextResponse.json(updated, { status: 200, headers: SECURITY_HEADERS });
+    if (resolved.via === "neon_jwt") {
+      const bridgeToken = await issueGoogleBridgeToken({
+        ...resolved.identity,
+        email: profileId.includes("@") ? profileId : resolved.identity.email,
+      });
+      if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
+    }
+    return applyCorsHeaders(request, res);
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"

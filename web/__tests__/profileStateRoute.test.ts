@@ -1,9 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import {
+  GOOGLE_BRIDGE_COOKIE,
+  issueGoogleBridgeToken,
+  resolveRequestGoogleIdentity,
+  verifyGoogleBridgeToken,
+} from "@/lib/server/googleSessionBridge";
 import {
   deriveCanonicalGoogleProfileId,
   sanitizeProfileStatePayload,
   verifyNeonAuthBearerToken,
 } from "@/lib/server/profileStateService";
+
+const ORIGINAL_JWT_SECRET = process.env.HT_JWT_SECRET;
+
+afterEach(() => {
+  if (ORIGINAL_JWT_SECRET === undefined) {
+    delete process.env.HT_JWT_SECRET;
+  } else {
+    process.env.HT_JWT_SECRET = ORIGINAL_JWT_SECRET;
+  }
+});
 
 describe("Next.js /api/profile/state service invariants", () => {
   it("derives canonical lowercase email primary key (preserving dots) and falls back to g_<16hex> without email", () => {
@@ -70,5 +87,64 @@ describe("Next.js /api/profile/state service invariants", () => {
     expect(out.pendingShares[0].url).toBe("https://www.instagram.com/reel/abc/");
     // Case-insensitive addon dedupe
     expect(out.addons).toEqual(["Netflix", "Aha"]);
+  });
+
+  it("issues, verifies, and CSRF-gates first-party Google bridge tokens while rejecting guest IDs", async () => {
+    process.env.HT_JWT_SECRET = "test-secret-key-at-least-32-characters-long!";
+
+    const guestToken = await issueGoogleBridgeToken({
+      googleUserId: "guest-123",
+      email: "guest@gmail.com",
+      displayName: "Guest",
+      avatarUrl: null,
+    });
+    expect(guestToken).toBeNull();
+
+    const token = await issueGoogleBridgeToken({
+      googleUserId: "a0d1229c-2639-4ad9-a736-c7bf3b52cbbc",
+      email: "  Viewer.Test@Gmail.COM ",
+      displayName: "Viewer Test",
+      avatarUrl: "https://lh3.googleusercontent.com/a/example",
+    });
+    expect(token).toBeTruthy();
+
+    const verified = await verifyGoogleBridgeToken(token);
+    expect(verified).toEqual({
+      googleUserId: "a0d1229c-2639-4ad9-a736-c7bf3b52cbbc",
+      email: "viewer.test@gmail.com",
+      displayName: "Viewer Test",
+      avatarUrl: "https://lh3.googleusercontent.com/a/example",
+    });
+
+    // Cookie without CSRF header is rejected when requireCsrfForCookie=true
+    const reqNoCsrf = new NextRequest("https://home-theatre-ai.vercel.app/api/profile/state/", {
+      method: "PUT",
+      headers: { cookie: `${GOOGLE_BRIDGE_COOKIE}=${token}` },
+    });
+    expect(await resolveRequestGoogleIdentity(reqNoCsrf, { requireCsrfForCookie: true })).toBeNull();
+
+    // Same-origin cookie WITH CSRF header succeeds
+    const reqWithCsrf = new NextRequest("https://home-theatre-ai.vercel.app/api/profile/state/", {
+      method: "PUT",
+      headers: {
+        cookie: `${GOOGLE_BRIDGE_COOKIE}=${token}`,
+        origin: "https://home-theatre-ai.vercel.app",
+        "x-requested-with": "HomeTheatreAI",
+      },
+    });
+    const resolved = await resolveRequestGoogleIdentity(reqWithCsrf, { requireCsrfForCookie: true });
+    expect(resolved?.via).toBe("bridge_cookie");
+    expect(resolved?.identity.email).toBe("viewer.test@gmail.com");
+
+    // Cross-origin cookie is rejected even with CSRF header
+    const reqCrossOrigin = new NextRequest("https://home-theatre-ai.vercel.app/api/profile/state/", {
+      method: "PUT",
+      headers: {
+        cookie: `${GOOGLE_BRIDGE_COOKIE}=${token}`,
+        origin: "https://evil.example.com",
+        "x-requested-with": "HomeTheatreAI",
+      },
+    });
+    expect(await resolveRequestGoogleIdentity(reqCrossOrigin, { requireCsrfForCookie: true })).toBeNull();
   });
 });

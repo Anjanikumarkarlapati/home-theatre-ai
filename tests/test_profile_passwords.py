@@ -200,7 +200,7 @@ def test_hash_and_verify_any_chars_unicode_and_unique_salts() -> None:
         h1 = hash_password(pw)
         h2 = hash_password(pw)
         assert h1 != h2, "Each call must use a unique random salt"
-        assert h1.startswith("$argon2") or h1.startswith("pbkdf2_sha256$100000$")
+        assert h1.startswith("$argon2") or h1.startswith("pbkdf2_sha256$600000$")
         assert verify_password(pw, h1) is True
         assert verify_password(pw, h2) is True
         assert verify_password(pw + "wrong", h1) is False

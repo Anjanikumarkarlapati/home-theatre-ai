@@ -140,6 +140,7 @@ def test_mobile_plus_modal_44px_targets_single_row_tabs_and_tv_fab() -> None:
     with pw.sync_playwright() as p:
         browser = p.chromium.launch()
         m_page = browser.new_page(viewport={"width": 390, "height": 844}, user_agent=MOBILE_UA)
+        m_page.add_init_script("sessionStorage.setItem('ht_unlocked_profile_v1','primary');")
         m_page.on("pageerror", lambda e: errors.append(str(e)))
         m_page.goto(INDEX_HTML.as_uri(), wait_until="domcontentloaded")
         m_page.wait_for_function("() => document.documentElement.classList.contains('has-js')")
@@ -164,6 +165,7 @@ def test_mobile_plus_modal_44px_targets_single_row_tabs_and_tv_fab() -> None:
         )
 
         t_page = browser.new_page(viewport={"width": 1280, "height": 720}, user_agent=TV_UA)
+        t_page.add_init_script("sessionStorage.setItem('ht_unlocked_profile_v1','primary');")
         t_page.on("pageerror", lambda e: errors.append(str(e)))
         t_page.goto(INDEX_HTML.as_uri(), wait_until="domcontentloaded")
         t_page.wait_for_function("() => document.documentElement.classList.contains('has-js')")

@@ -208,19 +208,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Step 2: Standardize the extracted title(s) against TMDB (clean query + year fallback)
-    let tmdbSuggestions: TmdbMovieSuggestion[] = [];
-    let canonical: TmdbMovieSuggestion | null = null;
-    if (process.env.TMDB_API_KEY?.trim() && (extractedTitles.length > 0 || extractedClues)) {
-      const tmdb = await resolveTmdbCanonicalForTitles(
-        extractedTitles.length > 0 ? extractedTitles : [extractedClues],
-        llmYear
-      );
-      tmdbSuggestions = tmdb.tmdbSuggestions;
-      canonical = tmdb.canonical;
-    }
-
-    // Step 3: Calibrated non-movie gate (`noul`) + catalog match selection (`choice`) via Gemini Decisions API (gemini-decision-2)
+    // Step 2 & 3: Run TMDB canonicalization and Gemini Decisions API concurrently
     let verifiedMatchId: number | null = null;
     let calibratedConfidence = 0;
     let isMovieReferenceProb = 1;
@@ -275,7 +263,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const decisionRes = await withGeminiKeyFailover(
+    const shouldResolveTmdb = Boolean(
+      process.env.TMDB_API_KEY?.trim() && (extractedTitles.length > 0 || extractedClues)
+    );
+    const tmdbPromise = shouldResolveTmdb
+      ? resolveTmdbCanonicalForTitles(
+          extractedTitles.length > 0 ? extractedTitles : [extractedClues],
+          llmYear
+        )
+      : Promise.resolve({
+          tmdbSuggestions: [] as TmdbMovieSuggestion[],
+          canonical: null as TmdbMovieSuggestion | null,
+        });
+
+    const decisionPromise = withGeminiKeyFailover(
       "ranking",
       (decisionsAi) =>
         decisionsAi.decisions.create({
@@ -289,6 +290,10 @@ export async function POST(request: NextRequest) {
         }),
       { apiVersion: "v1beta" }
     );
+
+    const [tmdb, decisionRes] = await Promise.all([tmdbPromise, decisionPromise]);
+    const tmdbSuggestions: TmdbMovieSuggestion[] = tmdb.tmdbSuggestions;
+    const canonical: TmdbMovieSuggestion | null = tmdb.canonical;
 
     const answers = (decisionRes.answers ?? {}) as Record<
       string,

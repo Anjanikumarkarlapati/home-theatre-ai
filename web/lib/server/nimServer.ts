@@ -20,6 +20,7 @@ import {
   distributedSetCooldown,
   getSyncMemoryCooldown,
 } from "./distributedStore";
+import { nextDistributedRoundRobinOffset, clearRoundRobinCursors } from "./geminiServer";
 
 export const NIM_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
 // nemotron-3.5-lightning: reasoning-capable but runs with thinking disabled (~0.9s/req live).
@@ -56,7 +57,10 @@ export function getNimKeyCandidates(): string[] {
     .split(",")
     .map((k) => k.trim())
     .filter(Boolean);
-  const single = process.env.NVIDIA_NIM_API_KEY?.trim() || "";
+  const single =
+    process.env.NVIDIA_NIM_API_KEY?.trim() ||
+    process.env.NVIDIA_API_KEY?.trim() ||
+    "";
   const ordered = multi.length > 0 ? [...multi, ...(single ? [single] : [])] : single ? [single] : [];
   const seen = new Set<string>();
   const out: string[] = [];
@@ -103,6 +107,8 @@ export function markNimKeyCooling(key: string, ms: number = nimCooldownMs()): vo
 
 export function clearNimKeyCooldowns(): void {
   nimKeyCooldowns.clear();
+  nimCursor = 0;
+  clearRoundRobinCursors("nim");
   clearDistributedMemoryStore();
 }
 
@@ -198,8 +204,8 @@ export async function nimChatCompletion(params: NimChatParams): Promise<NimChatR
   });
 
   const attemptsPerKey = params.schema ? (["guided", "plain"] as const) : (["plain"] as const);
-  const startIndex = nimCursor % candidates.length;
-  nimCursor = (nimCursor + 1) % Math.max(1, candidates.length);
+  const startIndex = await nextDistributedRoundRobinOffset("nim", candidates.length);
+  nimCursor = (startIndex + 1) % Math.max(1, candidates.length);
   let lastReason = "All NVIDIA NIM keys failed.";
 
   for (let i = 0; i < candidates.length; i += 1) {

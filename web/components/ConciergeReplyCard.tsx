@@ -3,8 +3,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { synthesizeSpeechViaApi } from "@/lib/nlpClient";
 import {
+  buildHumanSearchReply,
+  buildUserStudySummary,
+  humanizeStreamingReply,
+} from "@/lib/nlg";
+import {
   buildSuggestedFollowUps,
   formatActiveConstraintsSummary,
+  type NlgMovieContext,
+  type NlgUserSignals,
   type NluConstraints,
 } from "@/lib/nlpTypes";
 
@@ -17,6 +24,9 @@ export interface ConciergeReplyCardProps {
   error: string | null;
   turnCount: number;
   topMatchTitle?: string;
+  userSignals?: NlgUserSignals | null;
+  matches?: NlgMovieContext[];
+  nearbyMatches?: NlgMovieContext[];
   onFollowUp: (followUpQuery: string) => void;
   onResetConversation: () => void;
 }
@@ -32,6 +42,9 @@ export function ConciergeReplyCard({
   error,
   turnCount,
   topMatchTitle,
+  userSignals = null,
+  matches = [],
+  nearbyMatches = [],
   onFollowUp,
   onResetConversation,
 }: ConciergeReplyCardProps) {
@@ -110,8 +123,33 @@ export function ConciergeReplyCard({
 
   const activeSummary = formatActiveConstraintsSummary(nluConstraints);
   const followUps = buildSuggestedFollowUps(nluConstraints, topMatchTitle);
+  const displayReply = nlgReply.trim()
+    ? nlgStreaming
+      ? nlgReply
+      : humanizeStreamingReply(nlgReply, {
+          query,
+          nlu: nluConstraints,
+          matches,
+          nearbyMatches,
+          userSignals,
+          turnCount,
+        })
+    : !nluLoading && !nlgStreaming && query.trim().length >= 2 && (matches.length > 0 || nearbyMatches.length > 0)
+      ? buildHumanSearchReply({
+          query,
+          nlu: nluConstraints,
+          matches,
+          nearbyMatches,
+          userSignals,
+          turnCount,
+        })
+      : "";
+  const tasteNote =
+    userSignals && !error && displayReply.trim().length > 0
+      ? buildUserStudySummary(userSignals, { maxMovies: 2 })
+      : "";
   const hasVisibleContent =
-    nluLoading || nlgStreaming || Boolean(nlgReply.trim()) || Boolean(error) || activeSummary.length > 0;
+    nluLoading || nlgStreaming || Boolean(displayReply) || Boolean(error) || activeSummary.length > 0;
 
   if (!hasVisibleContent) return null;
 
@@ -142,14 +180,19 @@ export function ConciergeReplyCard({
           <div className="mt-2.5 max-w-[68ch] text-[15px] leading-relaxed text-[#FFFFFF]">
             {error ? (
               <p className="text-sm text-[#F40612]">{error}</p>
-            ) : nlgReply.trim() ? (
-              <p>{nlgReply}</p>
+            ) : displayReply ? (
+              <p>{displayReply}</p>
             ) : nluLoading ? (
-              <p className="text-sm text-[#B3B3B3]">Understanding your request…</p>
+              <p className="text-sm text-[#B3B3B3]">Thinking through what fits your mood…</p>
             ) : nlgStreaming ? (
-              <p className="text-sm text-[#B3B3B3]">Writing your recommendation summary…</p>
+              <p className="text-sm text-[#B3B3B3]">Putting together a shortlist for you…</p>
             ) : null}
           </div>
+          {tasteNote && (
+            <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-[#8C8C8C]">
+              {tasteNote}
+            </p>
+          )}
 
           {ttsError && <p className="mt-2 text-xs text-[#F40612]">{ttsError}</p>}
         </div>

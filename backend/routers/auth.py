@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -205,8 +206,10 @@ def _build_google_profile_id(google_sub: str, email: str | None = None) -> str:
     norm_email = _normalize_google_email(email)
     if norm_email:
         return norm_email
-    cleaned = re.sub(r"[^a-z0-9_-]+", "-", google_sub.strip().lower()).strip("-")[:48]
-    return f"google-{cleaned or 'user'}"
+    raw_sub = google_sub.strip()
+    digest = hashlib.sha256(raw_sub.encode("utf-8")).hexdigest()[:12]
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", raw_sub.lower()).strip("-")[:35]
+    return f"google-{cleaned or 'user'}-{digest}"
 
 
 def _google_initials(display_name: str) -> str:
@@ -425,10 +428,14 @@ def refresh_session(
                 and (now - _ensure_utc(rotated_at)).total_seconds() <= cfg.refresh_grace_seconds
             )
             if not within_grace:
-                # Replayed refresh token outside grace window: revoke ENTIRE token family
+                # Replayed refresh token outside grace window: revoke ENTIRE token family and bump token_version
                 cur.execute(
                     "UPDATE public.profile_sessions SET revoked_at = now() WHERE family_id = %s AND revoked_at IS NULL",
                     (sess["family_id"],),
+                )
+                cur.execute(
+                    "UPDATE public.profiles SET token_version = COALESCE(token_version, 1) + 1 WHERE id = %s",
+                    (sess["profile_id"],),
                 )
                 conn.commit()
                 _clear_refresh_cookie(response, cfg)

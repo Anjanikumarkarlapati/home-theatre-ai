@@ -211,11 +211,14 @@ export interface RemoteProfileState {
 
 export async function fetchNeonProfileState(
   profileId: string,
-  neonToken?: string | null
+  neonToken?: string | null,
+  expected?: { email?: string | null; localUsername?: string | null }
 ): Promise<RemoteProfileState> {
   if (isGuestProfileId(profileId)) {
     throw new ApiError("Guest accounts are device-local only and do not sync to Neon.", 403);
   }
+  const expEmail = expected?.email || (profileId.includes("@") ? profileId : "");
+  const expLocal = expected?.localUsername || (profileId.startsWith("local_") ? profileId.slice(6) : "");
   if (!getApiBase() && (neonToken || !isCrossOriginWebApi())) {
     const res = await fetch(getWebApiUrl("/api/profile/state/"), {
       method: "GET",
@@ -224,6 +227,8 @@ export async function fetchNeonProfileState(
       headers: {
         ...buildJsonHeaders(),
         "X-Requested-With": "HomeTheatreAI",
+        ...(expEmail ? { "X-Expected-Profile-Email": expEmail } : {}),
+        ...(expLocal ? { "X-Expected-Local-User": expLocal } : {}),
         ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
       },
     });
@@ -245,13 +250,22 @@ export async function saveNeonProfileState(
   profileId: string,
   data: ProfileData,
   neonToken?: string | null,
-  options?: { syncMode?: "merge" | "authoritative" }
+  options?: {
+    syncMode?: "merge" | "authoritative";
+    displayName?: string;
+    expectedEmail?: string | null;
+    expectedLocalUsername?: string | null;
+  }
 ): Promise<RemoteProfileState> {
   if (isGuestProfileId(profileId)) {
     throw new ApiError("Guest accounts are device-local only and cannot write to Neon.", 403);
   }
+  const expEmail = options?.expectedEmail || (profileId.includes("@") ? profileId : "");
+  const expLocal =
+    options?.expectedLocalUsername || (profileId.startsWith("local_") ? profileId.slice(6) : "");
   const payload = JSON.stringify({
     syncMode: options?.syncMode ?? "merge",
+    ...(options?.displayName ? { displayName: options.displayName } : {}),
     ratings: data.ratings || {},
     ratingTs: data.ratingTs || {},
     likes: data.likes || [],
@@ -272,6 +286,8 @@ export async function saveNeonProfileState(
       headers: {
         ...buildJsonHeaders(),
         "X-Requested-With": "HomeTheatreAI",
+        ...(expEmail ? { "X-Expected-Profile-Email": expEmail } : {}),
+        ...(expLocal ? { "X-Expected-Local-User": expLocal } : {}),
         ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
       },
       body: payload,

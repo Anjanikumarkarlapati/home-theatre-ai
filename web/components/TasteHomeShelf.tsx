@@ -9,6 +9,7 @@ interface TasteHomeShelfProps {
   dailyKey: string;
   picks: Movie[];
   preferredPlatform?: string;
+  subtitleOverride?: string;
   ratings: Record<string, number>;
   onOpenMovie: (movie: Movie, position?: number) => void;
   onDismissMovie?: (movie: Movie) => void;
@@ -22,6 +23,7 @@ export function TasteHomeShelf({
   dailyKey,
   picks,
   preferredPlatform,
+  subtitleOverride,
   ratings,
   onOpenMovie,
   onDismissMovie,
@@ -52,9 +54,10 @@ export function TasteHomeShelf({
             {hasSignals ? "Movies for your taste" : "Top Indian OTT picks to start your taste"}
           </h2>
           <p className="mt-1 text-xs tabular-nums text-[#8C8C8C] sm:text-[13px]">
-            {hasSignals
-              ? "Refreshes daily 00:00 IST"
-              : "Open, save, or rate any movie 1–5 to personalize your Daily edit"}
+            {subtitleOverride ||
+              (hasSignals
+                ? "Refreshes daily 00:00 IST"
+                : "Open, save, or rate any movie 1–5 to personalize your Daily edit")}
           </p>
         </div>
 

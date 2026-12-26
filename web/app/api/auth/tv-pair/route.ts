@@ -26,7 +26,10 @@ const POLL_LIMIT_PER_MIN = 60;
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
+  "Pragma": "no-cache",
   "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
 } as const;
 
 interface TvPairRecord {
@@ -150,7 +153,10 @@ export async function GET(request: NextRequest) {
   if (!record) {
     return applyCorsHeaders(
       request,
-      NextResponse.json({ status: "expired" }, { status: 404, headers: SECURITY_HEADERS })
+      NextResponse.json(
+        { error: "Invalid code or poll secret." },
+        { status: 403, headers: SECURITY_HEADERS }
+      )
     );
   }
 
@@ -159,7 +165,7 @@ export async function GET(request: NextRequest) {
     return applyCorsHeaders(
       request,
       NextResponse.json(
-        { error: "Invalid poll secret." },
+        { error: "Invalid code or poll secret." },
         { status: 403, headers: SECURITY_HEADERS }
       )
     );

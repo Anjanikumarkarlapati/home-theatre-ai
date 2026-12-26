@@ -20,6 +20,8 @@ import { OttLogo } from "@/components/OttLogo";
 import { PairPhoneModal } from "@/components/PairPhoneModal";
 import { PlusProfileModal } from "@/components/PlusProfileModal";
 import { ProfileGate } from "@/components/ProfileGate";
+import { RecommendedMoviePrompt } from "@/components/RecommendedMoviePrompt";
+import { SimilarPodiumView } from "@/components/SimilarPodiumView";
 import { TasteHomeShelf } from "@/components/TasteHomeShelf";
 import { TopNavBar, type AppDestination } from "@/components/TopNavBar";
 import { VoiceAssistantModal } from "@/components/VoiceAssistantModal";
@@ -49,8 +51,24 @@ import {
   isApiBaseConfigured,
   logoutSession,
 } from "@/lib/authClient";
+import {
+  buildMovieShareMessage,
+  buildMovieShareUrl,
+  hydrateRecommendedMovie,
+  parseMovieShareFromSearch,
+  type SharedMovieRecommendation,
+} from "@/lib/movieShareLink";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
-import { buildLanguageCategoryRails } from "@/lib/categoryRails";
+import { GenreShowcaseModal } from "@/components/GenreShowcaseModal";
+import { OttPlatformPickerModal } from "@/components/OttPlatformPickerModal";
+import {
+  buildLanguageCategoryRails,
+  rankDubbedMoviesForTaste,
+} from "@/lib/categoryRails";
+import { buildComebackRail } from "@/lib/comebackCatalog";
+import { buildIndianFestivalRail } from "@/lib/festivalCatalog";
+import { isFestivalEligibleLanguage } from "@/lib/seasonalCalendar";
+import { buildRailEditorialCopy } from "@/lib/nlg";
 import { rerankWithDecisionApi } from "@/lib/decisionClient";
 import {
   detectBrowserDeviceProfile,
@@ -257,12 +275,21 @@ export default function HomePage() {
   const [moviesDubs, setMoviesDubs] = useState<Movie[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [incomingRec, setIncomingRec] = useState<SharedMovieRecommendation | null>(null);
+  const [similarAnchorId, setSimilarAnchorId] = useState<number | null>(null);
 
   const [activeDestination, setActiveDestination] = useState<AppDestination>("home");
   const [activeLang, setActiveLang] = useState<"all" | "te" | "hi" | "en">("te");
   const [activeMood, setActiveMood] = useState("ALL");
   const [activePlatform, setActivePlatform] = useState("ALL");
   const [homeDubFilter, setHomeDubFilter] = useState<"all" | "ml" | "ta">("all");
+  const [ottPickerOpen, setOttPickerOpen] = useState(false);
+  const [showcaseModal, setShowcaseModal] = useState<{
+    title: string;
+    subtitle?: string;
+    accentColor?: string;
+    movies: Movie[];
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
@@ -326,6 +353,7 @@ export default function HomePage() {
   }> | null>(null);
   const latestEnqueuedSigRef = useRef<string>("");
   const latestMutatedSigRef = useRef<string>("");
+  const renamedDisplayNameIdsRef = useRef<Set<string>>(new Set());
   const transferredWatchlistIdsRef = useRef<number[]>([]);
   const profilesRef = useRef<Profile[]>([]);
   const saveEpochRef = useRef<number>(0);
@@ -674,9 +702,30 @@ export default function HomePage() {
     [activeProfile]
   );
 
+  // Handle PWA shortcut deep links (?dest=search|similar|list, ?action=surprise)
+  useEffect(() => {
+    if (typeof window === "undefined" || loading || !activeProfile) return;
+    const params = new URLSearchParams(window.location.search);
+    const dest = params.get("dest");
+    if (dest === "search" || dest === "similar" || dest === "list") {
+      setActiveDestination(dest);
+    }
+    if (params.get("action") === "surprise" && activeCatalog.length > 0) {
+      const pool = activeCatalog.filter((m) => m.is_released && (m.platforms || []).length > 0);
+      if (pool.length > 0) {
+        const pick = pool[Math.floor(Math.random() * Math.min(30, pool.length))];
+        setSelectedMovie(pick);
+      }
+      params.delete("action");
+      const nextQs = params.toString();
+      window.history.replaceState({}, "", `${window.location.pathname}${nextQs ? `?${nextQs}` : ""}`);
+    }
+  }, [loading, activeProfile, activeCatalog]);
+
   const serializeCentralProfileState = useCallback((profile: Profile): string => {
     const d = profile.data;
     return JSON.stringify({
+      displayName: profile.name || "",
       ratings: d.ratings || {},
       ratingTs: d.ratingTs || {},
       likes: d.likes || [],
@@ -798,6 +847,9 @@ export default function HomePage() {
           passwordHash: null,
           isPrimary: false,
         };
+        if (existing.name !== locked.name) {
+          renamedDisplayNameIdsRef.current.add(existing.id);
+        }
         const nextSig = serializeCentralProfileState(locked);
         if (markDirty) {
           // Only mark dirty when synced central state actually changed (prevents sticky dirty flag on event-flush acks).
@@ -816,6 +868,9 @@ export default function HomePage() {
         }
         persistProfiles(currentProfiles.map((p) => (p.id === existing.id ? locked : p)));
         return;
+      }
+      if (existing && existing.name !== nextProfile.name) {
+        renamedDisplayNameIdsRef.current.add(nextProfile.id);
       }
       if (activeProfileRef.current?.id === nextProfile.id) {
         activeProfileRef.current = nextProfile;
@@ -1305,11 +1360,16 @@ export default function HomePage() {
             return;
           }
           setGoogleAuthNeedsReconnect(false);
+          const shouldSendDisplayName = renamedDisplayNameIdsRef.current.has(target.id);
           const saved = await saveNeonProfileState(target.id, target.data, neonToken, {
             syncMode,
+            ...(shouldSendDisplayName ? { displayName: target.name } : {}),
           });
           if (epoch !== saveEpochRef.current || centralHydratedProfileRef.current !== target.id) {
             return;
+          }
+          if (shouldSendDisplayName) {
+            renamedDisplayNameIdsRef.current.delete(target.id);
           }
           onSaved?.(saved);
           lastSavedStateSigRef.current = targetSig;
@@ -1720,6 +1780,106 @@ export default function HomePage() {
     [activeProfile, handleUpdateProfile, recordWatchlistHlcAndBroadcast, showVoiceToast]
   );
 
+  const handleShareMovie = useCallback(
+    async (movie: Movie, customUsername?: string) => {
+      if (typeof window === "undefined") return;
+      let savedUsername = "";
+      try {
+        savedUsername = window.localStorage.getItem("ht_share_username")?.trim() || "";
+      } catch {
+        // Ignore storage errors
+      }
+      const senderName =
+        customUsername?.trim() ||
+        savedUsername ||
+        activeProfile?.name?.trim() ||
+        "A friend";
+      const baseAppUrl = `${window.location.origin}${withBasePath("/")}`;
+      const url = buildMovieShareUrl(movie, senderName, baseAppUrl);
+      const text = buildMovieShareMessage(movie, senderName);
+
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({ title: `${movie.title} · CineQ`, text, url });
+          showVoiceToast(`${senderName} shared "${movie.title}"`, 2600);
+          return;
+        } catch (err) {
+          if (err && typeof err === "object" && (err as { name?: string }).name === "AbortError") {
+            return;
+          }
+        }
+      }
+
+      const clipPayload = `${text}\n${url}`;
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(clipPayload);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = clipPayload;
+          ta.setAttribute("readonly", "true");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        showVoiceToast(`Share link copied as ${senderName}`, 3200);
+      } catch {
+        showVoiceToast("Could not copy share link", 3000);
+      }
+    },
+    [activeProfile?.name, showVoiceToast]
+  );
+
+  const handleAcceptRecommendedMovie = useCallback(
+    (movie: Movie, isExternal: boolean) => {
+      if (!activeProfile) return;
+      let nextProfile = activeProfile;
+      if (
+        isExternal &&
+        !nextProfile.data.customItems.some((c) => c.id === movie.id)
+      ) {
+        nextProfile = {
+          ...nextProfile,
+          data: {
+            ...nextProfile.data,
+            customItems: [
+              ...nextProfile.data.customItems,
+              {
+                id: movie.id,
+                title: movie.title,
+                year: movie.year || "",
+                score: movie.score || "",
+                lang_code: movie.lang_code || "te",
+                genres: movie.genres || [],
+                poster_url: movie.poster_url || "",
+                overview: movie.overview || "",
+                note: incomingRec?.from ? `Recommended by ${incomingRec.from}` : undefined,
+                added_at: Date.now(),
+                source: "shared_rec",
+              },
+            ],
+          },
+        };
+      }
+      const { profile: updated, added } = ensureWatchlistContains(nextProfile, movie.id);
+      handleUpdateProfile(updated);
+      if (added) {
+        recordWatchlistHlcAndBroadcast(activeProfile, movie.id, true);
+      }
+      setIncomingRec(null);
+      showVoiceToast(
+        added
+          ? `Added "${movie.title}" to your Watchlist`
+          : `"${movie.title}" is already in your Watchlist`,
+        3000
+      );
+    },
+    [activeProfile, handleUpdateProfile, incomingRec?.from, recordWatchlistHlcAndBroadcast, showVoiceToast]
+  );
+
   const handleToggleDislike = useCallback(
     (movie: Movie) => {
       if (!activeProfile) return;
@@ -2017,6 +2177,23 @@ export default function HomePage() {
     },
     [activeCatalog, pendingScreenshotBusy]
   );
+
+  // Capture incoming shareable movie recommendation link (/?rec=...) once on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!window.location.search.includes("rec=")) return;
+    const parsed = parseMovieShareFromSearch(window.location.search);
+    if (parsed) {
+      setIncomingRec(parsed);
+    }
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete("rec");
+      window.history.replaceState({}, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
+    } catch {
+      // ignore history errors
+    }
+  }, []);
 
   // Consume incoming PWA Web Share Target handoff (?incomingShare=1) once hydrated & catalog ready
   useEffect(() => {
@@ -2742,21 +2919,72 @@ export default function HomePage() {
     return ordered;
   }, [baseTastePicks, decisionRerankedIds]);
 
-  // Config-driven Asia/Kolkata Festival & Seasonal Rail
+  // Config-driven Asia/Kolkata Festival & Seasonal Rail (strictly Telugu & Hindi Home views only)
+  const festivalAllowed = isFestivalEligibleLanguage(activeLang);
   const activeFestival = useMemo(
-    () => getActiveFestival(new Date(), uiPrefs.seasonalOverride),
-    [uiPrefs.seasonalOverride]
+    () => (festivalAllowed ? getActiveFestival(new Date(), "auto") : null),
+    [festivalAllowed]
   );
 
   const festivalMovies = useMemo(
     () =>
-      selectFestivalMovies(activeCatalog, activeFestival, tasteModel, {
-        activeLang,
-        activePlatform,
-        limit: 14,
-      }),
-    [activeCatalog, activeFestival, tasteModel, activeLang, activePlatform]
+      festivalAllowed && activeFestival
+        ? selectFestivalMovies(activeCatalog, activeFestival, tasteModel, {
+            activeLang,
+            activePlatform,
+            limit: 14,
+          })
+        : [],
+    [festivalAllowed, activeCatalog, activeFestival, tasteModel, activeLang, activePlatform]
   );
+
+  // Automatic IST Indian Festivals rail (zero manual picker, Telugu & Hindi only)
+  const indianFestivalRail = useMemo(() => {
+    if (!festivalAllowed) return null;
+    const base = buildIndianFestivalRail(activeCatalog, tasteModel, {
+      activeLang,
+      activePlatform,
+      festivalOverride: "auto",
+      limit: 14,
+    });
+    if (!base) return null;
+    const copy = buildRailEditorialCopy({
+      kind: "festival",
+      festivalName: base.activeFestival.shortLabel,
+      languages: [activeLang],
+      anchorTitles: base.movies.slice(0, 2).map((m) => m.title),
+      movieCount: base.movies.length,
+    });
+    return { ...base, subtitle: copy.subtitle || base.subtitle };
+  }, [festivalAllowed, activeCatalog, tasteModel, activeLang, activePlatform]);
+
+  // Language-aware COMEBACK rail (explicitly anchored by 12th Fail & The Pursuit of Happyness)
+  const comebackRail = useMemo(() => {
+    const base = buildComebackRail(activeCatalog, activeLang, tasteModel, {
+      activePlatform,
+      limit: 14,
+      dailyKey,
+    });
+    const copy = buildRailEditorialCopy({
+      kind: "comeback",
+      title: "COMEBACK",
+      languages: activeLang === "all" ? ["hi", "en", "te", "ta", "ml"] : [activeLang],
+      anchorTitles: base.movies.slice(0, 2).map((m) => m.title),
+      movieCount: base.movies.length,
+    });
+    return { ...base, subtitle: copy.subtitle || base.subtitle };
+  }, [activeCatalog, activeLang, tasteModel, activePlatform, dailyKey]);
+
+  const tasteShelfSubtitle = useMemo(() => {
+    if (tastePicks.length === 0) return undefined;
+    const copy = buildRailEditorialCopy({
+      kind: "taste",
+      languages: activeLang === "all" ? undefined : [activeLang],
+      anchorTitles: tasteModel.anchorMovie ? [tasteModel.anchorMovie.title] : undefined,
+      movieCount: tastePicks.length,
+    });
+    return copy.subtitle || undefined;
+  }, [activeLang, tasteModel.anchorMovie, tastePicks.length]);
 
   // Plot-exception OTT Taste Category Rails across ALL language scopes ("all" | "te" | "hi" | "en")
   // Strictly obeys matchesLanguageSelection so Malayalam-dubbed Telugu stays isolated inside "te" only.
@@ -2822,12 +3050,43 @@ export default function HomePage() {
     [filteredMovies, activeCatalog, tasteModel, dailyKey, activeFilters]
   );
 
+  const availableOttOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const mv of activeCatalog) {
+      if (!matchesLanguageSelection(mv, activeLang)) continue;
+      for (const p of mv.platforms || []) {
+        const clean = p.trim();
+        if (!clean) continue;
+        counts.set(clean, (counts.get(clean) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [activeCatalog, activeLang]);
+
+  const tasteRankedDubs = useMemo(
+    () => rankDubbedMoviesForTaste(allSouthDubs, tasteModel, { activePlatform, limit: 16, dailyKey }),
+    [allSouthDubs, tasteModel, activePlatform, dailyKey]
+  );
+
   const newArrivals = useMemo(() => {
-    if (!meta) return filteredMovies.slice(0, 20);
+    const ottOnly = filteredMovies.filter((m) => Array.isArray(m.platforms) && m.platforms.length > 0);
+    if (!meta) return ottOnly.slice(0, 20);
     const idSet = new Set(meta.new_arrivals);
-    const hits = filteredMovies.filter((m) => idSet.has(m.id));
-    return hits.length > 0 ? hits : filteredMovies.slice(0, 20);
+    const hits = ottOnly.filter((m) => idSet.has(m.id));
+    return hits.length > 0 ? hits : ottOnly.slice(0, 20);
   }, [meta, filteredMovies]);
+
+  const upcomingOttMovies = useMemo(() => {
+    const upIds = new Set(meta?.upcoming_ott || []);
+    return activeCatalog.filter(
+      (m) =>
+        matchesLanguageSelection(m, activeLang) &&
+        (!Array.isArray(m.platforms) || m.platforms.length === 0) &&
+        (upIds.size === 0 || upIds.has(m.id))
+    );
+  }, [meta, activeCatalog, activeLang]);
 
   const classics = useMemo(() => {
     if (!meta) return [];
@@ -2872,8 +3131,11 @@ export default function HomePage() {
 
   if (!hydrated) {
     return (
-      <main className="ht-gate-canvas flex min-h-screen items-center justify-center text-[#B3B3B3]">
-        Loading Home Theatre AI...
+      <main className="ht-gate-canvas flex min-h-screen flex-col items-center justify-center gap-2 text-[#B3B3B3]">
+        <span className="ht-brand-wordmark text-[34px] text-white">
+          Cine<span className="text-[#E50914]">Q</span>
+        </span>
+        <span className="text-sm text-[#B3B3B3]">Loading your library…</span>
       </main>
     );
   }
@@ -3065,6 +3327,27 @@ export default function HomePage() {
                 trackerRef.current?.onFocusStart(surface, id, pos)
               }
               onFocusEnd={(surface, id) => trackerRef.current?.onFocusEnd(surface, id)}
+            />
+          ) : activeDestination === "similar" ? (
+            <SimilarPodiumView
+              catalog={activeCatalog}
+              anchorMovie={
+                (similarAnchorId !== null
+                  ? activeCatalog.find((m) => m.id === similarAnchorId)
+                  : null) ||
+                activeCatalog.find((m) => (ratings[String(m.id)] || 0) >= 4) ||
+                activeCatalog[0] ||
+                null
+              }
+              watchlistIds={watchlistIds}
+              ratings={ratings}
+              excludedIds={tasteModel.excludedIds}
+              onSelectAnchor={(m) => {
+                setSimilarAnchorId(m.id);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onOpenMovie={(m) => openMovie(m, "similar_podium", 0)}
+              onToggleWatchlist={handleToggleWatchlist}
             />
           ) : activeDestination === "list" ? (
             /* DEDICATED APPLE TV MY LIST / UP NEXT VIEW */
@@ -3463,26 +3746,29 @@ export default function HomePage() {
                     ))}
                   </div>
 
-                  {/* Pinned OTT quick filters */}
-                  {uiPrefs.pinnedOtts.map((ott) => {
-                    const active = activePlatform.toLowerCase() === ott.toLowerCase();
-                    return (
-                      <button
-                        key={ott}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setActivePlatform(active ? "ALL" : ott)}
-                        className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
-                          active
-                            ? "bg-[#E50914] text-white"
-                            : "bg-[#181818] text-[#B3B3B3] ring-1 ring-white/[0.08] hover:text-white"
-                        }`}
-                      >
-                        <OttLogo platform={ott} size={16} />
-                        <span>{ott}</span>
-                      </button>
-                    );
-                  })}
+                  {/* Single OTT Platforms selector button (shows all available platforms & recommendations) */}
+                  <button
+                    type="button"
+                    id="ht-ott-selector-btn"
+                    aria-haspopup="dialog"
+                    aria-expanded={ottPickerOpen}
+                    onClick={() => setOttPickerOpen(true)}
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                      activePlatform !== "ALL"
+                        ? "border-[#F5C518]/60 bg-[#F5C518]/15 text-white"
+                        : "border-white/15 bg-[#181818] text-white hover:border-white/30 hover:bg-[#232323]"
+                    }`}
+                  >
+                    {activePlatform !== "ALL" ? (
+                      <>
+                        <OttLogo platform={activePlatform} size={16} />
+                        <span>{activePlatform}</span>
+                      </>
+                    ) : (
+                      <span>OTT Platforms</span>
+                    )}
+                    <span aria-hidden="true" className="text-[#8C8C8C]">▾</span>
+                  </button>
 
                   {/* Filters Sheet trigger (especially useful on Mobile/Tablet) */}
                   <button
@@ -3503,13 +3789,17 @@ export default function HomePage() {
                     )}
                   </button>
 
-                  {/* Roll Tonight Surprise */}
+                  {/* Highlighted Surprise Me CTA */}
                   <button
                     type="button"
+                    id="ht-surprise-me-btn"
                     onClick={handleDiceRoll}
-                    className="inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap rounded-xl border border-white/12 bg-[#181818] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/30 hover:bg-[#232323]"
+                    className="ht-surprise-cta inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-bold transition-transform active:scale-95"
                   >
-                    Surprise Me
+                    <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                      <path d="M10 2l1.8 4.6L16.5 8.5l-4.7 1.9L10 15l-1.8-4.6L3.5 8.5l4.7-1.9L10 2Z" fill="currentColor" />
+                    </svg>
+                    <span>Surprise Me</span>
                   </button>
 
                   {activeFilterCount > 0 && (
@@ -3541,7 +3831,6 @@ export default function HomePage() {
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, "continue_watching", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart("continue_watching", id, pos)
                   }
@@ -3563,7 +3852,6 @@ export default function HomePage() {
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, `festival_${activeFestival.key}`, pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart(`festival_${activeFestival.key}`, id, pos)
                   }
@@ -3573,19 +3861,76 @@ export default function HomePage() {
                 />
               )}
 
-              {/* 3. Top Picks for You (Taste Home Daily Edit — Netflix #1 personalized shelf) */}
+              {/* 2b. Automatic IST Indian Festivals Rail (Telugu & Hindi only — zero manual picker) */}
+              {indianFestivalRail && indianFestivalRail.movies.length > 0 && (
+                <div id="section-indian-festivals" className="mt-10 border-t border-white/[0.08] pt-6 sm:mt-12">
+                  <MovieRail
+                    id={`section-indian-festivals-${indianFestivalRail.key}`}
+                    railId={`rail-indian_festivals`}
+                    title={indianFestivalRail.title}
+                    subtitle={indianFestivalRail.subtitle}
+                    accentColor="#F5C518"
+                    movies={indianFestivalRail.movies}
+                    derivedIndex={derivedIndex}
+                    watchlistIds={watchlistIds}
+                    ratings={ratings}
+                    preferredPlatform={activePlatform}
+                    onOpenMovie={(m, pos) => openMovie(m, indianFestivalRail.id, pos)}
+                    onQuickToggleWatchlist={handleToggleWatchlist}
+                    onViewAll={() =>
+                      setShowcaseModal({
+                        title: indianFestivalRail.title,
+                        subtitle: indianFestivalRail.subtitle,
+                        accentColor: "#F5C518",
+                        movies: indianFestivalRail.movies,
+                      })
+                    }
+                    onFocusStart={(id, pos) =>
+                      trackerRef.current?.onFocusStart(indianFestivalRail.id, id, pos)
+                    }
+                    onFocusEnd={(id) =>
+                      trackerRef.current?.onFocusEnd(indianFestivalRail.id, id)
+                    }
+                  />
+                </div>
+              )}
+
+              {/* 3. Top Picks for You (20 Daily Picks refreshed at 00:00 IST) */}
               <TasteHomeShelf
                 model={tasteModel}
                 dailyKey={dailyKey}
                 picks={tastePicks}
                 ratings={ratings}
                 preferredPlatform={activePlatform}
+                subtitleOverride={tasteShelfSubtitle}
                 onOpenMovie={(m, pos) => openMovie(m, "home", pos)}
-                onDismissMovie={handleDismissMovie}
                 onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("home", id, pos)}
                 onFocusEnd={(id) => trackerRef.current?.onFocusEnd("home", id)}
                 onResetFilters={resetFilters}
               />
+
+              {/* 3b. COMEBACK — Inspirational second-chance & rise-against-odds rail */}
+              {comebackRail.movies.length > 0 && (
+                <MovieRail
+                  id="section-comeback"
+                  railId="rail-comeback"
+                  title={comebackRail.title}
+                  subtitle={comebackRail.subtitle}
+                  movies={comebackRail.movies}
+                  derivedIndex={derivedIndex}
+                  watchlistIds={watchlistIds}
+                  ratings={ratings}
+                  preferredPlatform={activePlatform}
+                  onOpenMovie={(m, pos) => openMovie(m, "comeback", pos)}
+                  onQuickToggleWatchlist={handleToggleWatchlist}
+                  onFocusStart={(id, pos) =>
+                    trackerRef.current?.onFocusStart("comeback", id, pos)
+                  }
+                  onFocusEnd={(id) =>
+                    trackerRef.current?.onFocusEnd("comeback", id)
+                  }
+                />
+              )}
 
               {/* 4. Top 10 Trending Now (Netflix numbered chart rail promoted to top discovery tier) */}
               {filteredMovies.length > 0 && trendingCards.length > 0 && (
@@ -3603,7 +3948,6 @@ export default function HomePage() {
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, "trending_velocity", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart("trending_velocity", id, pos)
                   }
@@ -3625,7 +3969,6 @@ export default function HomePage() {
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, "because_you_watched", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart("because_you_watched", id, pos)
                   }
@@ -3647,7 +3990,6 @@ export default function HomePage() {
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, "new_arrivals", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart("new_arrivals", id, pos)
                   }
@@ -3655,7 +3997,7 @@ export default function HomePage() {
                 />
               )}
 
-              {/* 7. Plot-Exception Genre Category Rails (Comedy, Thrillers with Plot, Feel-Good & Girls' Night Out, Romance) */}
+              {/* 7. Color-Coded Mood & Genre Category Rails (Comedy yellow, Sad slate-blue, Tired Brain mint, etc.) */}
               {languageCategoryRails.map((catRail) => (
                 <MovieRail
                   key={catRail.id}
@@ -3663,6 +4005,8 @@ export default function HomePage() {
                   railId={`rail-${catRail.id}`}
                   title={catRail.title}
                   subtitle={catRail.subtitle}
+                  accentColor={catRail.accentColor}
+                  initialVisibleCount={8}
                   movies={catRail.movies}
                   derivedIndex={derivedIndex}
                   watchlistIds={watchlistIds}
@@ -3670,29 +4014,45 @@ export default function HomePage() {
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, catRail.id, pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
+                  onViewAll={() =>
+                    setShowcaseModal({
+                      title: catRail.title,
+                      subtitle: catRail.subtitle,
+                      accentColor: catRail.accentColor,
+                      movies: catRail.movies,
+                    })
+                  }
                   onFocusStart={(id, pos) => trackerRef.current?.onFocusStart(catRail.id, id, pos)}
                   onFocusEnd={(id) => trackerRef.current?.onFocusEnd(catRail.id, id)}
                 />
               ))}
 
-              {/* 8. Dubbed Movies — single unified section shown ONLY when Telugu ("te") is selected */}
-              {activeLang === "te" && allSouthDubs.length > 0 && (
+              {/* 8. Taste-Filtered Dubbed Movies (shown ONLY when Telugu "te" is selected) */}
+              {activeLang === "te" && tasteRankedDubs.length > 0 && (
                 <MovieRail
                   id="section-dubbed-movies"
                   railId="rail-dubbed_all"
-                  title="Dubbed Movies"
-                  subtitle={`${allSouthDubs.length} acclaimed movies from other languages dubbed into Telugu`}
-                  movies={allSouthDubs.filter(
-                    (m) => activePlatform === "ALL" || matchPlatformFilter(m.platforms, activePlatform)
-                  )}
+                  title="Dubbed Movies For Your Taste"
+                  subtitle={`Tailored Telugu-dubbed picks matched to your vibe`}
+                  accentColor="#A855F7"
+                  initialVisibleCount={8}
+                  movies={tasteRankedDubs}
                   derivedIndex={derivedIndex}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
                   onOpenMovie={(m, pos) => openMovie(m, "dubbed_all", pos)}
                   onQuickToggleWatchlist={handleToggleWatchlist}
-                  onDismissMovie={handleDismissMovie}
+                  onViewAll={() =>
+                    setShowcaseModal({
+                      title: "All Telugu-Dubbed Movies",
+                      subtitle: "Ranked by your taste and ratings",
+                      accentColor: "#A855F7",
+                      movies: allSouthDubs.filter(
+                        (m) => activePlatform === "ALL" || matchPlatformFilter(m.platforms, activePlatform)
+                      ),
+                    })
+                  }
                   onFocusStart={(id, pos) =>
                     trackerRef.current?.onFocusStart("dubbed_all", id, pos)
                   }
@@ -3716,7 +4076,6 @@ export default function HomePage() {
                     preferredPlatform={activePlatform}
                     onOpenMovie={(m, pos) => openMovie(m, "watchlist", pos)}
                     onQuickToggleWatchlist={handleToggleWatchlist}
-                    onDismissMovie={handleDismissMovie}
                     onFocusStart={(id, pos) =>
                       trackerRef.current?.onFocusStart("watchlist", id, pos)
                     }
@@ -3777,7 +4136,6 @@ export default function HomePage() {
                       preferredPlatform={activePlatform}
                       onOpenMovie={(m, pos) => openMovie(m, "weeknight_sub2h", pos)}
                       onQuickToggleWatchlist={handleToggleWatchlist}
-                      onDismissMovie={handleDismissMovie}
                       onFocusStart={(id, pos) =>
                         trackerRef.current?.onFocusStart("weeknight_sub2h", id, pos)
                       }
@@ -3793,7 +4151,6 @@ export default function HomePage() {
                     activePlatform={activePlatform}
                     onSelectPlatform={setActivePlatform}
                     onOpenMovie={(m, pos) => openMovie(m, "muse", pos)}
-                    onDismissMovie={handleDismissMovie}
                     onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("muse", id, pos)}
                     onFocusEnd={(id) => trackerRef.current?.onFocusEnd("muse", id)}
                   />
@@ -3812,7 +4169,6 @@ export default function HomePage() {
                       preferredPlatform={activePlatform}
                       onOpenMovie={(m, pos) => openMovie(m, "underrated_gems", pos)}
                       onQuickToggleWatchlist={handleToggleWatchlist}
-                      onDismissMovie={handleDismissMovie}
                       onFocusStart={(id, pos) =>
                         trackerRef.current?.onFocusStart("underrated_gems", id, pos)
                       }
@@ -3837,7 +4193,6 @@ export default function HomePage() {
                     preferredPlatform={activePlatform}
                     onOpenMovie={(m, pos) => openMovie(m, "catalog", pos)}
                     onQuickToggleWatchlist={handleToggleWatchlist}
-                    onDismissMovie={handleDismissMovie}
                     onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("catalog", id, pos)}
                     onFocusEnd={(id) => trackerRef.current?.onFocusEnd("catalog", id)}
                   />
@@ -3849,6 +4204,7 @@ export default function HomePage() {
                       railId="rail-classics_2000s"
                       title="2000s Modern Classics"
                       subtitle="High-craft favourites since 2000"
+                      accentColor="#D4AF37"
                       movies={classics}
                       derivedIndex={derivedIndex}
                       watchlistIds={watchlistIds}
@@ -3856,11 +4212,45 @@ export default function HomePage() {
                       preferredPlatform={activePlatform}
                       onOpenMovie={(m, pos) => openMovie(m, "classics", pos)}
                       onQuickToggleWatchlist={handleToggleWatchlist}
-                      onDismissMovie={handleDismissMovie}
+                      onViewAll={() =>
+                        setShowcaseModal({
+                          title: "2000s Modern Classics",
+                          subtitle: "High-craft favourites since 2000",
+                          accentColor: "#D4AF37",
+                          movies: classics,
+                        })
+                      }
                       onFocusStart={(id, pos) =>
                         trackerRef.current?.onFocusStart("classics", id, pos)
                       }
                       onFocusEnd={(id) => trackerRef.current?.onFocusEnd("classics", id)}
+                    />
+                  )}
+
+                  {/* 15. Upcoming on OTT (theatrical / pre-OTT releases separated from Just Added) */}
+                  {upcomingOttMovies.length > 0 && (
+                    <MovieRail
+                      id="section-upcoming_ott"
+                      railId="rail-upcoming_ott"
+                      title="Upcoming on OTT"
+                      subtitle="In theaters or awaiting Indian OTT release — add to Watchlist to track them"
+                      accentColor="#60A5FA"
+                      badge="Soon"
+                      movies={upcomingOttMovies}
+                      derivedIndex={derivedIndex}
+                      watchlistIds={watchlistIds}
+                      ratings={ratings}
+                      preferredPlatform={activePlatform}
+                      onOpenMovie={(m, pos) => openMovie(m, "upcoming_ott", pos)}
+                      onQuickToggleWatchlist={handleToggleWatchlist}
+                      onViewAll={() =>
+                        setShowcaseModal({
+                          title: "Upcoming on OTT",
+                          subtitle: "Tap + to pre-save titles to your Watchlist",
+                          accentColor: "#60A5FA",
+                          movies: upcomingOttMovies,
+                        })
+                      }
                     />
                   )}
                 </>
@@ -4091,9 +4481,34 @@ export default function HomePage() {
         onClose={() => setFilterSheetOpen(false)}
       />
 
+      <OttPlatformPickerModal
+        open={ottPickerOpen}
+        activePlatform={activePlatform}
+        availablePlatforms={availableOttOptions}
+        recommendedOtts={recommendedOtts}
+        onSelect={setActivePlatform}
+        onClose={() => setOttPickerOpen(false)}
+      />
+
+      <GenreShowcaseModal
+        open={Boolean(showcaseModal)}
+        title={showcaseModal?.title || ""}
+        subtitle={showcaseModal?.subtitle}
+        accentColor={showcaseModal?.accentColor}
+        movies={showcaseModal?.movies || []}
+        derivedIndex={derivedIndex}
+        watchlistIds={watchlistIds}
+        ratings={ratings}
+        preferredPlatform={activePlatform}
+        onOpenMovie={(m) => openMovie(m, "genre_showcase", 0)}
+        onQuickToggleWatchlist={handleToggleWatchlist}
+        onClose={() => setShowcaseModal(null)}
+      />
+
       <MovieDetailModal
         movie={selectedMovie}
         allMovies={activeCatalog}
+        isTv={deviceProfile.isTv}
         excludedIds={tasteModel.excludedIds}
         preferredPlatform={activePlatform}
         userRating={selectedMovie ? activeProfile.data.ratings[String(selectedMovie.id)] || 0 : 0}
@@ -4109,6 +4524,33 @@ export default function HomePage() {
         onToggleDislike={handleToggleDislike}
         onOpenMovie={(m) => openMovie(m, "modal_alike", 0)}
         onOttLaunch={handleOttLaunch}
+        onShareMovie={(m, customUsername) => void handleShareMovie(m, customUsername)}
+        defaultShareUsername={activeProfile?.name}
+      />
+
+      <RecommendedMoviePrompt
+        recommendation={activeProfile && !loading ? incomingRec : null}
+        movie={
+          activeProfile && !loading && incomingRec
+            ? hydrateRecommendedMovie(incomingRec, activeCatalog).movie
+            : null
+        }
+        isExternal={
+          activeProfile && !loading && incomingRec
+            ? hydrateRecommendedMovie(incomingRec, activeCatalog).isExternal
+            : false
+        }
+        isWatchlisted={
+          activeProfile && incomingRec
+            ? activeProfile.data.watchlist.includes(incomingRec.id)
+            : false
+        }
+        onAddToWatchlist={handleAcceptRecommendedMovie}
+        onViewDetails={(m) => {
+          setIncomingRec(null);
+          openMovie(m, "shared_rec", 0);
+        }}
+        onDismiss={() => setIncomingRec(null)}
       />
 
       <PlusProfileModal

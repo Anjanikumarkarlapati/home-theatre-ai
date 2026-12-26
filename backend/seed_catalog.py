@@ -306,14 +306,27 @@ def main() -> None:
                             vote_avg = max(0.0, min(10.0, round(cand_avg, 2)))
                     except (TypeError, ValueError):
                         vote_avg = None
+                platforms = _clean_str_list(m.get("platforms"), limit=20, item_max=60)
+                is_ott_available = len(platforms) > 0
+                raw_col_id = m.get("collection_id")
+                if raw_col_id is None and isinstance(m.get("belongs_to_collection"), dict):
+                    raw_col_id = m["belongs_to_collection"].get("id")
+                collection_id = int(raw_col_id) if isinstance(raw_col_id, int) and raw_col_id > 0 else None
+                raw_col_name = m.get("collection_name")
+                if not raw_col_name and isinstance(m.get("belongs_to_collection"), dict):
+                    raw_col_name = m["belongs_to_collection"].get("name")
+                collection_name = str(raw_col_name).strip()[:160] if raw_col_name else None
+                raw_first_seen = str(m.get("ott_first_seen_at") or "").strip()[:32]
+                ott_first_seen = raw_first_seen if (is_ott_available and raw_first_seen) else None
                 cur.execute(
                     """
                     INSERT INTO public.catalog_movies (
                       tmdb_id, title, year, original_language, lang_code,
                       genres, moods, platforms, director, vote_average, vote_count,
-                      poster_path, is_dubbed, audio_languages, metadata
+                      poster_path, is_dubbed, audio_languages, metadata,
+                      collection_id, collection_name, ott_first_seen_at, is_ott_available
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (tmdb_id) DO UPDATE
                     SET title = EXCLUDED.title,
                         year = EXCLUDED.year,
@@ -329,6 +342,10 @@ def main() -> None:
                         is_dubbed = EXCLUDED.is_dubbed,
                         audio_languages = EXCLUDED.audio_languages,
                         metadata = EXCLUDED.metadata,
+                        collection_id = COALESCE(EXCLUDED.collection_id, public.catalog_movies.collection_id),
+                        collection_name = COALESCE(EXCLUDED.collection_name, public.catalog_movies.collection_name),
+                        ott_first_seen_at = COALESCE(public.catalog_movies.ott_first_seen_at, EXCLUDED.ott_first_seen_at),
+                        is_ott_available = EXCLUDED.is_ott_available,
                         updated_at = now()
                     """,
                     (
@@ -339,7 +356,7 @@ def main() -> None:
                         str(m.get("lang_code") or m.get("original_language") or "").lower()[:12],
                         _clean_str_list(m.get("genres"), limit=15, item_max=48),
                         _clean_str_list(m.get("moods"), limit=15, item_max=48),
-                        _clean_str_list(m.get("platforms"), limit=20, item_max=60),
+                        platforms,
                         director,
                         vote_avg,
                         vote_count,
@@ -347,6 +364,10 @@ def main() -> None:
                         bool(is_dubbed),
                         audio_langs,
                         Jsonb(build_metadata(m)),
+                        collection_id,
+                        collection_name,
+                        ott_first_seen,
+                        is_ott_available,
                     ),
                 )
             emb_count = seed_embeddings_from_cache(cur, movies, emb_cache_path)

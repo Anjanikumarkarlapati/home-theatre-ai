@@ -55,6 +55,7 @@ export type ProfileSyncMode = "merge" | "authoritative";
 export interface SanitizedProfileStatePayload {
   syncMode: ProfileSyncMode;
   confirmMassClear: boolean;
+  displayName?: string;
   ratings: Record<string, number>;
   ratingTs: Record<string, number>;
   likes: number[];
@@ -167,6 +168,17 @@ export function deriveCanonicalGoogleProfileId(
   return `g_${hash}`;
 }
 
+function getExpectedNeonAuthIssuers(): string[] | undefined {
+  const base = getNeonAuthBaseUrl();
+  if (!base) return undefined;
+  try {
+    const origin = new URL(base).origin;
+    return base === origin ? [origin] : [base, origin];
+  } catch {
+    return [base];
+  }
+}
+
 export async function verifyNeonAuthBearerToken(
   authHeader: string | null
 ): Promise<VerifiedGoogleIdentity | null> {
@@ -184,13 +196,17 @@ export async function verifyNeonAuthBearerToken(
   }
 
   try {
+    const expectedIssuers = getExpectedNeonAuthIssuers();
     const { payload } = await jwtVerify(token, jwks, {
       algorithms: ALLOWED_ALGS,
+      requiredClaims: ["sub", "exp"],
+      ...(expectedIssuers ? { issuer: expectedIssuers } : {}),
     });
     const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
     if (!sub || GUEST_ID_RE.test(sub)) return null;
 
     const email = normalizeCanonicalGoogleEmail(typeof payload.email === "string" ? payload.email : "");
+    if (email && payload.email_verified !== true) return null;
     const rawName = typeof payload.name === "string" ? payload.name.trim() : "";
     const displayName = (rawName || email.split("@")[0] || "Viewer").slice(0, 64);
     const rawPic = typeof payload.picture === "string" ? payload.picture.trim() : "";
@@ -328,10 +344,16 @@ export function sanitizeProfileStatePayload(rawBody: unknown): SanitizedProfileS
   const syncMode: ProfileSyncMode =
     body.syncMode === "authoritative" ? "authoritative" : "merge";
   const confirmMassClear = body.confirmMassClear === true;
+  const rawDisplayName =
+    typeof body.displayName === "string"
+      ? body.displayName.replace(/[\u0000-\u001F\u007F]/g, " ").trim().replace(/\s+/g, " ").slice(0, 40)
+      : "";
+  const displayName = rawDisplayName.length >= 2 ? rawDisplayName : undefined;
 
   return {
     syncMode,
     confirmMassClear,
+    ...(displayName ? { displayName } : {}),
     ratings,
     ratingTs,
     likes: sanitizeIdList(body.likes),
@@ -422,6 +444,7 @@ export async function ensureGoogleProfileRow(identity: VerifiedGoogleIdentity): 
             account_type = 'google',
             auth_provider = 'google',
             password_hash = NULL,
+            token_version = COALESCE(token_version, 0) + 1,
             avatar_url = COALESCE(${resolvedAvatar}, avatar_url),
             last_synced_at = now(),
             updated_at = now()
@@ -452,6 +475,11 @@ export async function ensureGoogleProfileRow(identity: VerifiedGoogleIdentity): 
     )
     ON CONFLICT (id) DO UPDATE
     SET google_user_id = EXCLUDED.google_user_id,
+        display_name = CASE
+          WHEN COALESCE((public.profiles.custom_data->>'username_customized')::boolean, false) = true
+            THEN public.profiles.display_name
+          ELSE COALESCE(NULLIF(public.profiles.display_name, ''), EXCLUDED.display_name)
+        END,
         avatar_url = COALESCE(EXCLUDED.avatar_url, public.profiles.avatar_url),
         last_synced_at = now(),
         updated_at = now()
@@ -759,9 +787,22 @@ export async function mergeCentralProfileState(
     }
   }
 
-  await sql`
-    UPDATE public.profiles SET last_synced_at = now() WHERE id = ${profileId}
-  `;
+  if (payload.displayName) {
+    const newInitials = initialsOf(payload.displayName);
+    await sql`
+      UPDATE public.profiles
+      SET display_name = ${payload.displayName},
+          avatar_initials = ${newInitials},
+          custom_data = jsonb_set(COALESCE(custom_data, '{}'::jsonb), '{username_customized}', 'true'::jsonb),
+          last_synced_at = now(),
+          updated_at = now()
+      WHERE id = ${profileId}
+    `;
+  } else {
+    await sql`
+      UPDATE public.profiles SET last_synced_at = now() WHERE id = ${profileId}
+    `;
+  }
 
   return readCentralProfileState(profileId);
 }

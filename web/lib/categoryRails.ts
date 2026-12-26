@@ -24,6 +24,7 @@ import {
   isTamilTeluguDub,
   matchesLanguageSelection,
 } from "./artworkSegregation";
+import { buildInteractiveCategoryCopy } from "./nlg";
 import { matchPlatformFilter } from "./ottPlatforms";
 import { RECSYS_CONTRACT } from "./recsysContract";
 import { calibratedMmr, tasteDailyKey, tasteHomeScore } from "./tasteEngine";
@@ -38,7 +39,9 @@ export type CategoryLangScope = "all" | "te" | "hi" | "en";
 export type HomeRailSlotKey =
   | "continue_watching"
   | "festival_spotlight"
+  | "indian_festivals"
   | "taste_home"
+  | "comeback"
   | "trending_velocity"
   | "because_you_watched"
   | "new_arrivals"
@@ -60,7 +63,9 @@ export interface HomeRailOrderEntry {
 export const HOME_RAIL_ORDER_CONFIG: readonly HomeRailOrderEntry[] = [
   { slot: "continue_watching", label: "Continue Watching", inspiration: "hybrid" },
   { slot: "festival_spotlight", label: "Active Seasonal / Festival Spotlight", inspiration: "hybrid" },
+  { slot: "indian_festivals", label: "Indian Festivals", inspiration: "hybrid" },
   { slot: "taste_home", label: "Top Picks for You (Taste DNA)", inspiration: "netflix" },
+  { slot: "comeback", label: "COMEBACK", inspiration: "hybrid" },
   { slot: "trending_velocity", label: "Top 10 Trending Now", inspiration: "netflix" },
   { slot: "because_you_watched", label: "Because You Watched", inspiration: "hybrid" },
   { slot: "new_arrivals", label: "Just Added", inspiration: "prime" },
@@ -74,12 +79,25 @@ export const HOME_RAIL_ORDER_CONFIG: readonly HomeRailOrderEntry[] = [
   { slot: "classics_2000s", label: "2000s Modern Classics", inspiration: "prime" },
 ] as const;
 
+export const MOOD_COLOR_MAP = {
+  comedy: "#F5C518",
+  sad: "#60A5FA",
+  tired_brain: "#34D399",
+  thriller: "#F97316",
+  action: "#EF4444",
+  scifi_mystery: "#A855F7",
+  romance: "#FB7185",
+  family: "#2DD4BF",
+  classics: "#D4AF37",
+} as const;
+
 export interface CategoryRailSpec {
   id: string;
   lang: CategoryLangScope;
   title: string;
   eyebrow: string;
   subtitle: string;
+  accentColor?: string;
   /** Accurate membership predicate (checked AFTER strict language scoping) */
   predicate: (movie: Movie) => boolean;
   /** Optional category-specific affinity bonus for ordering */
@@ -93,6 +111,7 @@ export interface ComputedCategoryRail {
   title: string;
   eyebrow: string;
   subtitle: string;
+  accentColor: string;
   movies: Movie[];
 }
 
@@ -254,6 +273,44 @@ export function isGirlsNightOutMovie(movie: Movie): boolean {
   return vibeSignal;
 }
 
+const SAD_EMOTIONAL_RE =
+  /\b(sad|grief|grieving|loss|heartbreak\w*|tearjerker|mourning|farewell|poignant|melanchol\w*|bittersweet|cancer|illness|divorce|sacrifice|lonely|loneliness|healing|emotional|drama)\b/i;
+
+export function isSadEmotionalMovie(movie: Movie): boolean {
+  if (hasAnyGenre(movie, ["horror"])) return false;
+  if (textMatches(movie, SLASHER_GORE_RE)) return false;
+  return (
+    hasAnyMood(movie, ["sad", "emotional", "melancholic", "bittersweet"]) ||
+    (hasAnyGenre(movie, ["drama", "romance"]) && textMatches(movie, SAD_EMOTIONAL_RE))
+  );
+}
+
+export function isTiredBrainEasyWatch(movie: Movie): boolean {
+  if (hasAnyGenre(movie, ["horror", "war"])) return false;
+  if (hasAnyMood(movie, ["dark", "gritty"])) return false;
+  if (textMatches(movie, COMEDY_TRAUMA_BLOCKED_RE)) return false;
+  const runtimeOk = !movie.runtime || movie.runtime <= 140;
+  return (
+    runtimeOk &&
+    (hasAnyMood(movie, ["feel-good", "light", "warm", "cozy", "comedy"]) ||
+      hasAnyGenre(movie, ["comedy", "family", "animation"]))
+  );
+}
+
+export function resolveRailAccentColor(specId: string, explicit?: string): string {
+  if (explicit) return explicit;
+  const s = specId.toLowerCase();
+  if (s.includes("comedy") || s.includes("girls-night")) return MOOD_COLOR_MAP.comedy;
+  if (s.includes("sad") || s.includes("emotional")) return MOOD_COLOR_MAP.sad;
+  if (s.includes("tired") || s.includes("bedtime")) return MOOD_COLOR_MAP.tired_brain;
+  if (s.includes("thriller")) return MOOD_COLOR_MAP.thriller;
+  if (s.includes("romance")) return MOOD_COLOR_MAP.romance;
+  if (s.includes("scifi") || s.includes("mystery")) return MOOD_COLOR_MAP.scifi_mystery;
+  if (s.includes("action") || s.includes("crime")) return MOOD_COLOR_MAP.action;
+  if (s.includes("2000s") || s.includes("classic")) return MOOD_COLOR_MAP.classics;
+  return MOOD_COLOR_MAP.family;
+}
+
 export function is2000sClassic(movie: Movie): boolean {
   const yr = Number(movie.year);
   return Number.isFinite(yr) && yr >= 2000 && yr <= 2012;
@@ -316,8 +373,53 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
         (hasAnyMood(m, ["feel-good", "warm", "cozy", "light"]) ? 0.18 : 0) +
         (hasAnyGenre(m, ["family", "romance", "animation"]) ? 0.1 : 0),
     },
+    {
+      id: "all-sad-emotional",
+      lang: "all",
+      title: "Cry It Out & Moving Stories",
+      eyebrow: "Sad & Emotional Mood",
+      subtitle: "Poignant dramas and heartfelt tearjerkers for when you need a good cry",
+      accentColor: MOOD_COLOR_MAP.sad,
+      predicate: isSadEmotionalMovie,
+    },
+    {
+      id: "all-tired-brain",
+      lang: "all",
+      title: "Tired Brain? I Got Your Easy Watch",
+      eyebrow: "Zero-Effort Comfort",
+      subtitle: "Light, warm, comforting picks — zero heavy trauma, horror, or mind-bending stress",
+      accentColor: MOOD_COLOR_MAP.tired_brain,
+      predicate: isTiredBrainEasyWatch,
+    },
+    {
+      id: "all-2000s",
+      lang: "all",
+      title: "2000s Classics",
+      eyebrow: "Modern Favorites",
+      subtitle: "Acclaimed films from 2000 to 2012",
+      accentColor: MOOD_COLOR_MAP.classics,
+      predicate: is2000sClassic,
+    },
   ],
   te: [
+    {
+      id: "te-sad-emotional",
+      lang: "te",
+      title: "Cry It Out · Telugu Emotional",
+      eyebrow: "Sad & Emotional Mood · Telugu",
+      subtitle: "Moving Telugu & dubbed dramas about love, loss, and healing",
+      accentColor: MOOD_COLOR_MAP.sad,
+      predicate: isSadEmotionalMovie,
+    },
+    {
+      id: "te-tired-brain",
+      lang: "te",
+      title: "Tired Brain? I Got Your Easy Watch",
+      eyebrow: "Zero-Effort Comfort · Telugu",
+      subtitle: "Easy-going Telugu comedies and warm comfort watches",
+      accentColor: MOOD_COLOR_MAP.tired_brain,
+      predicate: isTiredBrainEasyWatch,
+    },
     {
       id: "te-comedy",
       lang: "te",
@@ -383,6 +485,24 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
     },
   ],
   hi: [
+    {
+      id: "hi-sad-emotional",
+      lang: "hi",
+      title: "Cry It Out · Hindi Emotional",
+      eyebrow: "Sad & Emotional Mood · Hindi",
+      subtitle: "Deeply moving Hindi dramas and bittersweet stories",
+      accentColor: MOOD_COLOR_MAP.sad,
+      predicate: isSadEmotionalMovie,
+    },
+    {
+      id: "hi-tired-brain",
+      lang: "hi",
+      title: "Tired Brain? I Got Your Easy Watch",
+      eyebrow: "Zero-Effort Comfort · Hindi",
+      subtitle: "Light, warm Hindi picks for a tired evening",
+      accentColor: MOOD_COLOR_MAP.tired_brain,
+      predicate: isTiredBrainEasyWatch,
+    },
     {
       id: "hi-comedy",
       lang: "hi",
@@ -452,6 +572,24 @@ export const LANGUAGE_CATEGORY_SPECS: Record<CategoryLangScope, CategoryRailSpec
     },
   ],
   en: [
+    {
+      id: "en-sad-emotional",
+      lang: "en",
+      title: "Cry It Out · Moving Dramas",
+      eyebrow: "Sad & Emotional Mood · English",
+      subtitle: "Heartfelt English dramas and cathartic tearjerkers",
+      accentColor: MOOD_COLOR_MAP.sad,
+      predicate: isSadEmotionalMovie,
+    },
+    {
+      id: "en-tired-brain",
+      lang: "en",
+      title: "Tired Brain? I Got Your Easy Watch",
+      eyebrow: "Zero-Effort Comfort · English",
+      subtitle: "Breezy, comforting English watches requiring zero mental effort",
+      accentColor: MOOD_COLOR_MAP.tired_brain,
+      predicate: isTiredBrainEasyWatch,
+    },
     {
       id: "en-comedy",
       lang: "en",
@@ -571,13 +709,24 @@ export function buildLanguageCategoryRails(
         .slice(0, 4)
         .reduce((acc, s) => acc + s.score, 0) / Math.min(4, scored.length);
 
+    const nlgCopy = buildInteractiveCategoryCopy({
+      id: spec.id,
+      lang: spec.lang,
+      fallbackTitle: spec.title,
+      fallbackEyebrow: spec.eyebrow,
+      fallbackSubtitle: spec.subtitle,
+      anchorTitle: picked[0]?.title,
+      dailyKey,
+    });
+
     railsWithPriority.push({
       rail: {
         id: spec.id,
         lang: spec.lang,
-        title: spec.title,
-        eyebrow: spec.eyebrow,
-        subtitle: spec.subtitle,
+        title: nlgCopy.title,
+        eyebrow: nlgCopy.eyebrow,
+        subtitle: nlgCopy.subtitle,
+        accentColor: resolveRailAccentColor(spec.id, spec.accentColor),
         movies: picked,
       },
       rowPriority: topMean,
@@ -633,6 +782,40 @@ export function selectTeluguDubbedMovies(
   }
 
   return calibratedMmr(scored, limit, {
+    maxPerDirector: RECSYS_CONTRACT.surface_configs.home.max_per_director,
+  });
+}
+
+/**
+ * Recommends dubbed movies matched strictly to the user's Taste DNA instead of dumping all dubs.
+ * Excludes disliked/low-rated items and negative-affinity genres on personalized profiles.
+ */
+export function rankDubbedMoviesForTaste(
+  dubs: Movie[],
+  model: TasteModel,
+  opts: { activePlatform?: string; limit?: number; dailyKey?: string } = {}
+): Movie[] {
+  const activePlatform = opts.activePlatform ?? "ALL";
+  const limit = opts.limit ?? 16;
+  const dailyKey = opts.dailyKey ?? tasteDailyKey();
+  const hasSignals = model.signalCount > 0 || model.ratedCount > 0;
+
+  const scored: Array<{ movie: Movie; score: number }> = [];
+  for (const mv of dubs) {
+    if (model.negativeIds.has(mv.id) || model.excludedIds.has(mv.id)) continue;
+    if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) continue;
+    let score = tasteHomeScore(mv, model, dailyKey, { preferredPlatform: activePlatform });
+    if (hasSignals) {
+      const genreAffinity = (mv.genres || []).reduce(
+        (acc, g) => acc + (model.genreWeights[g.toLowerCase()] || 0),
+        0
+      );
+      score += genreAffinity * 0.35;
+    }
+    scored.push({ movie: mv, score });
+  }
+  const effectiveLimit = hasSignals ? limit : Math.min(limit, 8);
+  return calibratedMmr(scored, effectiveLimit, {
     maxPerDirector: RECSYS_CONTRACT.surface_configs.home.max_per_director,
   });
 }

@@ -49,6 +49,9 @@ def _get_pool(conninfo: str) -> Any:
             conninfo=conninfo,
             min_size=1,
             max_size=8,
+            timeout=5.0,
+            max_idle=240,
+            max_lifetime=1800,
             kwargs={
                 "row_factory": dict_row,
                 "prepare_threshold": None,

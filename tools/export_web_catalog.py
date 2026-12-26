@@ -63,6 +63,56 @@ DEFAULT_CACHE_PATH = ROOT / ".catalog_cache.json"
 DEFAULT_OUT_DIR = ROOT / "web" / "public" / "data"
 
 
+def classify_ott_arrivals_and_upcoming(
+    movies: list[dict[str, Any]],
+    build_day: date,
+) -> tuple[list[int], list[int]]:
+    """Split OTT-verified arrivals (`Just Added`) from theater/pre-OTT titles (`Upcoming on OTT`)."""
+    ott_live = [
+        x
+        for x in movies
+        if x.get("is_released")
+        and len(x.get("platforms") or []) > 0
+        and (x.get("is_new") or "fresh_ott" in (x.get("categories") or []) or bool(x.get("ott_first_seen_at")))
+    ]
+    if len(ott_live) < 12:
+        seen_ids = {int(x["id"]) for x in ott_live}
+        extras = sorted(
+            [x for x in movies if int(x["id"]) not in seen_ids and len(x.get("platforms") or []) > 0 and x.get("is_released")],
+            key=lambda x: (str(x.get("release_date") or ""), float(x.get("bayesian_quality") or 0.0)),
+            reverse=True,
+        )
+        ott_live.extend(extras[: max(0, 24 - len(ott_live))])
+
+    new_arrivals = [
+        int(m["id"])
+        for m in sorted(
+            ott_live,
+            key=lambda x: (
+                str(x.get("ott_first_seen_at") or x.get("release_date") or ""),
+                float(x.get("bayesian_quality") or 0.0),
+            ),
+            reverse=True,
+        )[:40]
+    ]
+
+    min_upcoming_year = build_day.year - 1
+    upcoming_ott = [
+        int(m["id"])
+        for m in sorted(
+            [
+                x
+                for x in movies
+                if len(x.get("platforms") or []) == 0
+                and int(str(x.get("year") or "0")[:4] or 0) >= min_upcoming_year
+            ],
+            key=lambda x: (str(x.get("release_date") or ""), float(x.get("bayesian_quality") or 0.0)),
+            reverse=True,
+        )[:30]
+    ]
+    return new_arrivals, upcoming_ott
+
+
 def _extract_embedded_json(html: str, script_id: str) -> Any | None:
     pattern = rf'<script[^>]*id="{re.escape(script_id)}"[^>]*>(.*?)</script>'
     match = re.search(pattern, html, re.S)
@@ -111,6 +161,16 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     out["platforms"] = list(out.get("platforms") or [])
     out["categories"] = list(out.get("categories") or [])
     out["actions"] = list(out.get("actions") or [])
+    out["is_ott_available"] = len(out["platforms"]) > 0
+    if out.get("ott_first_seen_at"):
+        out["ott_first_seen_at"] = str(out["ott_first_seen_at"])[:10]
+    if isinstance(out.get("collection_id"), int) and out["collection_id"] > 0:
+        out["collection_id"] = int(out["collection_id"])
+    elif isinstance(out.get("belongs_to_collection"), dict) and out["belongs_to_collection"].get("id"):
+        out["collection_id"] = int(out["belongs_to_collection"]["id"])
+        out["collection_name"] = str(out["belongs_to_collection"].get("name") or "")[:120]
+    if out.get("collection_name"):
+        out["collection_name"] = str(out["collection_name"])[:120]
     social = dict(out.get("social")) if isinstance(out.get("social"), dict) else {}
     if "velocity_score" in social and social["velocity_score"] is not None:
         social["velocity_score"] = round(float(social["velocity_score"]), 4)
@@ -281,14 +341,7 @@ def export_web_catalog(
             dubbed_and_south.append(mv)
 
     # Curated ID lists for fast initial rails without duplicating movie payloads
-    new_arrivals = [
-        int(m["id"])
-        for m in sorted(
-            [x for x in enriched if x.get("is_new") or "fresh_ott" in x["categories"]],
-            key=lambda x: (str(x.get("release_date") or ""), float(x.get("bayesian_quality") or 0.0)),
-            reverse=True,
-        )[:40]
-    ]
+    new_arrivals, upcoming_ott = classify_ott_arrivals_and_upcoming(enriched, build_day)
     classics_2000s = [
         int(m["id"])
         for m in sorted(
@@ -368,6 +421,7 @@ def export_web_catalog(
         "counts_by_lang": dict(sorted(counts_by_lang.items())),
         "menu": menu,
         "new_arrivals": new_arrivals,
+        "upcoming_ott": upcoming_ott,
         "classics_2000s": classics_2000s,
         "telugu_dubbed_ml": telugu_dubbed_ml,
         "telugu_dubbed_ta": telugu_dubbed_ta,

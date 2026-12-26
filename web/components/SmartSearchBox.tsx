@@ -2,6 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
+import { filterOutDislikedMovies } from "@/lib/nlg";
+import type { NlgUserSignals } from "@/lib/nlpTypes";
 import { isSafeHttpsUrl } from "@/lib/ottPlatforms";
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "@/lib/outlierDetector";
 import type { SmartSearchResult } from "@/lib/smartSearch";
@@ -12,6 +14,7 @@ interface SmartSearchBoxProps {
   value: string;
   placeholder?: string;
   searchResult: SmartSearchResult;
+  userSignals?: NlgUserSignals | null;
   onChange: (value: string) => void;
   onSelectMovie: (movie: Movie, source: "search_direct" | "search_nearby", pos: number) => void;
   dropdownAlign?: "left" | "full";
@@ -22,6 +25,7 @@ export function SmartSearchBox({
   value,
   placeholder = "Search title, actor, director, mood, year...",
   searchResult,
+  userSignals = null,
   onChange,
   onSelectMovie,
   dropdownAlign = "left",
@@ -30,8 +34,18 @@ export function SmartSearchBox({
   const [activeIdx, setActiveIdx] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const topDirect = searchResult.directMatches.slice(0, 4);
-  const topNearby = searchResult.nearbyMovies.slice(0, 4);
+  const topDirect = filterOutDislikedMovies(
+    searchResult.directMatches.map((d) => ({ id: d.movie.id, title: d.movie.title, hit: d })),
+    userSignals
+  )
+    .map((x) => x.hit)
+    .slice(0, 4);
+  const topNearby = filterOutDislikedMovies(
+    searchResult.nearbyMovies.map((n) => ({ id: n.movie.id, title: n.movie.title, near: n })),
+    userSignals
+  )
+    .map((x) => x.near)
+    .slice(0, 4);
   const flatItems: Array<{ movie: Movie; source: "search_direct" | "search_nearby"; pos: number }> = [
     ...topDirect.map((d, i) => ({ movie: d.movie, source: "search_direct" as const, pos: i })),
     ...topNearby.map((n, i) => ({ movie: n.movie, source: "search_nearby" as const, pos: i })),

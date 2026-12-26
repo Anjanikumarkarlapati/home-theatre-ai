@@ -513,11 +513,11 @@ export function ProfileGate({
         <div className={`flex items-center gap-3 ${isTv ? "mb-4" : "mb-8"}`}>
           <img
             src={withBasePath("/logo.svg")}
-            alt="Home Theatre AI"
+            alt="CineQ"
             className="h-10 w-10 rounded-[10px]"
           />
-          <span className="text-[19px] font-bold tracking-[-0.02em] text-white">
-            Home Theatre
+          <span className="ht-brand-wordmark text-[28px] text-white">
+            Cine<span className="text-[#E50914]">Q</span>
           </span>
         </div>
 

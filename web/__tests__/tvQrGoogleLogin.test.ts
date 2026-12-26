@@ -196,8 +196,8 @@ describe("Task B1 — TV Google QR device-auth API", () => {
         headers: { Origin: TV_ORIGIN, "X-TV-Poll-Secret": pollSecret },
       })
     );
-    expect(unknownRes.status).toBe(404);
-    expect(await unknownRes.json()).toEqual({ status: "expired" });
+    expect(unknownRes.status).toBe(403);
+    expect(await unknownRes.json()).toEqual({ error: "Invalid code or poll secret." });
 
     const badCodeRes = await GET(
       new NextRequest(`${VERCEL_ORIGIN}/api/auth/tv-pair/?code=00O1II`, {
@@ -339,8 +339,8 @@ describe("Task B1 — TV Google QR device-auth API", () => {
         headers: { Origin: TV_ORIGIN, "X-TV-Poll-Secret": pollSecret },
       })
     );
-    expect(replayRes.status).toBe(404);
-    expect(await replayRes.json()).toEqual({ status: "expired" });
+    expect(replayRes.status).toBe(403);
+    expect(await replayRes.json()).toEqual({ error: "Invalid code or poll secret." });
   });
 
   it("supports distributedPutJson / distributedGetJson / distributedConsumeJson / distributedCasJson across L1, Neon, and Redis", async () => {

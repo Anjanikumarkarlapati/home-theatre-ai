@@ -650,13 +650,15 @@ export interface RankSurfaceOptions {
  * 5. Deterministic daily rotation tie-breaking
  * 6. Plain-language surface + Indian OTT availability attribution
  */
+export const DAILY_TASTE_PICKS_COUNT = 20;
+
 export function rankSurface(
   surface: SurfaceId,
   catalog: Movie[],
   model: TasteModel,
   opts: RankSurfaceOptions = {}
 ): RankedCard[] {
-  const limit = opts.limit ?? 16;
+  const limit = opts.limit ?? DAILY_TASTE_PICKS_COUNT;
   const dailyKey = opts.dailyKey ?? tasteDailyKey();
   const cfg = RECSYS_CONTRACT.surface_configs[surface];
   const minYear = RECSYS_CONTRACT.min_release_year;

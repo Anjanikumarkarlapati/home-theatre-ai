@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from contextlib import asynccontextmanager
 
 import psycopg
 from fastapi import FastAPI, Request
@@ -12,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.config import DEFAULT_CORS_ORIGINS, get_settings
+from backend.db import close_pool
 from backend.routers import assistant, auth, catalog, events, health, nlp, profiles, recommendations
 
 logger = logging.getLogger("home_theatre_api")
@@ -74,6 +76,32 @@ def _sanitize_json(value: object) -> object:
     return value
 
 
+_SECURITY_ERROR_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+}
+
+
+def _append_vary_origin(headers) -> None:
+    existing = headers.get("Vary")
+    if not existing:
+        headers["Vary"] = "Origin"
+        return
+    parts = [p.strip() for p in existing.split(",") if p.strip()]
+    if not any(p.lower() == "origin" for p in parts):
+        parts.append("Origin")
+        headers["Vary"] = ", ".join(parts)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        close_pool()
+
+
 def create_app() -> FastAPI:
     cfg = get_settings()
     is_dev = cfg.env in ("local", "test")
@@ -90,9 +118,23 @@ def create_app() -> FastAPI:
         docs_url="/docs" if is_dev else None,
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
+        lifespan=_lifespan,
     )
     app.add_middleware(RequestBodyLimitMiddleware)
     cors_origins = list(cfg.cors_origins) if cfg.cors_origins else list(DEFAULT_CORS_ORIGINS)
+
+    # Registered inside CORSMiddleware so unhandled 500s still carry CORS and security headers.
+    @app.middleware("http")
+    async def catch_unhandled_exceptions(request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as exc:
+            logger.error("Unhandled server error: %s", type(exc).__name__)
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "Internal server error."},
+                headers=dict(_SECURITY_ERROR_HEADERS),
+            )
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
@@ -104,25 +146,24 @@ def create_app() -> FastAPI:
                 return JSONResponse(
                     status_code=400,
                     content={"detail": "Invalid Content-Length header."},
+                    headers=dict(_SECURITY_ERROR_HEADERS),
                 )
             if parsed_length < 0:
                 return JSONResponse(
                     status_code=400,
                     content={"detail": "Invalid Content-Length header."},
+                    headers=dict(_SECURITY_ERROR_HEADERS),
                 )
             if parsed_length > _MAX_REQUEST_BODY_BYTES:
                 return JSONResponse(
                     status_code=413,
                     content={"detail": "Request payload is too large."},
-                    headers={
-                        "X-Content-Type-Options": "nosniff",
-                        "Cache-Control": "no-store",
-                        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-                    },
+                    headers=dict(_SECURITY_ERROR_HEADERS),
                 )
 
         response = await call_next(request)
         path = request.url.path
+        _append_vary_origin(response.headers)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -138,8 +179,10 @@ def create_app() -> FastAPI:
                 "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
             )
         if (
-            path.startswith("/api/v1/auth")
+            response.status_code >= 400
+            or path.startswith("/api/v1/auth")
             or path.startswith("/api/v1/profiles")
+            or path.startswith("/api/v1/recommendations")
             or path.startswith("/api/v1/events")
             or path.startswith("/api/v1/impressions")
             or path.startswith("/api/v1/assistant")
@@ -156,13 +199,13 @@ def create_app() -> FastAPI:
             )
         return response
 
-    # Registered last so CORSMiddleware is outermost — even 413/400 middleware responses carry CORS headers.
+    # Registered last so CORSMiddleware is outermost — even 500/413/400 middleware responses carry CORS headers.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "X-TV-Poll-Secret"],
         expose_headers=["Retry-After"],
         max_age=600,
     )

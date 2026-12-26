@@ -16,7 +16,7 @@ interface SidebarNavProps {
   activeMood: string;
   activePlatform: string;
   activeLang: "all" | "te" | "hi" | "en";
-  activeDestination: "home" | "search" | "list" | "profile";
+  activeDestination: "home" | "search" | "similar" | "list" | "profile";
   menu: MenuItem[];
   searchQuery: string;
   searchResult: SmartSearchResult;
@@ -29,7 +29,7 @@ interface SidebarNavProps {
   onSearchChange: (q: string) => void;
   onSelectSearchMovie: (movie: Movie, source: "search_direct" | "search_nearby", pos: number) => void;
   onVoiceSearch: () => void;
-  onNavigate: (destination: "home" | "search" | "list" | "profile") => void;
+  onNavigate: (destination: "home" | "search" | "similar" | "list" | "profile") => void;
   onOpenPairPhone: () => void;
   onOpenPlus: () => void;
   onToggleEasyMode: () => void;
@@ -45,7 +45,7 @@ const LANGS: Array<{ key: "all" | "te" | "hi" | "en"; label: string }> = [
   { key: "all", label: "All" },
 ];
 
-function NavIcon({ kind, active }: { kind: "home" | "search" | "list" | "profile"; active: boolean }) {
+function NavIcon({ kind, active }: { kind: "home" | "search" | "similar" | "list" | "profile"; active: boolean }) {
   const cls = `h-5 w-5 shrink-0 ${active ? "text-[#E50914]" : "text-[#B3B3B3]"}`;
   switch (kind) {
     case "home":
@@ -64,6 +64,18 @@ function NavIcon({ kind, active }: { kind: "home" | "search" | "list" | "profile
         <svg viewBox="0 0 20 20" fill="none" className={cls} aria-hidden="true">
           <circle cx="9" cy="9" r="5.3" stroke="currentColor" strokeWidth={active ? "2.1" : "1.7"} />
           <path d="m13.2 13.2 3.3 3.3" stroke="currentColor" strokeWidth={active ? "2.1" : "1.7"} strokeLinecap="round" />
+        </svg>
+      );
+    case "similar":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="m10 2.5 1.8 4.4 4.7.4-3.6 3.1 1.1 4.6L10 12.6 6 15l1.1-4.6L3.5 7.3l4.7-.4L10 2.5Z"
+            stroke="currentColor"
+            strokeWidth={active ? "1.9" : "1.6"}
+            strokeLinejoin="round"
+            fill={active ? "currentColor" : "none"}
+          />
         </svg>
       );
     case "list":
@@ -127,9 +139,10 @@ export function SidebarNav({
 
   const isExpanded = isTv || pinnedExpanded || hoverExpanded || focusExpanded;
 
-  const navItems: Array<{ key: "home" | "search" | "list" | "profile"; label: string }> = [
+  const navItems: Array<{ key: "home" | "search" | "similar" | "list" | "profile"; label: string }> = [
     { key: "home", label: "Home" },
     { key: "search", label: "Search" },
+    { key: "similar", label: "Similar" },
     { key: "list", label: "My List" },
     { key: "profile", label: "Profile" },
   ];
@@ -178,12 +191,12 @@ export function SidebarNav({
           >
             <img
               src={withBasePath("/logo.svg")}
-              alt="Home Theatre AI"
+              alt="CineQ"
               className="h-9 w-9 shrink-0 rounded-[10px]"
             />
             {isExpanded && (
-              <span className="truncate text-[16px] font-bold tracking-[-0.02em] text-white">
-                Home Theatre
+              <span className="ht-brand-wordmark truncate text-[22px] text-white">
+                Cine<span className="text-[#E50914]">Q</span>
               </span>
             )}
           </button>

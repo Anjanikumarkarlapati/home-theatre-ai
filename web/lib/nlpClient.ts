@@ -2,11 +2,13 @@ import { getWebApiUrl, isCrossOriginWebApi } from "./apiClient";
 import type {
   ConversationTurn,
   NlgMovieContext,
+  NlgUserSignals,
   NluApiResponse,
   NluConstraints,
   TranscribeApiResponse,
   TtsApiResponse,
 } from "./nlpTypes";
+import { filterOutDislikedMovies, humanizeStreamingReply } from "./nlg";
 import type { SmartSearchResult } from "./smartSearch";
 import { assessIndianOttAvailability } from "./outlierDetector";
 
@@ -130,9 +132,19 @@ export async function parseQueryNluViaApi(
 
 export function buildNlgMovieContexts(
   searchResult: SmartSearchResult,
-  preferredPlatform = "ALL"
+  preferredPlatform = "ALL",
+  userSignals?: NlgUserSignals | null
 ): { matches: NlgMovieContext[]; nearbyMatches: NlgMovieContext[] } {
-  const matches: NlgMovieContext[] = searchResult.directMatches.slice(0, 6).map((hit) => {
+  const safeDirect = filterOutDislikedMovies(
+    searchResult.directMatches.map((hit) => ({ id: hit.movie.id, title: hit.movie.title, hit })),
+    userSignals
+  ).map((x) => x.hit);
+  const safeNearby = filterOutDislikedMovies(
+    searchResult.nearbyMovies.map((near) => ({ id: near.movie.id, title: near.movie.title, near })),
+    userSignals
+  ).map((x) => x.near);
+
+  const matches: NlgMovieContext[] = safeDirect.slice(0, 6).map((hit) => {
     const ott = assessIndianOttAvailability(hit.movie, preferredPlatform);
     return {
       id: hit.movie.id,
@@ -157,7 +169,7 @@ export function buildNlgMovieContexts(
     };
   });
 
-  const nearbyMatches: NlgMovieContext[] = searchResult.nearbyMovies.slice(0, 4).map((near) => {
+  const nearbyMatches: NlgMovieContext[] = safeNearby.slice(0, 4).map((near) => {
     const ott = assessIndianOttAvailability(near.movie, preferredPlatform);
     return {
       id: near.movie.id,
@@ -191,6 +203,8 @@ export async function streamNlgReplyViaApi(
     nlu: NluConstraints | null;
     matches: NlgMovieContext[];
     nearbyMatches: NlgMovieContext[];
+    userSignals?: NlgUserSignals | null;
+    turnCount?: number;
   },
   callbacks: {
     onDelta: (chunk: string) => void;
@@ -198,6 +212,8 @@ export async function streamNlgReplyViaApi(
   },
   signal?: AbortSignal
 ): Promise<string> {
+  const safeMatches = filterOutDislikedMovies(params.matches, params.userSignals);
+  const safeNearby = filterOutDislikedMovies(params.nearbyMatches, params.userSignals);
   const res = await fetch(apiUrl("/api/nlp/nlg/"), {
     method: "POST",
     ...corsFetchInit(),
@@ -205,8 +221,9 @@ export async function streamNlgReplyViaApi(
     body: JSON.stringify({
       query: params.query,
       nlu: params.nlu,
-      matches: params.matches,
-      nearbyMatches: params.nearbyMatches,
+      matches: safeMatches,
+      nearbyMatches: safeNearby,
+      userSignals: params.userSignals ?? null,
       stream: true,
     }),
     signal,
@@ -268,7 +285,14 @@ export async function streamNlgReplyViaApi(
     }
   }
 
-  return fullText.trim();
+  return humanizeStreamingReply(fullText, {
+    query: params.query,
+    nlu: params.nlu,
+    matches: safeMatches,
+    nearbyMatches: safeNearby,
+    userSignals: params.userSignals,
+    turnCount: params.turnCount,
+  });
 }
 
 export async function synthesizeSpeechViaApi(

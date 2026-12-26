@@ -428,9 +428,20 @@ export function PairPhoneModal({
                   }}
                   className="min-h-[44px] w-full rounded-xl border border-[#46D369]/40 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#46D369]"
                 >
-                  Use Android TV Remote Mic
+                  Use Built-in TV Mic
                 </button>
               )}
+
+              <div className="mt-3 rounded-xl border border-white/10 bg-[#141414] p-3 text-left text-[11px] leading-relaxed text-[#B3B3B3]">
+                <p className="font-semibold text-white">
+                  Recommended Phone Mic App: <span className="text-[#F5C518]">Google TV</span> (or CineQ QR Mic above)
+                </p>
+                <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                  <li>Keep your phone and TV on the same Wi-Fi network.</li>
+                  <li>For full CineQ AI mood NLU, scan the QR above and speak naturally (e.g. &ldquo;Feel-good Telugu comedy under 2 hours on Prime&rdquo;).</li>
+                  <li>For system-wide TV typing/mic, open the official Google TV app → tap TV Remote → enter the TV code → tap Mic inside CineQ Search.</li>
+                </ol>
+              </div>
             </div>
           </>
         )}

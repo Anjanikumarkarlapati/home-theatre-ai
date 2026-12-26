@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/cors";
 import {
   attachGoogleBridgeCookie,
+  checkExpectedEmailGuard,
   clearGoogleBridgeCookie,
   issueGoogleBridgeToken,
   resolveRequestGoogleIdentity,
@@ -15,15 +16,10 @@ import {
   ensureGoogleProfileRow,
   type VerifiedGoogleIdentity,
 } from "@/lib/server/profileStateService";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
+import { enforceDistributedRateLimit } from "@/lib/server/distributedStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const bridgeRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 60,
-});
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
@@ -39,7 +35,7 @@ async function handleSessionRequest(request: NextRequest) {
   if (!isAllowedOrigin(request)) {
     return rejectDisallowedOrigin(request);
   }
-  const rate = bridgeRateLimiter.check(getClientIp(request.headers));
+  const rate = await enforceDistributedRateLimit(request.headers, "google_session", 60, 60_000);
   if (!rate.allowed) {
     return applyCorsHeaders(
       request,
@@ -60,6 +56,17 @@ async function handleSessionRequest(request: NextRequest) {
   const resolved = await resolveRequestGoogleIdentity(request, {
     requireCsrfForCookie: true,
   });
+  if (resolved) {
+    const emailGuard = checkExpectedEmailGuard(request, resolved.identity.email);
+    if (!emailGuard.ok) {
+      const res = NextResponse.json(
+        { authenticated: false, code: "IDENTITY_MISMATCH", error: "Account session mismatch." },
+        { status: 409, headers: SECURITY_HEADERS }
+      );
+      clearGoogleBridgeCookie(res);
+      return applyCorsHeaders(request, res, { credentials: true });
+    }
+  }
   if (!resolved) {
     if (request.method === "GET") {
       return applyCorsHeaders(
@@ -97,9 +104,29 @@ async function handleSessionRequest(request: NextRequest) {
       }
     })();
     const bridgeToken = await issueGoogleBridgeToken(enrichedIdentity);
+    if (!bridgeToken) {
+      return applyCorsHeaders(
+        request,
+        NextResponse.json(
+          { authenticated: false, error: "Session bridge secret not configured." },
+          { status: 500, headers: SECURITY_HEADERS }
+        ),
+        { credentials: true }
+      );
+    }
     const shortBridgeToken = isCrossOriginReq
       ? await issueGoogleBridgeToken(enrichedIdentity, 900)
       : null;
+    if (isCrossOriginReq && !shortBridgeToken) {
+      return applyCorsHeaders(
+        request,
+        NextResponse.json(
+          { authenticated: false, error: "Session bridge secret not configured." },
+          { status: 500, headers: SECURITY_HEADERS }
+        ),
+        { credentials: true }
+      );
+    }
     const res = NextResponse.json(
       {
         authenticated: true,
@@ -114,18 +141,17 @@ async function handleSessionRequest(request: NextRequest) {
       },
       { status: 200, headers: SECURITY_HEADERS }
     );
-    if (bridgeToken) {
-      attachGoogleBridgeCookie(res, bridgeToken);
-    }
+    attachGoogleBridgeCookie(res, bridgeToken);
     return applyCorsHeaders(request, res, { credentials: true });
   } catch (err) {
-    const status =
+    const rawStatus =
       typeof err === "object" &&
       err !== null &&
       "status" in err &&
       typeof (err as { status?: unknown }).status === "number"
         ? (err as { status: number }).status
         : 500;
+    const status = rawStatus >= 400 && rawStatus <= 599 ? Math.floor(rawStatus) : 500;
     return applyCorsHeaders(
       request,
       NextResponse.json(

@@ -5,6 +5,7 @@ import {
   applyCorsHeaders,
   handleCorsPreflight,
 } from "@/lib/server/cors";
+import { nimChatCompletion } from "@/lib/server/nimServer";
 import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
@@ -121,25 +122,43 @@ export async function POST(request: NextRequest) {
       `Nearby catalog matches: ${JSON.stringify(nearbyMatches)}`;
 
     if (!wantStream) {
-      const interaction = await withGeminiKeyFailover("interactive", (ai) =>
-        ai.interactions.create({
-          model: GEMINI_TEXT_MODEL,
-          system_instruction: NLG_SYSTEM_INSTRUCTION,
-          input: prompt,
-          generation_config: {
-            thinking_level: "minimal",
-          },
-          store: false,
-        })
-      );
-      return applyCorsHeaders(
-        request,
-        NextResponse.json({
-          reply: (interaction.output_text ?? "").trim(),
-          latencyMs: Date.now() - startedAt,
-          model: GEMINI_TEXT_MODEL,
-        })
-      );
+      let replyText = "";
+      let usedModel = GEMINI_TEXT_MODEL;
+      let tier: "gemini" | "nim" = "gemini";
+      try {
+        const interaction = await withGeminiKeyFailover("interactive", (ai) =>
+          ai.interactions.create({
+            model: GEMINI_TEXT_MODEL,
+            system_instruction: NLG_SYSTEM_INSTRUCTION,
+            input: prompt,
+            generation_config: {
+              thinking_level: "minimal",
+            },
+            store: false,
+          })
+        );
+        replyText = (interaction.output_text ?? "").trim();
+      } catch (gemErr) {
+        const nimRes = await nimChatCompletion({
+          system: NLG_SYSTEM_INSTRUCTION,
+          user: prompt,
+          maxTokens: 220,
+        });
+        if (!nimRes.ok || !nimRes.text.trim()) {
+          throw gemErr;
+        }
+        replyText = nimRes.text.trim();
+        usedModel = nimRes.model;
+        tier = "nim";
+      }
+      const res = NextResponse.json({
+        reply: replyText,
+        latencyMs: Date.now() - startedAt,
+        model: usedModel,
+        tier,
+      });
+      res.headers.set("X-CineQ-LLM-Tier", tier);
+      return applyCorsHeaders(request, res);
     }
 
     const stream = await withGeminiKeyFailover("interactive", (ai) =>
@@ -189,6 +208,7 @@ export async function POST(request: NextRequest) {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",
+          "X-CineQ-LLM-Tier": "gemini",
         },
       })
     );

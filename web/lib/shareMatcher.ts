@@ -421,19 +421,61 @@ export function extractCandidateTextFromShare(
  * Word-boundary safe match to avoid false positives on short titles like "RRR", "KA", "24", "MAD".
  */
 function hasWordBoundaryPhrase(haystack: string, needle: string): boolean {
-  if (!needle) return false;
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, "i");
-  return re.test(haystack);
+  if (!needle || !haystack) return false;
+  const nLen = needle.length;
+  const hLen = haystack.length;
+  let start = 0;
+  while (start <= hLen - nLen) {
+    const idx = haystack.indexOf(needle, start);
+    if (idx === -1) return false;
+    const beforeOk = idx === 0 || haystack.charCodeAt(idx - 1) <= 32;
+    const afterIdx = idx + nLen;
+    const afterOk = afterIdx === hLen || haystack.charCodeAt(afterIdx) <= 32;
+    if (beforeOk && afterOk) return true;
+    start = idx + 1;
+  }
+  return false;
 }
 
-interface MovieTitleVariant {
+interface PrecomputedMovieVariant {
   raw: string;
   norm: string;
+  titleTokens: string[];
+  titleTokenPhonetics: string[];
+  isGeneric: boolean;
+  titleSeq: number;
+  phoneticTitle: string;
+  singleTokenTitle: boolean;
+  singleToken: string;
 }
 
-function getMovieTitleVariants(movie: Movie): MovieTitleVariant[] {
-  const out: MovieTitleVariant[] = [];
+interface PrecomputedMovieMeta {
+  variants: PrecomputedMovieVariant[];
+  peopleTokens: string[];
+  minTitleTokens: number;
+  movieNorm: string;
+  isMovieGeneric: boolean;
+}
+
+interface PreparedHypothesis {
+  hyp: ShareTitleHypothesis;
+  zoneNorm: string;
+  zoneTokens: string[];
+  zoneTokenSet: Set<string>;
+  zoneSeq: number;
+  phoneticZone: string;
+  zonePhoneticTokens: string[];
+  zonePhoneticSet: Set<string>;
+  phoneticMatchMemo: Map<string, boolean>;
+}
+
+const movieMetaCache = new WeakMap<Movie, PrecomputedMovieMeta>();
+
+function getMovieMeta(movie: Movie): PrecomputedMovieMeta {
+  const cached = movieMetaCache.get(movie);
+  if (cached) return cached;
+
+  const variants: PrecomputedMovieVariant[] = [];
   const seen = new Set<string>();
   for (const raw of [movie.title, movie.original_title]) {
     const s = String(raw || "").trim();
@@ -441,15 +483,46 @@ function getMovieTitleVariants(movie: Movie): MovieTitleVariant[] {
     const norm = normalizeShareTitle(s);
     if (!norm || seen.has(norm)) continue;
     seen.add(norm);
-    out.push({ raw: s, norm });
+    const titleTokens = tokenizeShareTitle(norm);
+    if (titleTokens.length === 0) continue;
+    variants.push({
+      raw: s,
+      norm,
+      titleTokens,
+      titleTokenPhonetics: titleTokens.map((tt) => phoneticCollapse(tt)),
+      isGeneric: isGenericCollisionTitle(norm),
+      titleSeq: sequelNumber(s),
+      phoneticTitle: phoneticCollapse(norm),
+      singleTokenTitle: titleTokens.length === 1,
+      singleToken: titleTokens[0],
+    });
   }
-  return out;
+
+  const peopleBlob = normalizeShareTitle(`${movie.director || ""} ${movie.cast || ""}`);
+  const peopleTokens = peopleBlob
+    ? peopleBlob.split(" ").filter((t) => t.length >= 4)
+    : [];
+
+  let minTitleTokens = 99;
+  for (const v of variants) {
+    if (v.titleTokens.length > 0 && v.titleTokens.length < minTitleTokens) {
+      minTitleTokens = v.titleTokens.length;
+    }
+  }
+
+  const movieNorm = normalizeShareTitle(movie.title);
+  const meta: PrecomputedMovieMeta = {
+    variants,
+    peopleTokens,
+    minTitleTokens,
+    movieNorm,
+    isMovieGeneric: isGenericCollisionTitle(movieNorm),
+  };
+  movieMetaCache.set(movie, meta);
+  return meta;
 }
 
-function hasPeopleCorroboration(movie: Movie, fullClueTokens: string[]): boolean {
-  const peopleBlob = normalizeShareTitle(`${movie.director || ""} ${movie.cast || ""}`);
-  if (!peopleBlob) return false;
-  const peopleTokens = peopleBlob.split(" ").filter((t) => t.length >= 4);
+function hasPeopleCorroboration(peopleTokens: string[], fullClueTokens: string[]): boolean {
   if (peopleTokens.length === 0) return false;
   return fullClueTokens.some(
     (qt) =>
@@ -491,9 +564,32 @@ function computeScoreStats(candidates: ShareMatchCandidate[]): ShareScoreStats {
   };
 }
 
+function hasPhoneticMatchInZone(prep: PreparedHypothesis, tt: string, ttPhon: string): boolean {
+  const cached = prep.phoneticMatchMemo.get(tt);
+  if (cached !== undefined) return cached;
+  let matched = false;
+  if (ttPhon.length >= 4 && prep.zonePhoneticSet.has(ttPhon)) {
+    matched = true;
+  } else if (ttPhon.length >= 5) {
+    const tLen = ttPhon.length;
+    for (let i = 0; i < prep.zoneTokens.length; i += 1) {
+      const qPhon = prep.zonePhoneticTokens[i];
+      if (qPhon.length >= 5 && Math.abs(qPhon.length - tLen) <= 2) {
+        if (tokensPhoneticallyClose(prep.zoneTokens[i], tt)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+  }
+  prep.phoneticMatchMemo.set(tt, matched);
+  return matched;
+}
+
 function scoreHypothesisAgainstMovie(
   movie: Movie,
-  hyp: ShareTitleHypothesis,
+  meta: PrecomputedMovieMeta,
+  prep: PreparedHypothesis,
   ctx: {
     hasMovieContext: boolean;
     fullClueTokens: string[];
@@ -501,25 +597,21 @@ function scoreHypothesisAgainstMovie(
     tmdbHints: Array<Partial<CanonicalTmdbMatch> & { tmdbId?: number; title: string; year?: string }>;
   }
 ): { confidence: number; reason: string } | null {
-  const zoneNorm = normalizeShareTitle(hyp.zone);
-  if (!zoneNorm || zoneNorm.length < 2) return null;
-  const zoneTokens = tokenizeShareTitle(hyp.zone);
-  if (zoneTokens.length === 0) return null;
-  const zoneSeq = sequelNumber(hyp.zone);
-  const phoneticZone = phoneticCollapse(zoneNorm);
+  const { hyp, zoneNorm, zoneTokens, zoneTokenSet, zoneSeq, phoneticZone, zonePhoneticTokens } = prep;
   const fullClueTokens = ctx.fullClueTokens;
 
   let best: { confidence: number; reason: string } | null = null;
 
-  for (const variant of getMovieTitleVariants(movie)) {
-    const normTitle = variant.norm;
-    const titleTokens = tokenizeShareTitle(normTitle);
-    if (titleTokens.length === 0) continue;
-    const isGeneric = isGenericCollisionTitle(normTitle);
-    const titleSeq = sequelNumber(variant.raw);
-    const phoneticTitle = phoneticCollapse(normTitle);
-    const singleTokenTitle = titleTokens.length === 1;
-    const singleToken = titleTokens[0];
+  for (const variant of meta.variants) {
+    const {
+      norm: normTitle,
+      titleTokens,
+      isGeneric,
+      titleSeq,
+      phoneticTitle,
+      singleTokenTitle,
+      singleToken,
+    } = variant;
 
     let raw = 0;
     let reason = "";
@@ -563,7 +655,7 @@ function scoreHypothesisAgainstMovie(
     // 3. Phonetic / transliteration full-phrase match
     else if (phoneticTitle.length >= 5) {
       const phoneticIdx = singleTokenTitle
-        ? zoneTokens.findIndex((qt) => phoneticCollapse(qt) === phoneticTitle)
+        ? zonePhoneticTokens.indexOf(phoneticTitle)
         : -1;
       const matchedPhoneticToken = phoneticIdx >= 0 ? zoneTokens[phoneticIdx] : "";
       const singlePhoneticPhraseAllowed = singleTokenTitle
@@ -591,10 +683,11 @@ function scoreHypothesisAgainstMovie(
     if (raw === 0) {
       let exactMatched = 0;
       let phoneticMatched = 0;
-      for (const tt of titleTokens) {
-        if (zoneTokens.includes(tt)) {
+      for (let ti = 0; ti < titleTokens.length; ti += 1) {
+        const tt = titleTokens[ti];
+        if (zoneTokenSet.has(tt)) {
           exactMatched += 1;
-        } else if (zoneTokens.some((qt) => tokensPhoneticallyClose(qt, tt))) {
+        } else if (hasPhoneticMatchInZone(prep, tt, variant.titleTokenPhonetics[ti])) {
           phoneticMatched += 1;
         }
       }
@@ -705,7 +798,7 @@ function scoreHypothesisAgainstMovie(
   }
 
   // Cast/director corroboration (never enough on its own; title score must already exist)
-  if (hasPeopleCorroboration(movie, fullClueTokens) && conf >= 0.45) {
+  if (hasPeopleCorroboration(meta.peopleTokens, fullClueTokens) && conf >= 0.45) {
     conf = Math.min(0.97, conf + 0.05);
     reason += " · cast/director match";
   }
@@ -719,7 +812,7 @@ function scoreHypothesisAgainstMovie(
       ? String(hint.year)
       : String(hint.releaseDate || hint.release_date || "").slice(0, 4);
     const sameId = Number.isFinite(hintId) && hintId > 0 && hintId === movie.id;
-    const sameTitle = normalizeShareTitle(hint.title) === normalizeShareTitle(movie.title);
+    const sameTitle = normalizeShareTitle(hint.title) === meta.movieNorm;
     const yearCompatible = !hintYear || !movie.year || hintYear === String(movie.year);
     if (sameId || (sameTitle && yearCompatible)) {
       tmdbVerified = true;
@@ -731,13 +824,13 @@ function scoreHypothesisAgainstMovie(
   }
 
   // Generic single-word collision guard (unless exact standalone hint / TMDB verified)
-  const movieNorm = normalizeShareTitle(movie.title);
-  const generic = isGenericCollisionTitle(movieNorm);
+  const movieNorm = meta.movieNorm;
+  const generic = meta.isMovieGeneric;
   if (generic && !tmdbVerified) {
     const yearCorroborates = Boolean(
       ctx.targetYear && movie.year && String(movie.year) === ctx.targetYear
     );
-    const people = hasPeopleCorroboration(movie, fullClueTokens);
+    const people = hasPeopleCorroboration(meta.peopleTokens, fullClueTokens);
     const exactStandaloneHint = hyp.cleanTitleOnly && zoneNorm === movieNorm;
     if (!exactStandaloneHint && !yearCorroborates && !people) {
       conf = Math.min(conf, 0.68);
@@ -745,14 +838,14 @@ function scoreHypothesisAgainstMovie(
   }
 
   // Short-form Reel safety cap: no silent auto-add for single-word titles without corroboration
-  const minTitleTokens = Math.min(...getMovieTitleVariants(movie).map((v) => tokenizeShareTitle(v.norm).length || 99));
+  const minTitleTokens = meta.minTitleTokens;
   if (
     minTitleTokens === 1 &&
     !tmdbVerified &&
     conf >= AUTO_ADD_THRESHOLD &&
     !(hyp.cleanTitleOnly && zoneNorm === movieNorm) &&
     !(ctx.targetYear && movie.year && String(movie.year) === ctx.targetYear) &&
-    !hasPeopleCorroboration(movie, fullClueTokens) &&
+    !hasPeopleCorroboration(meta.peopleTokens, fullClueTokens) &&
     !ctx.hasMovieContext
   ) {
     conf = Math.min(conf, 0.74);
@@ -856,21 +949,44 @@ export function matchSharePayloadToCatalog(
     [payload.clueText, effectiveOverride, ...hintTitles].filter(Boolean).join(" ")
   );
 
+  const preparedHypotheses: PreparedHypothesis[] = [];
+  for (const hyp of hypotheses) {
+    const zoneNorm = normalizeShareTitle(hyp.zone);
+    if (!zoneNorm || zoneNorm.length < 2) continue;
+    const zoneTokens = tokenizeShareTitle(hyp.zone);
+    if (zoneTokens.length === 0) continue;
+    const zonePhoneticTokens = zoneTokens.map((qt) => phoneticCollapse(qt));
+    preparedHypotheses.push({
+      hyp,
+      zoneNorm,
+      zoneTokens,
+      zoneTokenSet: new Set(zoneTokens),
+      zoneSeq: sequelNumber(hyp.zone),
+      phoneticZone: phoneticCollapse(zoneNorm),
+      zonePhoneticTokens,
+      zonePhoneticSet: new Set(zonePhoneticTokens),
+      phoneticMatchMemo: new Map<string, boolean>(),
+    });
+  }
+
+  const scoreCtx = {
+    hasMovieContext,
+    fullClueTokens,
+    targetYear,
+    tmdbHints,
+  };
+
   const bestByMovie = new Map<number, ShareMatchCandidate>();
   for (const mv of catalog) {
+    const meta = getMovieMeta(mv);
     const outcomes: Array<{
       outcome: { confidence: number; reason: string };
       source: ShareTitleHypothesis["source"];
     }> = [];
-    for (const hyp of hypotheses) {
-      const outcome = scoreHypothesisAgainstMovie(mv, hyp, {
-        hasMovieContext,
-        fullClueTokens,
-        targetYear,
-        tmdbHints,
-      });
+    for (const prep of preparedHypotheses) {
+      const outcome = scoreHypothesisAgainstMovie(mv, meta, prep, scoreCtx);
       if (outcome) {
-        outcomes.push({ outcome, source: hyp.source });
+        outcomes.push({ outcome, source: prep.hyp.source });
       }
     }
     if (outcomes.length === 0) continue;
@@ -1550,7 +1666,7 @@ export async function resolveShareViaPipeline(
     !externalMovie &&
     hasClues &&
     finalRes.tier !== "rejected_non_movie" &&
-    finalRes.bestConfidence < 0.96 &&
+    finalRes.bestConfidence < 0.95 &&
     (finalRes.candidates.length > 0 ||
       Boolean(params.fallbackCandidates && (noteText || validated.clueText || finalRes.extractedQuery)));
 

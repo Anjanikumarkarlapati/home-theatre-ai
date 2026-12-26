@@ -19,6 +19,7 @@ REMOTE_TOKEN_TYP = "rmt+jwt"
 ALLOWED_ALGORITHMS = ("HS256",)
 NEON_JWKS_ALGORITHMS = ("RS256", "ES256", "EdDSA")
 JWT_LEEWAY_SECONDS = 10
+_MAX_JWT_LEN = 8192
 
 _PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _PAIRING_LENGTH = 6
@@ -68,6 +69,8 @@ def mint_access_token(
         raise ValueError("profile_id must be a non-empty string.")
     if isinstance(token_version, bool) or int(token_version) < 1:
         raise ValueError("token_version must be a positive integer.")
+    if not isinstance(cfg.jwt_secret, str) or len(cfg.jwt_secret.encode("utf-8")) < 32:
+        raise ValueError("jwt_secret must be at least 32 bytes.")
 
     now = datetime.now(timezone.utc)
     if ttl_seconds is None:
@@ -136,6 +139,8 @@ def decode_access_token(
     cfg = settings or get_settings()
     if not isinstance(token, str) or not token.strip():
         raise JWTAuthError("Empty JWT token.")
+    if len(token) > _MAX_JWT_LEN:
+        raise JWTAuthError("JWT token exceeds maximum allowed length.")
 
     try:
         unverified_header = jwt.get_unverified_header(token)
@@ -242,6 +247,8 @@ def verify_neon_auth_jwt(
     cfg = settings or get_settings()
     if not isinstance(token, str) or not token.strip():
         raise JWTAuthError("Missing Neon Auth token.")
+    if len(token) > _MAX_JWT_LEN:
+        raise JWTAuthError("Neon Auth token exceeds maximum allowed length.")
     if signing_key is None and not cfg.neon_auth_jwks_url:
         raise JWTAuthError("Neon Auth JWKS URL is not configured on the server.")
 
@@ -287,7 +294,12 @@ def verify_neon_auth_jwt(
         raise JWTAuthError("Invalid subject claim in Neon Auth token.")
 
     email_raw = payload.get("email")
-    email = str(email_raw).strip().lower()[:160] if isinstance(email_raw, str) and email_raw.strip() else ""
+    if isinstance(email_raw, str) and email_raw.strip():
+        email = email_raw.strip().lower()
+        if len(email) > 254:
+            raise JWTAuthError("Neon Auth email address exceeds maximum length.")
+    else:
+        email = ""
     if email and payload.get("email_verified") is not True:
         raise JWTAuthError("Neon Auth email address is not verified.")
     name_raw = payload.get("name")

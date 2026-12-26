@@ -14,7 +14,7 @@ import hashlib
 import hmac
 import secrets
 
-DEFAULT_ITERATIONS = 100_000
+DEFAULT_ITERATIONS = 600_000
 _LEGACY_PREFIX = "pbkdf2_sha256"
 _SALT_BYTES = 16
 _MAX_PASSWORD_LEN = 128
@@ -24,7 +24,12 @@ try:
     from pwdlib import PasswordHash
     from pwdlib.hashers.argon2 import Argon2Hasher
 
-    _ARGON2_HASHER: PasswordHash | None = PasswordHash((Argon2Hasher(),))
+    # OWASP Password Storage Cheat Sheet minimum recommendations for Argon2id
+    try:
+        _argon2_impl = Argon2Hasher(time_cost=3, memory_cost=65536, parallelism=4)
+    except TypeError:
+        _argon2_impl = Argon2Hasher()
+    _ARGON2_HASHER: PasswordHash | None = PasswordHash((_argon2_impl,))
 except ImportError:
     _ARGON2_HASHER = None
 

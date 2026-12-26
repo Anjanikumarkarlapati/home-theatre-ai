@@ -11,6 +11,9 @@ interface MovieRailProps {
   railId: string;
   title: string;
   subtitle?: string;
+  accentColor?: string;
+  initialVisibleCount?: number;
+  onViewAll?: () => void;
   movies: Movie[];
   variant?: MovieCardVariant;
   numbered?: boolean;
@@ -34,6 +37,9 @@ export function MovieRail({
   railId,
   title,
   subtitle,
+  accentColor,
+  initialVisibleCount = 8,
+  onViewAll,
   movies,
   variant = "poster",
   numbered = false,
@@ -66,32 +72,50 @@ export function MovieRail({
     el.scrollBy({ left: dir * Math.max(400, el.clientWidth * 0.8), behavior: "smooth" });
   };
 
-  const visibleMovies = expanded ? movies : movies.slice(0, 20);
+  const visibleMovies = expanded ? movies : movies.slice(0, initialVisibleCount);
+  const canViewAll = movies.length > initialVisibleCount || Boolean(onViewAll && movies.length > 0);
 
   return (
     <section id={id} className="ht-rail-cv mt-9 sm:mt-11 lg:mt-13">
       <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="ht-section-title truncate font-semibold text-white">
-            {title}
-          </h2>
-          {subtitle && (
-            <p className="ht-tabular mt-1 truncate text-xs text-[#8C8C8C] sm:text-[13px]">
-              {subtitle}
-            </p>
+        <div className="min-w-0 flex items-start gap-2.5">
+          {accentColor && (
+            <span
+              aria-hidden="true"
+              className="mt-1 h-5 w-1 shrink-0 rounded-full"
+              style={{ backgroundColor: accentColor }}
+            />
           )}
+          <div className="min-w-0">
+            <h2 className="ht-section-title truncate font-semibold text-white">
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="ht-tabular mt-1 truncate text-xs text-[#8C8C8C] sm:text-[13px]">
+                {subtitle}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
           {headerAccessory}
 
-          {movies.length > 20 && (
+          {canViewAll && (
             <button
               type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="min-h-[40px] rounded-xl px-3 text-xs font-semibold text-[#B3B3B3] transition-colors hover:bg-[#181818] hover:text-white pointer-fine:min-h-[34px]"
+              data-view-all-rail={railId}
+              onClick={() => (onViewAll ? onViewAll() : setExpanded((v) => !v))}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/30 hover:bg-white/[0.12] pointer-fine:min-h-[34px]"
             >
-              {expanded ? "Collapse" : `See All (${movies.length})`}
+              {accentColor && (
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: accentColor }}
+                />
+              )}
+              <span>{expanded && !onViewAll ? "Show Less" : `View All (${movies.length})`}</span>
             </button>
           )}
 
@@ -180,6 +204,27 @@ export function MovieRail({
               onFocusEnd={onFocusEnd}
             />
           ))}
+          {!expanded && canViewAll && movies.length > initialVisibleCount && (
+            <button
+              type="button"
+              onClick={() => (onViewAll ? onViewAll() : setExpanded(true))}
+              aria-label={`View all ${movies.length} movies in ${title}`}
+              className="flex shrink-0 snap-start flex-col items-center justify-center rounded-[14px] border border-dashed border-white/20 bg-white/[0.03] px-5 text-center transition-colors hover:border-white/40 hover:bg-white/[0.08]"
+              style={{
+                width: isLandscape ? "200px" : "148px",
+                minHeight: isLandscape ? "140px" : "210px",
+              }}
+            >
+              <span
+                className="mb-2 flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold text-black"
+                style={{ backgroundColor: accentColor || "#F5C518" }}
+              >
+                →
+              </span>
+              <span className="text-sm font-semibold text-white">View All</span>
+              <span className="mt-0.5 text-xs text-[#B3B3B3]">{movies.length} titles</span>
+            </button>
+          )}
         </div>
       )}
     </section>

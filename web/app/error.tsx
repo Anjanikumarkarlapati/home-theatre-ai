@@ -13,7 +13,7 @@ export default function GlobalError({
     <main className="ht-gate-canvas flex min-h-screen flex-col items-center justify-center px-6 text-center text-[#FFFFFF]">
       <h1 className="text-3xl font-bold tracking-tight">Something went wrong</h1>
       <p className="mt-3 max-w-md text-[15px] leading-relaxed text-[#B3B3B3]">
-        {error?.message || "Home Theatre AI encountered an unexpected error."}
+        {error?.message || "CineQ encountered an unexpected error."}
       </p>
       <button
         type="button"

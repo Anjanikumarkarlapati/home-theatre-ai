@@ -5,11 +5,19 @@ import {
   isAllowedOrigin,
   rejectDisallowedOrigin,
 } from "@/lib/server/cors";
-import { createRateLimiter, getClientIp } from "@/lib/server/rateLimit";
+import { enforceDistributedRateLimit } from "@/lib/server/distributedStore";
 import {
   attachGoogleBridgeCookie,
+  attachLocalSessionCookie,
+  checkExpectedEmailGuard,
+  checkExpectedLocalUserGuard,
+  clearGoogleBridgeCookie,
+  clearLocalSessionCookie,
   issueGoogleBridgeToken,
+  issueLocalSessionToken,
   resolveRequestGoogleIdentity,
+  resolveRequestLocalIdentity,
+  shouldRenewBridgeCookie,
 } from "@/lib/server/googleSessionBridge";
 import {
   ensureGoogleProfileRow,
@@ -20,11 +28,6 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const stateRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 60,
-});
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
@@ -62,30 +65,69 @@ export async function GET(request: NextRequest) {
   if (!isAllowedOrigin(request)) {
     return rejectDisallowedOrigin(request);
   }
-  const rate = stateRateLimiter.check(getClientIp(request.headers));
+  const rate = await enforceDistributedRateLimit(request.headers, "profile_state", 60, 60_000);
   if (!rate.allowed) {
     return errorResponse(request, 429, "Rate limit reached. Please retry shortly.", {
       "Retry-After": String(rate.retryAfterSec),
     });
   }
 
-  const resolved = await resolveRequestGoogleIdentity(request, {
+  const googleResolved = await resolveRequestGoogleIdentity(request, {
     requireCsrfForCookie: false,
   });
-  if (!resolved) {
-    return errorResponse(request, 401, "Valid Google session token required.");
+  const localResolved = !googleResolved
+    ? await resolveRequestLocalIdentity(request, { requireCsrfForCookie: false })
+    : null;
+  if (!googleResolved && !localResolved) {
+    return errorResponse(request, 401, "Valid session token required.");
+  }
+
+  if (googleResolved) {
+    const emailGuard = checkExpectedEmailGuard(request, googleResolved.identity.email);
+    if (!emailGuard.ok) {
+      const res = NextResponse.json(
+        { error: "Account session mismatch. Please re-authenticate.", code: "IDENTITY_MISMATCH" },
+        { status: 409, headers: SECURITY_HEADERS }
+      );
+      clearGoogleBridgeCookie(res);
+      return applyCorsHeaders(request, res, { credentials: true });
+    }
+  } else if (localResolved) {
+    const userGuard = checkExpectedLocalUserGuard(request, localResolved.identity.username);
+    if (!userGuard.ok) {
+      const res = NextResponse.json(
+        { error: "Local account session mismatch. Please sign in again.", code: "IDENTITY_MISMATCH" },
+        { status: 409, headers: SECURITY_HEADERS }
+      );
+      clearLocalSessionCookie(res);
+      return applyCorsHeaders(request, res, { credentials: true });
+    }
   }
 
   try {
-    const profileId = await ensureGoogleProfileRow(resolved.identity);
+    const profileId = googleResolved
+      ? await ensureGoogleProfileRow(googleResolved.identity)
+      : localResolved!.identity.profileId;
     const state = await readCentralProfileState(profileId);
     const res = NextResponse.json(state, { status: 200, headers: SECURITY_HEADERS });
-    if (resolved.via === "neon_jwt") {
+    if (googleResolved && shouldRenewBridgeCookie(googleResolved.via, googleResolved.remainingSec)) {
       const bridgeToken = await issueGoogleBridgeToken({
-        ...resolved.identity,
-        email: profileId.includes("@") ? profileId : resolved.identity.email,
+        ...googleResolved.identity,
+        email: profileId.includes("@") ? profileId : googleResolved.identity.email,
       });
       if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
+    } else if (
+      localResolved &&
+      shouldRenewBridgeCookie(
+        localResolved.via === "local_cookie" ? "bridge_cookie" : "local_bearer",
+        localResolved.remainingSec
+      )
+    ) {
+      const nextLocal = await issueLocalSessionToken(
+        localResolved.identity.username,
+        localResolved.identity.displayName
+      );
+      if (nextLocal) attachLocalSessionCookie(res, nextLocal);
     }
     return applyCorsHeaders(request, res, { credentials: true });
   } catch (err) {
@@ -105,18 +147,43 @@ export async function PUT(request: NextRequest) {
   if (!isAllowedOrigin(request)) {
     return rejectDisallowedOrigin(request);
   }
-  const rate = stateRateLimiter.check(getClientIp(request.headers));
+  const rate = await enforceDistributedRateLimit(request.headers, "profile_state", 60, 60_000);
   if (!rate.allowed) {
     return errorResponse(request, 429, "Rate limit reached. Please retry shortly.", {
       "Retry-After": String(rate.retryAfterSec),
     });
   }
 
-  const resolved = await resolveRequestGoogleIdentity(request, {
+  const googleResolved = await resolveRequestGoogleIdentity(request, {
     requireCsrfForCookie: true,
   });
-  if (!resolved) {
-    return errorResponse(request, 401, "Valid Google session token required.");
+  const localResolved = !googleResolved
+    ? await resolveRequestLocalIdentity(request, { requireCsrfForCookie: true })
+    : null;
+  if (!googleResolved && !localResolved) {
+    return errorResponse(request, 401, "Valid session token required.");
+  }
+
+  if (googleResolved) {
+    const emailGuard = checkExpectedEmailGuard(request, googleResolved.identity.email);
+    if (!emailGuard.ok) {
+      const res = NextResponse.json(
+        { error: "Account session mismatch. Please re-authenticate.", code: "IDENTITY_MISMATCH" },
+        { status: 409, headers: SECURITY_HEADERS }
+      );
+      clearGoogleBridgeCookie(res);
+      return applyCorsHeaders(request, res, { credentials: true });
+    }
+  } else if (localResolved) {
+    const userGuard = checkExpectedLocalUserGuard(request, localResolved.identity.username);
+    if (!userGuard.ok) {
+      const res = NextResponse.json(
+        { error: "Local account session mismatch. Please sign in again.", code: "IDENTITY_MISMATCH" },
+        { status: 409, headers: SECURITY_HEADERS }
+      );
+      clearLocalSessionCookie(res);
+      return applyCorsHeaders(request, res, { credentials: true });
+    }
   }
 
   let rawBody: unknown;
@@ -131,16 +198,30 @@ export async function PUT(request: NextRequest) {
   }
 
   try {
-    const profileId = await ensureGoogleProfileRow(resolved.identity);
+    const profileId = googleResolved
+      ? await ensureGoogleProfileRow(googleResolved.identity)
+      : localResolved!.identity.profileId;
     const sanitized = sanitizeProfileStatePayload(rawBody);
     const updated = await mergeCentralProfileState(profileId, sanitized);
     const res = NextResponse.json(updated, { status: 200, headers: SECURITY_HEADERS });
-    if (resolved.via === "neon_jwt") {
+    if (googleResolved && shouldRenewBridgeCookie(googleResolved.via, googleResolved.remainingSec)) {
       const bridgeToken = await issueGoogleBridgeToken({
-        ...resolved.identity,
-        email: profileId.includes("@") ? profileId : resolved.identity.email,
+        ...googleResolved.identity,
+        email: profileId.includes("@") ? profileId : googleResolved.identity.email,
       });
       if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
+    } else if (
+      localResolved &&
+      shouldRenewBridgeCookie(
+        localResolved.via === "local_cookie" ? "bridge_cookie" : "local_bearer",
+        localResolved.remainingSec
+      )
+    ) {
+      const nextLocal = await issueLocalSessionToken(
+        localResolved.identity.username,
+        sanitized.displayName || localResolved.identity.displayName
+      );
+      if (nextLocal) attachLocalSessionCookie(res, nextLocal);
     }
     return applyCorsHeaders(request, res, { credentials: true });
   } catch (err) {

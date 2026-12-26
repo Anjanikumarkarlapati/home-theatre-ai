@@ -88,12 +88,33 @@ export async function withLlmAuthAndLimits(
     authenticated = true;
   }
 
-  // 2. Distributed per-IP RPM check (Redis -> Neon -> L1)
+  // 2. Pre-parse Content-Length check BEFORE hitting distributed rate-limit store
+  const contentLength = request.headers.get("content-length");
+  if (contentLength) {
+    const parsedLen = Number(contentLength);
+    if (!Number.isFinite(parsedLen) || parsedLen < 0) {
+      return { ok: false, response: guardErrorResponse(request, 400, "Invalid Content-Length header.") };
+    }
+    if (parsedLen > opts.maxBodyBytes) {
+      return { ok: false, response: guardErrorResponse(request, 413, "Request payload is too large.") };
+    }
+  }
+
+  // 3. Distributed per-IP RPM check + shared daily Guest LLM quota cap concurrently (Redis -> Neon -> L1)
   const clientIp = getClientIp(request.headers);
-  const rpm = await distributedIncrementWindow(
-    `rl:${opts.routeKey}:${clientIp}`,
-    MINUTE_WINDOW_MS
-  );
+  const dailyCap =
+    opts.dailyGuestCap ??
+    (Number(process.env.LLM_DAILY_GUEST_BUDGET) > 0
+      ? Math.floor(Number(process.env.LLM_DAILY_GUEST_BUDGET))
+      : DEFAULT_DAILY_GUEST_CAP);
+
+  const [rpm, daily] = await Promise.all([
+    distributedIncrementWindow(`rl:${opts.routeKey}:${clientIp}`, MINUTE_WINDOW_MS),
+    !authenticated
+      ? distributedIncrementWindow(`guest_daily:${utcDayKey()}`, DAY_WINDOW_MS)
+      : Promise.resolve(null),
+  ]);
+
   if (rpm.count > opts.rpmLimit) {
     const retryAfterSec = Math.max(1, Math.ceil((rpm.resetAtMs - Date.now()) / 1000));
     return {
@@ -107,42 +128,20 @@ export async function withLlmAuthAndLimits(
     };
   }
 
-  // 3. Shared daily Guest LLM quota cap (protects free/paid Gemini + NIM keys)
-  if (!authenticated) {
-    const dailyCap =
-      opts.dailyGuestCap ??
-      (Number(process.env.LLM_DAILY_GUEST_BUDGET) > 0
-        ? Math.floor(Number(process.env.LLM_DAILY_GUEST_BUDGET))
-        : DEFAULT_DAILY_GUEST_CAP);
-    const daily = await distributedIncrementWindow(
-      `guest_daily:${utcDayKey()}`,
-      DAY_WINDOW_MS
-    );
-    if (daily.count > dailyCap) {
-      const retryAfterSec = Math.max(60, Math.ceil((daily.resetAtMs - Date.now()) / 1000));
-      return {
-        ok: false,
-        response: guardErrorResponse(
-          request,
-          429,
-          "Daily Guest AI budget reached. Sign in with Google or try again tomorrow.",
-          { "Retry-After": String(retryAfterSec) }
-        ),
-      };
-    }
+  if (daily && daily.count > dailyCap) {
+    const retryAfterSec = Math.max(60, Math.ceil((daily.resetAtMs - Date.now()) / 1000));
+    return {
+      ok: false,
+      response: guardErrorResponse(
+        request,
+        429,
+        "Daily Guest AI budget reached. Sign in with Google or try again tomorrow.",
+        { "Retry-After": String(retryAfterSec) }
+      ),
+    };
   }
 
-  // 4. Pre-parse body byte cap (Content-Length header AND streamed ArrayBuffer length)
-  const contentLength = request.headers.get("content-length");
-  if (contentLength) {
-    const parsedLen = Number(contentLength);
-    if (!Number.isFinite(parsedLen) || parsedLen < 0) {
-      return { ok: false, response: guardErrorResponse(request, 400, "Invalid Content-Length header.") };
-    }
-    if (parsedLen > opts.maxBodyBytes) {
-      return { ok: false, response: guardErrorResponse(request, 413, "Request payload is too large.") };
-    }
-  }
+  // 4. Streamed ArrayBuffer byte-length verification
 
   let rawBytes: ArrayBuffer;
   try {

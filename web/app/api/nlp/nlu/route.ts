@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   mergeNluConstraints,
@@ -9,6 +10,10 @@ import {
   applyCorsHeaders,
   handleCorsPreflight,
 } from "@/lib/server/cors";
+import {
+  distributedGetJson,
+  distributedPutJson,
+} from "@/lib/server/distributedStore";
 import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
@@ -201,6 +206,25 @@ export async function POST(request: NextRequest) {
           : "")
       : "\nActive previous search constraints: none (this is a fresh search).";
 
+    const cacheKey = `cache:nlu:${createHash("sha256")
+      .update(JSON.stringify({ q: query.toLowerCase(), prev: previousConstraints?.cleanedQuery || "" }))
+      .digest("hex")
+      .slice(0, 24)}`;
+    const cachedNlu = await distributedGetJson<{
+      nlu: NluConstraints;
+      mergedConstraints: NluConstraints;
+      model: string;
+    }>(cacheKey);
+    if (cachedNlu?.nlu) {
+      return applyCorsHeaders(
+        request,
+        NextResponse.json(
+          { ...cachedNlu, latencyMs: Date.now() - startedAt, cached: true },
+          { headers: { "X-CineQ-LLM-Tier": "cache" } }
+        )
+      );
+    }
+
     const interaction = await withGeminiKeyFailover("interactive", (ai) =>
       ai.interactions.create({
         model: GEMINI_TEXT_MODEL,
@@ -232,15 +256,19 @@ export async function POST(request: NextRequest) {
     if (nlu.maxYear === 0) nlu.maxYear = null;
 
     const mergedConstraints = mergeNluConstraints(previousConstraints, nlu);
+    void distributedPutJson(cacheKey, { nlu, mergedConstraints, model: GEMINI_TEXT_MODEL }, 300_000);
 
     return applyCorsHeaders(
       request,
-      NextResponse.json({
-        nlu,
-        mergedConstraints,
-        latencyMs: Date.now() - startedAt,
-        model: GEMINI_TEXT_MODEL,
-      })
+      NextResponse.json(
+        {
+          nlu,
+          mergedConstraints,
+          latencyMs: Date.now() - startedAt,
+          model: GEMINI_TEXT_MODEL,
+        },
+        { headers: { "X-CineQ-LLM-Tier": "gemini" } }
+      )
     );
   } catch (err) {
     const formatted = formatGeminiError(err);

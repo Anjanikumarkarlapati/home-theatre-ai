@@ -735,6 +735,64 @@ export function createProfile(name: string, passwordHash: string | null): Profil
   };
 }
 
+export function updateProfileDisplayName(profile: Profile, nextName: string): Profile {
+  const clean = nextName
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, 40);
+  if (clean.length < 2) return profile;
+  return {
+    ...profile,
+    name: clean,
+  };
+}
+
+export interface GuestImportReceipt {
+  profiles: Profile[];
+  importedRatings: number;
+  importedWatchlist: number;
+  importedWatched: number;
+  totalImported: number;
+}
+
+export function importGuestIntoAccountWithReceipt(
+  profiles: Profile[],
+  guestId: string,
+  targetId: string
+): GuestImportReceipt {
+  const guest = profiles.find((p) => p.id === guestId);
+  const target = profiles.find((p) => p.id === targetId);
+  if (!guest || !target || guest.id === target.id) {
+    return { profiles, importedRatings: 0, importedWatchlist: 0, importedWatched: 0, totalImported: 0 };
+  }
+
+  const targetRatings = target.data.ratings || {};
+  const targetWatchlist = new Set(target.data.watchlist || []);
+  const targetWatched = new Set(target.data.watched || []);
+
+  const importedRatings = Object.keys(guest.data.ratings || {}).filter(
+    (k) => targetRatings[k] === undefined || (guest.data.ratingTs?.[k] || 0) > (target.data.ratingTs?.[k] || 0)
+  ).length;
+  const importedWatchlist = (guest.data.watchlist || []).filter((id) => !targetWatchlist.has(id)).length;
+  const importedWatched = (guest.data.watched || []).filter((id) => !targetWatched.has(id)).length;
+
+  const mergedData = mergeProfileData(target.data, guest.data);
+  const nextTarget: Profile = {
+    ...target,
+    data: mergedData,
+  };
+  const nextProfiles = profiles.map((p) => (p.id === target.id ? nextTarget : p));
+
+  return {
+    profiles: nextProfiles,
+    importedRatings,
+    importedWatchlist,
+    importedWatched,
+    totalImported: importedRatings + importedWatchlist + importedWatched,
+  };
+}
+
 export function updateProfileRating(
   profile: Profile,
   movieId: number,

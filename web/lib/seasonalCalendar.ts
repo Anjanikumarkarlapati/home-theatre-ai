@@ -8,7 +8,11 @@
  *   leak into celebratory/holiday rows, and never returns an empty row.
  */
 
-import { matchesLanguageSelection } from "./artworkSegregation";
+import {
+  getOriginalLanguage,
+  isMalayalamTeluguDub,
+  matchesLanguageSelection,
+} from "./artworkSegregation";
 import { matchPlatformFilter } from "./ottPlatforms";
 import { RECSYS_CONTRACT } from "./recsysContract";
 import { calibratedMmr, tasteDailyKey, tasteHomeScore } from "./tasteEngine";
@@ -20,12 +24,21 @@ export type FestivalKey =
   | "holi"
   | "ugadi"
   | "eid"
+  | "raksha_bandhan"
+  | "ganesh_chaturthi"
+  | "onam"
+  | "dussehra"
   | "diwali"
   | "halloween"
   | "summer"
   | "monsoon";
 
 export type SeasonalOverride = "auto" | "off" | FestivalKey;
+
+export function isFestivalEligibleLanguage(activeLang: string): boolean {
+  const norm = String(activeLang || "").trim().toLowerCase();
+  return norm === "te" || norm === "hi";
+}
 
 export interface IstDateParts {
   year: number;
@@ -227,9 +240,135 @@ export const FESTIVAL_CALENDAR: FestivalConfig[] = [
       2029: ["2029-02-14", "2029-02-17"],
       2030: ["2030-02-04", "2030-02-07"],
     },
-    keywordPatterns: [/\beid\b/i, /\bfestival\b/i, /\bbrotherhood\b/i, /\bfamily\b/i, /\bepic\b/i],
+    keywordPatterns: [
+      /(?<!\w)eid(?!\w)/i,
+      /(?<!\w)festival(?!\w)/i,
+      /(?<!\w)brotherhood(?!\w)/i,
+      /(?<!\w)family(?!\w)/i,
+      /(?<!\w)epic(?!\w)/i,
+    ],
     preferredGenres: ["action", "drama", "family", "romance"],
     preferredMoods: ["epic", "family", "feel-good"],
+    blockedGenres: ["horror"],
+  },
+  {
+    key: "raksha_bandhan",
+    label: "Raksha Bandhan & Sibling Bonds",
+    eyebrow: "Sibling Celebration · Raksha Bandhan Window",
+    subtitle: "Heartfelt family stories and sibling bonds worth watching together",
+    region: "india",
+    priority: 90,
+    minMovies: 4,
+    lunarWindows: {
+      2025: ["2025-08-08", "2025-08-10"],
+      2026: ["2026-08-27", "2026-08-29"],
+      2027: ["2027-08-16", "2027-08-18"],
+      2028: ["2028-08-04", "2028-08-06"],
+      2029: ["2029-08-23", "2029-08-25"],
+      2030: ["2030-08-12", "2030-08-14"],
+    },
+    keywordPatterns: [
+      /(?<!\w)raksha bandhan(?!\w)/i,
+      /(?<!\w)rakhi(?!\w)/i,
+      /(?<!\w)sibling(?:s)?(?!\w)/i,
+      /(?<!\w)brother(?:s|hood)?(?!\w)/i,
+      /(?<!\w)sister(?:s)?(?!\w)/i,
+      /(?<!\w)family(?!\w)/i,
+    ],
+    preferredGenres: ["family", "drama", "comedy"],
+    preferredMoods: ["family", "comedy", "romance"],
+    blockedGenres: ["horror"],
+  },
+  {
+    key: "ganesh_chaturthi",
+    label: "Ganesh Chaturthi Specials",
+    eyebrow: "Bappa Festival · Ganesh Chaturthi Window",
+    subtitle: "Devotional warmth, spirited neighborhood tales, and community favorites",
+    region: "india",
+    priority: 90,
+    minMovies: 4,
+    lunarWindows: {
+      2025: ["2025-08-26", "2025-08-29"],
+      2026: ["2026-09-13", "2026-09-16"],
+      2027: ["2027-09-03", "2027-09-06"],
+      2028: ["2028-08-22", "2028-08-25"],
+      2029: ["2029-09-10", "2029-09-13"],
+      2030: ["2030-08-31", "2030-09-03"],
+    },
+    keywordPatterns: [
+      /(?<!\w)ganesh(?!\w)/i,
+      /(?<!\w)ganpati(?!\w)/i,
+      /(?<!\w)vinayaka(?!\w)/i,
+      /(?<!\w)chaturthi(?!\w)/i,
+      /(?<!\w)bappa(?!\w)/i,
+      /(?<!\w)visarjan(?!\w)/i,
+      /(?<!\w)devotion\w*(?!\w)/i,
+      /(?<!\w)festival(?!\w)/i,
+    ],
+    preferredGenres: ["family", "drama", "comedy", "action"],
+    preferredMoods: ["family", "comedy", "adventure"],
+    blockedGenres: ["horror"],
+  },
+  {
+    key: "onam",
+    label: "Onam Harvest & Kerala Cinema",
+    eyebrow: "Kerala Harvest Festival · Onam Window",
+    subtitle: "Warm family feasts, sharp comedies, and unmistakable Kerala storytelling",
+    region: "india",
+    priority: 92,
+    minMovies: 4,
+    lunarWindows: {
+      2025: ["2025-09-04", "2025-09-07"],
+      2026: ["2026-08-24", "2026-08-26"],
+      2027: ["2027-09-11", "2027-09-14"],
+      2028: ["2028-08-31", "2028-09-03"],
+      2029: ["2029-09-19", "2029-09-22"],
+      2030: ["2030-09-09", "2030-09-12"],
+    },
+    keywordPatterns: [
+      /(?<!\w)onam(?!\w)/i,
+      /(?<!\w)sadya(?!\w)/i,
+      /(?<!\w)kerala(?!\w)/i,
+      /(?<!\w)backwater(?:s)?(?!\w)/i,
+      /(?<!\w)homecoming(?!\w)/i,
+      /(?<!\w)harvest(?!\w)/i,
+      /(?<!\w)family(?!\w)/i,
+    ],
+    preferredGenres: ["family", "comedy", "drama", "adventure"],
+    preferredMoods: ["family", "comedy", "adventure"],
+    blockedGenres: ["horror"],
+  },
+  {
+    key: "dussehra",
+    label: "Dussehra, Navratri & Durga Puja",
+    eyebrow: "Victory of Good · Dussehra Window",
+    subtitle: "Mythic epics, triumphant hero journeys, and festive big-screen spectacle",
+    region: "india",
+    priority: 96,
+    minMovies: 4,
+    lunarWindows: {
+      2025: ["2025-09-29", "2025-10-03"],
+      2026: ["2026-10-17", "2026-10-21"],
+      2027: ["2027-10-07", "2027-10-11"],
+      2028: ["2028-09-25", "2028-09-29"],
+      2029: ["2029-10-14", "2029-10-18"],
+      2030: ["2030-10-03", "2030-10-07"],
+    },
+    keywordPatterns: [
+      /(?<!\w)dussehra(?!\w)/i,
+      /(?<!\w)dasara(?!\w)/i,
+      /(?<!\w)navratri(?!\w)/i,
+      /(?<!\w)durga(?!\w)/i,
+      /(?<!\w)puja(?!\w)/i,
+      /(?<!\w)pujo(?!\w)/i,
+      /(?<!\w)garba(?!\w)/i,
+      /(?<!\w)ramayan(?:a)?(?!\w)/i,
+      /(?<!\w)hanuman(?!\w)/i,
+      /(?<!\w)victory(?!\w)/i,
+      /(?<!\w)epic(?!\w)/i,
+    ],
+    preferredGenres: ["action", "adventure", "fantasy", "drama", "history"],
+    preferredMoods: ["adventure", "family", "edge_of_seat"],
     blockedGenres: ["horror"],
   },
   {
@@ -408,7 +547,7 @@ function scoreFestivalMatch(movie: Movie, fest: FestivalConfig): number {
 }
 
 export interface SelectFestivalMoviesOptions {
-  activeLang?: "all" | "te" | "hi" | "en";
+  activeLang?: "all" | "te" | "hi" | "en" | "ta" | "ml" | "kn";
   activePlatform?: string;
   limit?: number;
   now?: Date;
@@ -435,7 +574,13 @@ export function selectFestivalMovies(
     const yr = Number(mv.year);
     if (!Number.isFinite(yr) || yr < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
     if (model.negativeIds.has(mv.id) || model.excludedIds.has(mv.id)) continue;
-    if (!matchesLanguageSelection(mv, activeLang)) continue;
+    if (activeLang === "ta" || activeLang === "ml" || activeLang === "kn") {
+      if ((activeLang !== "ml" && isMalayalamTeluguDub(mv)) || getOriginalLanguage(mv) !== activeLang) {
+        continue;
+      }
+    } else if (!matchesLanguageSelection(mv, activeLang)) {
+      continue;
+    }
     if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) continue;
 
     const themeScore = scoreFestivalMatch(mv, festival);

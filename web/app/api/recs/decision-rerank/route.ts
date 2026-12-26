@@ -1,8 +1,13 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
 } from "@/lib/server/cors";
+import {
+  distributedGetJson,
+  distributedPutJson,
+} from "@/lib/server/distributedStore";
 import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   formatGeminiError,
@@ -117,6 +122,28 @@ export async function POST(request: NextRequest) {
       .filter(Boolean)
       .join("\n\n");
 
+    const cacheKey = `cache:rerank:${createHash("sha256")
+      .update(
+        JSON.stringify({
+          personaSummary,
+          activeLang,
+          categoryLabel,
+          ids: candidates.map((c) => c.id),
+        })
+      )
+      .digest("hex")
+      .slice(0, 24)}`;
+    const cached = await distributedGetJson<Record<string, unknown>>(cacheKey);
+    if (cached && Array.isArray(cached.ranked) && Array.isArray(cached.orderedIds)) {
+      const cachedRes = NextResponse.json({
+        ...cached,
+        cached: true,
+        latencyMs: Date.now() - startedAt,
+      });
+      cachedRes.headers.set("X-CineQ-LLM-Tier", "cache");
+      return applyCorsHeaders(request, cachedRes);
+    }
+
     type DecisionQuestion =
       | {
           type: "score";
@@ -229,16 +256,17 @@ export async function POST(request: NextRequest) {
       })
       .sort((a, b) => b.combinedScore - a.combinedScore || a.id - b.id);
 
-    return applyCorsHeaders(
-      request,
-      NextResponse.json({
-        model: GEMINI_DECISION_MODEL,
-        ranked,
-        orderedIds: ranked.map((r) => r.id),
-        latencyMs: Date.now() - startedAt,
-        usage: res.usage ?? null,
-      })
-    );
+    const payload = {
+      model: GEMINI_DECISION_MODEL,
+      ranked,
+      orderedIds: ranked.map((r) => r.id),
+      latencyMs: Date.now() - startedAt,
+      usage: res.usage ?? null,
+    };
+    await distributedPutJson(cacheKey, payload, 600_000);
+    const outRes = NextResponse.json(payload);
+    outRes.headers.set("X-CineQ-LLM-Tier", "gemini");
+    return applyCorsHeaders(request, outRes);
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(

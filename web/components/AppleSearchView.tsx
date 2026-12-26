@@ -20,8 +20,15 @@ import {
 } from "@/lib/ottPlatforms";
 import { assessIndianOttAvailability } from "@/lib/outlierDetector";
 import {
+  buildHumanSearchReply,
+  buildUserStudySummary,
+  humanizeStreamingReply,
+} from "@/lib/nlg";
+import { buildNlgMovieContexts } from "@/lib/nlpClient";
+import {
   buildInteractiveConstraintChips,
   buildSuggestedFollowUps,
+  type NlgUserSignals,
   type NluConstraintChip,
   type NluConstraints,
 } from "@/lib/nlpTypes";
@@ -160,6 +167,7 @@ interface AppleSearchViewProps {
   watchlistIds: Set<number>;
   ratings: Record<string, number>;
   preferredPlatform?: string;
+  userSignals?: NlgUserSignals | null;
   onTriggerVoice: () => void;
   onRemoveConstraintChip?: (chip: NluConstraintChip) => void;
   onApplyFollowUp?: (followUp: string) => void;
@@ -198,6 +206,7 @@ export function AppleSearchView({
   watchlistIds,
   ratings,
   preferredPlatform,
+  userSignals = null,
   onTriggerVoice,
   onRemoveConstraintChip,
   onApplyFollowUp,
@@ -266,6 +275,37 @@ export function AppleSearchView({
   const followUpSuggestions = hasQuery
     ? buildSuggestedFollowUps(activeNlu, topHit?.movie.title)
     : [];
+  const effectiveUserSignals: NlgUserSignals = {
+    ...(userSignals ?? {}),
+    recentSearches:
+      userSignals?.recentSearches?.length ? userSignals.recentSearches : recentSearches,
+    preferredPlatform: userSignals?.preferredPlatform ?? preferredPlatform,
+  };
+  const nlgContexts = hasQuery
+    ? buildNlgMovieContexts(result, preferredPlatform, effectiveUserSignals)
+    : { matches: [], nearbyMatches: [] };
+  const resolvedNlgSummary = hasQuery
+    ? nlgSummary.trim()
+      ? nlgStreaming
+        ? nlgSummary
+        : humanizeStreamingReply(nlgSummary, {
+            query: trimmed,
+            nlu: activeNlu,
+            matches: nlgContexts.matches,
+            nearbyMatches: nlgContexts.nearbyMatches,
+            userSignals: effectiveUserSignals,
+          })
+      : !nlgStreaming && (nlgContexts.matches.length > 0 || nlgContexts.nearbyMatches.length > 0)
+        ? buildHumanSearchReply({
+            query: trimmed,
+            nlu: activeNlu,
+            matches: nlgContexts.matches,
+            nearbyMatches: nlgContexts.nearbyMatches,
+            userSignals: effectiveUserSignals,
+          })
+        : ""
+    : "";
+  const zeroQueryTasteNote = !hasQuery && userSignals ? buildUserStudySummary(effectiveUserSignals) : "";
 
   return (
     <section id="section-apple-search" aria-label="Search Movies" className="ht-view-enter">
@@ -278,7 +318,7 @@ export function AppleSearchView({
             onSubmitConversationalSearch?.(trimmed);
           }
         }}
-        className="mb-7 flex items-center gap-2.5 rounded-2xl border border-white/[0.14] bg-[#181818] px-4 py-2.5 shadow-[0_14px_36px_rgba(0,0,0,0.42)] focus-within:border-white/40"
+        className="mb-7 flex items-center gap-2.5 rounded-2xl border border-white/[0.12] bg-[#161618] px-4 py-2.5 focus-within:border-white/40"
       >
         <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5 shrink-0 text-[#8C8C8C]" aria-hidden="true">
           <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.8" />
@@ -351,6 +391,14 @@ export function AppleSearchView({
       {/* ZERO-QUERY APPLE TV DISCOVERY STAGE */}
       {!hasQuery ? (
         <div className="space-y-9">
+          {zeroQueryTasteNote && (
+            <p
+              id="ht-search-taste-note"
+              className="rounded-2xl border border-white/[0.08] bg-[#181818] px-4 py-3 text-sm leading-relaxed text-[#D4D4D4]"
+            >
+              {zeroQueryTasteNote}
+            </p>
+          )}
           {recentSearches.length > 0 && (
             <div>
               <div className="mb-3 flex items-center justify-between">
@@ -483,14 +531,14 @@ export function AppleSearchView({
           )}
 
           {/* Grounded Streaming NLG Summary & 1-Tap Refinements */}
-          {(nlgSummary || nlgStreaming) && (
+          {(resolvedNlgSummary || nlgStreaming) && (
             <div
               id="ht-search-nlg-summary"
               aria-live="polite"
               className="rounded-2xl border border-white/[0.08] bg-[#181818] px-4 py-3.5"
             >
               <p className="text-sm leading-relaxed text-[#E5E5E5]">
-                {nlgSummary || "Matching plot fit and Indian OTT availability…"}
+                {resolvedNlgSummary || "Matching your vibe and Indian OTT availability…"}
               </p>
               {followUpSuggestions.length > 0 && onApplyFollowUp && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">

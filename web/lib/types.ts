@@ -59,6 +59,10 @@ export interface Movie {
   dub_lang?: string;
   is_family_safe?: boolean;
   is_lang_verified?: boolean;
+  is_ott_available?: boolean;
+  ott_first_seen_at?: string | null;
+  collection_id?: number | null;
+  collection_name?: string | null;
   is_new?: boolean;
   freshness?: number;
   director?: string;
@@ -92,6 +96,13 @@ export interface CatalogMeta {
   counts_by_lang: Record<string, number>;
   menu: MenuItem[];
   new_arrivals: number[];
+  upcoming_ott?: number[];
+  active_ist_festival?: {
+    key: string;
+    label: string;
+    is_devotional: boolean;
+    eligible_langs: string[];
+  } | null;
   classics_2000s: number[];
   telugu_dubbed_ml?: number[];
   telugu_dubbed_ta?: number[];
@@ -205,6 +216,7 @@ export interface Profile {
   createdAt: number;
   accountType?: ProfileAccountType;
   email?: string | null;
+  localUsername?: string | null;
   avatarUrl?: string | null;
   data: ProfileData;
 }

@@ -1,15 +1,54 @@
 import type { Metadata, Viewport } from "next";
+import { UnifrakturCook } from "next/font/google";
 import "./globals.css";
+
+const cineqFraktur = UnifrakturCook({
+  weight: "700",
+  subsets: ["latin"],
+  variable: "--font-cineq-fraktur",
+  display: "swap",
+});
 
 const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
 
+const siteOrigin = (
+  process.env.NEXT_PUBLIC_VERCEL_API_URL || "https://home-theatre-ai.vercel.app"
+).replace(/\/+$/, "");
+
 export const metadata: Metadata = {
-  title: "Home Theatre AI",
+  metadataBase: new URL(siteOrigin),
+  title: {
+    default: "CineQ — Smart Movie Discovery & OTT Companion",
+    template: "%s · CineQ",
+  },
   description:
-    "Smart TV & multi-device Indian OTT movie discovery with Taste Home, Personal Recommendations, and household profiles.",
+    "Discover Telugu, Hindi, and English movies by mood, genre, cast, director, and verified Indian OTT availability across phone, laptop, and Smart TV.",
+  keywords: [
+    "CineQ",
+    "Telugu movies OTT",
+    "Hindi movies OTT",
+    "English movies India",
+    "mood movie finder",
+    "watch list",
+    "Smart TV remote",
+  ],
+  openGraph: {
+    type: "website",
+    siteName: "CineQ",
+    title: "CineQ — Smart Movie Discovery & OTT Companion",
+    description:
+      "Color-coded mood & genre discovery, 6-dimension Similar engine, franchise finder, and Instagram-to-Watchlist sharing.",
+    url: siteOrigin,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "CineQ — Smart Movie Discovery",
+    description:
+      "Mood-based Telugu, Hindi & English OTT discovery across Phone, Laptop & Smart TV.",
+  },
   appleWebApp: {
     capable: true,
-    title: "HomeTheatre",
+    title: "CineQ",
     statusBarStyle: "black-translucent",
   },
   formatDetection: {
@@ -40,7 +79,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className={`dark ${cineqFraktur.variable}`}>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -50,6 +89,21 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-[#141414] font-sans text-[#FFFFFF] antialiased selection:bg-[#E50914]/40 selection:text-[#FFFFFF]">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@type": "WebApplication",
+              name: "CineQ",
+              applicationCategory: "EntertainmentApplication",
+              operatingSystem: "Web, Android, iOS, Android TV",
+              url: siteOrigin,
+              description:
+                "Mood & genre movie discovery across Telugu, Hindi, and English Indian OTT platforms with Phone Mic NLU and Smart TV QR sync.",
+            }).replace(/</g, "\\u003c"),
+          }}
+        />
         {children}
       </body>
     </html>

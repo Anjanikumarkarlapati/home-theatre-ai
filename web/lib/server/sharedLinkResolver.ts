@@ -415,6 +415,10 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   return true;
 }
 
+const DNS_CACHE_TTL_MS = 10_000;
+const DNS_CACHE_MAX_ENTRIES = 256;
+const publicDnsCache = new Map<string, number>();
+
 /**
  * Resolves `hostname` via `dns.promises.lookup({ all: true })` and rejects
  * any private, loopback, link-local, metadata, or reserved IP before outbound fetch.
@@ -433,6 +437,15 @@ export async function assertPublicDns(
     }
     return;
   }
+  if (!lookupImpl) {
+    const cachedUntil = publicDnsCache.get(cleanHost);
+    if (cachedUntil && Date.now() < cachedUntil) {
+      return;
+    }
+    if (cachedUntil) {
+      publicDnsCache.delete(cleanHost);
+    }
+  }
   const resolver = lookupImpl ?? (dnsLookup as unknown as DnsLookupLike);
   const records = await resolver(cleanHost, { all: true, verbatim: true });
   if (!Array.isArray(records) || records.length === 0) {
@@ -442,6 +455,13 @@ export async function assertPublicDns(
     if (!record?.address || isPrivateOrReservedIp(record.address)) {
       throw new Error("Blocked outbound fetch resolving to a private or reserved IP address.");
     }
+  }
+  if (!lookupImpl) {
+    if (publicDnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+      const oldestKey = publicDnsCache.keys().next().value;
+      if (oldestKey !== undefined) publicDnsCache.delete(oldestKey);
+    }
+    publicDnsCache.set(cleanHost, Date.now() + DNS_CACHE_TTL_MS);
   }
 }
 
@@ -499,13 +519,24 @@ export function extractShareShortcode(rawUrl: string): string | null {
   return null;
 }
 
+let cachedNeonUrl = "";
+let cachedNeonClient: ReturnType<typeof neon<false, false>> | null = null;
+
+function getNeonClient(dbUrl: string): ReturnType<typeof neon<false, false>> {
+  if (cachedNeonClient && cachedNeonUrl === dbUrl) return cachedNeonClient;
+  const sql = neon(dbUrl);
+  cachedNeonUrl = dbUrl;
+  cachedNeonClient = sql;
+  return sql;
+}
+
 export async function readNeonSharedLinkCache(
   canonicalKey: string
 ): Promise<ResolveSharedLinkResponse | null> {
   const dbUrl = (process.env.DATABASE_URL || "").trim();
   if (!dbUrl || !canonicalKey) return null;
   try {
-    const sql = neon(dbUrl);
+    const sql = getNeonClient(dbUrl);
     const rows = (await sql`
       SELECT mode, source, extracted_text, og_json, oembed_json, vision_json, tmdb_suggestions, reason
       FROM public.shared_link_cache
@@ -585,7 +616,7 @@ export async function writeNeonSharedLinkCache(
   const dbUrl = (process.env.DATABASE_URL || "").trim();
   if (!dbUrl || !canonicalKey || response.missingGeminiKey || response.mode === "pending") return;
   try {
-    const sql = neon(dbUrl);
+    const sql = getNeonClient(dbUrl);
     const safeOg = response.og
       ? {
           title: response.og.title,
@@ -1078,15 +1109,23 @@ export function parseOpenGraphTags(html: string): ParsedOpenGraph {
 export async function extractStructuredMetadataFromHtml(html: string): Promise<ParsedOpenGraph> {
   const base = parseOpenGraphTags(html);
   if (!html || typeof html !== "string") return base;
+  if (base.title && base.description && base.image) return base;
   try {
     const sliced = html.slice(0, MAX_HTML_BYTES);
+    const headCloseMatch = sliced.match(/<\/head\s*>/i);
+    const headSlice =
+      headCloseMatch && typeof headCloseMatch.index === "number"
+        ? sliced.slice(0, headCloseMatch.index + headCloseMatch[0].length)
+        : sliced;
     let inTitle = false;
+    let headClosed = false;
     let titleBuf = "";
     const metaFields: Partial<Record<"ogTitle" | "twTitle" | "ogDesc" | "twDesc" | "desc" | "ogImg" | "twImg" | "ogUrl" | "ogType" | "ogSiteName" | "oembedUrl", string>> = {};
 
     const parser = new Parser(
       {
         onopentag(name, attribs) {
+          if (headClosed) return;
           const tag = name.toLowerCase();
           if (tag === "meta") {
             const key = (attribs.property || attribs.name || "").trim().toLowerCase();
@@ -1113,19 +1152,24 @@ export async function extractStructuredMetadataFromHtml(html: string): Promise<P
           }
         },
         ontext(text) {
+          if (headClosed) return;
           if (inTitle && titleBuf.length < 300) {
             titleBuf += text.slice(0, 300 - titleBuf.length);
           }
         },
         onclosetag(name) {
-          if (name.toLowerCase() === "title") {
+          const tag = name.toLowerCase();
+          if (tag === "title") {
+            inTitle = false;
+          } else if (tag === "head") {
+            headClosed = true;
             inTitle = false;
           }
         },
       },
       { decodeEntities: true }
     );
-    parser.write(sliced);
+    parser.write(headSlice);
     parser.end();
 
     const parsedTitle = cleanMetaValue(metaFields.ogTitle || metaFields.twTitle || titleBuf);
@@ -1850,7 +1894,7 @@ export async function searchTmdbMovieSuggestion(
       params.set("year", withYear);
     }
 
-    const retryDelaysMs = [250, 600];
+    const retryDelaysMs = [250];
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
@@ -1912,7 +1956,10 @@ export async function searchTmdbMovieSuggestion(
             popularity: typeof r.popularity === "number" ? r.popularity : undefined,
             releaseDate: typeof r.release_date === "string" ? r.release_date : undefined,
           }));
-      } catch {
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return [];
+        }
         if (attempt < retryDelaysMs.length) {
           await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
           continue;
@@ -1926,7 +1973,8 @@ export async function searchTmdbMovieSuggestion(
   };
 
   const cleanYear = year && /^\d{4}$/.test(year.trim()) ? year.trim() : null;
-  const withYear = cleanYear ? await runSearch(cleanYear) : [];
+  if (!cleanYear) return runSearch(null);
+  const [withYear, withoutYear] = await Promise.all([runSearch(cleanYear), runSearch(null)]);
   if (withYear.length > 0) {
     const qNorm = normalizeShareTitle(cleanedQuery);
     const hasStrong = withYear.some((r) => {
@@ -1935,7 +1983,7 @@ export async function searchTmdbMovieSuggestion(
     });
     if (hasStrong) return withYear;
   }
-  return runSearch(null);
+  return withoutYear;
 }
 
 /**
@@ -1971,9 +2019,14 @@ export async function resolveTmdbCanonicalForTitles(
   let collected: TmdbMovieSuggestion[] = [];
   let canonical: TmdbMovieSuggestion | null = null;
 
-  for (const q of ordered) {
-    const suggestions = await searchTmdbMovieSuggestion(q, cleanYear, fetchImpl);
-    if (suggestions.length === 0) continue;
+  const allResults = await Promise.all(
+    ordered.map((q) => searchTmdbMovieSuggestion(q, cleanYear, fetchImpl))
+  );
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    const q = ordered[i];
+    const suggestions = allResults[i];
+    if (!suggestions || suggestions.length === 0) continue;
     const choice = selectBestTmdbSuggestion(suggestions, q, cleanYear);
     if (choice && choice.matchConfidence >= 0.65) {
       const chosen = {
@@ -2083,13 +2136,15 @@ export async function resolveSharedLinkServer(params: {
     }
   }
 
-  // Pass 1: Fetch page HTML (OG + JSON-LD + hydration) and platform oEmbed in parallel
+  // Pass 1: Fetch page HTML (OG + JSON-LD + hydration) and platform oEmbed in parallel.
+  // Threads serves full og:description docs when User-Agent is omitted.
   const [pageFetch, initialOembed] = await Promise.all([
     fetchWithSafeRedirects(params.url, isAllowedShareTargetUrl, {
       accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
       maxBytes: MAX_HTML_BYTES,
       timeoutMs: FETCH_TIMEOUT_MS,
       fetchImpl: params.fetchImpl,
+      ...(platform === "threads" ? { omitUserAgent: true } : {}),
     }).catch(() => null),
     fetchPlatformOEmbed(params.url, platform, params.fetchImpl),
   ]);
@@ -2099,10 +2154,7 @@ export async function resolveSharedLinkServer(params: {
   let og = await extractStructuredMetadataFromHtml(html);
   let extractedText = buildMeaningfulTextSignals(og, oembed, platform);
 
-  // Pass 2/3: UA retries for social hosts that gate OG tags behind specific User-Agents.
-  // Threads behavior (probed live 2026-12-25): custom Chrome-like UA → 286KB JS shell (no OG);
-  // WhatsApp UA → 0.7MB doc with og:title+og:image (no description); default/absent UA →
-  // 0.75MB doc with the full og:description post text. Try each until a strong signal lands.
+  // Pass 2/3: Parallel UA retries for social hosts that gate OG tags behind specific User-Agents.
   const isRetryableSocial =
     platform === "instagram" ||
     platform === "facebook" ||
@@ -2112,29 +2164,37 @@ export async function resolveSharedLinkServer(params: {
     platform === "reddit";
 
   if (isRetryableSocial && !hasStrongTextSignal(extractedText) && !og.image) {
-    const uaPasses: Array<{ label: string; headers: Record<string, string> | undefined; omitUserAgent?: boolean }> = [
-      { label: "whatsapp", headers: { "User-Agent": LINK_PREVIEW_USER_AGENT } },
-      { label: "default", headers: undefined, omitUserAgent: true },
-    ];
-    for (const uaPass of uaPasses) {
-      const previewFetch = await fetchWithSafeRedirects(params.url, isAllowedShareTargetUrl, {
-        accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
-        ...(uaPass.headers ? { headers: uaPass.headers } : {}),
-        omitUserAgent: uaPass.omitUserAgent,
-        maxBytes: MAX_HTML_BYTES,
-        timeoutMs: FETCH_TIMEOUT_MS,
-        fetchImpl: params.fetchImpl,
-      }).catch(() => null);
-      if (previewFetch) {
-        const previewHtml = new TextDecoder("utf-8").decode(previewFetch.bytes);
-        const previewOg = await extractStructuredMetadataFromHtml(previewHtml);
-        const previewText = buildMeaningfulTextSignals(previewOg, oembed, platform);
-        if (previewText.length > extractedText.length || (!og.image && previewOg.image)) {
-          og = previewOg;
-          extractedText = previewText;
-        }
+    const uaPasses: Array<{ label: string; headers: Record<string, string> | undefined; omitUserAgent?: boolean }> =
+      platform === "threads"
+        ? [
+            { label: "whatsapp", headers: { "User-Agent": LINK_PREVIEW_USER_AGENT } },
+            { label: "chrome", headers: undefined, omitUserAgent: false },
+          ]
+        : [
+            { label: "whatsapp", headers: { "User-Agent": LINK_PREVIEW_USER_AGENT } },
+            { label: "default", headers: undefined, omitUserAgent: true },
+          ];
+    const fallbackFetches = await Promise.all(
+      uaPasses.map((uaPass) =>
+        fetchWithSafeRedirects(params.url, isAllowedShareTargetUrl, {
+          accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+          ...(uaPass.headers ? { headers: uaPass.headers } : {}),
+          omitUserAgent: uaPass.omitUserAgent,
+          maxBytes: MAX_HTML_BYTES,
+          timeoutMs: FETCH_TIMEOUT_MS,
+          fetchImpl: params.fetchImpl,
+        }).catch(() => null)
+      )
+    );
+    for (const previewFetch of fallbackFetches) {
+      if (!previewFetch) continue;
+      const previewHtml = new TextDecoder("utf-8").decode(previewFetch.bytes);
+      const previewOg = await extractStructuredMetadataFromHtml(previewHtml);
+      const previewText = buildMeaningfulTextSignals(previewOg, oembed, platform);
+      if (previewText.length > extractedText.length || (!og.image && previewOg.image)) {
+        og = previewOg;
+        extractedText = previewText;
       }
-      if (hasStrongTextSignal(extractedText)) break;
     }
   }
 
@@ -2195,6 +2255,25 @@ export async function resolveSharedLinkServer(params: {
     siteName: og.siteName,
     hasImage: Boolean(candidateThumbUrl),
   };
+
+  const bareLink =
+    params.userText !== undefined &&
+    !String(params.userText || "").trim() &&
+    !String(params.note || "").trim();
+
+  // Start thumbnail download eagerly so it overlaps with LLM extraction & TMDB lookup.
+  const canNeedThumbFetch =
+    Boolean(candidateThumbUrl) &&
+    Boolean(params.aiClient || hasAnyGeminiKey() || hasNimKey()) &&
+    (bareLink || !hasStrongTextSignal(extractedText));
+  const eagerThumbFetchPromise = canNeedThumbFetch
+    ? fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
+        accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        maxBytes: MAX_IMAGE_BYTES,
+        timeoutMs: FETCH_TIMEOUT_MS,
+        fetchImpl: params.fetchImpl,
+      }).catch(() => null)
+    : null;
 
   // LLM title standardization (strong text signals or explicit user note)
   const textContext = [extractedText, params.note].filter(Boolean).join(" ").trim();
@@ -2269,11 +2348,6 @@ export async function resolveSharedLinkServer(params: {
       ? llmExtraction.year
       : undefined;
 
-  const bareLink =
-    params.userText !== undefined &&
-    !String(params.userText || "").trim() &&
-    !String(params.note || "").trim();
-
   let tmdbSuggestions: TmdbMovieSuggestion[] = [];
   let canonical: TmdbMovieSuggestion | null = null;
   let aliasExpansion: { officialTitle: string; confidence: number } | null = null;
@@ -2347,16 +2421,13 @@ export async function resolveSharedLinkServer(params: {
     candidateThumbUrl &&
     (params.aiClient || hasAnyGeminiKey() || hasNimKey())
   ) {
-    const crossThumbFetch = await fetchWithSafeRedirects(
-      candidateThumbUrl,
-      isAllowedThumbnailUrl,
-      {
+    const crossThumbFetch = await (eagerThumbFetchPromise ??
+      fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
         accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
         maxBytes: MAX_IMAGE_BYTES,
         timeoutMs: FETCH_TIMEOUT_MS,
         fetchImpl: params.fetchImpl,
-      }
-    ).catch(() => null);
+      }).catch(() => null));
     if (crossThumbFetch && crossThumbFetch.bytes.byteLength >= 100) {
       const crossMime = normalizeImageMime(crossThumbFetch.contentType) || "image/jpeg";
       const crossVision = await identifyMovieFromImageWithGemini({
@@ -2467,12 +2538,13 @@ export async function resolveSharedLinkServer(params: {
       };
     }
 
-    const thumbFetch = await fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
-      accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
-      maxBytes: MAX_IMAGE_BYTES,
-      timeoutMs: FETCH_TIMEOUT_MS,
-      fetchImpl: params.fetchImpl,
-    }).catch(() => null);
+    const thumbFetch = await (eagerThumbFetchPromise ??
+      fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
+        accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        maxBytes: MAX_IMAGE_BYTES,
+        timeoutMs: FETCH_TIMEOUT_MS,
+        fetchImpl: params.fetchImpl,
+      }).catch(() => null));
 
     if (thumbFetch && thumbFetch.bytes.byteLength >= 100) {
       const mimeType = normalizeImageMime(thumbFetch.contentType) || "image/jpeg";

@@ -132,6 +132,60 @@ export function setMemoryGoogleBridgeToken(token: string | null): boolean {
   return false;
 }
 
+export async function requestPersistentBrowserStorage(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) return false;
+  try {
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+export async function localAccountAuthRequest(payload: {
+  action: "register" | "login" | "logout";
+  username?: string;
+  password?: string;
+  displayName?: string;
+}): Promise<{
+  ok: boolean;
+  profile_id?: string;
+  username?: string;
+  display_name?: string;
+  local_token?: string;
+  error?: string;
+}> {
+  const base = resolveBridgeApiBase();
+  const crossOrigin = base.length > 0;
+  const res = await fetch(`${base}/api/auth/local-account/`, {
+    method: "POST",
+    mode: crossOrigin ? "cors" : undefined,
+    credentials: crossOrigin ? "omit" : "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Requested-With": "HomeTheatreAI",
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    profile_id?: string;
+    username?: string;
+    display_name?: string;
+    local_token?: string;
+    error?: string;
+  };
+  if (!res.ok) {
+    return { ok: false, error: data.error || `Local account request failed (${res.status}).` };
+  }
+  return {
+    ok: true,
+    profile_id: data.profile_id,
+    username: data.username,
+    display_name: data.display_name,
+    local_token: data.local_token,
+  };
+}
+
 export function buildTvGoogleLoginUrl(code: string, origin?: string): string {
   const cleanCode = String(code || "")
     .trim()

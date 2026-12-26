@@ -462,7 +462,7 @@ describe("share server accuracy — LLM extraction + TMDB canonicalization", () 
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes("api.themoviedb.org")) {
         tmdbCalls += 1;
-        if (tmdbCalls <= 2) {
+        if (tmdbCalls <= 1) {
           return new Response("temporarily unavailable", { status: 503 });
         }
         return new Response(
@@ -476,7 +476,7 @@ describe("share server accuracy — LLM extraction + TMDB canonicalization", () 
     }) as unknown as typeof fetch;
 
     const res = await searchTmdbMovieSuggestion("George Krish", undefined, mockFetch);
-    expect(tmdbCalls).toBe(3);
+    expect(tmdbCalls).toBe(2);
     expect(res[0]?.tmdbId).toBe(1618208);
   });
 

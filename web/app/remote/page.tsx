@@ -405,7 +405,7 @@ export default function RemotePage() {
           <div className="flex items-center gap-2.5">
             <img
               src={withBasePath("/logo.svg")}
-              alt="Home Theatre AI"
+              alt="CineQ"
               className="h-9 w-9 rounded-lg border border-[#FFFFFF]/15 bg-[#141414] p-1"
             />
             <div className="text-left">
@@ -509,7 +509,7 @@ export default function RemotePage() {
         <div className="flex items-center gap-2.5">
           <img
             src={withBasePath("/logo.svg")}
-            alt="Home Theatre AI"
+            alt="CineQ"
             className="h-9 w-9 rounded-lg border border-[#FFFFFF]/15 bg-[#181818] p-1"
           />
           <div className="text-left">

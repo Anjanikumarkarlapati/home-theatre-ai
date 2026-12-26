@@ -3,6 +3,7 @@ import { GoogleGenAI } from "@google/genai";
 import {
   clearDistributedMemoryStore,
   distributedGetCooldown,
+  distributedIncrementWindow,
   distributedSetCooldown,
   getSyncMemoryCooldown,
 } from "./distributedStore";
@@ -65,10 +66,16 @@ export function fingerprintApiKey(apiKey: string): string {
 export function resolveRoleKeyList(role: GeminiTaskRole): string[] {
   const k1 = process.env.GEMINI_API_KEY_1?.trim() || "";
   const k2 = process.env.GEMINI_API_KEY_2?.trim() || "";
+  const multi = (process.env.GEMINI_API_KEYS || "")
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
   const legacy = process.env.GEMINI_API_KEY?.trim() || "";
 
   const ordered =
-    role === "interactive" ? [k1, k2, legacy] : [k2, k1, legacy];
+    role === "interactive"
+      ? [k1, k2, ...multi, legacy]
+      : [k2, k1, ...multi, legacy];
   const unique: string[] = [];
   for (const key of ordered) {
     if (key && !unique.includes(key)) {
@@ -76,6 +83,34 @@ export function resolveRoleKeyList(role: GeminiTaskRole): string[] {
     }
   }
   return unique;
+}
+
+const localRrCursors = new Map<string, number>();
+
+export function clearRoundRobinCursors(poolKey?: string): void {
+  if (poolKey) {
+    localRrCursors.delete(poolKey);
+  } else {
+    localRrCursors.clear();
+  }
+}
+
+export async function nextDistributedRoundRobinOffset(
+  poolKey: string,
+  poolSize: number
+): Promise<number> {
+  if (poolSize <= 1) return 0;
+  try {
+    const res = await distributedIncrementWindow(`rr:${poolKey}`, 86_400_000);
+    if (res.tier !== "memory") {
+      return (res.count - 1) % poolSize;
+    }
+  } catch {
+    // Fall back to deterministic process-local counter
+  }
+  const current = localRrCursors.get(poolKey) ?? 0;
+  localRrCursors.set(poolKey, (current + 1) % poolSize);
+  return current % poolSize;
 }
 
 /**
@@ -256,6 +291,7 @@ export function markGeminiKeyCooling(
 
 export function clearGeminiKeyCooldowns(): void {
   geminiKeyCooldowns.clear();
+  clearRoundRobinCursors();
   clearDistributedMemoryStore();
 }
 
@@ -279,9 +315,11 @@ export async function withGeminiKeyFailover<T>(
   }
 
   let lastErr: unknown = null;
+  const startOffset = await nextDistributedRoundRobinOffset(`gemini:${role}`, keyList.length);
 
   for (let i = 0; i < keyList.length; i += 1) {
-    const key = keyList[i];
+    const idx = (startOffset + i) % keyList.length;
+    const key = keyList[idx];
     const keyHash = fingerprintApiKey(key);
     const localUntil = geminiKeyCooldowns.get(keyHash);
     if (localUntil !== undefined && Date.now() <= localUntil) {
@@ -293,7 +331,7 @@ export async function withGeminiKeyFailover<T>(
       continue;
     }
 
-    const slot: GeminiKeySlot = i === 0 ? "primary" : "secondary";
+    const slot: GeminiKeySlot = idx === 0 ? "primary" : "secondary";
     const cacheSlot = `${role}:h_${keyHash}:${options?.apiVersion ?? "default"}`;
     const client = getOrCreateClient(cacheSlot, key, options?.apiVersion);
     try {

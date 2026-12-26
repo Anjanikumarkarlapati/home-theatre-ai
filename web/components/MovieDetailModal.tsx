@@ -1,15 +1,22 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import {
   formatAccessType,
   getOttActionLabel,
   isSafeHttpsUrl,
   normalizeOttKey,
+  resolveExternalFallbackAction,
   resolveMovieOttActions,
   resolveTrailerUrl,
 } from "@/lib/ottPlatforms";
+import { resolveMovieFranchise } from "@/lib/franchiseGraph";
+import {
+  rankSimilarMovies,
+  SIMILAR_MATCH_OPTIONS,
+  type SimilarMatchMode,
+} from "@/lib/similarMovies";
 import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
@@ -23,6 +30,7 @@ interface MovieDetailModalProps {
   movie: Movie | null;
   allMovies: Movie[];
   preferredPlatform?: string;
+  isTv?: boolean;
   excludedIds?: Set<number>;
   userRating: number;
   isWatched: boolean;
@@ -35,12 +43,15 @@ interface MovieDetailModalProps {
   onToggleDislike: (movie: Movie) => void;
   onOpenMovie: (movie: Movie) => void;
   onOttLaunch?: (movie: Movie, platform: string) => void;
+  onShareMovie?: (movie: Movie, customUsername?: string) => void;
+  defaultShareUsername?: string;
 }
 
 export function MovieDetailModal({
   movie,
   allMovies,
   preferredPlatform,
+  isTv = false,
   excludedIds,
   userRating,
   isWatched,
@@ -53,11 +64,30 @@ export function MovieDetailModal({
   onToggleDislike,
   onOpenMovie,
   onOttLaunch,
+  onShareMovie,
+  defaultShareUsername,
 }: MovieDetailModalProps) {
   const { sheetRef: dialogRef, dragHandlers } = useSpringSheetDismiss<HTMLDivElement>(onClose);
   const primaryCtaRef = useRef<HTMLButtonElement>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareUsername, setShareUsername] = useState("");
+  const [noOttToggle, setNoOttToggle] = useState(false);
+  const [similarTab, setSimilarTab] = useState<SimilarMatchMode>("all");
 
   const movieId = movie?.id ?? null;
+
+  useEffect(() => {
+    setShareOpen(false);
+    setNoOttToggle(false);
+    setSimilarTab("all");
+    if (typeof window === "undefined") return;
+    try {
+      const saved = window.localStorage.getItem("ht_share_username")?.trim() || "";
+      setShareUsername(saved || defaultShareUsername?.trim() || "");
+    } catch {
+      setShareUsername(defaultShareUsername?.trim() || "");
+    }
+  }, [movieId, defaultShareUsername]);
 
   useEffect(() => {
     if (movieId === null) return;
@@ -79,34 +109,16 @@ export function MovieDetailModal({
     };
   }, [movieId, onClose]);
 
-  const alike = useMemo(() => {
+  const franchiseInfo = useMemo(() => {
+    if (!movie) return null;
+    return resolveMovieFranchise(movie, allMovies);
+  }, [movie, allMovies]);
+
+  const alikeMatches = useMemo(() => {
     if (!movie || isDisliked || (userRating >= 1 && userRating <= 2)) return [];
-    const targetGenres = new Set(movie.genres.map((g) => g.toLowerCase()));
-    const targetMoods = new Set(movie.moods.map((m) => m.toLowerCase()));
-    return allMovies
-      .filter(
-        (m) =>
-          m.id !== movie.id &&
-          m.is_released &&
-          Number(m.year) >= 2000 &&
-          !(excludedIds && excludedIds.has(m.id))
-      )
-      .map((m) => {
-        let overlap = 0;
-        m.genres.forEach((g) => {
-          if (targetGenres.has(g.toLowerCase())) overlap += 2;
-        });
-        m.moods.forEach((md) => {
-          if (targetMoods.has(md.toLowerCase())) overlap += 2.5;
-        });
-        if (m.lang_code === movie.lang_code) overlap += 1;
-        return { m, score: overlap + (m.bayesian_quality || 0) };
-      })
-      .filter((x) => x.score >= 2.5)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 6)
-      .map((x) => x.m);
-  }, [movie, allMovies, excludedIds, isDisliked, userRating]);
+    const safeMode = similarTab === "franchise" && !franchiseInfo ? "all" : similarTab;
+    return rankSimilarMovies(movie, allMovies, safeMode, excludedIds, 9);
+  }, [movie, allMovies, excludedIds, isDisliked, userRating, similarTab, franchiseInfo]);
 
   if (!movie) return null;
 
@@ -124,6 +136,20 @@ export function MovieDetailModal({
   const secondaryActions = primaryAction
     ? allOttActions.filter((a) => a.platform !== primaryAction.platform)
     : [];
+  const externalFallback = resolveExternalFallbackAction({
+    movie,
+    availableInIndia: ott.availableInIndia,
+    isTv,
+    userLacksOttAccess: noOttToggle,
+  });
+  const canOfferNoOttToggle =
+    !isTv &&
+    ott.availableInIndia &&
+    (() => {
+      const orig = String(movie.original_language || movie.lang_code || "").trim().toLowerCase();
+      return orig === "en" || orig === "hi";
+    })();
+
   const trailerUrl = resolveTrailerUrl(movie);
   const primaryAccessType = formatAccessType(primaryAction?.access);
   const buzzPct = Math.min(100, Math.round((Number(movie.social?.buzz_score) || 0) * 100));
@@ -297,7 +323,51 @@ export function MovieDetailModal({
                 <span>Trailer</span>
               </button>
             )}
+
+            {franchiseInfo && (
+              <button
+                type="button"
+                id="ht-same-franchise-btn"
+                onClick={() => {
+                  setSimilarTab("franchise");
+                  document.getElementById("ht-modal-similar-section")?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                  });
+                }}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[#F5C518]/50 bg-[#F5C518]/12 px-4 text-sm font-semibold text-[#FDE68A] transition-colors hover:bg-[#F5C518]/22"
+              >
+                <span>Same Franchise ({franchiseInfo.movies.length})</span>
+              </button>
+            )}
           </div>
+
+          {(externalFallback || canOfferNoOttToggle) && (
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
+              {canOfferNoOttToggle && !externalFallback && (
+                <button
+                  type="button"
+                  id="ht-no-ott-toggle-btn"
+                  onClick={() => setNoOttToggle(true)}
+                  className="min-h-[38px] rounded-lg border border-white/15 bg-white/[0.04] px-3 text-xs font-medium text-[#D4D4D4] hover:border-white/30 hover:text-white"
+                >
+                  Don&apos;t have this OTT? Show alternate link
+                </button>
+              )}
+              {externalFallback && (
+                <a
+                  id="ht-external-fallback-link"
+                  href={externalFallback.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#60A5FA]/45 bg-[#60A5FA]/12 px-4 text-xs font-semibold text-[#BFDBFE] transition-colors hover:bg-[#60A5FA]/20"
+                >
+                  <span>{externalFallback.label}</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              )}
+            </div>
+          )}
 
           {/* Secondary library actions */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -335,7 +405,97 @@ export function MovieDetailModal({
             >
               Not for me
             </button>
+            {onShareMovie && (
+              <button
+                type="button"
+                id="ht-share-movie-btn"
+                aria-expanded={shareOpen}
+                onClick={() => setShareOpen((prev) => !prev)}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition-colors ${
+                  shareOpen
+                    ? "bg-[#E50914] text-white"
+                    : "bg-[#141414] text-white ring-1 ring-white/15 hover:bg-[#232323]"
+                }`}
+              >
+                <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                  <path
+                    d="M15 6.5a2 2 0 1 0-1.999-2A2 2 0 0 0 15 6.5ZM5 12a2 2 0 1 0-1.999-2A2 2 0 0 0 5 12Zm10 5.5a2 2 0 1 0-1.999-2A2 2 0 0 0 15 17.5ZM6.7 11l6.6 3.5m0-9L6.7 9"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span>Share</span>
+              </button>
+            )}
           </div>
+
+          {onShareMovie && shareOpen && (
+            <form
+              id="ht-share-username-panel"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = shareUsername.trim().slice(0, 60);
+                try {
+                  if (typeof window !== "undefined") {
+                    if (clean) window.localStorage.setItem("ht_share_username", clean);
+                    else window.localStorage.removeItem("ht_share_username");
+                  }
+                } catch {
+                  // Ignore storage errors
+                }
+                onShareMovie(movie, clean || undefined);
+                setShareOpen(false);
+              }}
+              className="mt-3 rounded-2xl border border-white/12 bg-[#141414] p-4"
+            >
+              <label
+                htmlFor="ht-share-username-input"
+                className="block text-xs font-semibold text-white"
+              >
+                Share as (editable username)
+              </label>
+              <p className="mt-1 text-xs text-[#B3B3B3]">
+                Preview:{" "}
+                <span className="text-white">
+                  {shareUsername.trim() || defaultShareUsername?.trim() || "A friend"} shared{" "}
+                  {movie.media_type === "tv" ? "series" : "movie"} &ldquo;{movie.title}&rdquo; for your taste.
+                </span>
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  id="ht-share-username-input"
+                  type="text"
+                  value={shareUsername}
+                  maxLength={60}
+                  onChange={(e) => setShareUsername(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setShareOpen(false);
+                    }
+                  }}
+                  placeholder={defaultShareUsername?.trim() || "Your name"}
+                  className="min-h-[44px] min-w-[180px] flex-1 rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 text-sm text-white placeholder:text-[#666] focus:border-[#E50914] focus:outline-none focus:ring-2 focus:ring-[#E50914]/40"
+                />
+                <button
+                  type="submit"
+                  id="ht-share-confirm-btn"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+                >
+                  Share Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShareOpen(false)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl px-3 text-xs font-medium text-[#B3B3B3] hover:bg-white/10 hover:text-white"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Single-row 5-star rating strip */}
           <div
@@ -432,44 +592,89 @@ export function MovieDetailModal({
             </div>
           )}
 
-          {/* More like this with mini poster thumbnails */}
-          {alike.length > 0 && (
-            <div className="mt-8">
-              <h3 className="mb-3 text-base font-semibold text-white">More like this</h3>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {alike.map((item) => {
-                  const thumb = isSafeHttpsUrl(item.poster_url) ? item.poster_url.trim() : "";
-                  return (
+          {/* 6-Dimension Similar & Automatic Franchise shelf */}
+          {!isDisliked && !(userRating >= 1 && userRating <= 2) && (
+            <div id="ht-modal-similar-section" className="mt-8">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-white">
+                  {similarTab === "franchise" && franchiseInfo
+                    ? franchiseInfo.franchiseLabel
+                    : "More like this"}
+                </h3>
+                <div className="ht-rail-scroll flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {franchiseInfo && (
                     <button
-                      key={item.id}
                       type="button"
-                      onClick={() => onOpenMovie(item)}
-                      className="flex items-center gap-3 rounded-xl bg-[#141414] p-2.5 text-left ring-1 ring-white/[0.08] transition-colors hover:bg-[#232323]"
+                      onClick={() => setSimilarTab("franchise")}
+                      className={`min-h-[34px] shrink-0 rounded-full px-3 text-xs font-semibold transition-colors ${
+                        similarTab === "franchise"
+                          ? "bg-[#F5C518] text-black"
+                          : "bg-[#F5C518]/15 text-[#FDE68A] ring-1 ring-[#F5C518]/40 hover:bg-[#F5C518]/25"
+                      }`}
                     >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="h-14 w-10 shrink-0 rounded-md object-cover bg-[#232323]"
-                        />
-                      ) : (
-                        <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs text-[#8C8C8C]">
-                          Film
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <span className="line-clamp-1 text-sm font-semibold text-white">
-                          {item.title}
-                        </span>
-                        <span className="mt-0.5 block text-xs tabular-nums text-[#8C8C8C]">
-                          {item.year} · {item.lang_code.toUpperCase()}
-                        </span>
-                      </div>
+                      Same Franchise
                     </button>
-                  );
-                })}
+                  )}
+                  {SIMILAR_MATCH_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setSimilarTab(opt.key)}
+                      className={`min-h-[34px] shrink-0 rounded-full px-3 text-xs font-medium transition-colors ${
+                        similarTab === opt.key
+                          ? "bg-white text-black"
+                          : "bg-white/[0.06] text-[#B3B3B3] hover:bg-white/[0.14] hover:text-white"
+                      }`}
+                    >
+                      {opt.label.replace("Same ", "")}
+                    </button>
+                  ))}
+                </div>
               </div>
+              {alikeMatches.length > 0 ? (
+                <div
+                  id="ht-modal-similar-grid"
+                  className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {alikeMatches.map(({ movie: item, reason }) => {
+                    const thumb = isSafeHttpsUrl(item.poster_url) ? item.poster_url.trim() : "";
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onOpenMovie(item)}
+                        className="flex items-center gap-3 rounded-xl bg-[#141414] p-2.5 text-left ring-1 ring-white/[0.08] transition-colors hover:bg-[#232323]"
+                      >
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="h-14 w-10 shrink-0 rounded-md bg-[#232323] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs text-[#8C8C8C]">
+                            Film
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <span className="line-clamp-1 text-sm font-semibold text-white">
+                            {item.title}
+                          </span>
+                          <span className="mt-0.5 block truncate text-xs tabular-nums text-[#8C8C8C]">
+                            {item.year} · {item.lang_code.toUpperCase()}
+                            {reason ? ` · ${reason}` : ""}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-[#8C8C8C]">
+                  No exact matches for this filter in the current catalog. Try &ldquo;All Similar&rdquo;.
+                </p>
+              )}
             </div>
           )}
         </div>

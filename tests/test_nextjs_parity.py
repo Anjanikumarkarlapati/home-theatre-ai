@@ -229,7 +229,7 @@ def test_modal_more_like_this_excludes_disliked_and_escape_restores_focus(base_u
         page.wait_for_selector("#ht-modal-backdrop", timeout=5000)
         alike_heading = page.locator("#ht-modal-backdrop h3:has-text('More like this')")
         alike_heading.wait_for(state="visible", timeout=5000)
-        alike_buttons = alike_heading.locator("..").locator("button")
+        alike_buttons = page.locator("#ht-modal-similar-grid button")
         assert alike_buttons.count() >= 1, "Expected at least one 'More like this' suggestion"
 
         target_alike_btn = alike_buttons.first
@@ -251,8 +251,8 @@ def test_modal_more_like_this_excludes_disliked_and_escape_restores_focus(base_u
         opener_card.click()
         page.wait_for_selector("#ht-modal-backdrop", timeout=5000)
         opener_alike_titles = page.locator(
-            "#ht-modal-backdrop h3:has-text('More like this')"
-        ).locator("..").locator("button span:first-child").all_inner_texts()
+            "#ht-modal-similar-grid button span:first-child"
+        ).all_inner_texts()
         opener_alike_titles = [t.strip() for t in opener_alike_titles]
         assert target_title not in opener_alike_titles, (
             f"Disliked/excluded title {target_title!r} leaked into 'More like this': {opener_alike_titles}"
@@ -329,7 +329,7 @@ def test_thesis_navigation_and_adaptive_detail_layout(base_url: str) -> None:
         mobile_destinations = page.locator("#ht-bottom-nav [data-mobile-tab]").evaluate_all(
             "els => els.map(el => el.dataset.mobileTab)"
         )
-        assert mobile_destinations == ["home", "search", "list"]
+        assert mobile_destinations == ["home", "search", "similar", "list"]
         page.locator("#ht-bottom-nav [data-mobile-tab='list']").click()
         assert page.locator("#section-list-hub").is_visible()
 

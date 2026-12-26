@@ -331,6 +331,52 @@ export function resolveTrailerUrl(movie: Movie): string {
  * - Synthesizes safe fallback search URLs for any listed platform missing from `movie.actions`.
  * - Deduplicates by canonical OTT platform key.
  */
+export interface ExternalFallbackAction {
+  url: string;
+  label: string;
+  providerName: string;
+  langCode: "en" | "hi";
+}
+
+const DEFAULT_EXTERNAL_FALLBACK_BASE = "https://yuppow.app";
+
+/**
+ * External fallback stream link strictly gated to:
+ * - Laptops, Desktops, Tablets & Phones ONLY (`isTv === false`)
+ * - English (`en`) & Hindi (`hi`) movies ONLY (never Telugu or regional languages)
+ * - Unavailable on Indian OTT OR user explicitly indicates no subscription to the OTT.
+ */
+export function resolveExternalFallbackAction(opts: {
+  movie: Movie;
+  availableInIndia: boolean;
+  isTv: boolean;
+  userLacksOttAccess?: boolean;
+}): ExternalFallbackAction | null {
+  if (opts.isTv) return null;
+  const orig = String(opts.movie.original_language || opts.movie.lang_code || "")
+    .trim()
+    .toLowerCase();
+  if (orig !== "en" && orig !== "hi") return null;
+  if (opts.availableInIndia && !opts.userLacksOttAccess) return null;
+
+  const rawBase = (
+    process.env.NEXT_PUBLIC_EXTERNAL_FALLBACK_BASE_URL || DEFAULT_EXTERNAL_FALLBACK_BASE
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const safeBase = isSafeHttpsUrl(rawBase) ? rawBase : DEFAULT_EXTERNAL_FALLBACK_BASE;
+  const q = `${opts.movie.title || ""} ${opts.movie.year || ""}`.trim();
+  const url = `${safeBase}/?s=${encodeURIComponent(q)}&lang=${orig}`;
+  if (!isSafeHttpsUrl(url)) return null;
+
+  return {
+    url,
+    label: `Find "${opts.movie.title}" on Yuppow`,
+    providerName: "Yuppow",
+    langCode: orig,
+  };
+}
+
 export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
   const seen = new Set<string>();
   const resolved: ResolvedOttAction[] = [];

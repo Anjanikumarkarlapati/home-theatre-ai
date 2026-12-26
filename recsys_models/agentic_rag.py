@@ -429,9 +429,7 @@ class AgenticRAGRecommender:
         if not use_llm or not accepted:
             return explanations, False
 
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if not api_key:
-            return explanations, False
+        from backend.services.llm_router import LlmRouter
 
         allowed_ids = [item_id(catalog[idx]) for idx, _, _ in accepted]
         allowed_set = set(allowed_ids)
@@ -455,27 +453,23 @@ class AgenticRAGRecommender:
             f"Query (data): {json.dumps(safe_query)}\n"
             f"Items (data): {json.dumps(items_brief)}"
         )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
         clamped_timeout = max(0.5, min(30.0, float(timeout_s)))
         try:
-            resp = requests.post(
-                url,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
-                },
+            router = LlmRouter(http_post=requests.post)
+            res = router.generate_text(
+                system="Return only a valid JSON object mapping string tmdb_id keys to concise grounded reason strings.",
+                prompt=prompt,
+                role="interactive",
+                gemini_model=self.gemini_model,
+                max_tokens=512,
                 timeout=clamped_timeout,
             )
-            resp.raise_for_status()
-            payload = resp.json()
-            text = (
-                payload.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-            )
-            parsed = json.loads(text) if text else {}
+            if not res.get("ok"):
+                return explanations, False
+            raw_text = str(res.get("text") or "").strip()
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.I | re.S).strip()
+            parsed = json.loads(raw_text) if raw_text else {}
             if isinstance(parsed, Mapping):
                 used_any = False
                 for k, v in parsed.items():

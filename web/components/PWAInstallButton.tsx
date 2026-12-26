@@ -26,8 +26,8 @@ export function PWAInstallButton({ compact = false, className = "" }: PWAInstall
       <button
         type="button"
         onClick={() => void handleClick()}
-        title="Install Home Theatre AI"
-        aria-label="Install Home Theatre AI app"
+        title="Install CineQ"
+        aria-label="Install CineQ app"
         className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#F5C518]/45 bg-[#181818] px-3 text-xs font-semibold text-[#F5C518] transition-colors hover:border-[#F5C518] hover:bg-[#232323] ${className}`}
       >
         <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4 shrink-0" aria-hidden="true">
@@ -66,7 +66,7 @@ export function PWAInstallButton({ compact = false, className = "" }: PWAInstall
             </div>
             <p className="text-xs leading-relaxed text-[#B3B3B3]">
               Tap the <strong className="text-[#FFFFFF]">Share</strong> button in Safari, then choose{" "}
-              <strong className="text-[#FFFFFF]">Add to Home Screen</strong> to launch Home Theatre AI full-screen.
+              <strong className="text-[#FFFFFF]">Add to Home Screen</strong> to launch CineQ full-screen.
             </p>
             <button
               type="button"

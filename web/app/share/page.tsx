@@ -42,7 +42,7 @@ export default function ShareTargetPage() {
     <main className="flex min-h-screen flex-col items-center justify-center bg-[#141414] px-6 text-center text-[#FFFFFF]">
       <div className="w-full max-w-md rounded-2xl border border-[#FFFFFF]/15 bg-[#181818] p-6">
         <h1 className="text-base font-bold">
-          {errorMsg ? "Could Not Import Shared Link" : "Opening in Home Theatre…"}
+          {errorMsg ? "Could Not Import Shared Link" : "Opening in CineQ…"}
         </h1>
         <p className="mt-2 text-xs leading-relaxed text-[#B3B3B3]">
           {errorMsg || "Matching your shared link against the movie catalog and updating My List."}
@@ -51,7 +51,7 @@ export default function ShareTargetPage() {
           href={withBasePath("/")}
           className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white hover:bg-[#F40612]"
         >
-          Return to Home Theatre
+          Return to CineQ
         </a>
       </div>
     </main>

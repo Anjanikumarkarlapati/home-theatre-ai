@@ -42,6 +42,20 @@ export function MobileBottomNav({ activeTab, onSelect }: MobileBottomNavProps) {
       ),
     },
     {
+      key: "similar",
+      label: "Similar",
+      icon: (active) => (
+        <svg viewBox="0 0 20 20" fill={active ? "currentColor" : "none"} className="h-[21px] w-[21px]" aria-hidden="true">
+          <path
+            d="m10 2.5 1.8 4.4 4.7.4-3.6 3.1 1.1 4.6L10 12.6 6 15l1.1-4.6L3.5 7.3l4.7-.4L10 2.5Z"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ),
+    },
+    {
       key: "list",
       label: "My List",
       icon: (active) => (
@@ -56,7 +70,7 @@ export function MobileBottomNav({ activeTab, onSelect }: MobileBottomNavProps) {
     <nav
       id="ht-bottom-nav"
       aria-label="Mobile Navigation"
-      className="ht-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="ht-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {tabs.map((tab) => {
         const active = activeTab === tab.key;

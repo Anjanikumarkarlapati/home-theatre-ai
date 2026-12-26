@@ -84,6 +84,7 @@ const nextConfig: NextConfig = {
     "127.0.0.1",
   ],
   trailingSlash: true,
+  skipTrailingSlashRedirect: true,
   images: {
     unoptimized: true,
   },

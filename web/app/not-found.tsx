@@ -12,13 +12,13 @@ export default function NotFound() {
           Page not found
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#B3B3B3]">
-          That link doesn&rsquo;t exist on Home Theatre AI. Head back to your library and rails.
+          That link doesn&rsquo;t exist on CineQ. Head back to your library and rails.
         </p>
         <a
           href={withBasePath("/")}
           className="mt-6 inline-flex min-h-[46px] items-center justify-center rounded-xl bg-[#E50914] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#F40612]"
         >
-          Back to Home Theatre
+          Back to CineQ
         </a>
       </div>
     </main>

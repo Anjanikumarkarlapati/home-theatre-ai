@@ -284,23 +284,31 @@ function MovieCardInner({
           </div>
         </button>
 
-        {/* Progressive desktop hover quick-action cluster (zero clutter at rest) */}
+        {/* Elegant Watchlist quick-action button (touch & desktop accessible) */}
         {onQuickToggleWatchlist && (
           <button
             type="button"
-            aria-label={inWatchlist ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
-            title={inWatchlist ? "In My List" : "Add to My List"}
+            aria-label={inWatchlist ? `Remove ${movie.title} from Watchlist` : `Add ${movie.title} to Watchlist`}
+            title={inWatchlist ? "Saved in Watchlist" : "Add to Watchlist"}
             onClick={(e) => {
               e.stopPropagation();
               onQuickToggleWatchlist(movie);
             }}
-            className={`ht-card-hover-actions absolute left-2 top-2 z-20 hidden h-8 w-8 items-center justify-center rounded-full text-xs font-bold ring-1 transition-colors pointer-fine:flex ${
+            className={`absolute left-2 top-2 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md ring-1 transition-[transform,background-color,color,opacity] duration-200 active:scale-90 ${
               inWatchlist
-                ? "bg-[#E50914] text-white ring-white/30"
-                : "bg-black/75 text-white ring-white/25 hover:bg-white hover:text-black"
+                ? "bg-[#34D399]/92 text-[#07150F] ring-[#A7F3D0]/70 shadow-[0_6px_18px_rgba(52,211,153,0.35)]"
+                : "bg-black/68 text-white/95 ring-white/30 hover:bg-[#F5C518] hover:text-black hover:ring-[#FDE68A]"
             }`}
           >
-            {inWatchlist ? "✓" : "+"}
+            {inWatchlist ? (
+              <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4" aria-hidden="true">
+                <path d="M4.5 10.5l3.5 3.5 7.5-8" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4" aria-hidden="true">
+                <path d="M10 4.5v11M4.5 10h11" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+              </svg>
+            )}
           </button>
         )}
 

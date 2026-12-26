@@ -641,3 +641,57 @@ export async function distributedConsumeJson<T>(
 
   return localValue;
 }
+
+export function getConfiguredCacheDiagnostics(): {
+  upstashConfigured: boolean;
+  neonConfigured: boolean;
+} {
+  return {
+    upstashConfigured: getUpstashConfig() !== null,
+    neonConfigured: getDefaultNeonRunner() !== null,
+  };
+}
+
+function extractClientIpFromHeaders(headers: Pick<Headers, "get">): string {
+  const vercelFwd = headers.get("x-vercel-forwarded-for");
+  if (vercelFwd) {
+    const first = vercelFwd.split(",")[0]?.trim();
+    if (first) return first.slice(0, 128);
+  }
+  const realIp = headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp.slice(0, 128);
+  if (!process.env.VERCEL) {
+    const fwd = headers.get("x-forwarded-for");
+    if (fwd) {
+      const first = fwd.split(",")[0]?.trim();
+      if (first) return first.slice(0, 128);
+    }
+  }
+  return "local";
+}
+
+export async function enforceDistributedRateLimit(
+  headers: Pick<Headers, "get">,
+  scope: string,
+  maxRequests: number,
+  windowMs: number,
+  deps?: StoreDeps
+): Promise<{
+  allowed: boolean;
+  count: number;
+  retryAfterSec: number;
+  tier: DistributedTier;
+}> {
+  const ip = extractClientIpFromHeaders(headers);
+  const res = await distributedIncrementWindow(`rl:${scope}:${ip}`, windowMs, deps);
+  const allowed = res.count <= maxRequests;
+  const retryAfterSec = allowed
+    ? 0
+    : Math.max(1, Math.ceil((res.resetAtMs - Date.now()) / 1000));
+  return {
+    allowed,
+    count: res.count,
+    retryAfterSec,
+    tier: res.tier,
+  };
+}

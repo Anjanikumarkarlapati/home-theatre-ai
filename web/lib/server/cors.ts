@@ -19,8 +19,8 @@ export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
 ];
 
 const CORS_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret";
-const CORS_EXPOSE_HEADERS = "Retry-After";
+const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret, X-Expected-Profile-Email, X-Expected-Local-User";
+const CORS_EXPOSE_HEADERS = "Retry-After, X-CineQ-LLM-Tier";
 
 function parseCanonicalOrigin(rawOrigin: string): string | null {
   const trimmed = rawOrigin.trim();
@@ -111,6 +111,13 @@ export function applyCorsHeaders<T extends Response>(
   res: T,
   opts?: { credentials?: boolean }
 ): T {
+  if (!res.headers.has("X-Content-Type-Options")) {
+    res.headers.set("X-Content-Type-Options", "nosniff");
+  }
+  if (!res.headers.has("Cache-Control")) {
+    res.headers.set("Cache-Control", "no-store");
+  }
+
   const existingVary = res.headers.get("Vary");
   if (!existingVary) {
     res.headers.set("Vary", "Origin");

@@ -45,6 +45,21 @@ export interface ConversationTurn {
   replySummary: string;
 }
 
+export interface NlgUserSignals {
+  displayName?: string | null;
+  recentSearches?: string[];
+  likedTitles?: string[];
+  watchedTitles?: string[];
+  ratedHighTitles?: string[];
+  dislikedTitles?: string[];
+  dislikedIds?: number[];
+  preferredLanguages?: string[];
+  preferredPlatform?: string | null;
+  dominantGenre?: string | null;
+  dominantMood?: string | null;
+  moodOrOccasion?: string | null;
+}
+
 export interface NlgMovieContext {
   id: number;
   title: string;

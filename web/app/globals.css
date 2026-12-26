@@ -32,6 +32,15 @@
   /* Native Apple variable SF Pro first + Plus Jakarta Sans + 4 Indic scripts */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-brand: var(--font-cineq-fraktur), "UnifrakturCook", "UnifrakturMaguntia", "Old English Text MT", serif;
+}
+
+.ht-brand-wordmark {
+  font-family: var(--font-brand);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
 }
 
 :root {
@@ -283,6 +292,16 @@ select {
 }
 
 /* Smart TV 10-foot GPU 60fps guardrail + user Reduce Transparency setting */
+.ht-tv-mode *,
+.ht-tv-mode *::before,
+.ht-tv-mode *::after,
+[data-reduce-transparency="true"] *,
+[data-reduce-transparency="true"] *::before,
+[data-reduce-transparency="true"] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 .ht-tv-mode .ht-glass,
 .ht-tv-mode .ht-glass-elevated,
 [data-reduce-transparency="true"] .ht-glass,
@@ -914,4 +933,31 @@ select {
   .ht-magnetic {
     transform: none !important;
   }
+}
+
+/* Surgical plain search input (removes browser/global orange-red rectangular focus box) */
+#ht-apple-search-input,
+#ht-apple-search-input:focus,
+#ht-apple-search-input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+#ht-apple-search-input::-webkit-search-cancel-button,
+#ht-apple-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+/* CineQ highlighted Surprise Me button accent */
+.ht-surprise-cta {
+  background: linear-gradient(125deg, #2b200e 0%, #26121b 52%, #1b1429 100%);
+  border: 1px solid rgba(245, 197, 24, 0.62);
+  color: #fde68a;
+  box-shadow: 0 0 18px rgba(245, 197, 24, 0.16);
+}
+.ht-surprise-cta:hover {
+  border-color: rgba(247, 223, 141, 0.9);
+  box-shadow: 0 0 24px rgba(245, 197, 24, 0.28);
 }

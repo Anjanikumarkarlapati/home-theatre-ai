@@ -50,6 +50,14 @@
           "value": "nosniff"
         },
         {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        },
+        {
           "key": "Access-Control-Allow-Methods",
           "value": "GET, POST, PUT, PATCH, DELETE, OPTIONS"
         },

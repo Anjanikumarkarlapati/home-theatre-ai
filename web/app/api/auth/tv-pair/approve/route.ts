@@ -31,7 +31,10 @@ const APPROVE_LIMIT_PER_MIN = 20;
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
+  "Pragma": "no-cache",
   "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
 } as const;
 
 interface TvPairRecord {
@@ -86,7 +89,16 @@ export async function POST(request: NextRequest) {
   const contentLengthHeader = request.headers.get("content-length");
   if (contentLengthHeader) {
     const declaredLen = Number(contentLengthHeader);
-    if (Number.isFinite(declaredLen) && declaredLen > APPROVE_MAX_BYTES) {
+    if (!Number.isInteger(declaredLen) || declaredLen < 0) {
+      return withAuthCors(
+        request,
+        NextResponse.json(
+          { error: "Invalid Content-Length header." },
+          { status: 400, headers: SECURITY_HEADERS }
+        )
+      );
+    }
+    if (declaredLen > APPROVE_MAX_BYTES) {
       return withAuthCors(
         request,
         NextResponse.json(

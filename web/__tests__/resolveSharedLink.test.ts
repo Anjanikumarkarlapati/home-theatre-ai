@@ -661,7 +661,8 @@ describe("resolveSharedLinkServer & resolveScreenshotServer — mocked Gemini Vi
       fetchImpl: uaRetryFetch,
       bypassCache: true,
     });
-    expect(htmlCalls).toBe(2);
+    // Pass 1 (Chrome) + parallel fallback passes (WhatsApp & omitUserAgent)
+    expect(htmlCalls).toBe(3);
     expect(retryRes.mode).toBe("text_signals");
     expect(retryRes.extractedText).toContain("Kalki 2898 AD");
   });

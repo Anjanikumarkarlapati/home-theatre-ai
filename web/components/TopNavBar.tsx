@@ -5,7 +5,7 @@ import { withBasePath } from "@/lib/apiClient";
 import type { NavLayoutMode } from "@/lib/uiPreferences";
 import { useMagneticHover } from "@/lib/useApplePhysics";
 
-export type AppDestination = "home" | "search" | "list";
+export type AppDestination = "home" | "search" | "similar" | "list";
 
 interface TopNavBarProps {
   activeDestination: AppDestination;
@@ -32,6 +32,7 @@ interface TopNavBarProps {
 const DESTINATIONS: Array<{ key: AppDestination; label: string }> = [
   { key: "home", label: "Home" },
   { key: "search", label: "Search" },
+  { key: "similar", label: "Similar" },
   { key: "list", label: "My List" },
 ];
 
@@ -157,7 +158,7 @@ export function TopNavBar({
                 className="h-7 w-7 shrink-0 rounded-lg"
               />
               <span className="whitespace-nowrap text-[16px] font-bold tracking-[-0.02em] text-white">
-                Home Theatre
+                Cine<span className="text-[#E50914]">Q</span>
               </span>
             </button>
           </div>
@@ -286,7 +287,7 @@ export function TopNavBar({
         >
           <img src={withBasePath("/logo.svg")} alt="" aria-hidden="true" className="h-6 w-6 rounded-md" />
           <span className="whitespace-nowrap text-[15px] font-bold tracking-[-0.02em] text-white">
-            Home Theatre
+            Cine<span className="text-[#E50914]">Q</span>
           </span>
         </button>
 
@@ -361,7 +362,7 @@ export function TopNavBar({
           <div className="mb-6 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <img src={withBasePath("/logo.svg")} alt="" className="h-7 w-7 rounded-lg" />
-              <span className="text-base font-bold text-white">Home Theatre</span>
+              <span className="text-base font-bold text-white">Cine<span className="text-[#E50914]">Q</span></span>
             </div>
             <button
               type="button"

@@ -13,6 +13,7 @@ import {
   isGoogleProfile,
   isGuestProfile,
   parseRatingsCsv,
+  updateProfileDisplayName,
   updateProfileRating,
 } from "@/lib/profileStore";
 import { trapFocusInContainer } from "@/lib/spatialNav";
@@ -84,6 +85,7 @@ export function PlusProfileModal({
 
   const [tab, setTab] = useState<"display" | "library" | "security">("display");
   const [confirmGuestReset, setConfirmGuestReset] = useState(false);
+  const [editUsername, setEditUsername] = useState(profile.name);
 
   const [customTitle, setCustomTitle] = useState("");
   const [customYear, setCustomYear] = useState("2025");
@@ -99,6 +101,10 @@ export function PlusProfileModal({
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setEditUsername(profile.name);
+  }, [profile.name, open]);
 
   useEffect(() => {
     closeRef.current = onClose;
@@ -614,6 +620,35 @@ export function PlusProfileModal({
             <p className="ht-tabular mt-1 text-xs text-[#B3B3B3]">
               {ratedCount} rated · {watchedCount} watched · {watchlistCount} in My List
             </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const updated = updateProfileDisplayName(profile, editUsername);
+                if (updated.name !== profile.name) {
+                  onUpdateProfile(updated);
+                  setStatus({ kind: "ok", text: `Username updated to "${updated.name}".` });
+                }
+              }}
+              className="mt-2.5 flex items-center gap-2"
+            >
+              <input
+                id="ht-edit-username-input"
+                type="text"
+                maxLength={40}
+                value={editUsername}
+                onChange={(e) => setEditUsername(e.target.value)}
+                aria-label="Change username"
+                placeholder="Change username"
+                className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0D0D0D] px-2.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
+              />
+              <button
+                type="submit"
+                id="ht-save-username-btn"
+                className="min-h-[38px] shrink-0 rounded-lg bg-white/12 px-3 text-xs font-semibold text-white hover:bg-white/20"
+              >
+                Save
+              </button>
+            </form>
           </div>
         </div>
 

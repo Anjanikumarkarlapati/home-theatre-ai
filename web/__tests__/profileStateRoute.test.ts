@@ -109,12 +109,14 @@ describe("Next.js /api/profile/state service invariants", () => {
     expect(token).toBeTruthy();
 
     const verified = await verifyGoogleBridgeToken(token);
-    expect(verified).toEqual({
+    expect(verified).toMatchObject({
       googleUserId: "a0d1229c-2639-4ad9-a736-c7bf3b52cbbc",
       email: "viewer.test@gmail.com",
       displayName: "Viewer Test",
       avatarUrl: "https://lh3.googleusercontent.com/a/example",
     });
+    expect(typeof verified?.remainingSec).toBe("number");
+    expect((verified?.remainingSec ?? 0) > 0).toBe(true);
 
     // Cookie without CSRF header is rejected when requireCsrfForCookie=true
     const reqNoCsrf = new NextRequest("https://home-theatre-ai.vercel.app/api/profile/state/", {

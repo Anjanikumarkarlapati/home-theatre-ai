@@ -109,6 +109,12 @@ def _ensure_profile(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> dic
     return row
 
 
+def _ensure_profile_exists(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) -> None:
+    cur.execute("SELECT 1 FROM public.profiles WHERE id = %s", (profile_id,))
+    if not cur.fetchone():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+
+
 @router.get("", response_model=list[ProfileSummaryResponse])
 def list_profiles(
     principal: Principal = Depends(require_scope("profile:read")),
@@ -218,7 +224,7 @@ def update_profile(
     """Update profile info (name, bio, favorite genres, languages, OTTs, notes, custom JSON)."""
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         updates: dict[str, Any] = {}
         data = body.model_dump(exclude_unset=True, by_alias=False)
         for field in (
@@ -380,7 +386,7 @@ def list_addons(
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "SELECT * FROM public.profile_addons WHERE profile_id = %s ORDER BY addon_label ASC, addon_key ASC",
             (profile_id,),
@@ -398,7 +404,7 @@ def upsert_addon(
     require_same_profile(profile_id, principal)
     key = _slugify(body.addon_key or body.addon_label, "info")
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             """
             INSERT INTO public.profile_addons (profile_id, addon_key, addon_label, addon_value, addon_meta)
@@ -426,7 +432,7 @@ def delete_addon(
 ) -> None:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "DELETE FROM public.profile_addons WHERE profile_id = %s AND addon_key = %s",
             (profile_id, addon_key),
@@ -446,7 +452,7 @@ def list_ratings(
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         if stars is not None:
             cur.execute(
                 "SELECT * FROM public.profile_ratings WHERE profile_id = %s AND stars = %s ORDER BY updated_at DESC",
@@ -471,7 +477,7 @@ def upsert_rating(
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             """
             INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, title, stars, review, source)
@@ -523,7 +529,7 @@ def delete_rating(
 ) -> None:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "DELETE FROM public.profile_ratings WHERE profile_id = %s AND tmdb_id = %s",
             (profile_id, tmdb_id),
@@ -550,7 +556,7 @@ def get_list_items(
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "SELECT * FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s ORDER BY updated_at DESC",
             (profile_id, list_type),
@@ -576,7 +582,7 @@ def upsert_list_item(
         "watched": "watch",
     }
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             """
             INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type, title, rating, reason, notes, metadata)
@@ -643,7 +649,7 @@ def delete_list_item(
 ) -> None:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s AND tmdb_id = %s",
             (profile_id, list_type, tmdb_id),
@@ -665,7 +671,7 @@ def get_recommendations(
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "SELECT * FROM public.profile_recommendations WHERE profile_id = %s ORDER BY score DESC, generated_at DESC LIMIT %s",
             (profile_id, limit),
@@ -682,7 +688,7 @@ def save_recommendations(
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         if body.replace_existing:
             cur.execute("DELETE FROM public.profile_recommendations WHERE profile_id = %s", (profile_id,))
         for item in body.items:
@@ -734,7 +740,7 @@ def list_custom_items(
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "SELECT * FROM public.custom_items WHERE profile_id = %s ORDER BY added_at DESC",
             (profile_id,),
@@ -752,7 +758,7 @@ def upsert_custom_item(
 ) -> dict[str, Any]:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             """
             INSERT INTO public.custom_items (tmdb_id, profile_id, payload)
@@ -778,7 +784,7 @@ def delete_custom_item(
 ) -> None:
     require_same_profile(profile_id, principal)
     with conn.cursor() as cur:
-        _ensure_profile(cur, profile_id)
+        _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "DELETE FROM public.custom_items WHERE profile_id = %s AND tmdb_id = %s",
             (profile_id, tmdb_id),

@@ -61,6 +61,21 @@ def _validate_database_tls(database_url: str, env: str) -> None:
         )
 
 
+def _canonicalize_cors_origin(raw_origin: str) -> str | None:
+    cleaned = raw_origin.strip()
+    if not cleaned or cleaned == "*" or cleaned.lower() == "null":
+        return None
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    if parsed.username or parsed.password or not parsed.netloc:
+        return None
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return None
+    return f"{scheme}://{parsed.netloc.lower()}"
+
+
 def _normalize_auth_service_url(raw: str, env: str) -> str:
     cleaned = raw.strip().rstrip("/")
     if not cleaned:
@@ -134,14 +149,15 @@ class Settings:
             jwt_secret = raw_secret or secrets.token_urlsafe(48)
 
         cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(not is_dev))
+        if env == "production" and not cookie_secure:
+            raise RuntimeError("HT_COOKIE_SECURE cannot be false when HT_ENV=production.")
         database_url = os.getenv("DATABASE_URL", "").strip()
         _validate_database_tls(database_url, env)
         origins: list[str] = []
         for raw_origin in _parse_csv(os.getenv("HT_CORS_ORIGINS", default_origins)):
-            normalized = raw_origin.rstrip("/")
-            if not normalized or normalized == "*" or normalized.lower() == "null":
-                continue
-            origins.append(normalized)
+            canonical = _canonicalize_cors_origin(raw_origin)
+            if canonical and canonical not in origins:
+                origins.append(canonical)
         raw_gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
         gemini_model = raw_gemini_model if _GEMINI_MODEL_RE.fullmatch(raw_gemini_model) else "gemini-3.8-flash"
 

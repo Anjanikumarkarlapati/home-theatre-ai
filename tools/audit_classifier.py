@@ -54,7 +54,7 @@ DEFAULT_LABEL_F1 = 0.60         # fresh rebuild vs cached build labels
 DEFAULT_GOLD_F1 = 0.50          # community-sourced XY holdout floor (small fixture; tightened as it grows)
 # Macro F1 across high/mid/low bands swings ~0.1 when a 18-19 title fixture
 # loses one title. Below this sample the gold gate reports but cannot block.
-GOLD_MIN_BLOCKING = 18
+GOLD_MIN_BLOCKING = 19
 DEFAULT_SEED_KEEP = 0.75        # >= 75% of curated anchors land in their bucket
 MIN_RAIL_SIZE = 5
 

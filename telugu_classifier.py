@@ -493,8 +493,8 @@ class TeluguClassifier:
                 # small-corpus overfit) must not promote that mood on its own —
                 # its weight shrinks to a floor instead of the full 0.45.
                 evidence = min(1.0, g + k)
-                text_weight = 0.45 * (0.30 + 0.70 * evidence)
-                score = text_weight * text_scores.get(mood, 0.0) + 0.35 * g + 0.20 * k
+                text_weight = 0.35 * (0.30 + 0.70 * evidence)
+                score = text_weight * text_scores.get(mood, 0.0) + 0.43 * g + 0.22 * k
             if key and key in _seed_keys(mood):
                 score = max(score, 0.93)
             out[mood] = round(min(0.99, max(0.01, score)), 3)

@@ -198,8 +198,11 @@ def parse_date(value: Any) -> date | None:
     text = str(value or "").strip()
     if len(text) < 10:
         return None
+    head = text[:10]
+    if head[4] != "-" or head[7] != "-":
+        return None
     try:
-        return datetime.strptime(text[:10], "%Y-%m-%d").date()
+        return date.fromisoformat(head)
     except ValueError:
         return None
 
@@ -570,6 +573,12 @@ def mmr_rerank(
             return float(similarity_fn(pool[i], pool[j]))
 
     norm_rel = [((s - lo) / span) if span > 1e-9 else 1.0 for s in raw_scores]
+    primary_keys = [_primary_key(m) for m in pool]
+    soft_penalties = [
+        soft_map.get(int(m["id"]), 0.0) if (soft_map and m.get("id") is not None) else 0.0
+        for m in pool
+    ]
+    max_sim_to_picked = [0.0] * len(pool)
     remaining = list(range(len(pool)))
     picked_idx: list[int] = []
     run_keys: list[str] = []
@@ -578,28 +587,32 @@ def mmr_rerank(
     while remaining and len(picked_idx) < target:
         best_pos = 0
         best_val = float("-inf")
+        check_run = len(picked_idx) >= max_run
+        blocked_key = run_keys[-1] if (check_run and all(k == run_keys[-1] for k in run_keys[-max_run:])) else None
         for pos, idx in enumerate(remaining):
-            rel = norm_rel[idx]
-            max_sim = max((pair_sim(idx, p) for p in picked_idx), default=0.0)
-            value = lam * rel - (1.0 - lam) * max_sim
-            mid = pool[idx].get("id")
-            if soft_map and mid is not None:
-                value -= soft_map.get(int(mid), 0.0)
+            value = lam * norm_rel[idx] - (1.0 - lam) * max_sim_to_picked[idx] - soft_penalties[idx]
             if dedupe_lead_words:
                 lead = leads[idx]
-                if lead and seen_leads.get(lead, 0) > 0:
-                    value -= 0.45 * seen_leads[lead]
-            key = _primary_key(pool[idx])
-            if len(picked_idx) >= max_run and all(k == key for k in run_keys[-max_run:]):
+                if lead:
+                    cnt = seen_leads.get(lead, 0)
+                    if cnt > 0:
+                        value -= 0.45 * cnt
+            if blocked_key is not None and primary_keys[idx] == blocked_key:
                 value -= 1e3
             if value > best_val:
                 best_val = value
                 best_pos = pos
         chosen = remaining.pop(best_pos)
         picked_idx.append(chosen)
-        run_keys.append(_primary_key(pool[chosen]))
+        run_keys.append(primary_keys[chosen])
         if dedupe_lead_words and leads[chosen]:
             seen_leads[leads[chosen]] = seen_leads.get(leads[chosen], 0) + 1
+        # Incrementally update max similarity against the newly chosen item (O(N) per pick instead of O(K*N))
+        if remaining and len(picked_idx) < target:
+            for idx in remaining:
+                sim_val = pair_sim(idx, chosen)
+                if sim_val > max_sim_to_picked[idx]:
+                    max_sim_to_picked[idx] = sim_val
 
     return [pool[i] for i in picked_idx]
 

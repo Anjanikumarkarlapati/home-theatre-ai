@@ -271,10 +271,27 @@ class PersonalRecSysPipeline:
             fit_details["lstm"] = self.lstm.fit(item_matrix, state, id_to_idx, seed=seed)
             fit_details["sasrec"] = self.sasrec.fit(item_matrix, state, id_to_idx, seed=seed)
 
-        gan_margin = self.gan.discriminator_margin_scores(item_matrix, user_vec)
-        ncf_score = self.ncf.score(item_matrix, user_vec)
-        lstm_score = self.lstm.score(item_matrix, state, id_to_idx)
-        sasrec_score = self.sasrec.score(item_matrix, state, id_to_idx)
+        neutral = np.full(n, 0.5, dtype=np.float32)
+        gan_margin = (
+            self.gan.discriminator_margin_scores(item_matrix, user_vec)
+            if (train_models or getattr(self.gan, "trained", False))
+            else neutral
+        )
+        ncf_score = (
+            self.ncf.score(item_matrix, user_vec)
+            if (train_models or getattr(self.ncf, "trained", False))
+            else neutral
+        )
+        lstm_score = (
+            self.lstm.score(item_matrix, state, id_to_idx)
+            if (train_models or getattr(self.lstm, "trained", False))
+            else neutral
+        )
+        sasrec_score = (
+            self.sasrec.score(item_matrix, state, id_to_idx)
+            if (train_models or getattr(self.sasrec, "trained", False))
+            else neutral
+        )
         cached_linucb = None if train_models else self.linucb.score_cached(item_matrix)
         linucb_score = (
             cached_linucb
@@ -641,6 +658,7 @@ class PersonalRecSysPipeline:
                 top_k=min(6, max(1, k)),
                 user_state=state,
                 embeddings=embeddings,
+                item_matrix=rank_matrix,
                 today=today,
             )
 

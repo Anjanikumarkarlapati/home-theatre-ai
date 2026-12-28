@@ -98,12 +98,11 @@ def _extract_anchor_ids(events: Sequence[Mapping[str, Any]], state: Mapping[str,
 def _bridge_details(
     cand: Mapping[str, Any],
     cand_idx: int,
-    anchor_indices: list[int],
-    catalog: Sequence[Mapping[str, Any]],
+    anchor_features: list[tuple[int, int | None, str | None, set[str], set[str], set[str], set[str]]],
     item_matrix: np.ndarray | None,
 ) -> tuple[float, int | None, str | None, list[str]]:
     """Compute best bridge affinity score, anchor id/title, and shared DNA tags."""
-    if not anchor_indices:
+    if not anchor_features:
         return 0.0, None, None, []
 
     c_genres = set(item_genres(cand))
@@ -112,16 +111,13 @@ def _bridge_details(
     c_kw = _item_keywords(cand)
 
     best_score = -1.0
-    best_idx: int | None = None
+    best_anchor_id: int | None = None
+    best_anchor_title: str | None = None
     best_tags: list[str] = []
+    mat_rows = item_matrix.shape[0] if item_matrix is not None else 0
+    cand_vec = item_matrix[cand_idx] if (item_matrix is not None and cand_idx < mat_rows) else None
 
-    for a_idx in anchor_indices:
-        anchor = catalog[a_idx]
-        a_genres = set(item_genres(anchor))
-        a_moods = set(item_moods(anchor))
-        a_dirs = set(item_directors(anchor))
-        a_kw = _item_keywords(anchor)
-
+    for a_idx, a_id, a_title, a_genres, a_moods, a_dirs, a_kw in anchor_features:
         shared_moods = c_moods & a_moods
         shared_dirs = c_dirs & a_dirs
         shared_kw = c_kw & a_kw
@@ -134,14 +130,15 @@ def _bridge_details(
             + min(0.25, 0.12 * len(shared_genres))
         )
         cos_sim = 0.0
-        if item_matrix is not None and cand_idx < item_matrix.shape[0] and a_idx < item_matrix.shape[0]:
-            raw_cos = float(item_matrix[cand_idx] @ item_matrix[a_idx])
+        if cand_vec is not None and a_idx < mat_rows:
+            raw_cos = float(cand_vec @ item_matrix[a_idx])
             cos_sim = max(0.0, min(1.0, raw_cos))
 
         blended = 0.55 * cos_sim + 0.45 * min(1.0, dna_score)
         if blended > best_score:
             best_score = blended
-            best_idx = a_idx
+            best_anchor_id = a_id
+            best_anchor_title = a_title
             tags: list[str] = []
             if shared_dirs:
                 tags.append("craft")
@@ -153,13 +150,10 @@ def _bridge_details(
                 tags.append("energy")
             best_tags = tags
 
-    if best_idx is None:
+    if best_score < 0.0:
         return 0.0, None, None, []
 
-    anchor_mv = catalog[best_idx]
-    anchor_id = item_id(anchor_mv)
-    anchor_title = str(anchor_mv.get("title") or "").strip() or None
-    return max(0.0, min(1.0, best_score)), (anchor_id if anchor_id > 0 else None), anchor_title, best_tags
+    return max(0.0, min(1.0, best_score)), best_anchor_id, best_anchor_title, best_tags
 
 
 def _build_muse_reason(
@@ -202,6 +196,7 @@ def compute_muse_discoveries(
     top_k: int = 6,
     user_state: Mapping[str, Any] | None = None,
     embeddings: dict[int, Any] | np.ndarray | None = None,
+    item_matrix: np.ndarray | None = None,
     today: date | str | None = None,
 ) -> list[dict[str, Any]]:
     """Return up to ``top_k`` grounded serendipity picks beyond the user's echo chamber."""
@@ -221,16 +216,30 @@ def compute_muse_discoveries(
     anchor_ids = _extract_anchor_ids(events, state)
     anchor_indices = [id_to_idx[mid] for mid in anchor_ids if mid in id_to_idx]
 
-    # Measure dominant languages and genres from positive history
+    # Measure dominant languages and genres from positive history & precompute anchor feature sets once
     lang_counts: Counter[str] = Counter()
     genre_counts: Counter[str] = Counter()
+    anchor_features: list[tuple[int, int | None, str | None, set[str], set[str], set[str], set[str]]] = []
     for a_idx in anchor_indices:
         mv = catalog[a_idx]
         lang = item_lang(mv)
         if lang:
             lang_counts[lang] += 1
-        for g in item_genres(mv):
+        g_list = item_genres(mv)
+        for g in g_list:
             genre_counts[g] += 1
+        aid = item_id(mv)
+        anchor_features.append(
+            (
+                a_idx,
+                aid if aid > 0 else None,
+                str(mv.get("title") or "").strip() or None,
+                set(g_list),
+                set(item_moods(mv)),
+                set(item_directors(mv)),
+                _item_keywords(mv),
+            )
+        )
 
     total_anchors = max(1, len(anchor_indices))
     dominant_genre = genre_counts.most_common(1)[0][0] if genre_counts else None
@@ -240,21 +249,23 @@ def compute_muse_discoveries(
     static = extract_static_signals(list(catalog), today=today)
     quality_arr = static["bayesian_quality"]
 
-    item_matrix: np.ndarray | None = None
-    if embeddings is not None and anchor_indices:
+    resolved_matrix: np.ndarray | None = None
+    if item_matrix is not None and getattr(item_matrix, "shape", (0,))[0] == len(catalog):
+        resolved_matrix = item_matrix
+    elif embeddings is not None and anchor_indices:
         try:
             _, emb_map, mat = build_catalog_embeddings(list(catalog), embeddings, dim=64)
             if emb_map and mat.shape[0] == len(catalog):
-                item_matrix = mat
+                resolved_matrix = mat
         except Exception:
-            item_matrix = None
+            resolved_matrix = None
     elif anchor_indices:
         try:
             _, emb_map, mat = build_catalog_embeddings(list(catalog), None, dim=64)
             if emb_map and mat.shape[0] == len(catalog):
-                item_matrix = mat
+                resolved_matrix = mat
         except Exception:
-            item_matrix = None
+            resolved_matrix = None
 
     top_ranked_ids = {
         int(it.get("tmdb_id") or 0)
@@ -275,7 +286,7 @@ def compute_muse_discoveries(
         quality = float(quality_arr[idx]) if idx < len(quality_arr) else 0.5
 
         bridge_score, anchor_id, anchor_title, bridge_tags = _bridge_details(
-            mv, idx, anchor_indices, catalog, item_matrix
+            mv, idx, anchor_features, resolved_matrix
         )
 
         # Novelty / anti-echo-chamber bonus

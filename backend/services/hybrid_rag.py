@@ -241,11 +241,19 @@ def retrieve_hybrid_candidates(
                 cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_lex")
                 cur.execute("RELEASE SAVEPOINT sp_hybrid_lex")
 
+        token_count = len([t for t in or_tsq.split("|") if t.strip()]) if or_tsq else 0
+        if token_count >= 5:
+            dense_w, lex_w = 1.25, 0.75
+        elif 1 <= token_count <= 3:
+            dense_w, lex_w = 1.0, 1.05
+        else:
+            dense_w, lex_w = 1.15, 0.85
+
         fused = reciprocal_rank_fusion(
             dense_ids,
             lexical_ids,
-            dense_weight=1.15,
-            lexical_weight=0.85,
+            dense_weight=dense_w,
+            lexical_weight=lex_w,
         )[: max(1, int(top_k))]
         if not fused:
             return []
@@ -289,10 +297,16 @@ def retrieve_hybrid_candidates(
         item = by_id.get(mid)
         if not item:
             continue
-        item["rrf_score"] = round(rrf_score, 6)
+        # Empirical-Bayes quality prior gently breaks near-ties in favor of vetted acclaimed films
+        vc = max(0, int(item.get("vote_count") or 0))
+        va = max(0.0, min(10.0, float(item.get("vote_average") or 0.0)))
+        bayes = ((vc / (vc + 150.0)) * va + (150.0 / (vc + 150.0)) * 6.5) / 10.0
+        cal_score = rrf_score + 0.0015 * bayes
+        item["rrf_score"] = round(cal_score, 6)
         item["dense_sim"] = round(dense_scores.get(mid, 0.0), 4)
         item["lexical_score"] = round(lexical_scores.get(mid, 0.0), 4)
         out.append(item)
+    out.sort(key=lambda x: (-float(x["rrf_score"]), int(x["tmdb_id"])))
     return out
 
 

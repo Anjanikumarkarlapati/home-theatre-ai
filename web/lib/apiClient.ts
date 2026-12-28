@@ -522,26 +522,70 @@ export async function setProfilePasswordRemote(
   return res.status === 204 ? null : res.json();
 }
 
+const CATALOG_CACHE_NAME = "ht_catalog_swr_v1";
+
+async function fetchJsonSwr<T>(
+  assetPath: string,
+  opts?: { allowFallbackEmpty?: boolean; revalidate?: boolean }
+): Promise<T> {
+  const url = withBasePath(assetPath);
+  const canUseCache =
+    typeof window !== "undefined" &&
+    "caches" in window &&
+    typeof window.caches?.open === "function";
+
+  if (canUseCache) {
+    try {
+      const cache = await window.caches.open(CATALOG_CACHE_NAME);
+      const cachedRes = await cache.match(url);
+      if (cachedRes && cachedRes.ok) {
+        const data = (await cachedRes.json()) as T;
+        // Background revalidate so daily CI/CD updates refresh transparently
+        if (opts?.revalidate !== false) {
+          void fetch(url, { cache: "no-cache" })
+            .then((fresh) => {
+              if (fresh.ok) void cache.put(url, fresh.clone());
+            })
+            .catch(() => {
+              // Offline / transient failure: keep cached payload
+            });
+        }
+        return data;
+      }
+      const networkRes = await fetch(url);
+      if (!networkRes.ok) {
+        if (opts?.allowFallbackEmpty) return [] as unknown as T;
+        throw new Error(`Failed to load ${assetPath} (${networkRes.status})`);
+      }
+      void cache.put(url, networkRes.clone()).catch(() => undefined);
+      return (await networkRes.json()) as T;
+    } catch (err) {
+      if (opts?.allowFallbackEmpty) return [] as unknown as T;
+      // Fall through to plain fetch if CacheStorage is blocked (e.g., private mode)
+      if (err instanceof Error && err.message.startsWith("Failed to load")) throw err;
+    }
+  }
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    if (opts?.allowFallbackEmpty) return [] as unknown as T;
+    throw new Error(`Failed to load ${assetPath} (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
 export async function fetchCatalogMeta(): Promise<CatalogMeta> {
-  const res = await fetch(withBasePath("/data/meta.json"));
-  if (!res.ok) throw new Error(`Failed to load meta.json (${res.status})`);
-  return res.json() as Promise<CatalogMeta>;
+  return fetchJsonSwr<CatalogMeta>("/data/meta.json");
 }
 
 export async function fetchCatalogLanguage(lang: "te" | "hi" | "en"): Promise<Movie[]> {
-  const res = await fetch(withBasePath(`/data/catalog-${lang}.json`));
-  if (!res.ok) throw new Error(`Failed to load catalog-${lang}.json (${res.status})`);
-  return res.json() as Promise<Movie[]>;
+  return fetchJsonSwr<Movie[]>(`/data/catalog-${lang}.json`);
 }
 
 export async function fetchCatalogDubbed(): Promise<Movie[]> {
-  const res = await fetch(withBasePath("/data/catalog-dubs.json"));
-  if (!res.ok) return [];
-  return res.json() as Promise<Movie[]>;
+  return fetchJsonSwr<Movie[]>("/data/catalog-dubs.json", { allowFallbackEmpty: true });
 }
 
 export async function fetchFullCatalog(): Promise<Movie[]> {
-  const res = await fetch(withBasePath("/data/catalog.json"));
-  if (!res.ok) throw new Error(`Failed to load catalog.json (${res.status})`);
-  return res.json() as Promise<Movie[]>;
+  return fetchJsonSwr<Movie[]>("/data/catalog.json");
 }

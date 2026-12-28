@@ -1,0 +1,90 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cineq-visual-still-sync
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-sync
+    app.kubernetes.io/component: catalog-sync
+    app.kubernetes.io/part-of: cineq
+spec:
+  # Runs daily at 00:30 UTC (06:00 IST) after the daily catalog refresh
+  schedule: "30 0 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: cineq-sync
+            app.kubernetes.io/component: catalog-sync
+            app.kubernetes.io/part-of: cineq
+        spec:
+          serviceAccountName: cineq-sync
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: visual-still-sync
+              image: ghcr.io/cineq/cineq-backend:v1.0.0
+              imagePullPolicy: IfNotPresent
+              command: ["python", "tools/seed_visual_embeddings.py", "--limit", "120"]
+              envFrom:
+                - configMapRef:
+                    name: cineq-config
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: cineq-secrets
+                      key: DATABASE_URL
+                - name: GEMINI_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: cineq-secrets
+                      key: GEMINI_API_KEY
+                - name: TMDB_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: cineq-secrets
+                      key: TMDB_API_KEY
+                - name: TMPDIR
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 200m
+                  memory: 256Mi
+                  ephemeral-storage: 128Mi
+                limits:
+                  cpu: 1000m
+                  memory: 768Mi
+                  ephemeral-storage: 256Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

@@ -34,12 +34,11 @@ interface MovieRailProps {
   onFocusEnd?: (movieId: number) => void;
 }
 
-export function MovieRail({
+function MovieRailInner({
   id,
   railId,
   title,
   subtitle,
-  accentColor,
   initialVisibleCount = 8,
   onViewAll,
   movies,
@@ -82,24 +81,15 @@ export function MovieRail({
   return (
     <section id={id} className="ht-rail-cv mt-9 sm:mt-11 lg:mt-13">
       <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0 flex items-start gap-2.5">
-          {accentColor && (
-            <span
-              aria-hidden="true"
-              className="mt-1 h-5 w-1 shrink-0 rounded-full"
-              style={{ backgroundColor: accentColor }}
-            />
+        <div className="min-w-0">
+          <h2 className="ht-section-title font-semibold tracking-[-0.018em] text-white">
+            {title}
+          </h2>
+          {subtitle && (
+            <p className="ht-rail-subtitle mt-1 text-[13px] leading-snug text-[#A8A8B2] sm:text-sm">
+              {subtitle}
+            </p>
           )}
-          <div className="min-w-0">
-            <h2 className="ht-section-title truncate font-semibold text-white">
-              {title}
-            </h2>
-            {subtitle && (
-              <p className="ht-tabular mt-1 truncate text-xs text-[#8C8C8C] sm:text-[13px]">
-                {subtitle}
-              </p>
-            )}
-          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
@@ -110,16 +100,15 @@ export function MovieRail({
               type="button"
               data-view-all-rail={railId}
               onClick={() => (onViewAll ? onViewAll() : setExpanded((v) => !v))}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/30 hover:bg-white/[0.12] pointer-fine:min-h-[34px]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/14 bg-white/[0.05] px-4 text-xs font-semibold text-white/90 transition-colors hover:border-white/30 hover:bg-white/[0.12] hover:text-white pointer-fine:min-h-[38px]"
             >
-              {accentColor && (
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: accentColor }}
-                />
+              <span>
+                {expanded && !onViewAll ? "Show Less" : "View All"}
+              </span>
+              {(!expanded || onViewAll) && (
+                <span className="ht-tabular text-[#A8A8B2]">· {movies.length}</span>
               )}
-              <span>{expanded && !onViewAll ? "Show Less" : `View All (${movies.length})`}</span>
+              <span aria-hidden="true" className="text-sm leading-none text-white/70">›</span>
             </button>
           )}
 
@@ -219,22 +208,21 @@ export function MovieRail({
           {!expanded && canViewAll && movies.length > initialVisibleCount && (
             <button
               type="button"
+              data-rail-item="true"
+              data-focus-group="rail"
               onClick={() => (onViewAll ? onViewAll() : setExpanded(true))}
               aria-label={`View all ${movies.length} movies in ${title}`}
-              className="flex shrink-0 snap-start flex-col items-center justify-center rounded-[14px] border border-dashed border-white/20 bg-white/[0.03] px-5 text-center transition-colors hover:border-white/40 hover:bg-white/[0.08]"
+              className="ht-card-focus flex shrink-0 snap-start flex-col items-center justify-center rounded-[14px] border border-white/14 bg-[#181818] px-5 text-center transition-colors hover:border-white/32 hover:bg-[#222226]"
               style={{
-                width: isLandscape ? "200px" : "148px",
-                minHeight: isLandscape ? "140px" : "210px",
+                width: isLandscape ? "200px" : "152px",
+                minHeight: isLandscape ? "140px" : "220px",
               }}
             >
-              <span
-                className="mb-2 flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold text-black"
-                style={{ backgroundColor: accentColor || "#F5C518" }}
-              >
+              <span className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.09] text-lg font-semibold text-white ring-1 ring-white/15">
                 →
               </span>
               <span className="text-sm font-semibold text-white">View All</span>
-              <span className="mt-0.5 text-xs text-[#B3B3B3]">{movies.length} titles</span>
+              <span className="ht-tabular mt-0.5 text-xs text-[#A8A8B2]">{movies.length} titles</span>
             </button>
           )}
         </div>
@@ -242,3 +230,5 @@ export function MovieRail({
     </section>
   );
 }
+
+export const MovieRail = React.memo(MovieRailInner);

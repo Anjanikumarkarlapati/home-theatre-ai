@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cineq-config
+  namespace: cineq
+  labels:
+    app.kubernetes.io/part-of: cineq
+data:
+  # Backend FastAPI runtime settings (non-secret)
+  HT_ENV: "production"
+  HT_COOKIE_SECURE: "true"
+  HT_DISABLE_DOTENV: "1"
+  UVICORN_WORKERS: "2"
+  HT_TRUSTED_HOSTS: "cineq.example.com,api.cineq.example.com,cineq-backend,cineq-backend.cineq.svc.cluster.local"
+  API_ALLOWED_ORIGINS: "https://cineq.example.com"
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  # Web Next.js runtime settings (non-secret)
+  NODE_ENV: "production"
+  NEXT_TELEMETRY_DISABLED: "1"
+  HOSTNAME: "0.0.0.0"
+  PORT: "3000"
+  BACKEND_URL: "http://cineq-backend.cineq.svc.cluster.local:8000"
+  NEXT_PUBLIC_API_BASE: "https://cineq.example.com"

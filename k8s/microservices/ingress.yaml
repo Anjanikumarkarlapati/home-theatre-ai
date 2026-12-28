@@ -1,0 +1,115 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cineq-ms-ingress
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/part-of: cineq-microservices
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
+    nginx.ingress.kubernetes.io/upstream-keepalive-connections: "64"
+    nginx.ingress.kubernetes.io/upstream-keepalive-requests: "1000"
+    nginx.ingress.kubernetes.io/upstream-keepalive-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-next-upstream: "error timeout http_502 http_503 http_504"
+    nginx.ingress.kubernetes.io/proxy-next-upstream-tries: "3"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    nginx.ingress.kubernetes.io/limit-rps: "30"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+    nginx.ingress.kubernetes.io/limit-connections: "25"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "63072000"
+    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
+      more_set_headers "Permissions-Policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)";
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - cineq.example.com
+      secretName: cineq-ms-tls
+  rules:
+    - host: cineq.example.com
+      http:
+        paths:
+          # Auth, Profile, Events & Impressions Microservice
+          - path: /api/v1/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-auth-profile
+                port:
+                  name: http
+          - path: /api/v1/profiles
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-auth-profile
+                port:
+                  name: http
+          - path: /api/v1/events
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-auth-profile
+                port:
+                  name: http
+          - path: /api/v1/impressions
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-auth-profile
+                port:
+                  name: http
+          # Millisecond Recommendations & Catalog Search Microservice
+          - path: /api/v1/recommendations
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-recsys
+                port:
+                  name: http
+          - path: /api/v1/catalog
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-recsys
+                port:
+                  name: http
+          # AI Social Predictor (ERFP-v1), Concierge RAG & NLP Microservice
+          - path: /api/v1/social
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-ai-social
+                port:
+                  name: http
+          - path: /api/v1/assistant
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-ai-social
+                port:
+                  name: http
+          - path: /api/v1/nlp
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-ai-social
+                port:
+                  name: http
+          # Next.js Web Gateway / BFF
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cineq-web-gateway
+                port:
+                  name: http

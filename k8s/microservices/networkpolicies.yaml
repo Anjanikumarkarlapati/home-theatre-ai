@@ -1,0 +1,311 @@
+# Strict Zero-Trust Default-Deny NetworkPolicies for CineQ Microservices
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Redis: ingress ONLY from internal API microservices; zero egress needed
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-redis-policy
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-redis
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-redis
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-auth-profile
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-recsys
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-ai-social
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Web Gateway: ingress from ingress-nginx only; egress to the 3 API microservices + public HTTPS/Neon
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-web-gateway-policy
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-web-gateway
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-web-gateway
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-auth-profile
+      ports:
+        - protocol: TCP
+          port: 8001
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-recsys
+      ports:
+        - protocol: TCP
+          port: 8002
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-ai-social
+      ports:
+        - protocol: TCP
+          port: 8003
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+---
+# Auth & Profile Microservice: ingress from ingress-nginx & web-gateway; egress ONLY to Redis + Neon Postgres/HTTPS
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-auth-profile-policy
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-auth-profile
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-auth-profile
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-web-gateway
+      ports:
+        - protocol: TCP
+          port: 8001
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+---
+# RecSys Microservice: ingress from ingress-nginx & web-gateway; egress to Redis + Neon Postgres/HTTPS
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-recsys-policy
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-recsys
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-recsys
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-web-gateway
+      ports:
+        - protocol: TCP
+          port: 8002
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+---
+# AI Social Microservice: ingress from ingress-nginx & web-gateway; egress to Redis + public HTTPS/Neon
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-ai-social-policy
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-ai-social
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-ai-social
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-web-gateway
+      ports:
+        - protocol: TCP
+          port: 8003
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+---
+# Catalog Sync Worker: zero ingress; egress ONLY to public HTTPS (TMDB/Gemini) and Neon Postgres
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-catalog-sync-policy
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-catalog-sync
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-catalog-sync
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432

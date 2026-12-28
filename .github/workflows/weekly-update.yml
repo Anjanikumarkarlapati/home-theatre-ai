@@ -146,8 +146,13 @@ jobs:
               meta["daily_refresh_at"] = now_utc.isoformat()
               meta["weekly_ranking_key"] = f"{iso_year}-W{iso_week:02d}"
               meta["bedtime_movies_updated_at"] = now_utc.date().isoformat()
-              meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-              print(f"Updated meta.json: week={meta['weekly_ranking_key']} bedtime={meta['bedtime_movies_updated_at']}")
+              if isinstance(meta.get("weekend_releases"), dict):
+                  meta["weekend_releases"]["updated_at"] = now_utc.isoformat()
+              meta_path.write_text(
+                  json.dumps(meta, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                  encoding="utf-8",
+              )
+              print(f"Updated compact meta.json: week={meta['weekly_ranking_key']} bedtime={meta['bedtime_movies_updated_at']}")
           else:
               print("web/public/data/meta.json not found; skipping metadata stamp.")
           PY

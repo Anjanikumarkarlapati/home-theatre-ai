@@ -123,6 +123,106 @@ def classify_ott_arrivals_and_upcoming(
     return new_arrivals, upcoming_ott
 
 
+def _parse_iso_date(raw: Any) -> date | None:
+    text = str(raw or "").strip()[:10]
+    if len(text) != 10:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def build_weekend_releases(
+    movies: list[dict[str, Any]],
+    build_day: date,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Build language-partitioned 'Best Movies This Weekend' (Released This Week) ID lists.
+
+    Prioritizes:
+      1. Theatrical or Indian OTT titles released within the past 7 days
+      2. Releases within the past 30 days / `is_new`
+      3. High-quality recent-year backfill so every language always has 12-20 picks
+    """
+    from datetime import timedelta
+
+    week_start = build_day - timedelta(days=6)
+    if week_start.month == build_day.month:
+        span = f"{week_start.strftime('%b')} {week_start.day}–{build_day.day}"
+    else:
+        span = f"{week_start.strftime('%b')} {week_start.day}–{build_day.strftime('%b')} {build_day.day}"
+    week_label = f"Released this week · {span} · Updated daily"
+
+    def _is_te_dub(mv: dict[str, Any]) -> bool:
+        lc = str(mv.get("original_language") or mv.get("lang_code") or "").strip().lower()
+        if lc == "te":
+            return False
+        audio = [str(a).strip().lower() for a in (mv.get("audio_languages") or mv.get("audio_langs") or [])]
+        return (
+            "te" in audio
+            or str(mv.get("dub_lang") or "").strip().lower() == "te"
+            or "telugu_dubbed" in (mv.get("categories") or [])
+            or bool(mv.get("is_dub"))
+        )
+
+    def _matches_lang(mv: dict[str, Any], scope: str) -> bool:
+        lc = str(mv.get("original_language") or mv.get("lang_code") or "").strip().lower()
+        if scope == "te":
+            return lc == "te" or _is_te_dub(mv)
+        if lc == "ml" and _is_te_dub(mv):
+            return False
+        if scope == "all":
+            return True
+        return lc == scope and not _is_te_dub(mv)
+
+    def _rank_scope(scope: str) -> list[int]:
+        scored: list[tuple[tuple[int, float, int], int]] = []
+        for mv in movies:
+            if not mv.get("is_released"):
+                continue
+            yr = int(str(mv.get("year") or "0")[:4] or 0)
+            if yr < MIN_RELEASE_YEAR:
+                continue
+            if not _matches_lang(mv, scope):
+                continue
+
+            rd = _parse_iso_date(mv.get("release_date"))
+            od = _parse_iso_date(mv.get("ott_first_seen_at"))
+            latest = max([d for d in (rd, od) if d is not None], default=None)
+            age_days = (build_day - latest).days if latest is not None else 9999
+            if age_days < 0:
+                continue
+
+            if age_days <= 7:
+                tier = 4
+            elif age_days <= 14:
+                tier = 3
+            elif age_days <= 35 or mv.get("is_new"):
+                tier = 2
+            elif yr >= build_day.year - 1:
+                tier = 1
+            else:
+                tier = 0
+
+            quality = float(mv.get("bayesian_quality") or 0.0)
+            ott_bonus = 0.12 if len(mv.get("platforms") or []) > 0 else 0.0
+            recency_bonus = max(0.0, 0.35 - min(age_days, 365) / 1000.0)
+            scored.append(((tier, round(quality + ott_bonus + recency_bonus, 6), -int(mv["id"])), int(mv["id"])))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [mid for _, mid in scored[:limit]]
+
+    return {
+        "week_label": week_label,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "all": _rank_scope("all"),
+        "te": _rank_scope("te"),
+        "hi": _rank_scope("hi"),
+        "en": _rank_scope("en"),
+    }
+
+
 def _extract_embedded_json(html: str, script_id: str) -> Any | None:
     pattern = rf'<script[^>]*id="{re.escape(script_id)}"[^>]*>(.*?)</script>'
     match = re.search(pattern, html, re.S)
@@ -451,6 +551,12 @@ def export_web_catalog(
             {"key": "action", "label": "Action", "color": "#ef4444"},
         ]
 
+    weekend_releases = build_weekend_releases(enriched, build_day, limit=20)
+    slim_classifier_stub: dict[str, Any] = {
+        "external_file": "classifier-model.json",
+        "version": str(classifier_model.get("version") or "v1") if isinstance(classifier_model, dict) else "v1",
+    }
+
     meta: dict[str, Any] = {
         "build_day": build_day.isoformat(),
         "total_movies": len(enriched),
@@ -461,6 +567,7 @@ def export_web_catalog(
         "new_this_week_fallback": ntw_fallback,
         "new_this_week_window": ntw_window,
         "new_arrivals": new_arrivals,
+        "weekend_releases": weekend_releases,
         "upcoming_ott": upcoming_ott,
         "classics_2000s": classics_2000s,
         "telugu_dubbed_ml": telugu_dubbed_ml,
@@ -468,12 +575,13 @@ def export_web_catalog(
         "telugu_dubbed_all": telugu_dubbed_all,
         "underrated_gems": underrated_gems,
         "monthly": monthly,
-        "classifier_model": classifier_model,
+        "classifier_model": slim_classifier_stub,
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
     sizes = {
         "meta.json": _write_json(out_dir / "meta.json", meta),
+        "classifier-model.json": _write_json(out_dir / "classifier-model.json", classifier_model),
         "catalog.json": _write_json(out_dir / "catalog.json", enriched),
         "catalog-te.json": _write_json(out_dir / "catalog-te.json", by_lang["te"]),
         "catalog-hi.json": _write_json(out_dir / "catalog-hi.json", by_lang["hi"]),

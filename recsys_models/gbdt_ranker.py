@@ -126,16 +126,14 @@ class LinUCBScorer:
         return True
 
     def score_cached(self, item_matrix: np.ndarray) -> np.ndarray | None:
-        """Fast hot-path scoring using hydrated JSONB matrices without refitting."""
+        """Fast hot-path float32 scoring using hydrated JSONB matrices without refitting."""
         if self._theta is None or self._a_inv is None or item_matrix.shape[0] == 0:
             return None
         if item_matrix.shape[1] != self._theta.shape[0]:
             return None
-        x_all = item_matrix.astype(np.float64)
-        theta = self._theta.astype(np.float64)
-        a_inv = self._a_inv.astype(np.float64)
-        mean = x_all @ theta
-        var = np.sum((x_all @ a_inv) * x_all, axis=1)
+        x_all = np.asarray(item_matrix, dtype=np.float32)
+        mean = x_all @ self._theta
+        var = np.sum((x_all @ self._a_inv) * x_all, axis=1)
         ucb = mean + self.alpha * np.sqrt(np.maximum(0.0, var))
         return np.clip(ucb, 0.0, 1.0).astype(np.float32)
 
@@ -176,18 +174,36 @@ class LinUCBScorer:
         self._a_inv = a_inv.astype(np.float32)
         self._theta = theta.astype(np.float32)
 
-        x_all = item_matrix.astype(np.float64)
-        mean = x_all @ theta
+        x_all = np.asarray(item_matrix, dtype=np.float32)
+        mean = x_all @ self._theta
         # Vectorized x^T A^-1 x
-        var = np.sum((x_all @ a_inv) * x_all, axis=1)
+        var = np.sum((x_all @ self._a_inv) * x_all, axis=1)
         ucb = mean + self.alpha * np.sqrt(np.maximum(0.0, var))
         return np.clip(ucb, 0.0, 1.0).astype(np.float32)
 
 
+_STAGE0_WEIGHT_VEC = np.array([STAGE0_WEIGHTS[name] for name in FEATURE_NAMES], dtype=np.float32)
+_STAGE0_WEIGHT_VEC = _STAGE0_WEIGHT_VEC / max(float(_STAGE0_WEIGHT_VEC.sum()), 1e-6)
+
+
 def stage0_blend(feature_matrix: np.ndarray) -> np.ndarray:
-    """Weighted linear blend of the 12 ranking signals used for cold-start fallback."""
-    weights = np.array([STAGE0_WEIGHTS[name] for name in FEATURE_NAMES], dtype=np.float32)
-    weights = weights / max(float(weights.sum()), 1e-6)
+    """Weighted linear blend of the 12 ranking signals with dynamic active-signal renormalization.
+
+    When serving on the hot path (``train_models=False``), untrained neural columns are constant
+    neutral placeholders (0.5). Reallocating their weight across informative non-flat signals
+    prevents score compression and improves top-K precision without changing trained behavior.
+    """
+    if feature_matrix.shape[0] == 0:
+        return np.zeros(0, dtype=np.float32)
+    weights = _STAGE0_WEIGHT_VEC
+    if feature_matrix.shape[0] >= 3 and feature_matrix.shape[1] == weights.shape[0]:
+        spread = np.ptp(feature_matrix, axis=0)
+        active_mask = spread > 1e-6
+        if np.any(active_mask) and not np.all(active_mask):
+            masked = np.where(active_mask, weights, 0.0).astype(np.float32)
+            total = float(masked.sum())
+            if total > 1e-6:
+                weights = masked / total
     scores = feature_matrix @ weights
     return np.clip(scores, 0.0, 1.0).astype(np.float32)
 

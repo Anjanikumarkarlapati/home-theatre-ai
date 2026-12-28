@@ -71,9 +71,25 @@ function loadRootServerFallbackEnv(): void {
 
 loadRootServerFallbackEnv();
 
+const isStandalone = !isStaticExport && process.env.NEXT_OUTPUT_STANDALONE === "1";
+
+const GLOBAL_SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)" },
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+  { key: "X-DNS-Prefetch-Control", value: "off" },
+];
+
 const nextConfig: NextConfig = {
-  ...(isStaticExport ? { output: "export" as const } : {}),
+  ...(isStaticExport
+    ? { output: "export" as const }
+    : isStandalone
+      ? { output: "standalone" as const }
+      : {}),
   poweredByHeader: false,
+  compress: true,
   outputFileTracingRoot: repoRoot,
   turbopack: {
     root: repoRoot,
@@ -90,6 +106,26 @@ const nextConfig: NextConfig = {
   },
   basePath,
   assetPrefix: basePath ? `${basePath}/` : undefined,
+  ...(!isStaticExport
+    ? {
+        async headers() {
+          return [
+            {
+              source: "/:path*",
+              headers: GLOBAL_SECURITY_HEADERS,
+            },
+            {
+              source: "/api/:path*",
+              headers: [
+                ...GLOBAL_SECURITY_HEADERS,
+                { key: "Cache-Control", value: "no-store, max-age=0" },
+                { key: "Pragma", value: "no-cache" },
+              ],
+            },
+          ];
+        },
+      }
+    : {}),
 };
 
 export default nextConfig;

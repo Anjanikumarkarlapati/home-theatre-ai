@@ -43,7 +43,12 @@ export type SharePlatform =
   | "x"
   | "youtube"
   | "tiktok"
-  | "reddit";
+  | "reddit"
+  | "bluesky"
+  | "letterboxd"
+  | "imdb"
+  | "tmdb"
+  | "pinterest";
 
 export const ALLOWED_SHARE_HOSTS = new Set([
   "instagram.com",
@@ -82,6 +87,20 @@ export const ALLOWED_SHARE_HOSTS = new Set([
   "old.reddit.com",
   "m.reddit.com",
   "redd.it",
+  "bsky.app",
+  "www.bsky.app",
+  "letterboxd.com",
+  "www.letterboxd.com",
+  "boxd.it",
+  "imdb.com",
+  "www.imdb.com",
+  "m.imdb.com",
+  "themoviedb.org",
+  "www.themoviedb.org",
+  "pinterest.com",
+  "www.pinterest.com",
+  "in.pinterest.com",
+  "pin.it",
 ]);
 
 const TRACKING_QUERY_PARAMS = new Set([
@@ -208,6 +227,11 @@ export function classifySourcePlatform(hostname: string): SharePlatform | null {
   if (host.includes("youtube.com") || host.includes("youtube-nocookie.com") || host === "youtu.be") return "youtube";
   if (host.includes("tiktok.com")) return "tiktok";
   if (host.includes("reddit.com") || host === "redd.it") return "reddit";
+  if (host.includes("bsky.app")) return "bluesky";
+  if (host.includes("letterboxd.com") || host === "boxd.it") return "letterboxd";
+  if (host.includes("imdb.com")) return "imdb";
+  if (host.includes("themoviedb.org")) return "tmdb";
+  if (host.includes("pinterest.com") || host === "pin.it") return "pinterest";
   return null;
 }
 
@@ -1084,6 +1108,13 @@ export function matchSharePayloadToCatalog(
   };
 }
 
+export type VisionEvidenceType =
+  | "literal_title_ocr"
+  | "scene_and_costume"
+  | "dialogue_or_song"
+  | "single_actor_only"
+  | "none";
+
 export interface VisionMovieExtraction {
   movie_title: string;
   year: string;
@@ -1091,6 +1122,11 @@ export interface VisionMovieExtraction {
   actors: string[];
   confidence: number;
   evidence: string;
+  evidence_type?: VisionEvidenceType;
+  visible_text_ocr?: string;
+  scene_description?: string;
+  dialogue_or_song_clues?: string;
+  dual_model_consensus?: "agreed" | "disagreed" | "single_model";
 }
 
 export interface ConfidenceCombineInput {
@@ -1099,18 +1135,28 @@ export interface ConfidenceCombineInput {
   hasYearMatch?: boolean;
   hasActorMatch?: boolean;
   hasTmdbMatch?: boolean;
+  evidenceType?: VisionEvidenceType;
+  dualModelConsensus?: "agreed" | "disagreed" | "single_model";
 }
 
 /**
- * Conservatively combines Gemini Vision confidence with local catalog/TMDB match confidence.
+ * Conservatively combines multimodal Vision confidence with local catalog/TMDB match confidence.
  *
- * High-confidence auto-add (>= 0.80) is ONLY allowed when BOTH visual extraction AND
- * catalog matching strongly agree, preventing false auto-adds on ambiguous thumbnails.
+ * Strict Zero-Wrong-Add Guarantees:
+ * - High-confidence auto-add (>= 0.80) is ONLY allowed when BOTH visual extraction AND
+ *   catalog matching strongly agree.
+ * - `single_actor_only` guesses (an actor face without visible title text or scene proof)
+ *   are HARD-CAPPED at 0.68 so Instagram/TikTok actor edits ALWAYS open the confirm modal.
+ * - `dual_model_consensus === "disagreed"` is HARD-CAPPED at 0.66 (confirm only).
  */
 export function combineResolutionConfidence(input: ConfidenceCombineInput): number {
   const v = Math.max(0, Math.min(1, Number.isFinite(input.visionConfidence) ? input.visionConfidence : 0));
   const c = Math.max(0, Math.min(1, Number.isFinite(input.catalogConfidence) ? input.catalogConfidence : 0));
   if (v <= 0 || c <= 0) return 0;
+
+  if (input.evidenceType === "none") {
+    return 0;
+  }
 
   // Very weak vision signal stays in pending tier
   if (v < 0.35 || c < 0.35) {
@@ -1118,6 +1164,16 @@ export function combineResolutionConfidence(input: ConfidenceCombineInput): numb
   }
 
   let combined = v * 0.52 + c * 0.48;
+
+  // Hard cap: single-actor-only face recognition without title/scene proof can NEVER auto-add
+  if (input.evidenceType === "single_actor_only") {
+    return Number(Math.min(0.68, combined).toFixed(3));
+  }
+
+  // Hard cap: independent Gemini vs NVIDIA NIM disagreement can NEVER auto-add
+  if (input.dualModelConsensus === "disagreed") {
+    return Number(Math.min(0.66, combined).toFixed(3));
+  }
 
   // Require BOTH vision and catalog to be strong before permitting auto-add (>= 0.80)
   const bothStrong = v >= 0.72 && c >= 0.75;
@@ -1127,9 +1183,32 @@ export function combineResolutionConfidence(input: ConfidenceCombineInput): numb
     if (input.hasYearMatch) combined += 0.04;
     if (input.hasActorMatch) combined += 0.03;
     if (input.hasTmdbMatch) combined += 0.03;
+    if (input.evidenceType === "literal_title_ocr") combined += 0.04;
+    if (input.dualModelConsensus === "agreed") combined += 0.04;
   }
 
   return Number(Math.max(0, Math.min(0.97, combined)).toFixed(3));
+}
+
+function formatVisionEvidencePrefix(vision: VisionMovieExtraction, fallbackLabel: string): string {
+  if (vision.evidence_type === "single_actor_only") {
+    return "Actor match only — confirm";
+  }
+  if (vision.dual_model_consensus === "disagreed") {
+    return "Models disagreed — confirm";
+  }
+  if (vision.evidence_type === "literal_title_ocr") {
+    return vision.dual_model_consensus === "agreed" ? "Poster OCR + dual vision" : "Poster OCR";
+  }
+  if (vision.evidence_type === "dialogue_or_song") {
+    return "Dialogue/song clue";
+  }
+  if (vision.evidence_type === "scene_and_costume") {
+    return vision.dual_model_consensus === "agreed"
+      ? "Scene verified (Gemini + NIM)"
+      : fallbackLabel;
+  }
+  return fallbackLabel;
 }
 
 function movieMatchesVisionActors(movie: Movie, actors: string[]): boolean {
@@ -1143,7 +1222,7 @@ function movieMatchesVisionActors(movie: Movie, actors: string[]): boolean {
 }
 
 /**
- * Matches a structured Gemini Vision extraction against the local catalog and applies
+ * Matches a structured multimodal Vision extraction against the local catalog and applies
  * conservative combined confidence thresholds (auto_add >= 0.80, confirm 0.40..0.79, pending < 0.40).
  */
 export function resolveVisionExtractionToCatalog(
@@ -1161,9 +1240,9 @@ export function resolveVisionExtractionToCatalog(
   const cleanActors = Array.isArray(vision.actors)
     ? vision.actors.map((a) => String(a || "").trim()).filter((a) => a.length >= 3).slice(0, 3)
     : [];
-  const sourceLabel = options?.sourceLabel || "Image analysis";
+  const sourceLabel = formatVisionEvidencePrefix(vision, options?.sourceLabel || "Image analysis");
 
-  if (!cleanTitle) {
+  if (!cleanTitle || vision.evidence_type === "none") {
     return {
       tier: "pending",
       extractedQuery: "",
@@ -1223,6 +1302,8 @@ export function resolveVisionExtractionToCatalog(
       hasYearMatch,
       hasActorMatch,
       hasTmdbMatch,
+      evidenceType: vision.evidence_type,
+      dualModelConsensus: vision.dual_model_consensus,
     });
     if (combined < 0.25) continue;
 
@@ -1528,6 +1609,14 @@ export async function resolveShareViaPipeline(
           vision?: VisionMovieExtraction | null;
           tmdbSuggestions?: Array<Record<string, unknown>>;
           extractedTitles?: string[];
+          hybridRagHits?: Array<{
+            tmdbId: number;
+            title: string;
+            year: string;
+            rrfScore: number;
+            actorMatch?: boolean;
+            reason?: string;
+          }>;
           llmExtraction?: {
             isMovieReference?: boolean;
             primaryTitle?: string;
@@ -1537,17 +1626,31 @@ export async function resolveShareViaPipeline(
           } | null;
           canonical?: Record<string, unknown> | null;
           signalConflict?: boolean;
+          requiresConfirmation?: boolean;
           reason?: string;
         };
+
+        const captionRejectedNoVision = Boolean(
+          resolved.llmExtraction?.isMovieReference === false &&
+            !resolved.vision?.movie_title &&
+            !noteText
+        );
 
         // NEVER fabricate a canonical match from unverified TMDB suggestions: a suggestion list
         // without a server-verified canonical contains lookalikes ("The Truth About G2") that
         // must not be auto-added. Suggestions stay hints-only via /api/share/match verification.
-        canonical = normalizeServerCanonical(resolved.canonical);
-        serverSignalConflict = Boolean(resolved.signalConflict);
+        canonical = captionRejectedNoVision ? null : normalizeServerCanonical(resolved.canonical);
+        const visionNeedsConfirm = Boolean(
+          resolved.requiresConfirmation ||
+            resolved.signalConflict ||
+            resolved.vision?.evidence_type === "single_actor_only" ||
+            resolved.vision?.dual_model_consensus === "disagreed"
+        );
+        serverSignalConflict = visionNeedsConfirm;
 
-        const heuristicTitles =
-          resolved.extractedTitles && resolved.extractedTitles.length > 0
+        const heuristicTitles = captionRejectedNoVision
+          ? []
+          : resolved.extractedTitles && resolved.extractedTitles.length > 0
             ? resolved.extractedTitles
             : extractShareTitleHypotheses(resolved.extractedText || "")
                 .filter((h) => h.cleanTitleOnly)
@@ -1555,30 +1658,60 @@ export async function resolveShareViaPipeline(
                 .map((h) => h.title);
 
         const allowLlmTitles = resolved.llmExtraction?.isMovieReference !== false;
-        serverExtractedTitles = uniqueStrings([
-          allowLlmTitles ? resolved.llmExtraction?.primaryTitle : undefined,
-          ...(allowLlmTitles ? resolved.llmExtraction?.alternativeTitles || [] : []),
-          ...heuristicTitles,
-          canonical?.title,
-          canonical?.originalTitle,
-        ]).slice(0, 6);
+        serverExtractedTitles = captionRejectedNoVision
+          ? []
+          : uniqueStrings([
+              allowLlmTitles ? resolved.llmExtraction?.primaryTitle : undefined,
+              ...(allowLlmTitles ? resolved.llmExtraction?.alternativeTitles || [] : []),
+              ...heuristicTitles,
+              canonical?.title,
+              canonical?.originalTitle,
+            ]).slice(0, 6);
 
-        const tmdbHints = canonical ? [canonical] : [];
+        // Do NOT pass uncorroborated single-actor-only or conflicted canonicals as auto-boost TMDB hints
+        const tmdbHints = canonical && !visionNeedsConfirm ? [canonical] : [];
         // The user note travels ONLY as options.userNote (untrusted, capped) — never as an
         // override query, which would let a wrong clue outrank link-content evidence.
         const hintText = serverExtractedTitles.join(" ").trim();
-        const rematched = matchSharePayloadToCatalog(
-          validated,
-          params.catalog,
-          hintText || undefined,
-          {
-            hintTitles: serverExtractedTitles,
-            tmdbHints,
-            userNote: noteText || undefined,
-          }
-        );
+        const rematched = captionRejectedNoVision
+          ? { ...localRes, candidates: [] }
+          : matchSharePayloadToCatalog(
+              validated,
+              params.catalog,
+              hintText || undefined,
+              {
+                hintTitles: serverExtractedTitles,
+                tmdbHints,
+                userNote: noteText || undefined,
+              }
+            );
 
-        let merged = mergeCandidateLists(localRes.candidates, rematched.candidates);
+        let merged = captionRejectedNoVision
+          ? []
+          : mergeCandidateLists(localRes.candidates, rematched.candidates);
+
+        // Merge server Movie Hybrid RAG hits (pgvector + GIN FTS RRF) into candidate pool
+        if (
+          !captionRejectedNoVision &&
+          Array.isArray(resolved.hybridRagHits) &&
+          resolved.hybridRagHits.length > 0
+        ) {
+          const ragCandidates: ShareMatchCandidate[] = [];
+          for (const hit of resolved.hybridRagHits.slice(0, 4)) {
+            const mv = params.moviesById.get(hit.tmdbId);
+            if (!mv) continue;
+            // Hybrid RAG alone caps at confirm tier (0.72) unless corroborated by title/TMDB
+            const ragConf = Math.min(0.72, Math.max(0.48, 0.56 + (hit.actorMatch ? 0.12 : 0)));
+            ragCandidates.push({
+              movie: mv,
+              confidence: Number(ragConf.toFixed(3)),
+              reason: hit.reason || "Hybrid RAG scene/plot match",
+            });
+          }
+          if (ragCandidates.length > 0) {
+            merged = mergeCandidateLists(merged, ragCandidates);
+          }
+        }
 
         if (resolved.mode === "vision" && resolved.vision) {
           const visionRes = resolveVisionExtractionToCatalog(
@@ -1600,12 +1733,21 @@ export async function resolveShareViaPipeline(
           }
         }
 
+        // Strict zero-wrong-add cap: if vision is actor-only or dual models disagreed, cap ALL candidates to confirm tier
+        if (visionNeedsConfirm && merged.length > 0) {
+          merged = merged.map((c) => ({
+            ...c,
+            confidence: Number(Math.min(c.confidence, 0.68).toFixed(3)),
+            reason: c.reason.includes("confirm") ? c.reason : `${c.reason} · please confirm`,
+          }));
+        }
+
         // Canonical TMDB reconciliation with the local catalog.
         let externalStrong = false;
         if (canonical) {
           const catalogHit = findCanonicalCatalogMovie(canonical, params.catalog);
           const canonicalConf = canonical.matchConfidence || 0;
-          if (catalogHit && canonicalConf >= 0.7) {
+          if (catalogHit && canonicalConf >= 0.7 && !visionNeedsConfirm) {
             const verifiedConf = Number(Math.max(0.95, canonicalConf).toFixed(3));
             const promoted: ShareMatchCandidate = {
               movie: catalogHit,
@@ -1613,7 +1755,17 @@ export async function resolveShareViaPipeline(
               reason: `TMDB verified: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`,
             };
             merged = mergeCandidateLists([promoted], merged);
-          } else if (!catalogHit && canonicalConf >= 0.8 && !resolved.signalConflict) {
+          } else if (catalogHit && visionNeedsConfirm) {
+            const confirmCandidate: ShareMatchCandidate = {
+              movie: catalogHit,
+              confidence: 0.68,
+              reason:
+                resolved.vision?.evidence_type === "single_actor_only"
+                  ? `Actor match only — confirm: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`
+                  : `Visual match — please confirm: ${canonical.title}${canonical.year ? ` (${canonical.year})` : ""}`,
+            };
+            merged = mergeCandidateLists([confirmCandidate], merged);
+          } else if (!catalogHit && canonicalConf >= 0.8 && !visionNeedsConfirm) {
             // Correct movie identified outside the local catalog (e.g. upcoming 2026/2027 release).
             externalMovie = externalMovieFromCanonical(canonical, validated.url).movie;
             externalStrong = true;
@@ -1622,12 +1774,13 @@ export async function resolveShareViaPipeline(
           }
         }
 
-        const queryTitle =
-          canonical?.title ||
-          serverExtractedTitles[0] ||
-          noteText ||
-          finalRes.extractedQuery ||
-          "";
+        const queryTitle = captionRejectedNoVision
+          ? ""
+          : canonical?.title ||
+            serverExtractedTitles[0] ||
+            noteText ||
+            finalRes.extractedQuery ||
+            "";
 
         if (externalStrong) {
           finalRes = {
@@ -1649,7 +1802,7 @@ export async function resolveShareViaPipeline(
             ? "Thumbnail vision unavailable (GEMINI_API_KEY not configured on server)."
             : resolved.reason.slice(0, 140);
         }
-        if (!finalRes.extractedQuery && resolved.extractedText) {
+        if (!captionRejectedNoVision && !finalRes.extractedQuery && resolved.extractedText) {
           finalRes = { ...finalRes, extractedQuery: resolved.extractedText.slice(0, 80) };
         }
       }

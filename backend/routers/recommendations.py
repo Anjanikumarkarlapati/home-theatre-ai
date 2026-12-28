@@ -444,20 +444,29 @@ def _run_online_scoring(
         except Exception as exc:
             logger.warning("Failed to hydrate profile_model_state: %s", type(exc).__name__)
 
+    precomputed_vecs = catalog_cache.get_or_build_vectors(catalog, embeddings)
+    recommend_kwargs: dict[str, Any] = {
+        "profile_id": profile_id,
+        "events": events,
+        "catalog": catalog,
+        "embeddings": embeddings,
+        "filters": filters or None,
+        "top_k": top_k,
+        "query": query,
+        "use_llm": use_llm,
+        "train_models": False,
+        "latency_budget_ms": latency_budget_ms,
+        "model_version_override": champion_version,
+    }
+    if precomputed_vecs is not None:
+        recommend_kwargs["_precomputed_vecs"] = precomputed_vecs
+
     try:
-        result = pipeline.recommend(
-            profile_id=profile_id,
-            events=events,
-            catalog=catalog,
-            embeddings=embeddings,
-            filters=filters or None,
-            top_k=top_k,
-            query=query,
-            use_llm=use_llm,
-            train_models=False,
-            latency_budget_ms=latency_budget_ms,
-            model_version_override=champion_version,
-        )
+        try:
+            result = pipeline.recommend(**recommend_kwargs)
+        except TypeError:
+            recommend_kwargs.pop("_precomputed_vecs", None)
+            result = pipeline.recommend(**recommend_kwargs)
         return result
     except Exception as exc:
         logger.warning(

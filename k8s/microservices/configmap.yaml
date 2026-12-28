@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cineq-ms-config
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/part-of: cineq-microservices
+data:
+  HT_ENV: "production"
+  HT_COOKIE_SECURE: "true"
+  HT_DISABLE_DOTENV: "1"
+  REDIS_URL: "redis://cineq-redis.cineq-ms.svc.cluster.local:6379/0"
+  AUTH_SERVICE_URL: "http://cineq-auth-profile.cineq-ms.svc.cluster.local:8001"
+  RECSYS_SERVICE_URL: "http://cineq-recsys.cineq-ms.svc.cluster.local:8002"
+  AI_SOCIAL_SERVICE_URL: "http://cineq-ai-social.cineq-ms.svc.cluster.local:8003"
+  NODE_ENV: "production"
+  HOSTNAME: "0.0.0.0"
+  UVICORN_WORKERS: "2"

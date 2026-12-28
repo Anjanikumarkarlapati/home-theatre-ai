@@ -153,14 +153,19 @@
   }
 }
 
-/* Dynamic Text Scale presets (Standard / Large / Easy Mode) */
+/* Dynamic Text Scale presets (Standard / Large / Easy Mode for all ages) */
 [data-text-scale="large"] {
-  font-size: 108%;
+  font-size: 109%;
+  --text-secondary: #cccccc;
+  --text-muted: #a6a6a6;
 }
 
 [data-text-scale="easy"],
 .easy-mode {
-  font-size: 116%;
+  font-size: 118%;
+  --text-secondary: #e2e2e6;
+  --text-muted: #c2c2ca;
+  line-height: 1.5;
 }
 
 .easy-mode button,
@@ -168,6 +173,20 @@
 [data-text-scale="easy"] button,
 [data-text-scale="easy"] a[role="button"] {
   min-height: 52px;
+}
+
+.ht-section-title,
+#ht-hero h1,
+main h1,
+main h2 {
+  text-wrap: balance;
+}
+
+@media (pointer: coarse) {
+  main button,
+  header button {
+    min-height: var(--touch-min-target);
+  }
 }
 
 /* Smart TV 10-foot overscan safe zones & Apple tvOS optical typography (>=18px floor) */
@@ -212,9 +231,11 @@
 }
 
 .ht-tv-mode #ht-hero .text-xs,
-.ht-tv-mode .ht-card-meta {
+.ht-tv-mode .ht-card-meta,
+.ht-tv-mode .ht-rail-subtitle {
   font-size: 18px;
-  line-height: 1.35;
+  line-height: 1.38;
+  color: #c8c8ce;
 }
 
 .ht-tv-mode #ht-hero button {
@@ -231,11 +252,35 @@
   font-size: var(--type-section);
 }
 
+/* Hide mouse/touch corner overlay buttons in Smart TV mode so D-pad glides poster-to-poster */
+.ht-tv-mode .ht-card-quick-action {
+  display: none !important;
+}
+
+/* 10-foot Smart TV filter controls & View All targets */
+.ht-tv-mode [data-rail-id="home-browse-strip"] button,
+.ht-tv-mode [data-rail-id="ntw-filters"] button,
+.ht-tv-mode [data-rail-id="underrated-filters"] button,
+.ht-tv-mode [data-view-all-rail] {
+  min-height: 50px;
+  font-size: 16px;
+  padding-inline: 18px;
+}
+
+/* Unmistakable 10-foot D-pad focus highlight on all non-card TV controls */
+.ht-tv-mode button:not(.ht-card-focus):focus-visible,
+.ht-tv-mode a:focus-visible,
 .ht-tv-mode #ht-profile-gate button:focus-visible,
 .ht-tv-mode #ht-pair-modal button:focus-visible,
 .ht-tv-mode #ht-pair-modal a:focus-visible {
   outline: 3px solid #ffffff;
   outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(245, 197, 24, 0.85);
+}
+
+.ht-tv-mode .ht-detail-panel button {
+  min-height: 52px;
+  font-size: 17px;
 }
 
 html {

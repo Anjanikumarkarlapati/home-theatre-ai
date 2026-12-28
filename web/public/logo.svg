@@ -1,34 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="CineQ">
-  <defs>
-    <linearGradient id="cineqBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#17161D"/>
-      <stop offset="55%" stop-color="#0C0C10"/>
-      <stop offset="100%" stop-color="#070709"/>
-    </linearGradient>
-    <linearGradient id="cineqGold" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F7DF8D"/>
-      <stop offset="50%" stop-color="#D4AF37"/>
-      <stop offset="100%" stop-color="#9A7222"/>
-    </linearGradient>
-    <linearGradient id="cineqArc" x1="16" y1="14" x2="46" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFF9E6"/>
-      <stop offset="55%" stop-color="#F3D27A"/>
-      <stop offset="100%" stop-color="#C99B32"/>
-    </linearGradient>
-    <linearGradient id="cineqCrimson" x1="33" y1="31" x2="51" y2="50" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF3B30"/>
-      <stop offset="55%" stop-color="#E50914"/>
-      <stop offset="100%" stop-color="#9A040C"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="16" fill="url(#cineqBg)"/>
-  <rect x="1.5" y="1.5" width="61" height="61" rx="14.5" stroke="url(#cineqGold)" stroke-opacity="0.72" stroke-width="1.5"/>
-  <circle cx="31" cy="31" r="20.5" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
-  <!-- Outer precision cinema lens C arc -->
-  <path d="M44.5 21.5A16.5 16.5 0 1 0 44.5 40.5" stroke="url(#cineqArc)" stroke-width="6.2" stroke-linecap="round"/>
-  <!-- Inner aperture focal dot (play prism) -->
-  <path d="M27.8 24.8L38.8 31L27.8 37.2V24.8Z" fill="#FFFFFF" fill-opacity="0.96"/>
-  <!-- Signature Q tail blade in jewel crimson -->
-  <path d="M36.5 36.2L48.2 48.2" stroke="url(#cineqCrimson)" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="48.2" cy="48.2" r="2" fill="#F7DF8D"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0B0B0E"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <circle cx="31" cy="31" r="15.5" stroke="#FFFFFF" stroke-width="5.2"/>
+  <path d="M39.5 39.5L49 49" stroke="#E50914" stroke-width="5.6" stroke-linecap="round"/>
 </svg>

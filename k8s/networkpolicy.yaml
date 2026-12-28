@@ -1,0 +1,160 @@
+# Default-deny all ingress and egress inside the cineq namespace
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: cineq
+  labels:
+    app.kubernetes.io/part-of: cineq
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Allow DNS resolution to kube-system CoreDNS for all pods in cineq
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: cineq
+  labels:
+    app.kubernetes.io/part-of: cineq
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# CineQ Web: ingress from ingress-nginx only; egress to cineq-backend + external HTTPS (Gemini/TMDB/Upstash/Neon)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-web-policy
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-web
+    app.kubernetes.io/part-of: cineq
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-web
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-backend
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+---
+# CineQ Backend: ingress from ingress-nginx and cineq-web; egress to external HTTPS/Postgres (blocking private/metadata CIDRs)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-backend-policy
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-backend
+    app.kubernetes.io/part-of: cineq
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-backend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cineq-web
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+---
+# CineQ Sync CronJob: no ingress; egress only to external HTTPS (TMDB/Gemini) and Neon Postgres
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cineq-sync-policy
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-sync
+    app.kubernetes.io/part-of: cineq
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-sync
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432

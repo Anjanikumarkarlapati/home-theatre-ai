@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cineq-web
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-web
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: cineq
+spec:
+  type: ClusterIP
+  sessionAffinity: None
+  internalTrafficPolicy: Cluster
+  trafficDistribution: PreferClose
+  selector:
+    app.kubernetes.io/name: cineq-web
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP

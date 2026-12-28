@@ -21,8 +21,12 @@ import {
   assessIndianOttAvailability,
   INDIAN_OTT_UNAVAILABLE_MSG,
 } from "@/lib/outlierDetector";
-import { trapFocusInContainer } from "@/lib/spatialNav";
-import { launchOttDeepLink } from "@/lib/tvBridge";
+import {
+  isTvBackKeyEvent,
+  moveSpatialFocus,
+  trapFocusInContainer,
+} from "@/lib/spatialNav";
+import { launchOttDeepLink, normalizeTvKey } from "@/lib/tvBridge";
 import { useSpringSheetDismiss } from "@/lib/useApplePhysics";
 import type { Movie } from "@/lib/types";
 
@@ -96,9 +100,34 @@ export function MovieDetailModal({
       primaryCtaRef.current?.focus();
     });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isTvBackKeyEvent(e)) {
         e.preventDefault();
         onClose();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const inTextInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (inTextInput) return;
+
+      const action = normalizeTvKey(e.key, e.keyCode);
+      if (
+        action.type === "up" ||
+        action.type === "down" ||
+        action.type === "left" ||
+        action.type === "right"
+      ) {
+        if (isTv || document.documentElement.dataset.inputMode === "dpad") {
+          const moved = moveSpatialFocus(action.type, {
+            container: dialogRef.current || undefined,
+            strictAxis: false,
+          });
+          if (moved) {
+            e.preventDefault();
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -107,7 +136,7 @@ export function MovieDetailModal({
       cleanupTrap();
       window.removeEventListener("keydown", onKey);
     };
-  }, [movieId, onClose]);
+  }, [movieId, isTv, onClose]);
 
   const franchiseInfo = useMemo(() => {
     if (!movie) return null;
@@ -117,7 +146,10 @@ export function MovieDetailModal({
   const alikeMatches = useMemo(() => {
     if (!movie || isDisliked || (userRating >= 1 && userRating <= 2)) return [];
     const safeMode = similarTab === "franchise" && !franchiseInfo ? "all" : similarTab;
-    return rankSimilarMovies(movie, allMovies, safeMode, excludedIds, 9);
+    return rankSimilarMovies(movie, allMovies, safeMode, excludedIds, 9, {
+      languageScope: "same",
+      includeWatchedInFranchise: true,
+    });
   }, [movie, allMovies, excludedIds, isDisliked, userRating, similarTab, franchiseInfo]);
 
   if (!movie) return null;

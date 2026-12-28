@@ -107,6 +107,15 @@ export interface NewThisWeekWindowMeta {
   fallback_used: boolean;
 }
 
+export interface WeekendReleasesMeta {
+  week_label: string;
+  updated_at?: string;
+  all: number[];
+  te: number[];
+  hi: number[];
+  en: number[];
+}
+
 export interface CatalogMeta {
   build_day: string;
   total_movies: number;
@@ -117,6 +126,7 @@ export interface CatalogMeta {
   released_today?: number[];
   new_this_week_fallback?: boolean;
   new_this_week_window?: NewThisWeekWindowMeta;
+  weekend_releases?: WeekendReleasesMeta;
   upcoming_ott?: number[];
   active_ist_festival?: {
     key: string;
@@ -292,7 +302,9 @@ export interface TasteModel {
   moodWeights: Record<string, number>;
   langWeights: Record<string, number>;
   directorWeights: Record<string, number>;
+  actorWeights: Record<string, number>;
   platformWeights: Record<string, number>;
+  keywordWeights?: Record<string, number>;
   positiveIds: Set<number>;
   negativeIds: Set<number>;
   excludedIds: Set<number>;

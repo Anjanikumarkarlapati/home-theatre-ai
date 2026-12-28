@@ -3382,10 +3382,14 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
     ntw_dub_cnt = int(ntw_window.get("dubbed_count") or 0)
     ntw_fallback = bool(catalog.get("new_this_week_fallback"))
     if ntw_items:
-        ntw_sub_parts = [f"Updated {html.escape(str(ntw_window.get('today') or render_day))} IST"]
+        ntw_sub_parts = []
         if ntw_today_cnt:
-            ntw_sub_parts.append(f"{ntw_today_cnt} today")
-        ntw_sub_parts.append(f"{len(ntw_items)} recent OTT-verified" if ntw_fallback else f"{len(ntw_items)} this week OTT-verified")
+            ntw_sub_parts.append(f"{ntw_today_cnt} new today")
+        ntw_sub_parts.append(
+            "Latest Telugu & dubbed movies streaming now"
+            if ntw_fallback or not ntw_today_cnt
+            else "Streaming now across your OTT apps"
+        )
         if ntw_dub_cnt:
             ntw_sub_parts.append(f"{ntw_dub_cnt} Telugu dubbed")
         ntw_cards = "\n".join(_render_card(m, "new_this_week") for m in ntw_items)
@@ -3422,7 +3426,7 @@ def render_html(feeds: dict[str, Any], updated_utc: str | None = None) -> str:
         _render_rail_section(
             "new_arrivals",
             "Just Added · New This Week",
-            f"{len(just_added)} newest titles, refreshed daily at midnight",
+            "Recently added releases streaming now across your OTT apps",
             just_added,
             mood_tag="ALL",
         ),

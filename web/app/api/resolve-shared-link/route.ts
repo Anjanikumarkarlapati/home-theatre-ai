@@ -7,12 +7,20 @@ import {
 import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard";
 import {
   isAllowedShareTargetUrl,
+  resolveAudioListenServer,
+  resolveClipFramesServer,
   resolveScreenshotServer,
   resolveSharedLinkServer,
 } from "@/lib/server/sharedLinkResolver";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, max-age=0",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+} as const;
 
 export function OPTIONS(req: NextRequest) {
   return handleCorsPreflight(req);
@@ -21,7 +29,7 @@ export function OPTIONS(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const guard = await withLlmAuthAndLimits(req, {
     routeKey: "resolve_shared_link",
-    maxBodyBytes: 4 * 1024 * 1024, // caps base64 screenshot payloads pre-parse
+    maxBodyBytes: 8 * 1024 * 1024, // caps multi-frame clip + optional short audio payload pre-parse
     rpmLimit: 20,
   });
   if (!guard.ok) return guard.response;
@@ -38,19 +46,103 @@ export async function POST(req: NextRequest) {
             source: "no_public_signals",
             reason: "Invalid JSON payload.",
           },
-          { status: 400, headers: { "Cache-Control": "no-store" } }
+          { status: 400, headers: NO_STORE_HEADERS }
         )
       );
     }
     const body = parsedBody as {
-      mode?: "link" | "screenshot";
+      mode?: "link" | "screenshot" | "clip_frames" | "audio_listen";
       url?: string;
       text?: string;
       title?: string;
       note?: string;
+      bypassCache?: boolean;
       imageBase64?: string;
       mimeType?: string;
+      frames?: Array<{ imageBase64?: string; mimeType?: string }>;
+      audioBase64?: string;
+      audioMimeType?: string;
     };
+
+    // One-tap microphone audio listen mode (ephemeral 6-8s dialogue/song snippet, zero persistence)
+    if (body?.mode === "audio_listen") {
+      if (typeof body.audioBase64 !== "string" || !body.audioBase64.trim()) {
+        return applyCorsHeaders(
+          req,
+          NextResponse.json(
+            {
+              ok: false,
+              mode: "pending",
+              tier: "pending",
+              source: "no_public_signals",
+              reason: "Please record a short 4–8 second audio snippet from the playing Reel or clip.",
+            },
+            { status: 400, headers: NO_STORE_HEADERS }
+          )
+        );
+      }
+
+      const safeUrl =
+        typeof body.url === "string" && isAllowedShareTargetUrl(body.url) ? body.url : undefined;
+
+      const result = await resolveAudioListenServer({
+        audioBase64: body.audioBase64,
+        audioMimeType: typeof body.audioMimeType === "string" ? body.audioMimeType : "audio/webm",
+        url: safeUrl,
+        note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
+      });
+
+      return applyCorsHeaders(
+        req,
+        NextResponse.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE_HEADERS })
+      );
+    }
+
+    // Multi-frame video clip / edit mode (client-extracted keyframes + optional short audio)
+    if (body?.mode === "clip_frames") {
+      const rawFrames = Array.isArray(body.frames) ? body.frames.slice(0, 8) : [];
+      const frames = rawFrames
+        .filter(
+          (f): f is { imageBase64: string; mimeType: string } =>
+            Boolean(f && typeof f.imageBase64 === "string" && f.imageBase64.trim())
+        )
+        .map((f) => ({
+          imageBase64: f.imageBase64,
+          mimeType: typeof f.mimeType === "string" ? f.mimeType : "image/jpeg",
+        }));
+
+      if (frames.length === 0) {
+        return applyCorsHeaders(
+          req,
+          NextResponse.json(
+            {
+              ok: false,
+              mode: "pending",
+              tier: "pending",
+              source: "no_public_signals",
+              reason: "Please attach a short movie clip or screenshot with at least 1 readable frame.",
+            },
+            { status: 400, headers: NO_STORE_HEADERS }
+          )
+        );
+      }
+
+      const safeUrl =
+        typeof body.url === "string" && isAllowedShareTargetUrl(body.url) ? body.url : undefined;
+
+      const result = await resolveClipFramesServer({
+        frames,
+        audioBase64: typeof body.audioBase64 === "string" ? body.audioBase64 : undefined,
+        audioMimeType: typeof body.audioMimeType === "string" ? body.audioMimeType : undefined,
+        url: safeUrl,
+        note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
+      });
+
+      return applyCorsHeaders(
+        req,
+        NextResponse.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE_HEADERS })
+      );
+    }
 
     // Screenshot fallback mode (from Pending Share Inbox upload / paste)
     if (body?.mode === "screenshot") {
@@ -65,7 +157,7 @@ export async function POST(req: NextRequest) {
               source: "no_public_signals",
               reason: "Please attach or paste a screenshot image.",
             },
-            { status: 400 }
+            { status: 400, headers: NO_STORE_HEADERS }
           )
         );
       }
@@ -80,10 +172,13 @@ export async function POST(req: NextRequest) {
         note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
       });
 
-      return applyCorsHeaders(req, NextResponse.json(result, { status: result.ok ? 200 : 400 }));
+      return applyCorsHeaders(
+        req,
+        NextResponse.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE_HEADERS })
+      );
     }
 
-    // Shared social link resolution mode (OG tags + YouTube/X oEmbed + Instagram og:image Vision)
+    // Shared social link resolution mode (12 platforms + Direct ID + Reddit comments + Vision consensus + Hybrid RAG)
     const validated = extractAndValidateSharePayload({
       url: typeof body?.url === "string" ? body.url : "",
       text: typeof body?.text === "string" ? body.text : "",
@@ -101,9 +196,9 @@ export async function POST(req: NextRequest) {
             source: "no_public_signals",
             reason:
               validated.error ||
-              "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, and TikTok are supported.",
+              "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, Reddit, Bluesky, Letterboxd, IMDb, TMDB, and Pinterest are supported.",
           },
-          { status: 400 }
+          { status: 400, headers: NO_STORE_HEADERS }
         )
       );
     }
@@ -112,9 +207,10 @@ export async function POST(req: NextRequest) {
       url: validated.url,
       note: typeof body?.note === "string" ? body.note.slice(0, 200) : undefined,
       userText: validated.clueText,
+      bypassCache: body?.bypassCache === true,
     });
 
-    return applyCorsHeaders(req, NextResponse.json(result, { status: 200 }));
+    return applyCorsHeaders(req, NextResponse.json(result, { status: 200, headers: NO_STORE_HEADERS }));
   } catch {
     return applyCorsHeaders(
       req,
@@ -125,9 +221,9 @@ export async function POST(req: NextRequest) {
           tier: "pending",
           source: "no_public_signals",
           reason:
-            "Could not resolve this link right now. Saved to Pending Share Inbox — upload a screenshot or type a movie clue.",
+            "Could not read this link right now. Saved to Pending Share Inbox — tap Listen while the Reel plays or Speak a hint.",
         },
-        { status: 200 }
+        { status: 200, headers: NO_STORE_HEADERS }
       )
     );
   }

@@ -114,6 +114,14 @@ export const GENERIC_COLLISION_TITLES = new Set([
   "mood",
   "story",
   "today",
+  "colors",
+  "color",
+  "channel",
+  "episode",
+  "promo",
+  "serial",
+  "show",
+  "season",
 ]);
 
 const NOISE_HASHTAGS = new Set([
@@ -152,13 +160,40 @@ const NOISE_HASHTAGS = new Set([
   "primevideo",
   "hotstar",
   "jiohotstar",
+  "jiohoster",
+  "jiocinema",
   "aha",
   "zee5",
   "sonyliv",
+  "colors",
+  "colorstv",
+  "bigboss",
+  "biggboss",
+  "bigboss18",
+  "biggboss18",
+  "bigboss19",
+  "biggboss19",
+  "bigboss20",
+  "biggboss20",
+  "biggbossjiohoster",
+  "bigbossjiohoster",
+  "starplus",
+  "sonytv",
+  "zeetv",
+  "sabtv",
+  "mtv",
+  "episode",
+  "promo",
+  "serial",
+  "tvshow",
+  "realityshow",
   "mustwatch",
   "recommendation",
   "movierecommendation",
 ]);
+
+const BROADCAST_SPAM_HASHTAG_RE =
+  /^(?:bigg?boss\d*(?:jio\w*)?|(?:colors|star|sony|zee|sab|jio)(?:tv|plus|cinema|hotstar|hoster)\d*)$/i;
 
 const LEADING_NOISE_RE =
   /^(?:(?:watch|must\s+watch|check\s+out|just\s+watched|watching|movie\s+recommendation|recommendation|recommended|pov|this\s+is|so\s+good|best|new|full|official|hd|4k)\b[\s:,-]*)+/i;
@@ -522,14 +557,24 @@ export function extractShareTitleHypotheses(
     while ((hm = hashRe.exec(clue)) !== null) {
       const rawTag = hm[1];
       const normalizedTag = normalizeShareTitle(rawTag);
-      if (!normalizedTag || NOISE_HASHTAGS.has(normalizedTag)) continue;
+      if (
+        !normalizedTag ||
+        NOISE_HASHTAGS.has(normalizedTag) ||
+        BROADCAST_SPAM_HASHTAG_RE.test(rawTag)
+      ) {
+        continue;
+      }
       // Split camel-case / glued words where possible: DadaTrailer -> Dada Trailer
       const spaced = rawTag
         .replace(/([a-z])([A-Z])/g, "$1 $2")
         .replace(/([a-zA-Z])(\d)/g, "$1 $2")
         .replace(/_/g, " ");
       const cleaned = cleanHeadlineSegment(spaced);
-      if (cleaned && !NOISE_HASHTAGS.has(normalizeShareTitle(cleaned))) {
+      if (
+        cleaned &&
+        !NOISE_HASHTAGS.has(normalizeShareTitle(cleaned)) &&
+        !BROADCAST_SPAM_HASHTAG_RE.test(cleaned.replace(/\s+/g, ""))
+      ) {
         pushHypothesis(out, seen, cleaned, cleaned, "hashtag", true, 0.88);
       }
     }

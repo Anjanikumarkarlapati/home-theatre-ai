@@ -1,0 +1,45 @@
+# Version control & local secrets (NEVER copy into images)
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+*.p12
+working.md
+progress.txt
+
+# Local caches & build artifacts
+.catalog_cache.json
+.gemini_cache.json
+.embedding_cache.json
+.pytest_cache
+__pycache__
+*.py[cod]
+*$py.class
+.venv
+venv
+node_modules
+web/node_modules
+web/.next
+web/out
+frontend/node_modules
+
+# Non-runtime directories
+.aistudio
+.agents
+.github
+android-tv-app
+docs
+frontend
+k8s
+tests
+web/__tests__
+docker-compose*.yml
+README.md
+PRD.md
+AGENTS.md
+SECURITY.md

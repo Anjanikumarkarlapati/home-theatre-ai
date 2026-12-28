@@ -11,11 +11,11 @@
  */
 
 import { matchesLanguageSelection } from "./artworkSegregation";
+import { getCatalogFastIndex } from "./catalogIndex";
 import { matchPlatformFilter, normalizeOttKey, type KnownOttKey } from "./ottPlatforms";
 import {
   assessIndianOttAvailability,
   assessMovieQualityAndOutliers,
-  computeCatalogQualityStats,
   INDIAN_OTT_UNAVAILABLE_MSG,
 } from "./outlierDetector";
 import {
@@ -24,7 +24,7 @@ import {
   formatPlotTropeLabel,
   type NluConstraints,
 } from "./nlpTypes";
-import type { Movie } from "./types";
+import type { Movie, TasteModel } from "./types";
 
 export interface ParsedSearchIntent {
   years: number[];
@@ -72,6 +72,7 @@ export interface SmartSearchOptions {
   directLimit?: number;
   nearbyLimit?: number;
   nluConstraints?: NluConstraints | null;
+  tasteModel?: TasteModel | null;
 }
 
 export interface SmartSearchResult {
@@ -391,11 +392,19 @@ const MOOD_KEYWORDS: Record<string, string> = {
   inspiring: "inspiring",
 };
 
+const NON_ASCII_SEARCH_RE = /[^\x00-\x7f]/;
+const DL_MAX_DIM = 36;
+let dlPrev2 = new Int32Array(DL_MAX_DIM);
+let dlPrev1 = new Int32Array(DL_MAX_DIM);
+let dlCurr = new Int32Array(DL_MAX_DIM);
+
 export function normalizeSearchText(input: string): string {
-  return (input || "")
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
+  if (!input) return "";
+  let s = input.toLowerCase();
+  if (NON_ASCII_SEARCH_RE.test(s)) {
+    s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  }
+  return s
     .replace(/[^a-z0-9\s-]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -413,12 +422,9 @@ export function titleAcronym(title: string): string {
   return words.map((w) => w[0]).join("");
 }
 
-/**
- * Phonetic / Indian-transliteration skeleton to catch double letters and aspirated consonants:
- * "Baahubali" -> "bahubali", "Hi Nanna" -> "hi nana", "Prabhas" -> "prabas", "Salaar" -> "salar".
- */
-export function phoneticCollapse(input: string): string {
-  return normalizeSearchText(input)
+function phoneticCollapseNormalized(norm: string): string {
+  if (!norm) return "";
+  return norm
     .replace(/ph/g, "f")
     .replace(/bh/g, "b")
     .replace(/dh/g, "d")
@@ -436,34 +442,56 @@ export function phoneticCollapse(input: string): string {
 }
 
 /**
- * Damerau-Levenshtein edit distance (supports adjacent character transpositions like "bahuabli").
+ * Phonetic / Indian-transliteration skeleton to catch double letters and aspirated consonants:
+ * "Baahubali" -> "bahubali", "Hi Nanna" -> "hi nana", "Prabhas" -> "prabas", "Salaar" -> "salar".
+ */
+export function phoneticCollapse(input: string): string {
+  return phoneticCollapseNormalized(normalizeSearchText(input));
+}
+
+/**
+ * Zero-allocation Damerau-Levenshtein edit distance (supports adjacent character transpositions like "bahuabli").
  */
 export function damerauLevenshtein(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
   if (m === 0) return n;
   if (n === 0) return m;
-  if (Math.abs(m - n) > 6) return Math.abs(m - n);
+  const diff = m > n ? m - n : n - m;
+  if (diff > 6) return diff;
 
-  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  if (n + 1 > dlCurr.length) {
+    const cap = n + 8;
+    dlPrev2 = new Int32Array(cap);
+    dlPrev1 = new Int32Array(cap);
+    dlCurr = new Int32Array(cap);
+  }
+
+  for (let j = 0; j <= n; j++) dlPrev1[j] = j;
 
   for (let i = 1; i <= m; i++) {
+    dlCurr[0] = i;
+    const ai = a.charCodeAt(i - 1);
+    const aiPrev = i > 1 ? a.charCodeAt(i - 2) : -1;
     for (let j = 1; j <= n; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let val = Math.min(
-        dp[i - 1][j] + 1,
-        dp[i][j - 1] + 1,
-        dp[i - 1][j - 1] + cost
-      );
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        val = Math.min(val, dp[i - 2][j - 2] + 1);
+      const bj = b.charCodeAt(j - 1);
+      const cost = ai === bj ? 0 : 1;
+      const del = dlPrev1[j] + 1;
+      const ins = dlCurr[j - 1] + 1;
+      const sub = dlPrev1[j - 1] + cost;
+      let val = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && aiPrev === bj) {
+        const trans = dlPrev2[j - 2] + 1;
+        if (trans < val) val = trans;
       }
-      dp[i][j] = val;
+      dlCurr[j] = val;
     }
+    const tmp = dlPrev2;
+    dlPrev2 = dlPrev1;
+    dlPrev1 = dlCurr;
+    dlCurr = tmp;
   }
-  return dp[m][n];
+  return dlPrev1[n];
 }
 
 /**
@@ -491,24 +519,19 @@ function diceBigramSimilarity(a: string, b: string): number {
   return (2 * overlap) / (a.length - 1 + (b.length - 1));
 }
 
-/**
- * Returns similarity score in [0, 1] combining exact, phonetic collapse, edit distance, and Dice bigrams.
- */
-export function fuzzyStringSimilarity(rawA: string, rawB: string): number {
-  const a = normalizeSearchText(rawA);
-  const b = normalizeSearchText(rawB);
+function fuzzyNormalizedSimilarity(a: string, b: string, prePa?: string, prePb?: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
 
-  const pa = phoneticCollapse(a);
-  const pb = phoneticCollapse(b);
+  const pa = prePa !== undefined ? prePa : phoneticCollapseNormalized(a);
+  const pb = prePb !== undefined ? prePb : phoneticCollapseNormalized(b);
   if (pa && pa === pb) return 0.96;
 
   if (b.startsWith(a) && a.length >= 2) {
-    return 0.88 + Math.min(0.1, a.length / Math.max(b.length, 1) * 0.1);
+    return 0.88 + Math.min(0.1, (a.length / Math.max(b.length, 1)) * 0.1);
   }
   if (pb.startsWith(pa) && pa.length >= 2) {
-    return 0.84 + Math.min(0.1, pa.length / Math.max(pb.length, 1) * 0.1);
+    return 0.84 + Math.min(0.1, (pa.length / Math.max(pb.length, 1)) * 0.1);
   }
 
   const maxLen = Math.max(pa.length, pb.length);
@@ -522,6 +545,15 @@ export function fuzzyStringSimilarity(rawA: string, rawB: string): number {
   }
 
   return diceBigramSimilarity(pa, pb);
+}
+
+/**
+ * Returns similarity score in [0, 1] combining exact, phonetic collapse, edit distance, and Dice bigrams.
+ */
+export function fuzzyStringSimilarity(rawA: string, rawB: string): number {
+  const a = normalizeSearchText(rawA);
+  const b = normalizeSearchText(rawB);
+  return fuzzyNormalizedSimilarity(a, b);
 }
 
 export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
@@ -814,7 +846,9 @@ export function searchMoviesWithNearby(
   const excluded = opts.excludedIds || new Set<number>();
   const activePlatform = opts.activePlatform || "ALL";
   const activeMood = opts.activeMood || "ALL";
-  const stats = computeCatalogQualityStats(catalog);
+  const fastIdx = getCatalogFastIndex(catalog);
+  const stats = fastIdx.qualityStats;
+  const tasteModel = opts.tasteModel ?? null;
 
   const queryTokens = normalizedQuery.split(/[\s-]+/).filter((t) => t.length >= 1);
   const meaningfulTokens = queryTokens.filter((t) => !STOP_WORDS.has(t) && (t.length >= 2 || /^\d$/.test(t)));
@@ -834,7 +868,8 @@ export function searchMoviesWithNearby(
   const explicitRefSeeds: Movie[] = [];
   if (nluRefNorms.length > 0) {
     for (const mv of catalog) {
-      const tn = normalizeSearchText(mv.title);
+      const entry = fastIdx.entryById.get(mv.id);
+      const tn = entry ? entry.titleNorm : normalizeSearchText(mv.title);
       if (nluRefNorms.some((rn) => tn === rn || tn.includes(rn) || fuzzyStringSimilarity(rn, mv.title) >= 0.78)) {
         explicitRefSeeds.push(mv);
       }
@@ -858,7 +893,9 @@ export function searchMoviesWithNearby(
       if (!langMatched) return false;
     }
     if (nlu && nlu.ottPlatforms.length > 0) {
-      const ottCheck = assessIndianOttAvailability(mv, activePlatform);
+      const entry = fastIdx.entryById.get(mv.id);
+      const ottCheck =
+        entry && activePlatform === "ALL" ? entry.ott : assessIndianOttAvailability(mv, activePlatform);
       if (!nlu.ottPlatforms.some((k) => ottCheck.indianKeys.includes(k))) {
         return false;
       }
@@ -887,23 +924,44 @@ export function searchMoviesWithNearby(
     return true;
   });
 
+  // Sub-2ms candidate pre-filter: when user types a title/person search without broad attribute filters,
+  // narrow fuzzy scoring via the precomputed inverted trigram/phonetic index!
+  const hasBroadAttributeFilter =
+    hasStructuredNlu ||
+    parsedIntent.genres.length > 0 ||
+    parsedIntent.moods.length > 0 ||
+    parsedIntent.langs.length > 0 ||
+    parsedIntent.ottKeys.length > 0 ||
+    parsedIntent.years.length > 0 ||
+    parsedIntent.wantsDubbed;
+  const candidateIdxSet =
+    !hasBroadAttributeFilter && eligible.length > 160 && normalizedQuery.length >= 2
+      ? fastIdx.queryCandidateIndices(normalizedQuery, phoneticQuery, parsedIntent.people)
+      : null;
+
   const directCandidates: SearchMatch[] = [];
 
   for (const mv of eligible) {
-    const titleNorm = normalizeSearchText(mv.title);
-    const origNorm = normalizeSearchText(mv.original_title || "");
-    const titleCompact = compactSearchText(mv.title);
-    const origCompact = compactSearchText(mv.original_title || "");
-    const titleAcro = titleAcronym(mv.title);
-    const titlePhonetic = phoneticCollapse(mv.title);
-    const directorNorm = normalizeSearchText(mv.director || "");
-    const castNames = splitCastNames(mv.cast);
-    const castNorms = castNames.map((c) => ({ raw: c, norm: normalizeSearchText(c) }));
-    const genresLower = mv.genres.map((g) => g.toLowerCase());
-    const moodsLower = mv.moods.map((m) => m.toLowerCase());
-    const overviewNorm = normalizeSearchText(`${mv.overview || ""} ${mv.why || ""}`);
-    const ott = assessIndianOttAvailability(mv, activePlatform);
-    const qa = assessMovieQualityAndOutliers(mv, stats);
+    const entry = fastIdx.entryById.get(mv.id);
+    if (candidateIdxSet && candidateIdxSet.size > 0 && entry && !candidateIdxSet.has(entry.idx)) {
+      continue;
+    }
+    const titleNorm = entry ? entry.titleNorm : normalizeSearchText(mv.title);
+    const origNorm = entry ? entry.origNorm : normalizeSearchText(mv.original_title || "");
+    const titleCompact = entry ? entry.titleCompact : compactSearchText(mv.title);
+    const origCompact = entry ? entry.origCompact : compactSearchText(mv.original_title || "");
+    const titleAcro = entry ? entry.titleAcro : titleAcronym(mv.title);
+    const titlePhonetic = entry ? entry.titlePhonetic : phoneticCollapse(mv.title);
+    const directorNorm = entry ? entry.directorNorm : normalizeSearchText(mv.director || "");
+    const castNorms = entry
+      ? entry.castNorms
+      : splitCastNames(mv.cast).map((c) => ({ raw: c, norm: normalizeSearchText(c), words: normalizeSearchText(c).split(" ") }));
+    const genresLower = entry ? entry.genresLower : mv.genres.map((g) => g.toLowerCase());
+    const moodsLower = entry ? entry.moodsLower : mv.moods.map((m) => m.toLowerCase());
+    const overviewNorm = entry ? entry.overviewNorm : normalizeSearchText(`${mv.overview || ""} ${mv.why || ""}`);
+    const ott =
+      entry && activePlatform === "ALL" ? entry.ott : assessIndianOttAvailability(mv, activePlatform);
+    const qa = entry ? entry.quality : assessMovieQualityAndOutliers(mv, stats);
 
     let score = 0;
     let matchType: SearchMatch["matchType"] = "token";
@@ -953,18 +1011,24 @@ export function searchMoviesWithNearby(
       matchReason = "Partial title match";
     } else {
       // Fuzzy full-title, base-title (before ':' / '-'), compact-title, or word-level typo check
-      const baseTitle = mv.title.split(/[:–—-]/)[0]?.trim() || "";
+      const baseTitle = entry ? entry.baseTitleNorm : normalizeSearchText(mv.title.split(/[:–—-]/)[0]?.trim() || "");
       const fullSim = Math.max(
-        fuzzyStringSimilarity(normalizedQuery, mv.title),
-        baseTitle && baseTitle !== mv.title ? fuzzyStringSimilarity(normalizedQuery, baseTitle) : 0,
-        compactQuery.length >= 4 ? fuzzyStringSimilarity(compactQuery, titleCompact) : 0
+        Math.abs(normalizedQuery.length - titleNorm.length) <= Math.max(4, Math.ceil(normalizedQuery.length * 0.4))
+          ? fuzzyNormalizedSimilarity(normalizedQuery, titleNorm, phoneticQuery, titlePhonetic)
+          : 0,
+        baseTitle && baseTitle !== titleNorm && Math.abs(normalizedQuery.length - baseTitle.length) <= Math.max(4, Math.ceil(normalizedQuery.length * 0.4))
+          ? fuzzyNormalizedSimilarity(normalizedQuery, baseTitle, phoneticQuery)
+          : 0,
+        compactQuery.length >= 4 && Math.abs(compactQuery.length - titleCompact.length) <= Math.max(4, Math.ceil(compactQuery.length * 0.4))
+          ? fuzzyNormalizedSimilarity(compactQuery, titleCompact)
+          : 0
       );
       if (fullSim >= 0.72) {
         score += 55 + fullSim * 32;
         matchType = "fuzzy";
         matchReason = "Close spelling match";
       } else {
-        const titleWords = titleNorm.split(/[\s-]+/).filter((w) => w.length >= 1);
+        const titleWords = entry ? entry.titleWords : titleNorm.split(/[\s-]+/).filter((w) => w.length >= 1);
         let bestWordSim = 0;
         let fuzzyWordHits = 0;
         for (const qt of meaningfulTokens) {
@@ -973,8 +1037,13 @@ export function searchMoviesWithNearby(
           for (const tw of titleWords) {
             if (tw === qt || (qt.length >= 2 && tw.startsWith(qt))) {
               tokBest = Math.max(tokBest, 0.9);
-            } else if (qt.length >= 3 && tw.length >= 3) {
-              tokBest = Math.max(tokBest, fuzzyStringSimilarity(qt, tw));
+            } else if (
+              qt.length >= 3 &&
+              tw.length >= 3 &&
+              Math.abs(qt.length - tw.length) <= Math.max(2, Math.ceil(Math.max(qt.length, tw.length) * 0.35)) &&
+              (qt[0] === tw[0] || qt[qt.length - 1] === tw[tw.length - 1] || tw.includes(qt.slice(0, 2)))
+            ) {
+              tokBest = Math.max(tokBest, fuzzyNormalizedSimilarity(qt, tw));
             }
           }
           if (tokBest > bestWordSim) bestWordSim = tokBest;
@@ -993,7 +1062,7 @@ export function searchMoviesWithNearby(
     }
 
     // 2. Director match (exact, substring, or fuzzy typo)
-    if (directorNorm) {
+    if (directorNorm && score < 105) {
       if (directorNorm.includes(normalizedQuery) && normalizedQuery.length >= 3) {
         score += 62;
         if (!matchReason) {
@@ -1001,12 +1070,22 @@ export function searchMoviesWithNearby(
           matchReason = `Director · ${mv.director}`;
         }
       } else {
-        const dirWords = directorNorm.split(" ").filter((w) => w.length >= 3);
+        const dirWords = entry ? entry.directorWords : directorNorm.split(" ").filter((w) => w.length >= 3);
         let dirHits = 0;
         for (const qt of meaningfulTokens) {
           if (qt.length < 3) continue;
-          if (dirWords.some((dw) => dw.startsWith(qt) || fuzzyStringSimilarity(qt, dw) >= 0.8)) {
-            dirHits += 1;
+          for (let dIdx = 0; dIdx < dirWords.length; dIdx++) {
+            const dw = dirWords[dIdx];
+            if (dw.length < 3) continue;
+            if (
+              dw.startsWith(qt) ||
+              (Math.abs(qt.length - dw.length) <= Math.max(2, Math.ceil(Math.max(qt.length, dw.length) * 0.3)) &&
+                (qt[0] === dw[0] || dw.includes(qt.slice(0, 2))) &&
+                fuzzyNormalizedSimilarity(qt, dw) >= 0.8)
+            ) {
+              dirHits += 1;
+              break;
+            }
           }
         }
         if (dirHits > 0) {
@@ -1021,22 +1100,36 @@ export function searchMoviesWithNearby(
 
     // 3. Cast match (exact, substring, or fuzzy typo e.g. "prabas" -> "Prabhas")
     let matchedActor: string | null = null;
-    for (const actor of castNorms) {
-      if (actor.norm.includes(normalizedQuery) && normalizedQuery.length >= 3) {
-        score += 58;
-        matchedActor = actor.raw;
-        break;
-      }
-      const actorWords = actor.norm.split(" ").filter((w) => w.length >= 3);
-      for (const qt of meaningfulTokens) {
-        if (qt.length < 3) continue;
-        if (actorWords.some((aw) => aw.startsWith(qt) || fuzzyStringSimilarity(qt, aw) >= 0.82)) {
-          score += 26;
+    if (score < 105) {
+      const maxCastCheck = Math.min(castNorms.length, 6);
+      for (let aIdx = 0; aIdx < maxCastCheck; aIdx++) {
+        const actor = castNorms[aIdx];
+        if (actor.norm.includes(normalizedQuery) && normalizedQuery.length >= 3) {
+          score += 58;
           matchedActor = actor.raw;
           break;
         }
+        const actorWords = actor.words;
+        for (const qt of meaningfulTokens) {
+          if (qt.length < 3) continue;
+          for (let wIdx = 0; wIdx < actorWords.length; wIdx++) {
+            const aw = actorWords[wIdx];
+            if (aw.length < 3) continue;
+            if (
+              aw.startsWith(qt) ||
+              (Math.abs(qt.length - aw.length) <= Math.max(2, Math.ceil(Math.max(qt.length, aw.length) * 0.3)) &&
+                (qt[0] === aw[0] || aw.includes(qt.slice(0, 2))) &&
+                fuzzyNormalizedSimilarity(qt, aw) >= 0.82)
+            ) {
+              score += 26;
+              matchedActor = actor.raw;
+              break;
+            }
+          }
+          if (matchedActor) break;
+        }
+        if (matchedActor) break;
       }
-      if (matchedActor) break;
     }
     if (matchedActor && !matchReason) {
       matchType = "attribute";
@@ -1100,14 +1193,20 @@ export function searchMoviesWithNearby(
       }
     }
 
-    // 5. Multi-token title/plot/synopsis keyword coverage
+    // 5. Multi-token title/keyword/plot/synopsis coverage
     if (meaningfulTokens.length > 0) {
       let tokenHits = 0;
       let plotHits = 0;
-      const combinedTitle = `${titleNorm} ${origNorm}`;
+      let kwExactHits = 0;
+      const combinedTitle = origNorm ? `${titleNorm} ${origNorm}` : titleNorm;
+      if (entry && entry.keywordSet.size > 0 && normalizedQuery.length >= 3 && entry.keywordSet.has(normalizedQuery)) {
+        kwExactHits += 1;
+      }
       for (const tok of meaningfulTokens) {
         if (combinedTitle.includes(tok)) {
           tokenHits += 1;
+        } else if (entry && entry.keywordSet.size > 0 && tok.length >= 3 && entry.keywordSet.has(tok)) {
+          kwExactHits += 1;
         } else if (tok.length >= 4 && overviewNorm.includes(tok)) {
           plotHits += 1;
         }
@@ -1116,6 +1215,13 @@ export function searchMoviesWithNearby(
         score += tokenHits * 18;
         if (tokenHits === meaningfulTokens.length && meaningfulTokens.length >= 2) {
           score += 18;
+        }
+      }
+      if (kwExactHits > 0) {
+        score += Math.min(36, kwExactHits * 20);
+        if (!matchReason) {
+          matchType = "plot";
+          matchReason = "Matches theme keyword";
         }
       }
       if (plotHits > 0) {
@@ -1193,8 +1299,15 @@ export function searchMoviesWithNearby(
       score += 6;
     }
 
-    // Credibility & Indian OTT tie-breaking
-    score += qa.calibratedQuality * 8 + (ott.availableInIndia ? 4.5 : -3.5);
+    // Credibility, Indian OTT & subtle personal Taste DNA tie-breaking
+    let tasteTie = 0;
+    if (tasteModel && tasteModel.signalCount > 0) {
+      for (const g of genresLower) tasteTie += (tasteModel.genreWeights[g] || 0) * 0.5;
+      for (const m of moodsLower) tasteTie += (tasteModel.moodWeights[m] || 0) * 0.6;
+      if (mv.director) tasteTie += (tasteModel.directorWeights[mv.director.toLowerCase()] || 0) * 0.8;
+      tasteTie = Math.max(-2.5, Math.min(4.5, tasteTie));
+    }
+    score += qa.calibratedQuality * 8 + (ott.availableInIndia ? 4.5 : -3.5) + tasteTie;
 
     if (!matchReason) {
       matchType = "attribute";
@@ -1278,55 +1391,96 @@ export function searchMoviesWithNearby(
   const primarySeedTitle = seeds[0]?.title || null;
   const nearbyCandidates: NearbyMovieMatch[] = [];
 
+  // Precompute seed entries for zero-allocation TF-IDF cosine & exact keyword overlap in Nearby
+  const seedEntries = seeds
+    .slice(0, 2)
+    .map((s) => fastIdx.entryById.get(s.id))
+    .filter((e): e is NonNullable<typeof e> => Boolean(e));
+  const seedKeywordExact = new Set<string>();
+  for (const se of seedEntries) {
+    for (const kw of se.keywordSet) seedKeywordExact.add(kw);
+  }
+
   for (const mv of eligible) {
     if (directIds.has(mv.id)) continue;
-    if (!mv.is_released || Number(mv.year) < 2000) continue;
+    const entry = fastIdx.entryById.get(mv.id);
+    const mvYear = entry ? entry.yearNum : Number(mv.year);
+    if (!mv.is_released || mvYear < 2000) continue;
 
-    const ott = assessIndianOttAvailability(mv, activePlatform);
-    const qa = assessMovieQualityAndOutliers(mv, stats);
+    const ott =
+      entry && activePlatform === "ALL" ? entry.ott : assessIndianOttAvailability(mv, activePlatform);
+    const qa = entry ? entry.quality : assessMovieQualityAndOutliers(mv, stats);
 
     let prox = 0;
-    const reasons: string[] = [];
+    let baseReason = "";
     let matchedSeedTitle: string | null = primarySeedTitle;
 
     // 1. Same director
-    const mvDirNorm = normalizeSearchText(mv.director || "");
+    const mvDirNorm = entry ? entry.directorNorm : normalizeSearchText(mv.director || "");
     if (mvDirNorm && seedDirectors.has(mvDirNorm)) {
       prox += 3.4;
       matchedSeedTitle = seedDirectors.get(mvDirNorm) || primarySeedTitle;
-      reasons.push(`Same director (${mv.director})`);
+      baseReason = `Same director (${mv.director})`;
     }
 
-    // 2. Shared cast member
-    const mvCast = splitCastNames(mv.cast);
-    for (const actor of mvCast) {
-      const norm = normalizeSearchText(actor);
-      const hit = seedCast.get(norm);
-      if (hit) {
-        prox += 2.8;
-        matchedSeedTitle = hit.seedTitle;
-        reasons.push(`Starring ${hit.raw}`);
-        break;
+    // 2. Shared cast member (using pre-normalized castNorms from CatalogFastIndex)
+    if (seedCast.size > 0) {
+      if (entry) {
+        for (let cIdx = 0; cIdx < entry.castNorms.length; cIdx++) {
+          const hit = seedCast.get(entry.castNorms[cIdx].norm);
+          if (hit) {
+            prox += 2.8;
+            matchedSeedTitle = hit.seedTitle;
+            if (!baseReason) baseReason = `Starring ${hit.raw}`;
+            break;
+          }
+        }
+      } else {
+        for (const actor of splitCastNames(mv.cast)) {
+          const hit = seedCast.get(normalizeSearchText(actor));
+          if (hit) {
+            prox += 2.8;
+            matchedSeedTitle = hit.seedTitle;
+            if (!baseReason) baseReason = `Starring ${hit.raw}`;
+            break;
+          }
+        }
       }
     }
 
     // 3. Shared genres & moods
-    const sharedGenres = mv.genres.filter((g) => seedGenres.has(g.toLowerCase()));
-    const sharedMoods = mv.moods.filter((m) => seedMoods.has(m.toLowerCase()));
-    if (sharedGenres.length > 0) {
-      prox += Math.min(2.8, sharedGenres.length * 1.35);
+    const mvGenresLower = entry ? entry.genresLower : mv.genres.map((g) => g.toLowerCase());
+    const mvMoodsLower = entry ? entry.moodsLower : mv.moods.map((m) => m.toLowerCase());
+    let sharedGenreCount = 0;
+    let firstSharedGenre = "";
+    for (let gi = 0; gi < mvGenresLower.length; gi++) {
+      if (seedGenres.has(mvGenresLower[gi])) {
+        sharedGenreCount += 1;
+        if (!firstSharedGenre) firstSharedGenre = mv.genres[gi] || mvGenresLower[gi];
+      }
     }
-    if (sharedMoods.length > 0) {
-      prox += Math.min(3.0, sharedMoods.length * 1.55);
+    let sharedMoodCount = 0;
+    let firstSharedMood = "";
+    for (let mi = 0; mi < mvMoodsLower.length; mi++) {
+      if (seedMoods.has(mvMoodsLower[mi])) {
+        sharedMoodCount += 1;
+        if (!firstSharedMood) firstSharedMood = mv.moods[mi] || mvMoodsLower[mi];
+      }
     }
-    if (reasons.length === 0 && (sharedGenres.length > 0 || sharedMoods.length > 0)) {
-      const tag = [sharedGenres[0], sharedMoods[0]].filter(Boolean).join(" & ");
+    if (sharedGenreCount > 0) {
+      prox += Math.min(2.8, sharedGenreCount * 1.35);
+    }
+    if (sharedMoodCount > 0) {
+      prox += Math.min(3.0, sharedMoodCount * 1.55);
+    }
+    if (!baseReason && (sharedGenreCount > 0 || sharedMoodCount > 0)) {
+      const tag = firstSharedGenre && firstSharedMood
+        ? `${firstSharedGenre} & ${firstSharedMood}`
+        : firstSharedGenre || firstSharedMood;
       if (tag) {
-        reasons.push(
-          matchedSeedTitle
-            ? `Similar ${tag} vibe to ${matchedSeedTitle}`
-            : `Nearby ${tag} pick`
-        );
+        baseReason = matchedSeedTitle
+          ? `Similar ${tag} vibe to ${matchedSeedTitle}`
+          : `Nearby ${tag} pick`;
       }
     }
 
@@ -1336,9 +1490,12 @@ export function searchMoviesWithNearby(
     }
 
     // 5. Close release era (within ±3 years)
-    const mvYear = Number(mv.year);
     if (Number.isFinite(mvYear) && seedYears.length > 0) {
-      const minDiff = Math.min(...seedYears.map((y) => Math.abs(y - mvYear)));
+      let minDiff = 999;
+      for (let yi = 0; yi < seedYears.length; yi++) {
+        const diff = Math.abs(seedYears[yi] - mvYear);
+        if (diff < minDiff) minDiff = diff;
+      }
       if (minDiff <= 2) {
         prox += 0.85;
       } else if (minDiff <= 5) {
@@ -1347,29 +1504,77 @@ export function searchMoviesWithNearby(
     }
 
     // 6. Shared Indian OTT platform
-    const sharedOtt = ott.indianKeys.some((k) => seedOttKeys.has(k));
-    if (sharedOtt) {
-      prox += 0.65;
+    if (seedOttKeys.size > 0) {
+      for (let oi = 0; oi < ott.indianKeys.length; oi++) {
+        if (seedOttKeys.has(ott.indianKeys[oi])) {
+          prox += 0.65;
+          break;
+        }
+      }
     }
 
-    // 7. Plot / synopsis keyword overlap
-    if (seedKeywords.size > 0) {
-      const mvWords = extractKeywords(`${mv.overview || ""} ${mv.why || ""}`);
+    // 7. Zero-allocation flat TF-IDF plot cosine (top 2 seeds) + exact keywordSet overlap
+    if (seedEntries.length > 0 && entry) {
+      let bestPlotSim = 0;
+      const candVec = entry.plotVector;
+      if (candVec.size > 0) {
+        for (let si = 0; si < seedEntries.length; si++) {
+          const sKeys = seedEntries[si].plotTermKeys;
+          const sWeights = seedEntries[si].plotTermWeights;
+          let dot = 0;
+          for (let ti = 0; ti < sKeys.length; ti++) {
+            const cw = candVec.get(sKeys[ti]);
+            if (cw !== undefined) dot += sWeights[ti] * cw;
+          }
+          if (dot > bestPlotSim) bestPlotSim = dot;
+        }
+      }
+      if (bestPlotSim >= 0.08) {
+        prox += Math.min(1.9, bestPlotSim * 5.0);
+        if (!baseReason) baseReason = "Similar theme & story";
+      }
+      if (seedKeywordExact.size > 0 && entry.keywordSet.size > 0) {
+        let sharedKws = 0;
+        for (const kw of entry.keywordSet) {
+          if (seedKeywordExact.has(kw)) {
+            sharedKws += 1;
+            if (sharedKws >= 3) break;
+          }
+        }
+        if (sharedKws > 0) {
+          prox += Math.min(1.6, sharedKws * 0.65);
+          if (!baseReason) baseReason = "Shared themes & plot DNA";
+        }
+      }
+    } else if (seedKeywords.size > 0) {
+      const ovNorm = entry ? entry.overviewNorm : normalizeSearchText(`${mv.overview || ""} ${mv.why || ""}`);
       let kwHits = 0;
-      for (const kw of mvWords) {
-        if (seedKeywords.has(kw)) kwHits += 1;
+      for (const kw of seedKeywords) {
+        if (ovNorm.includes(kw)) {
+          kwHits += 1;
+          if (kwHits >= 4) break;
+        }
       }
       if (kwHits > 0) {
         prox += Math.min(1.8, kwHits * 0.45);
-        if (reasons.length === 0) reasons.push("Similar theme & story");
+        if (!baseReason) baseReason = "Similar theme & story";
       }
     }
 
-    // 8. Soft fuzzy title proximity (catches sequels / franchise / spelling neighbors like "Baahubali 2", "Pushpa 2")
-    const titleSim = fuzzyStringSimilarity(normalizedQuery, mv.title);
-    if (titleSim >= 0.48) {
-      prox += titleSim * 3.0;
-      if (reasons.length === 0) reasons.push("Close title neighbor");
+    // 8. Soft fuzzy title proximity (strictly gated to indexed candidates so Nearby stays <2ms!)
+    if (normalizedQuery.length >= 3 && entry && candidateIdxSet && candidateIdxSet.has(entry.idx)) {
+      if (Math.abs(normalizedQuery.length - entry.titleNorm.length) <= 6) {
+        const titleSim = fuzzyNormalizedSimilarity(
+          normalizedQuery,
+          entry.titleNorm,
+          phoneticQuery,
+          entry.titlePhonetic
+        );
+        if (titleSim >= 0.48) {
+          prox += titleSim * 3.0;
+          if (!baseReason) baseReason = "Close title neighbor";
+        }
+      }
     }
 
     // Must have real proximity
@@ -1386,9 +1591,9 @@ export function searchMoviesWithNearby(
       ? `On ${ott.primaryShortLabel}`
       : INDIAN_OTT_UNAVAILABLE_MSG;
 
-    const baseReason = reasons[0] || (matchedSeedTitle ? `Nearby to ${matchedSeedTitle}` : "Nearby match");
+    const finalBaseReason = baseReason || (matchedSeedTitle ? `Nearby to ${matchedSeedTitle}` : "Nearby match");
     const nearbyReason = ott.availableInIndia
-      ? `${ottSuffix} · ${baseReason}`
+      ? `${ottSuffix} · ${finalBaseReason}`
       : INDIAN_OTT_UNAVAILABLE_MSG;
 
     nearbyCandidates.push({
@@ -1409,7 +1614,7 @@ export function searchMoviesWithNearby(
   const dirCounts: Record<string, number> = {};
   for (const cand of nearbyCandidates) {
     if (selectedNearby.length >= nearbyLimit) break;
-    const d = normalizeSearchText(cand.movie.director || "");
+    const d = fastIdx.entryById.get(cand.movie.id)?.directorNorm || normalizeSearchText(cand.movie.director || "");
     if (d && (dirCounts[d] || 0) >= 3) continue;
     if (d) dirCounts[d] = (dirCounts[d] || 0) + 1;
     selectedNearby.push(cand);

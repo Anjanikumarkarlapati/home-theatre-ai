@@ -16,8 +16,11 @@ import { assessIndianOttAvailability } from "./outlierDetector";
 import type { CatalogMeta, Movie } from "./types";
 
 export type NewThisWeekFilter = "all" | "today" | "this_week" | "telugu" | "dubbed";
+export type NewThisWeekLanguage = "all" | "te" | "hi" | "en";
 
 export interface NewThisWeekOptions {
+  /** Active Home language scope. Defaults to "te" (Telugu & Telugu-dubbed). */
+  activeLang?: NewThisWeekLanguage;
   watchedIds?: Set<number>;
   ratedIds?: Set<number>;
   dislikedIds?: Set<number>;
@@ -31,6 +34,7 @@ export interface NewThisWeekOptions {
 }
 
 export interface NewThisWeekResult {
+  activeLang: NewThisWeekLanguage;
   movies: Movie[];
   allUnwatched: Movie[];
   badgesById: Record<number, string>;
@@ -40,6 +44,20 @@ export interface NewThisWeekResult {
   dubbedCount: number;
   fallbackUsed: boolean;
   referenceDate: string;
+}
+
+export interface NewThisWeekChipSpec {
+  id: NewThisWeekFilter;
+  label: string;
+  count: number;
+}
+
+export interface NewThisWeekRailCopy {
+  title: string;
+  subtitle: string;
+  modalSubtitle: string;
+  emptyMessage: string;
+  chips: NewThisWeekChipSpec[];
 }
 
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})/;
@@ -220,15 +238,92 @@ function dedupeMovies(movies: Movie[]): Movie[] {
   return out;
 }
 
+function matchesNewThisWeekLanguage(movie: Movie, activeLang: NewThisWeekLanguage): boolean {
+  if (activeLang === "te") return isOriginalTeluguOrDub(movie);
+  if (activeLang === "hi") {
+    return getOriginalLanguage(movie) === "hi" && !isVerifiedTeluguDub(movie);
+  }
+  if (activeLang === "en") {
+    return getOriginalLanguage(movie) === "en" && !isVerifiedTeluguDub(movie);
+  }
+  return true;
+}
+
+export function getNewThisWeekRailCopy(
+  activeLang: NewThisWeekLanguage,
+  result: NewThisWeekResult,
+  filter: NewThisWeekFilter = "all"
+): NewThisWeekRailCopy {
+  const titleByLang: Record<NewThisWeekLanguage, string> = {
+    te: "New This Week · Telugu & Dubbed",
+    hi: "New This Week · Hindi",
+    en: "New This Week · English",
+    all: "New This Week · All Languages",
+  };
+  const labelByLang: Record<NewThisWeekLanguage, string> = {
+    te: "Telugu & Dubbed",
+    hi: "Hindi",
+    en: "English",
+    all: "multi-language",
+  };
+
+  const title = titleByLang[activeLang];
+  const langLabel = labelByLang[activeLang];
+  const subtitle =
+    result.todayCount > 0
+      ? activeLang === "all"
+        ? `${result.todayCount} new today · Unwatched releases streaming now`
+        : `${result.todayCount} new today · Unwatched ${langLabel} releases streaming now`
+      : activeLang === "all"
+        ? "Latest unwatched movies streaming now"
+        : `Latest unwatched ${langLabel} movies streaming now`;
+
+  const modalSubtitle =
+    activeLang === "te"
+      ? "Unwatched Telugu originals & Telugu-dubbed releases streaming now"
+      : activeLang === "all"
+        ? "Unwatched releases streaming now across languages"
+        : `Unwatched ${langLabel} releases streaming now`;
+
+  const emptyMessage =
+    filter === "today"
+      ? `No new ${langLabel} releases landed today yet. Switch to All to browse the latest arrivals.`
+      : filter === "dubbed"
+        ? "No unwatched Telugu-dubbed releases in this window. Switch to All or Telugu to browse the latest picks."
+        : "No unwatched releases match this filter right now. Switch to All to see the latest streaming picks.";
+
+  const baseChips: NewThisWeekChipSpec[] = [
+    { id: "all", label: "All", count: result.allUnwatched.length },
+    { id: "today", label: "Today", count: result.todayCount },
+    { id: "this_week", label: "This Week", count: result.thisWeekCount },
+  ];
+
+  const chips: NewThisWeekChipSpec[] =
+    activeLang === "te" || activeLang === "all"
+      ? [
+          ...baseChips,
+          { id: "telugu", label: "Telugu", count: result.teluguCount },
+          { id: "dubbed", label: "Telugu Dubbed", count: result.dubbedCount },
+        ]
+      : baseChips;
+
+  return { title, subtitle, modalSubtitle, emptyMessage, chips };
+}
+
 export function filterNewThisWeekMovies(
   catalog: Movie[],
   meta: CatalogMeta | null | undefined,
   opts: NewThisWeekOptions = {}
 ): NewThisWeekResult {
+  const activeLang: NewThisWeekLanguage = opts.activeLang || "te";
   const windowDays = opts.windowDays ?? meta?.new_this_week_window?.window_days ?? 7;
   const limit = opts.limit ?? 30;
   const activePlatform = opts.activePlatform || "ALL";
-  const filter: NewThisWeekFilter = opts.filter || "all";
+  const rawFilter: NewThisWeekFilter = opts.filter || "all";
+  const filter: NewThisWeekFilter =
+    activeLang !== "te" && activeLang !== "all" && (rawFilter === "telugu" || rawFilter === "dubbed")
+      ? "all"
+      : rawFilter;
 
   const referenceDate =
     opts.todayIso || meta?.new_this_week_window?.today || meta?.build_day || istTodayIso();
@@ -250,7 +345,7 @@ export function filterNewThisWeekMovies(
     if (yr === null || yr < 2000) return false;
     const relMs = parseIsoDayMs(m.release_date);
     if (relMs !== null && relMs > todayMs) return false;
-    if (!isOriginalTeluguOrDub(m)) return false;
+    if (!matchesNewThisWeekLanguage(m, activeLang)) return false;
     if (!matchPlatformFilter(m.platforms, activePlatform)) return false;
     if (!hasValidOttActionMapping(m, activePlatform)) return false;
     return true;
@@ -260,6 +355,7 @@ export function filterNewThisWeekMovies(
     movie,
     flags: evaluateFreshness(movie, todayMs, windowDays),
     isDub: isVerifiedTeluguDub(movie),
+    isTeluguOriginal: getOriginalLanguage(movie) === "te" && !isVerifiedTeluguDub(movie),
     metaRank: metaIdOrder.get(movie.id),
     direct: hasDirectAction(movie) ? 1 : 0,
     score: Number(movie.score_num || movie.bayesian_quality * 10 || 0),
@@ -309,7 +405,7 @@ export function filterNewThisWeekMovies(
     if (item.flags.isToday) todayCount += 1;
     if (item.flags.isThisWeek) thisWeekCount += 1;
     if (item.isDub) dubbedCount += 1;
-    else teluguCount += 1;
+    else if (item.isTeluguOriginal) teluguCount += 1;
   }
 
   let filteredItems = baseItems;
@@ -318,12 +414,13 @@ export function filterNewThisWeekMovies(
   } else if (filter === "this_week") {
     filteredItems = baseItems.filter((item) => item.flags.isThisWeek);
   } else if (filter === "telugu") {
-    filteredItems = baseItems.filter((item) => !item.isDub);
+    filteredItems = baseItems.filter((item) => item.isTeluguOriginal);
   } else if (filter === "dubbed") {
     filteredItems = baseItems.filter((item) => item.isDub);
   }
 
   return {
+    activeLang,
     movies: filteredItems.map((item) => item.movie),
     allUnwatched: baseItems.map((item) => item.movie),
     badgesById,

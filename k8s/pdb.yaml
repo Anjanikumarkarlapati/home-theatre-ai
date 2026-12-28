@@ -1,0 +1,27 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cineq-web
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-web
+    app.kubernetes.io/part-of: cineq
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-web
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cineq-backend
+  namespace: cineq
+  labels:
+    app.kubernetes.io/name: cineq-backend
+    app.kubernetes.io/part-of: cineq
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-backend

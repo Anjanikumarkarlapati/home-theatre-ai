@@ -53,6 +53,7 @@ class _CatalogCacheEntry:
     ist_day: str
     loaded_at: float
     include_embeddings: bool
+    precomputed_vecs: tuple[list[int], dict[int, int], Any] | None = None
 
 
 class CatalogMemoryCache:
@@ -113,6 +114,37 @@ class CatalogMemoryCache:
                     include_embeddings=use_embeddings,
                 )
         return catalog, embeddings, False
+
+    def get_or_build_vectors(
+        self,
+        catalog: list[dict[str, Any]],
+        embeddings: dict[int, list[float]] | None,
+        *,
+        emb_dim: int = 64,
+    ) -> tuple[list[int], dict[int, int], Any] | None:
+        """Return cached (ids, id_to_idx, matrix) for an already-cached catalog list."""
+        if not catalog:
+            return None
+        with self._lock:
+            for entry in self._entries.values():
+                if entry.catalog is catalog and entry.precomputed_vecs is not None:
+                    return entry.precomputed_vecs
+        try:
+            from recsys_models._features import build_catalog_embeddings, filter_recommendable_catalog
+
+            safe_catalog = filter_recommendable_catalog(catalog)
+            if not safe_catalog:
+                return None
+            vecs = build_catalog_embeddings(safe_catalog, embeddings, dim=emb_dim)
+            with self._lock:
+                for entry in self._entries.values():
+                    if entry.catalog is catalog:
+                        entry.precomputed_vecs = vecs
+                        break
+            return vecs
+        except Exception as exc:
+            logger.debug("Skipping precomputed vector cache build: %s", type(exc).__name__)
+            return None
 
     def invalidate(self) -> None:
         with self._lock:

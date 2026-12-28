@@ -125,12 +125,18 @@ export function TopNavBar({
           paddingRight: "var(--tv-safe-x)",
         }}
       >
-        <div className="mx-auto flex h-[64px] max-w-[var(--stage-max-width)] items-center justify-between gap-4">
+        <div
+          data-rail-id="top-nav-tabs"
+          className={`mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between gap-4 ${
+            isTv ? "h-[76px]" : "h-[64px]"
+          }`}
+        >
           {/* Left Zone: Brand & optional Drawer button */}
           <div className="flex shrink-0 items-center gap-3">
             {showDrawerTrigger && (
               <button
                 type="button"
+                data-rail-item="true"
                 aria-label="Open navigation drawer"
                 aria-expanded={drawerOpen}
                 onClick={() => setDrawerOpen(true)}
@@ -148,6 +154,7 @@ export function TopNavBar({
             )}
             <button
               type="button"
+              data-rail-item="true"
               onClick={() => onSelectDestination("home")}
               className="flex items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-opacity hover:opacity-90"
             >
@@ -155,9 +162,13 @@ export function TopNavBar({
                 src={withBasePath("/logo.svg")}
                 alt=""
                 aria-hidden="true"
-                className="h-7 w-7 shrink-0 rounded-lg"
+                className={isTv ? "h-9 w-9 shrink-0 rounded-lg" : "h-7 w-7 shrink-0 rounded-lg"}
               />
-              <span className="whitespace-nowrap text-[16px] font-bold tracking-[-0.02em] text-white">
+              <span
+                className={`whitespace-nowrap font-bold tracking-[-0.02em] text-white ${
+                  isTv ? "text-[22px]" : "text-[16px]"
+                }`}
+              >
                 Cine<span className="text-[#E50914]">Q</span>
               </span>
             </button>
@@ -166,8 +177,7 @@ export function TopNavBar({
           {/* Center Zone: 4 clean Apple TV single-line destinations */}
           <nav
             aria-label="Sections"
-            data-rail-id="top-nav-tabs"
-            className="flex items-center gap-1 lg:gap-2"
+            className={`flex items-center ${isTv ? "gap-2.5" : "gap-1 lg:gap-2"}`}
           >
             {DESTINATIONS.map((dest) => {
               const active = activeDestination === dest.key;
@@ -179,22 +189,26 @@ export function TopNavBar({
                   data-nav-dest={dest.key}
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSelectDestination(dest.key)}
-                  className={`relative flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[15px] font-semibold tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] ${
+                  className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-xl font-semibold tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] ${
+                    isTv
+                      ? "min-h-[50px] px-5 text-[18px]"
+                      : "min-h-[44px] px-4 text-[15px]"
+                  } ${
                     active
-                      ? "bg-white/[0.12] text-white"
-                      : "text-[#B3B3B3] hover:bg-white/[0.06] hover:text-white"
+                      ? "bg-white/[0.15] text-white"
+                      : "text-[#C8C8CE] hover:bg-white/[0.08] hover:text-white"
                   }`}
                 >
                   <span>{dest.label}</span>
                   {dest.key === "list" && watchlistCount > 0 && (
-                    <span className="ht-tabular text-xs font-medium text-[#8C8C8C]">
+                    <span className="ht-tabular text-xs font-semibold text-[#B3B3B3]">
                       {watchlistCount}
                     </span>
                   )}
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-4 bottom-0.5 h-[2px] rounded-full bg-[#E50914]"
+                      className="absolute inset-x-4 bottom-0.5 h-[2.5px] rounded-full bg-[#E50914]"
                     />
                   )}
                 </button>
@@ -207,11 +221,14 @@ export function TopNavBar({
             <button
               type="button"
               id="ht-top-voice-btn"
+              data-rail-item="true"
               aria-label={voiceLabel}
               title={voiceLabel}
               onClick={onOpenVoice}
               {...voiceMag}
-              className={`ht-magnetic relative flex h-10 w-10 items-center justify-center rounded-full border transition-colors active:scale-[0.95] ${
+              className={`ht-magnetic relative flex items-center justify-center rounded-full border transition-colors active:scale-[0.95] ${
+                isTv ? "h-12 w-12" : "h-10 w-10"
+              } ${
                 voiceListening
                   ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
                   : "border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.14]"
@@ -231,10 +248,13 @@ export function TopNavBar({
             <button
               type="button"
               id="ht-top-account-btn"
+              data-rail-item="true"
               aria-label={`Account & Settings (${profileName})`}
               onClick={onOpenAccount}
               {...accountMag}
-              className="ht-magnetic flex min-h-[40px] items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.06] py-1 pl-1.5 pr-3 text-left transition-colors hover:bg-white/[0.14] active:scale-[0.97]"
+              className={`ht-magnetic flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.06] py-1 pl-1.5 pr-3.5 text-left transition-colors hover:bg-white/[0.14] active:scale-[0.97] ${
+                isTv ? "min-h-[48px]" : "min-h-[40px]"
+              }`}
             >
               {profileAvatarUrl ? (
                 <img
@@ -252,7 +272,11 @@ export function TopNavBar({
                   {initial}
                 </span>
               )}
-              <span className="max-w-[120px] truncate whitespace-nowrap text-sm font-semibold text-white">
+              <span
+                className={`max-w-[140px] truncate whitespace-nowrap font-semibold text-white ${
+                  isTv ? "text-base" : "text-sm"
+                }`}
+              >
                 {profileName}
               </span>
               {isGuest && (
@@ -263,15 +287,28 @@ export function TopNavBar({
             <button
               type="button"
               id="ht-lock-switch-btn"
+              data-rail-item="true"
               aria-label="Switch Account"
               title="Switch Account"
               onClick={onLockSwitch}
-              className="hidden h-10 items-center rounded-xl px-2.5 text-xs font-medium text-[#8C8C8C] transition-colors hover:bg-white/[0.06] hover:text-white md:inline-flex"
+              className={`hidden items-center rounded-xl px-3 font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.08] hover:text-white md:inline-flex ${
+                isTv ? "min-h-[48px] text-sm" : "h-10 text-xs"
+              }`}
             >
               Switch
             </button>
           </div>
         </div>
+        {isTv && (
+          <div
+            id="ht-tv-remote-hints"
+            aria-label="TV remote controls"
+            className="mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between border-t border-white/[0.08] py-2 text-[14px] font-medium text-[#B3B3B3]"
+          >
+            <span>D-Pad Move · OK Open · Back Return</span>
+            <span className="text-[#8C8C8C]">Keys 1–9 Quick Moods</span>
+          </div>
+        )}
       </header>
 
       {/* Mobile & Portrait Tablet Compact Top Header (<= 52px height) */}

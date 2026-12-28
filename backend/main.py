@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from backend.config import DEFAULT_CORS_ORIGINS, get_settings
 from backend.db import close_pool
-from backend.routers import assistant, auth, catalog, events, health, nlp, profiles, recommendations
+from backend.routers import assistant, auth, catalog, events, health, nlp, profiles, recommendations, social
 
 logger = logging.getLogger("home_theatre_api")
 
@@ -187,6 +187,7 @@ def create_app() -> FastAPI:
             or path.startswith("/api/v1/impressions")
             or path.startswith("/api/v1/assistant")
             or path.startswith("/api/v1/nlp")
+            or path.startswith("/api/v1/social")
             or path.startswith("/api/v1/catalog/hybrid-search")
             or path.startswith("/api/v1/catalog/smart-search")
             or path.endswith("/export")
@@ -249,6 +250,7 @@ def create_app() -> FastAPI:
     app.include_router(catalog.router, prefix="/api/v1")
     app.include_router(assistant.router, prefix="/api/v1")
     app.include_router(nlp.router, prefix="/api/v1")
+    app.include_router(social.router, prefix="/api/v1")
     return app
 
 

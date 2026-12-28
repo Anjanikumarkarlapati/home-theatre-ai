@@ -222,10 +222,11 @@ export function HeroSpotlight({
           )}
 
           {/* Strictly 2 Hero CTAs inside #ht-hero */}
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+          <div data-rail-id="hero-actions" className="mt-6 flex flex-wrap items-center gap-3.5">
             <button
               type="button"
               id="ht-hero-play-btn"
+              data-rail-item="true"
               {...playMag}
               onClick={() => {
                 launchOttDeepLink(
@@ -238,7 +239,7 @@ export function HeroSpotlight({
                   onOttLaunch?.(activeMovie, primaryAction.platform);
                 }
               }}
-              className="ht-magnetic inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] bg-[#E50914] px-7 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(229,9,20,0.32)] hover:bg-[#F40612] active:scale-[0.97]"
+              className="ht-magnetic inline-flex min-h-[48px] items-center gap-2.5 whitespace-nowrap rounded-[12px] bg-[#E50914] px-7 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(229,9,20,0.32)] transition-colors hover:bg-[#F40612] active:scale-[0.97]"
             >
               <OttLogo platform={playPlatform} size={18} />
               <span>{playLabel}</span>
@@ -246,9 +247,10 @@ export function HeroSpotlight({
             <button
               type="button"
               id="ht-hero-details-btn"
+              data-rail-item="true"
               {...detailsMag}
               onClick={() => onOpenDetails(activeMovie)}
-              className="ht-glass-elevated ht-magnetic inline-flex min-h-[48px] items-center justify-center rounded-[12px] border px-7 text-[15px] font-semibold text-white hover:bg-[#2d2d2d]/90 active:scale-[0.97]"
+              className="ht-glass-elevated ht-magnetic inline-flex min-h-[48px] items-center justify-center whitespace-nowrap rounded-[12px] border border-white/18 px-7 text-[15px] font-semibold text-white transition-colors hover:bg-[#2d2d2d]/90 active:scale-[0.97]"
             >
               Details
             </button>
@@ -262,7 +264,12 @@ export function HeroSpotlight({
           className="mt-3 flex items-center justify-between gap-3 px-1"
           aria-label="Featured carousel controls"
         >
-          <div className="flex items-center gap-2" role="tablist" aria-label="Featured titles">
+          <div
+            data-rail-id="hero-slides"
+            className="flex items-center gap-2"
+            role="tablist"
+            aria-label="Featured titles"
+          >
             {pool.map((item, idx) => {
               const selected = idx === resolvedIndex;
               return (

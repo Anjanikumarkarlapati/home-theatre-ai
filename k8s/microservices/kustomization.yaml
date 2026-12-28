@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cineq-ms
+
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - resourcequota.yaml
+  - configmap.yaml
+  # Note: cineq-ms-secrets must be provisioned out-of-band via ExternalSecrets / SealedSecrets / kubectl.
+  - redis.yaml
+  - auth-profile-service.yaml
+  - recsys-service.yaml
+  - ai-social-service.yaml
+  - web-gateway.yaml
+  - catalog-sync-cronjob.yaml
+  - networkpolicies.yaml
+  - ingress.yaml

@@ -243,13 +243,13 @@ function MovieCardInner({
             )}
           </div>
 
-          {/* Clean unboxed Apple TV metadata caption strictly below artwork */}
+          {/* Clean unboxed Netflix/Meta metadata caption strictly below artwork */}
           <div className="ht-card-caption mt-2.5 flex flex-1 flex-col px-0.5">
-            <h3 className="ht-card-title line-clamp-1 text-[14px] font-semibold tracking-[-0.01em] text-white sm:text-[15px]">
+            <h3 className="ht-card-title line-clamp-1 text-[14.5px] font-semibold tracking-[-0.01em] text-white sm:text-[15.5px]">
               {movie.title}
             </h3>
 
-            <div className="ht-card-meta mt-0.5 flex items-center gap-1.5 text-xs text-[#B3B3B3]">
+            <div className="ht-card-meta mt-0.5 flex items-center gap-1.5 text-xs text-[#C6C6CC]">
               <span className="ht-tabular">{showProgress ? "Resume" : movie.year}</span>
               {showProgress && movie.runtime ? (
                 <>
@@ -260,7 +260,7 @@ function MovieCardInner({
                 movie.score && (
                   <>
                     <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
-                    <span className="ht-tabular font-medium text-[#46D369]">
+                    <span className="ht-tabular font-semibold text-[#46D369]">
                       {movie.score.split(" ")[0]}
                     </span>
                   </>
@@ -275,18 +275,18 @@ function MovieCardInner({
             </div>
 
             {dubLabel && (
-              <p className="ht-card-meta mt-0.5 line-clamp-1 text-xs font-medium text-white/80">
+              <p className="ht-card-meta mt-0.5 line-clamp-1 text-xs font-medium text-white/85">
                 {dubLabel}
               </p>
             )}
 
             {!isLandscape &&
               (ott.availableInIndia && ott.primaryPlatform ? (
-                <div className="ht-card-meta mt-1 flex items-center gap-1.5 text-xs text-[#B3B3B3]">
+                <div className="ht-card-meta mt-1 flex items-center gap-1.5 text-xs text-[#C6C6CC]">
                   <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
-                  <span className="min-w-0 truncate text-white/85">{ott.primaryShortLabel}</span>
+                  <span className="min-w-0 truncate text-white/90">{ott.primaryShortLabel}</span>
                   {accessType && (
-                    <span className="hidden truncate text-[#8C8C8C] sm:inline">· {accessType}</span>
+                    <span className="hidden truncate text-[#A3A3AD] sm:inline">· {accessType}</span>
                   )}
                 </div>
               ) : (
@@ -299,14 +299,14 @@ function MovieCardInner({
               ))}
 
             {subtitle && subtitle !== INDIAN_OTT_UNAVAILABLE_MSG && (
-              <p className="ht-card-meta mt-1 line-clamp-1 text-xs text-[#8C8C8C]">
+              <p className="ht-card-meta mt-1 line-clamp-1 text-xs text-[#A3A3AD]">
                 {subtitle}
               </p>
             )}
           </div>
         </button>
 
-        {/* Elegant Watchlist quick-action button (touch & desktop accessible) */}
+        {/* Watchlist quick-action button (hidden in Smart TV mode where D-pad uses full detail view) */}
         {onQuickToggleWatchlist && (
           <button
             type="button"
@@ -316,10 +316,10 @@ function MovieCardInner({
               e.stopPropagation();
               onQuickToggleWatchlist(movie);
             }}
-            className={`absolute left-2 top-2 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md ring-1 transition-[transform,background-color,color,opacity] duration-200 active:scale-90 ${
+            className={`ht-card-quick-action absolute left-2 top-2 z-20 flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md ring-1 transition-[transform,background-color,color,opacity] duration-200 active:scale-90 pointer-coarse:h-11 pointer-coarse:w-11 ${
               inWatchlist
                 ? "bg-[#34D399]/92 text-[#07150F] ring-[#A7F3D0]/70 shadow-[0_6px_18px_rgba(52,211,153,0.35)]"
-                : "bg-black/68 text-white/95 ring-white/30 hover:bg-[#F5C518] hover:text-black hover:ring-[#FDE68A]"
+                : "bg-black/72 text-white/95 ring-white/28 hover:bg-[#F5C518] hover:text-black hover:ring-[#FDE68A] pointer-fine:opacity-0 pointer-fine:group-hover/card:opacity-100 pointer-fine:focus:opacity-100"
             }`}
           >
             {inWatchlist ? (
@@ -343,7 +343,7 @@ function MovieCardInner({
               e.stopPropagation();
               onDismiss(movie);
             }}
-            className="absolute right-1.5 top-1.5 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-black/78 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-80"
+            className="ht-card-quick-action absolute right-1.5 top-1.5 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:opacity-85"
           >
             ×
           </button>

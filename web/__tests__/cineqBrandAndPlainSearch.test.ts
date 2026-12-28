@@ -11,11 +11,12 @@ describe("Task 3.1: CineQ Rebrand, Luxury CQ Logo & Surgical Plain Search Box", 
     expect(topNav).toContain("Cine<span");
   });
 
-  it("uses the bespoke CineQ Atelier aperture-lens SVG emblem", () => {
+  it("uses the simple, minimalistic CineQ geometric SVG emblem", () => {
     const svg = readFileSync(resolve(WEB_ROOT, "public/logo.svg"), "utf-8");
     expect(svg).toContain('aria-label="CineQ"');
-    expect(svg).toContain("cineqGold");
-    expect(svg).toContain("cineqCrimson");
+    expect(svg).toContain("#E50914");
+    expect(svg).toContain("<circle");
+    expect(svg).not.toContain("<linearGradient");
   });
 
   it("keeps #ht-apple-search-input plain with zero orange-red focus outline", () => {

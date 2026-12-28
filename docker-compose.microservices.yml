@@ -1,0 +1,364 @@
+# Hardened, horizontally scalable Microservices Docker Compose stack for CineQ / Home Theatre AI.
+#
+# Services:
+#   - api-gateway          (Nginx unprivileged L7 router + least_conn load balancer, 127.0.0.1:8080)
+#   - web-gateway          (Next.js 15 frontend & edge BFF, port 3000)
+#   - auth-profile-service (Auth, JWT/Argon2id, Profiles & Events, port 8001 — zero ML bloat)
+#   - recsys-service       (Vectorized Recommendations & Catalog Search, port 8002 — CPU burst tuned)
+#   - ai-social-service    (ERFP-v1 Social Predictor, Concierge RAG & NLP, port 8003 — AI workload isolated)
+#   - redis                (Shared ephemeral LRU cache, internal network only)
+#   - catalog-sync-worker  (On-demand / scheduled profile: `docker compose -f docker-compose.microservices.yml --profile sync run --rm catalog-sync-worker`)
+#
+# Scale any microservice independently without port conflicts:
+#   docker compose -f docker-compose.microservices.yml up --build \
+#     --scale web-gateway=2 --scale auth-profile-service=2 --scale recsys-service=3 --scale ai-social-service=2
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --protected-mode
+      - "yes"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    networks:
+      - cineq_internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    deploy:
+      replicas: 1
+      resources:
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+        limits:
+          cpus: "0.5"
+          memory: 192M
+
+  auth-profile-service:
+    build:
+      context: .
+      dockerfile: services/auth-profile/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HT_ENV: ${HT_ENV:-local}
+      HT_COOKIE_SECURE: ${HT_COOKIE_SECURE:-false}
+      HT_DISABLE_DOTENV: "1"
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      UVICORN_WORKERS: ${AUTH_WORKERS:-2}
+      PORT: "8001"
+    expose:
+      - "8001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=32m
+    networks:
+      - cineq_internal
+      - cineq_edge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8001/healthz',timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 15s
+    deploy:
+      mode: replicated
+      replicas: ${AUTH_REPLICAS:-2}
+      endpoint_mode: dnsrr
+      update_config:
+        parallelism: 1
+        delay: 8s
+        order: start-first
+        failure_action: rollback
+      resources:
+        reservations:
+          cpus: "0.15"
+          memory: 192M
+        limits:
+          cpus: "0.75"
+          memory: 512M
+
+  recsys-service:
+    build:
+      context: .
+      dockerfile: services/recsys/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HT_ENV: ${HT_ENV:-local}
+      HT_COOKIE_SECURE: ${HT_COOKIE_SECURE:-false}
+      HT_DISABLE_DOTENV: "1"
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      UVICORN_WORKERS: ${RECSYS_WORKERS:-2}
+      PORT: "8002"
+    expose:
+      - "8002"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    networks:
+      - cineq_internal
+      - cineq_edge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8002/healthz',timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 20s
+    deploy:
+      mode: replicated
+      replicas: ${RECSYS_REPLICAS:-2}
+      endpoint_mode: dnsrr
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      resources:
+        reservations:
+          cpus: "0.35"
+          memory: 384M
+        limits:
+          cpus: "1.5"
+          memory: 1024M
+
+  ai-social-service:
+    build:
+      context: .
+      dockerfile: services/ai-social/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HT_ENV: ${HT_ENV:-local}
+      HT_COOKIE_SECURE: ${HT_COOKIE_SECURE:-false}
+      HT_DISABLE_DOTENV: "1"
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      UVICORN_WORKERS: ${AI_SOCIAL_WORKERS:-2}
+      PORT: "8003"
+    expose:
+      - "8003"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    networks:
+      - cineq_internal
+      - cineq_edge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8003/healthz',timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 20s
+    deploy:
+      mode: replicated
+      replicas: ${AI_SOCIAL_REPLICAS:-2}
+      endpoint_mode: dnsrr
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      resources:
+        reservations:
+          cpus: "0.25"
+          memory: 384M
+        limits:
+          cpus: "1.5"
+          memory: 1024M
+
+  web-gateway:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      auth-profile-service:
+        condition: service_healthy
+      recsys-service:
+        condition: service_healthy
+      ai-social-service:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      AUTH_SERVICE_URL: http://auth-profile-service:8001
+      RECSYS_SERVICE_URL: http://recsys-service:8002
+      AI_SOCIAL_SERVICE_URL: http://ai-social-service:8003
+    expose:
+      - "3000"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+      - /app/web/.next/cache:noexec,nosuid,size=64m
+    networks:
+      - cineq_internal
+      - cineq_edge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 15s
+    deploy:
+      mode: replicated
+      replicas: ${WEB_REPLICAS:-2}
+      endpoint_mode: dnsrr
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      resources:
+        reservations:
+          cpus: "0.2"
+          memory: 256M
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  api-gateway:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      web-gateway:
+        condition: service_healthy
+      auth-profile-service:
+        condition: service_healthy
+      recsys-service:
+        condition: service_healthy
+      ai-social-service:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${EDGE_PORT:-8080}:8080"
+    volumes:
+      - ./docker/nginx-microservices.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=32m
+    networks:
+      - cineq_edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/nginx-health | grep -qx ok"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    deploy:
+      replicas: 1
+      resources:
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  catalog-sync-worker:
+    profiles: ["sync"]
+    build:
+      context: .
+      dockerfile: services/catalog-sync/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HT_ENV: ${HT_ENV:-local}
+      HT_DISABLE_DOTENV: "1"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    networks:
+      - cineq_edge
+
+networks:
+  cineq_internal:
+    driver: bridge
+    internal: true
+  cineq_edge:
+    driver: bridge

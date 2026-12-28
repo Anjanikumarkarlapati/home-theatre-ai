@@ -41,7 +41,13 @@ spec:
             - name: visual-still-sync
               image: ghcr.io/cineq/cineq-backend:v1.0.0
               imagePullPolicy: IfNotPresent
-              command: ["python", "tools/seed_visual_embeddings.py", "--limit", "120"]
+              command:
+                - sh
+                - -c
+                - >-
+                  python tools/daily_taste_picks.py &&
+                  python tools/mirofish_persona_loop.py --rounds 3 --out /tmp/mirofish_persona_report.json &&
+                  python tools/seed_visual_embeddings.py --limit 120
               envFrom:
                 - configMapRef:
                     name: cineq-config

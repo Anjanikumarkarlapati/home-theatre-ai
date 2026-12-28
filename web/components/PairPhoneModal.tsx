@@ -276,7 +276,7 @@ export function PairPhoneModal({
     >
       <div
         ref={panelRef}
-        className="w-full max-w-md rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] p-6 pb-[calc(24px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:pb-6"
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:p-6"
       >
         <div className="mb-2 flex justify-center sm:hidden">
           <span className="h-1 w-10 rounded-full bg-[#FFFFFF]/25" aria-hidden="true" />

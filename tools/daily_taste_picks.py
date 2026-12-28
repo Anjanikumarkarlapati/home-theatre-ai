@@ -82,6 +82,11 @@ def rank_daily_picks_for_profile(
         mid = int(mv.get("id") or 0)
         if mid <= 0 or mid in excluded:
             continue
+        if mv.get("is_released") is False:
+            continue
+        yr_raw = str(mv.get("year") or mv.get("release_date") or "")[:4]
+        if not yr_raw.isdigit() or int(yr_raw) < 2000:
+            continue
         if len(mv.get("platforms") or []) == 0:
             continue
         score = float(mv.get("bayesian_quality") or 0.5) * 2.0
@@ -209,8 +214,12 @@ def main() -> int:
     catalog_path = root / "web" / "public" / "data" / "catalog.json"
     today = get_ist_today()
     if meta_path.exists():
-        meta = update_meta_json(meta_path, today)
-        print(f"Updated meta.json daily_picks_count={meta['daily_picks_count']} festival={meta['active_ist_festival']}")
+        try:
+            meta = update_meta_json(meta_path, today)
+            print(f"Updated meta.json daily_picks_count={meta['daily_picks_count']} festival={meta['active_ist_festival']}")
+        except OSError as exc:
+            # Expected inside hardened K8s CronJobs running with readOnlyRootFilesystem: true
+            print(f"Skipped local meta.json write ({exc.strerror or type(exc).__name__}); continuing DB sync.")
     if catalog_path.exists() and os.getenv("DATABASE_URL", "").strip():
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
         count = sync_daily_picks_to_neon(catalog, today)

@@ -111,6 +111,9 @@ const KNOWN_OTT_DISPLAY: Record<KnownOttKey, string> = {
   mubi: "MUBI",
   vimovies: "Vi Movies & TV",
   etvwin: "ETV Win",
+  manoramamax: "ManoramaMAX",
+  mxplayer: "MX Player",
+  googleplay: "Google Play",
   youtube: "YouTube",
 };
 

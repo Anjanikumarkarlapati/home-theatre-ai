@@ -28,9 +28,19 @@ const similarRateLimiter = createRateLimiter({
 });
 
 const CACHE_HEADERS = {
-  "Cache-Control": "private, max-age=300",
+  "Cache-Control": "public, max-age=300, stale-while-revalidate=1800",
   "X-Content-Type-Options": "nosniff",
 } as const;
+
+function buildTimingHeaders(startedAt: number, cached?: boolean): Record<string, string> {
+  const dur = Math.max(0.1, Number((performance.now() - startedAt).toFixed(2)));
+  return {
+    ...CACHE_HEADERS,
+    "Server-Timing": `total;dur=${dur}`,
+    "X-Response-Time-Ms": String(dur),
+    "X-Cache": cached ? "HIT" : "MISS",
+  };
+}
 
 function getClientKey(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -60,6 +70,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const startedAt = performance.now();
   const { searchParams } = req.nextUrl;
   const rawQuery = (searchParams.get("q") || "").trim();
 
@@ -75,7 +86,10 @@ export async function GET(req: NextRequest) {
       );
     }
     const result = await searchGlobalTmdbMovies({ query: rawQuery, limit: 8 });
-    return applyCorsHeaders(req, NextResponse.json(result, { status: 200, headers: CACHE_HEADERS }));
+    return applyCorsHeaders(
+      req,
+      NextResponse.json(result, { status: 200, headers: buildTimingHeaders(startedAt) })
+    );
   }
 
   // Mode B: Global similar movie recommendations (?tmdbId=...&mode=...)
@@ -98,5 +112,11 @@ export async function GET(req: NextRequest) {
   const limit = Number.isInteger(rawLimit) ? Math.max(4, Math.min(24, rawLimit)) : 16;
 
   const result = await fetchGlobalSimilarMovies({ tmdbId, mode, limit });
-  return applyCorsHeaders(req, NextResponse.json(result, { status: 200, headers: CACHE_HEADERS }));
+  return applyCorsHeaders(
+    req,
+    NextResponse.json(result, {
+      status: 200,
+      headers: buildTimingHeaders(startedAt, result.cached),
+    })
+  );
 }

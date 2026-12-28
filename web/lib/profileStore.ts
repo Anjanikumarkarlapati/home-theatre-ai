@@ -10,6 +10,7 @@ import type {
 
 const STORAGE_KEY = "ht_profiles_v2";
 const GOOGLE_OFFLINE_CACHE_KEY = "ht_google_profile_cache_v1";
+const REMEMBERED_GOOGLE_PROFILE_KEY = "ht_remembered_google_profile_id";
 const SESSION_UNLOCKED_KEY = "ht_unlocked_profile_id";
 
 export type ProfileStorageMode = "neon_central" | "device_local";
@@ -594,6 +595,7 @@ export function clearGoogleOfflineCache(): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(GOOGLE_OFFLINE_CACHE_KEY);
+    window.localStorage.removeItem(REMEMBERED_GOOGLE_PROFILE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -719,6 +721,74 @@ export function setUnlockedProfileId(profileId: string | null): void {
   } catch {
     // ignore storage errors
   }
+}
+
+/**
+ * Persists only the non-secret signed-in Google profile identifier so returning
+ * tabs, reloads, and browser restarts bypass the login gate automatically until
+ * the user explicitly signs out or switches accounts. Never stores any JWT/token.
+ */
+export function getRememberedGoogleProfileId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(REMEMBERED_GOOGLE_PROFILE_KEY);
+    const trimmed = raw ? raw.trim() : "";
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setRememberedGoogleProfileId(profileId: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    const trimmed = profileId ? profileId.trim() : "";
+    if (trimmed) {
+      window.localStorage.setItem(REMEMBERED_GOOGLE_PROFILE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(REMEMBERED_GOOGLE_PROFILE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Resolves the active profile synchronously on boot:
+ * 1. Current tab's unlocked sessionStorage profile (respects explicit Guest/Household choice).
+ * 2. Remembered signed-in Google profile across restarts/new tabs.
+ * 3. Cached signed-in Google profile from `ht_google_profile_cache_v1` (cleared on Sign Out).
+ */
+export function resolveInitialUnlockedProfileId(profiles: Profile[]): string | null {
+  if (!Array.isArray(profiles) || profiles.length === 0) return null;
+
+  const tabUnlocked = getUnlockedProfileId();
+  if (tabUnlocked && profiles.some((p) => p.id === tabUnlocked)) {
+    return tabUnlocked;
+  }
+
+  const rememberedId = getRememberedGoogleProfileId();
+  if (rememberedId) {
+    const rememberedGoogle = profiles.find(
+      (p) =>
+        isGoogleProfile(p) &&
+        (p.id === rememberedId ||
+          (p.email && p.email.trim().toLowerCase() === rememberedId.toLowerCase()))
+    );
+    if (rememberedGoogle) {
+      setUnlockedProfileId(rememberedGoogle.id);
+      return rememberedGoogle.id;
+    }
+  }
+
+  const cachedGoogle = profiles.find((p) => isGoogleProfile(p));
+  if (cachedGoogle) {
+    setRememberedGoogleProfileId(cachedGoogle.id);
+    setUnlockedProfileId(cachedGoogle.id);
+    return cachedGoogle.id;
+  }
+
+  return null;
 }
 
 export function createProfile(name: string, passwordHash: string | null): Profile {

@@ -20,6 +20,7 @@ import {
 import type { NluConstraints } from "@/lib/nlpTypes";
 import { buildFallbackOttUrl, resolveMovieOttActions } from "@/lib/ottPlatforms";
 import { searchMoviesWithNearby } from "@/lib/smartSearch";
+import { isTvBackKeyEvent } from "@/lib/spatialNav";
 import { launchOttDeepLink } from "@/lib/tvBridge";
 import type { Movie } from "@/lib/types";
 
@@ -182,7 +183,7 @@ export function VoiceAssistantModal({
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || isTvBackKeyEvent(e)) {
         e.preventDefault();
         onClose();
       }
@@ -583,7 +584,7 @@ export function VoiceAssistantModal({
 
       try {
         const rec = new SpeechRec();
-        rec.lang = "en-IN";
+        rec.lang = activeLang === "te" ? "te-IN" : activeLang === "hi" ? "hi-IN" : "en-IN";
         rec.interimResults = true;
         rec.maxAlternatives = 1;
         let latestTranscript = "";

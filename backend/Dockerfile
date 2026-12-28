@@ -40,7 +40,8 @@ COPY --chown=10001:10001 backend ./backend
 COPY --chown=10001:10001 recsys_models ./recsys_models
 COPY --chown=10001:10001 shared ./shared
 COPY --chown=10001:10001 recommender.py recsys_contract.py recsys_eval.py ./
-COPY --chown=10001:10001 tools/export_web_catalog.py tools/seed_visual_embeddings.py ./tools/
+COPY --chown=10001:10001 tools/export_web_catalog.py tools/seed_visual_embeddings.py tools/daily_taste_picks.py tools/mirofish_persona_loop.py ./tools/
+COPY --chown=10001:10001 web/public/data ./web/public/data
 
 USER 10001:10001
 EXPOSE 8000

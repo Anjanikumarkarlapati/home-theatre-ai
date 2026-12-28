@@ -214,6 +214,21 @@ const PLOT_TROPE_PATTERNS: Array<{ key: string; queryRe: RegExp; movieRe: RegExp
     queryRe: /\b(survival|trapped|rescue)\b/i,
     movieRe: /\b(survival|survive|trapped|rescue|cave|stranded|wilderness|escape)\b/i,
   },
+  {
+    key: "inspirational_comeback",
+    queryRe: /\b(inspirational|comeback|underdog|motivational|triumph|never give up)\b/i,
+    movieRe: /\b(inspirational|comeback|underdog|triumph|sports|biopic|dream|courage|overcome|coach|champion|rise|drama|uplifting|journey)\b/i,
+  },
+  {
+    key: "family_parents",
+    queryRe: /\b(parents|clean family|family night|all ages|with kids|with family)\b/i,
+    movieRe: /\b(family|heartwarming|warm|feel-?good|comedy|wholesome|bonding|father|mother|parents|drama|celebration)\b/i,
+  },
+  {
+    key: "new_ott_drops",
+    queryRe: /\b(new ott|latest ott|ott releases|this week|just dropped|fresh releases|trending)\b/i,
+    movieRe: /\b(action|thriller|drama|comedy|romance|crime|family|mystery|adventure|2025|2026)\b/i,
+  },
 ];
 
 const EXCEPTION_BLOCK_PATTERNS: Record<string, { blockedGenres: string[]; blockedMoods: string[]; blockedTextRe: RegExp }> = {

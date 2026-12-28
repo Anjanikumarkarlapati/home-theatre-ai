@@ -443,10 +443,12 @@ export function ProfileGate({
     const grad = AVATAR_SURFACES[idx % AVATAR_SURFACES.length];
     const isGoogle = isGoogleProfile(p);
     const sizeClass = compact
-      ? "h-11 w-11 text-base"
+      ? "h-9 w-9 text-sm"
       : isTv
         ? "h-24 w-24 text-4xl"
-        : "h-28 w-28 sm:h-32 sm:w-32 text-4xl";
+        : "h-16 w-16 sm:h-20 sm:w-20 lg:h-[84px] lg:w-[84px] text-2xl sm:text-3xl";
+    const badgeSizeClass = isTv ? "h-7 w-7" : "h-6 w-6";
+    const badgeIconClass = isTv ? "h-4 w-4" : "h-3.5 w-3.5";
 
     return (
       <span className={`relative flex items-center justify-center rounded-full ${sizeClass}`}>
@@ -471,9 +473,9 @@ export function ProfileGate({
           <span
             title="Password locked"
             aria-label="Password locked"
-            className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#181818] text-white ring-2 ring-[#000000]"
+            className={`absolute bottom-0 right-0 flex items-center justify-center rounded-full bg-[#181818] text-white ring-2 ring-[#000000] ${badgeSizeClass}`}
           >
-            <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" className={badgeIconClass} aria-hidden="true">
               <rect x="4.5" y="9" width="11" height="8" rx="2" stroke="currentColor" strokeWidth="1.8" />
               <path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
@@ -483,9 +485,9 @@ export function ProfileGate({
           <span
             title="Google Account"
             aria-label="Google Account"
-            className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#141414] ring-2 ring-[#000000]"
+            className={`absolute bottom-0 right-0 flex items-center justify-center rounded-full bg-white text-[#141414] ring-2 ring-[#000000] ${badgeSizeClass}`}
           >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className={badgeIconClass} aria-hidden="true">
               <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
               <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
               <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
@@ -504,19 +506,21 @@ export function ProfileGate({
       role="dialog"
       aria-modal="true"
       aria-labelledby="ht-gate-title"
-      className={`ht-gate-canvas fixed inset-0 z-50 flex flex-col items-center overflow-y-auto px-5 text-white ${
-        isTv ? "py-6" : "justify-center py-10"
+      className={`ht-gate-canvas fixed inset-0 z-50 flex h-dvh w-full flex-col items-center overflow-x-hidden overflow-y-auto px-4 text-white sm:px-6 ${
+        isTv
+          ? "py-6"
+          : "pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-6"
       }`}
     >
-      <div className="my-auto mx-auto flex w-full max-w-4xl flex-col items-center text-center">
+      <div className="my-auto mx-auto flex w-full max-w-3xl flex-col items-center text-center">
         {/* Minimal Apple TV brand lockup */}
-        <div className={`flex items-center gap-3 ${isTv ? "mb-4" : "mb-8"}`}>
+        <div className={`flex items-center gap-2.5 ${isTv ? "mb-3.5" : "mb-2.5 sm:mb-3.5"}`}>
           <img
             src={withBasePath("/logo.svg")}
             alt="CineQ"
-            className="h-10 w-10 rounded-[10px]"
+            className={isTv ? "h-9 w-9 rounded-[10px]" : "h-7 w-7 rounded-lg sm:h-8 sm:w-8"}
           />
-          <span className="ht-brand-wordmark text-[28px] text-white">
+          <span className={`ht-brand-wordmark text-white ${isTv ? "text-[26px]" : "text-[22px] sm:text-[24px]"}`}>
             Cine<span className="text-[#E50914]">Q</span>
           </span>
         </div>
@@ -524,11 +528,15 @@ export function ProfileGate({
         <h1
           id="ht-gate-title"
           className="font-bold tracking-[-0.03em] text-white"
-          style={{ fontSize: "clamp(2rem, 4.4vw, 3.25rem)", lineHeight: 1.08, textWrap: "balance" }}
+          style={{
+            fontSize: isTv ? "clamp(2rem, 3.2vw, 2.75rem)" : "clamp(1.45rem, 2.4vw, 2.125rem)",
+            lineHeight: 1.12,
+            textWrap: "balance",
+          }}
         >
           {showAdd && addStep === 2 ? "Pick your taste" : "Who’s watching?"}
         </h1>
-        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-[#B3B3B3] sm:text-base">
+        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#B3B3B3] sm:text-sm">
           {showAdd && addStep === 2
             ? "Choose languages and favorites so your first recommendations are ready right away."
             : "Sign in with Google for synced personal profiles, choose a household account, or browse as Guest."}
@@ -539,16 +547,16 @@ export function ProfileGate({
           <>
             {/* Primary Sign-In Bar (Google direct OAuth on browser, Phone Code on TV) */}
             {(neonGoogleEnabled || onOpenTvCode) && (
-              <div className={`flex w-full max-w-sm flex-col items-center gap-2.5 ${isTv ? "mt-5" : "mt-8"}`}>
+              <div className={`flex w-full max-w-xs flex-col items-center gap-2 ${isTv ? "mt-4" : "mt-4 sm:mt-5"}`}>
                 {neonGoogleEnabled && !isTv && (
                   <button
                     type="button"
                     id="ht-gate-google-btn"
                     disabled={googleBusy}
                     onClick={() => void startGoogleSignIn()}
-                    className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 text-sm font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
                       <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
                       <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
                       <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
@@ -588,7 +596,7 @@ export function ProfileGate({
                     type="button"
                     id="ht-gate-tv-code-btn"
                     onClick={onOpenTvCode}
-                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-5 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white/[0.14]"
+                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-4 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white/[0.14]"
                   >
                     Use Phone / TV Code
                   </button>
@@ -603,7 +611,7 @@ export function ProfileGate({
             )}
 
             {/* Signed-In Accounts & Household Profiles Picker */}
-            <div className={`grid w-full grid-cols-2 justify-items-center gap-6 sm:flex sm:flex-wrap sm:justify-center sm:gap-9 ${isTv ? "mt-6" : "mt-10"}`}>
+            <div className={`flex w-full flex-wrap items-start justify-center gap-4 sm:gap-6 ${isTv ? "mt-5" : "mt-5 sm:mt-6"}`}>
               {accountProfiles.map((p, idx) => (
                 <div key={p.id} className="flex flex-col items-center">
                   <button
@@ -615,14 +623,14 @@ export function ProfileGate({
                     onPointerEnter={avatarParallax.onPointerEnter}
                     onPointerMove={avatarParallax.onPointerMove}
                     onPointerLeave={avatarParallax.onPointerLeave}
-                    className="ht-avatar-card group relative flex flex-col items-center justify-center rounded-full shadow-[0_16px_38px_rgba(0,0,0,0.68)] ring-1 ring-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="ht-avatar-card group relative flex flex-col items-center justify-center rounded-full shadow-[0_14px_30px_rgba(0,0,0,0.62)] ring-1 ring-white/15 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {renderProfileAvatar(p, idx)}
                     <span className="sr-only">{p.name}</span>
                   </button>
-                  <div className="mt-4 flex flex-col items-center">
-                    <span className="text-base font-semibold text-white sm:text-lg">{p.name}</span>
-                    <span className="mt-0.5 max-w-[160px] truncate text-xs text-[#B3B3B3]">
+                  <div className="mt-2 flex flex-col items-center">
+                    <span className="max-w-[128px] truncate text-sm font-semibold text-white sm:text-[15px]">{p.name}</span>
+                    <span className="mt-0.5 max-w-[140px] truncate text-[11px] text-[#B3B3B3]">
                       {isGoogleProfile(p)
                         ? p.email || "Google Account"
                         : "Household Account"}
@@ -643,13 +651,15 @@ export function ProfileGate({
                     setAddError(null);
                   }}
                   aria-label="Add profile"
-                  className={`ht-avatar-card flex items-center justify-center rounded-full border border-dashed border-white/28 bg-[#181818] text-4xl font-light text-[#B3B3B3] transition-colors hover:border-white/60 hover:text-white ${
-                    isTv ? "h-24 w-24" : "h-28 w-28 sm:h-32 sm:w-32"
+                  className={`ht-avatar-card flex items-center justify-center rounded-full border border-dashed border-white/28 bg-[#181818] font-light text-[#B3B3B3] transition-colors hover:border-white/60 hover:text-white ${
+                    isTv
+                      ? "h-24 w-24 text-4xl"
+                      : "h-16 w-16 text-2xl sm:h-20 sm:w-20 sm:text-3xl lg:h-[84px] lg:w-[84px]"
                   }`}
                 >
                   +
                 </button>
-                <span className={`text-base font-medium text-[#B3B3B3] sm:text-lg ${isTv ? "mt-2.5" : "mt-4"}`}>
+                <span className={`text-sm font-medium text-[#B3B3B3] sm:text-[15px] ${isTv ? "mt-2.5" : "mt-2"}`}>
                   Add profile
                 </span>
               </div>
@@ -658,29 +668,29 @@ export function ProfileGate({
             {/* Distinct, Subtly Separated Guest Access Section */}
             <div
               id="ht-gate-guest-section"
-              className={`w-full max-w-xl border-t border-white/[0.08] ${isTv ? "mt-6 pt-5" : "mt-10 pt-7"}`}
+              className={`w-full max-w-lg border-t border-white/[0.08] ${isTv ? "mt-5 pt-4" : "mt-5 pt-4 sm:mt-6 sm:pt-5"}`}
             >
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8C8C8C]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8C8C8C]">
                 Guest Access · Saved only in this browser
               </p>
 
-              <div className={`flex flex-wrap items-center justify-center gap-3 ${isTv ? "mt-2.5" : "mt-4"}`}>
+              <div className={`flex flex-wrap items-center justify-center gap-2.5 ${isTv ? "mt-2.5" : "mt-3"}`}>
                 {guestProfiles.map((p, idx) => (
                   <div
                     key={p.id}
-                    className="flex items-center gap-2 rounded-2xl border border-white/[0.1] bg-[#181818]/90 p-2 pr-3"
+                    className="flex items-center gap-2 rounded-2xl border border-white/[0.1] bg-[#181818]/90 p-1.5 pr-2.5"
                   >
                     <button
                       type="button"
                       data-profile-id={p.id}
                       disabled={busy || googleBusy}
                       onClick={() => handleSelectProfile(p)}
-                      className="flex min-h-[44px] items-center gap-3 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {renderProfileAvatar(p, idx + 1, true)}
                       <div>
                         <div className="text-sm font-semibold text-white">{p.name}</div>
-                        <div className="text-xs text-[#8C8C8C]">Guest · Local only</div>
+                        <div className="text-[11px] text-[#8C8C8C]">Guest · Local only</div>
                       </div>
                     </button>
                     {!p.passwordHash && onUpdateProfile && (
@@ -695,7 +705,7 @@ export function ProfileGate({
                           setShowExistingConfirmPw(false);
                           setSetPwError(null);
                         }}
-                        className="min-h-[38px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white"
+                        className="min-h-[36px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white"
                       >
                         Set password
                       </button>
@@ -708,7 +718,7 @@ export function ProfileGate({
                     type="button"
                     id="ht-gate-guest-btn"
                     onClick={handleContinueAsGuest}
-                    className="min-h-[46px] rounded-xl border border-white/[0.14] bg-white/[0.05] px-5 text-sm font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white"
+                    className="min-h-[42px] rounded-xl border border-white/[0.14] bg-white/[0.05] px-4 text-sm font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white"
                   >
                     Continue as Guest
                   </button>
@@ -723,7 +733,7 @@ export function ProfileGate({
           <form
             id="ht-gate-set-pw-form"
             onSubmit={handleSetExistingPassword}
-            className="mt-10 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-6 text-left shadow-2xl"
+            className="mt-5 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl"
           >
             <h2 className="text-lg font-semibold text-white">
               Set password for {settingPwFor.name}
@@ -857,7 +867,7 @@ export function ProfileGate({
           <form
             id="ht-gate-password-form"
             onSubmit={handleVerifySubmit}
-            className="mt-10 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-6 text-left shadow-2xl"
+            className="mt-5 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl"
           >
             <div className="mb-5 flex items-center gap-3.5">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-[#E50914] to-[#8A050C] text-lg font-semibold text-white">
@@ -933,7 +943,7 @@ export function ProfileGate({
           <form
             id="ht-gate-add-form"
             onSubmit={handleStep1Next}
-            className="mt-10 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-6 text-left shadow-2xl"
+            className="mt-5 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl"
           >
             <div className="mb-1 text-xs font-medium text-[#E50914] tabular-nums">Step 1 of 2</div>
             <h2 className="text-lg font-semibold text-white">Create profile</h2>
@@ -1088,7 +1098,7 @@ export function ProfileGate({
         {showAdd && addStep === 2 && (
           <div
             id="ht-gate-onboard-form"
-            className="mt-10 w-full max-w-2xl rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl sm:p-6"
+            className="mt-5 w-full max-w-xl rounded-2xl border border-white/12 bg-[#181818] p-4 text-left shadow-2xl sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1144,7 +1154,7 @@ export function ProfileGate({
                 aria-label="Search favorite movies"
                 className="mb-3 min-h-[44px] w-full rounded-xl border border-white/15 bg-[#141414] px-3.5 text-sm text-white placeholder:text-[#8C8C8C]"
               />
-              <div className="grid max-h-[260px] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
+              <div className="grid max-h-[190px] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:max-h-[230px] sm:grid-cols-3">
                 {onboardCandidates.map((mv) => {
                   const picked = favMovieIds.includes(mv.id);
                   return (

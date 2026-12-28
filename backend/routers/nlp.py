@@ -24,8 +24,27 @@ router = APIRouter(prefix="/nlp", tags=["conversational search"])
 MAX_TEXT = 400
 MAX_AUDIO = 3 * 1024 * 1024
 ALLOWED_AUDIO = {"audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/mpeg"}
-OTT = {"netflix", "prime", "jiohotstar", "aha", "sonyliv", "zee5", "sunnxt", "appletv", "mxplayer"}
+OTT = {
+    "netflix",
+    "prime",
+    "jiohotstar",
+    "aha",
+    "sonyliv",
+    "zee5",
+    "sunnxt",
+    "appletv",
+    "etvwin",
+    "lionsgate",
+    "mubi",
+    "manoramamax",
+    "mxplayer",
+    "youtube",
+}
 UNAVAILABLE = "It is not available on any Indian OTT platforms right now."
+_SOCIAL_NOISE_RE = re.compile(
+    r"(?:https?://\S+|@\w+|#(?:reels?|shorts?|viral|trending|fyp|explore|cinema|movies?|edits?)\b|\b(?:movie\s*name\??|which\s*movie\s*is\s*this\??|sauce\??)\b)",
+    re.IGNORECASE,
+)
 
 
 class NluRequest(BaseModel):
@@ -90,13 +109,34 @@ def _model_name(env: str, default: str) -> str:
 @router.post("/nlu")
 def nlu(body: NluRequest, request: Request, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> dict[str, Any]:
     _limit(conn, request, principal)
+    cleaned_input = re.sub(r"\s+", " ", _SOCIAL_NOISE_RE.sub(" ", body.query)).strip() or body.query.strip()
     prompt = {
-        "query": body.query,
+        "query": cleaned_input,
+        "raw_query": body.query,
         "previous_constraints": body.previous,
         "recent_turns": body.turns[-3:],
-        "contract": {"intent": ["search", "recommend", "similar_to", "filter", "followup"], "languages": ["te", "hi", "en"], "ottPlatforms": sorted(OTT)},
+        "contract": {
+            "intent": ["search", "recommend", "similar_to", "filter", "followup"],
+            "languages": ["te", "hi", "en"],
+            "ottPlatforms": sorted(OTT),
+            "fields": ["intent", "cleanedQuery", "languages", "ottPlatforms", "genres", "moods", "plotTropes", "plotExceptions", "referenceTitles", "people", "maxRuntimeMin", "mergeWithPrevious"],
+        },
     }
-    result = _model_call(_model_name("GEMINI_NLU_MODEL", "gemini-3.1-flash-lite"), [{"role": "user", "parts": [{"text": "Extract movie search intent. Return only JSON matching the contract. Merge follow-up constraints when appropriate. " + json.dumps(prompt, ensure_ascii=False)}]}], config={"responseMimeType": "application/json", "temperature": 0.1})
+    result = _model_call(
+        _model_name("GEMINI_NLU_MODEL", "gemini-3.5-flash-lite"),
+        [{
+            "role": "user",
+            "parts": [{
+                "text": (
+                    "Extract exact Indian OTT movie search or social-link caption intent. "
+                    "Strip social hashtags/handles/prompts, fix Indian cinema spelling typos, and return only JSON matching the contract. "
+                    "Merge follow-up constraints when appropriate. "
+                    + json.dumps(prompt, ensure_ascii=False)
+                )
+            }],
+        }],
+        config={"responseMimeType": "application/json", "temperature": 0.1},
+    )
     try:
         parsed = json.loads(_text(result))
     except json.JSONDecodeError as exc:
@@ -110,9 +150,25 @@ def nlu(body: NluRequest, request: Request, principal: Principal = Depends(requi
 @router.post("/nlg")
 def nlg(body: NlgRequest, request: Request, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> StreamingResponse:
     _limit(conn, request, principal)
-    safe_results = [{k: item.get(k) for k in ("title", "year", "lang", "genres", "platforms", "runtime", "reason")} for item in body.results]
+    safe_results = [
+        {k: item.get(k) for k in ("title", "year", "lang", "genres", "platforms", "runtime", "reason")}
+        for item in body.results
+    ]
     no_ott = any(not item.get("platforms") for item in safe_results)
-    result = _model_call(_model_name("GEMINI_NLG_MODEL", os.getenv("GEMINI_NLU_MODEL", "gemini-3.1-flash-lite")), [{"role": "user", "parts": [{"text": "Write a concise 2-3 sentence movie discovery reply grounded only in these results. Never invent titles or availability. " + json.dumps({"query": body.query, "constraints": body.constraints, "results": safe_results}, ensure_ascii=False)}]}], config={"temperature": 0.35, "maxOutputTokens": 220})
+    result = _model_call(
+        _model_name("GEMINI_NLG_MODEL", os.getenv("GEMINI_NLU_MODEL", "gemini-3.5-flash-lite")),
+        [{
+            "role": "user",
+            "parts": [{
+                "text": (
+                    "Write a concise 2-sentence plain-prose movie discovery reply grounded strictly in these verified results. "
+                    "Name the exact Indian OTT platform when available; never invent titles, ratings, or platforms. "
+                    + json.dumps({"query": body.query, "constraints": body.constraints, "results": safe_results}, ensure_ascii=False)
+                )
+            }],
+        }],
+        config={"temperature": 0.3, "maxOutputTokens": 220},
+    )
     answer = _text(result) or "Here are the closest matches I found."
     if no_ott and UNAVAILABLE not in answer:
         answer = answer.rstrip() + " " + UNAVAILABLE

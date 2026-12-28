@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import math
+import time
+from collections import OrderedDict
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import psycopg
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path as FastApiPath, Query, Request, Response
 
 from backend.auth_deps import (
     Principal,
@@ -24,6 +30,340 @@ from backend.services.movie_search import (
 )
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
+
+_MIN_RELEASE_YEAR = 2000
+_SIMILAR_CACHE_TTL_SEC = 600.0
+_SIMILAR_CACHE_MAX = 256
+_SIMILAR_RESPONSE_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+_STATIC_CATALOG_CACHE: list[dict[str, Any]] | None = None
+_STATIC_CATALOG_PATH = Path(__file__).resolve().parents[2] / "web" / "public" / "data" / "catalog.json"
+
+_OTT_ALLOWED_HOSTS: dict[str, tuple[str, ...]] = {
+    "netflix": ("netflix.com",),
+    "prime": ("primevideo.com", "amazon.in", "amazon.com"),
+    "hotstar": ("hotstar.com", "jiocinema.com"),
+    "aha": ("aha.video",),
+    "zee5": ("zee5.com",),
+    "sonyliv": ("sonyliv.com",),
+    "sunnxt": ("sunnxt.com",),
+    "etvwin": ("etvwin.com",),
+    "apple": ("tv.apple.com", "apple.com"),
+    "lionsgate": ("lionsgateplay.com",),
+    "mubi": ("mubi.com",),
+    "manoramamax": ("manoramamax.com",),
+    "mxplayer": ("mxplayer.in", "amazon.in"),
+    "youtube": ("youtube.com", "youtu.be"),
+    "googleplay": ("play.google.com",),
+}
+
+
+def _normalize_ott_key(raw: str | None) -> str:
+    s = (raw or "").strip().lower()
+    if not s:
+        return ""
+    if "netflix" in s:
+        return "netflix"
+    if "prime" in s or "amazon" in s:
+        return "prime"
+    if "hotstar" in s or "jio" in s or "disney" in s:
+        return "hotstar"
+    if s == "aha" or "aha video" in s:
+        return "aha"
+    if "zee5" in s or "zee 5" in s:
+        return "zee5"
+    if "sony" in s:
+        return "sonyliv"
+    if "sun nxt" in s or "sunnxt" in s:
+        return "sunnxt"
+    if "etv" in s:
+        return "etvwin"
+    if "apple" in s:
+        return "apple"
+    if "lionsgate" in s:
+        return "lionsgate"
+    if "mubi" in s:
+        return "mubi"
+    if "manorama" in s:
+        return "manoramamax"
+    if "mx player" in s or "mxplayer" in s:
+        return "mxplayer"
+    if "google play" in s:
+        return "googleplay"
+    if "youtube" in s:
+        return "youtube"
+    return s
+
+
+def _is_verified_ott_url(url: str | None, platform_key: str) -> bool:
+    if not url or not url.startswith("https://"):
+        return False
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    allowed = _OTT_ALLOWED_HOSTS.get(platform_key)
+    if not host or not allowed:
+        return False
+    return any(host == dom or host.endswith("." + dom) for dom in allowed)
+
+
+def _load_static_catalog_cached() -> list[dict[str, Any]]:
+    global _STATIC_CATALOG_CACHE
+    if _STATIC_CATALOG_CACHE is not None:
+        return _STATIC_CATALOG_CACHE
+    if not _STATIC_CATALOG_PATH.exists():
+        return []
+    try:
+        raw = json.loads(_STATIC_CATALOG_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            _STATIC_CATALOG_CACHE = [m for m in raw if isinstance(m, dict)]
+            return _STATIC_CATALOG_CACHE
+    except Exception:
+        return []
+    return []
+
+
+def _parse_year(movie: dict[str, Any]) -> int:
+    for field in ("year", "release_date"):
+        val = str(movie.get(field) or "").strip()
+        if len(val) >= 4 and val[:4].isdigit():
+            return int(val[:4])
+    return 0
+
+
+def _parse_numeric(raw: Any, default: float) -> float:
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if not raw:
+        return default
+    s = str(raw).strip().replace(",", "")
+    num = []
+    dot_seen = False
+    for ch in s:
+        if ch.isdigit():
+            num.append(ch)
+        elif ch == "." and not dot_seen:
+            dot_seen = True
+            num.append(ch)
+        elif num:
+            break
+    try:
+        return float("".join(num)) if num else default
+    except ValueError:
+        return default
+
+
+def _normalize_str_set(raw: Any) -> set[str]:
+    if not isinstance(raw, list):
+        return set()
+    return {str(v).strip().lower() for v in raw if str(v).strip()}
+
+
+def _verified_actions(movie: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for act in movie.get("actions") or []:
+        if not isinstance(act, dict):
+            continue
+        key = _normalize_ott_key(str(act.get("platform") or act.get("label") or ""))
+        url = str(act.get("launch_url") or act.get("url") or "").strip()
+        if not key or key in seen:
+            continue
+        if _is_verified_ott_url(url, key):
+            seen.add(key)
+            out.append(
+                {
+                    "platform": key,
+                    "label": str(act.get("label") or key),
+                    "launch_url": url,
+                    "verified": True,
+                }
+            )
+    return out
+
+
+_SIMILAR_INDEX_KEY: tuple[int, int] | None = None
+_SIMILAR_INDEX_ENTRIES: list[dict[str, Any]] = []
+_SIMILAR_INDEX_BY_ID: dict[int, dict[str, Any]] = {}
+
+
+def _get_or_build_similar_index(
+    catalog: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    global _SIMILAR_INDEX_KEY, _SIMILAR_INDEX_ENTRIES, _SIMILAR_INDEX_BY_ID
+    sig = (id(catalog), len(catalog))
+    if _SIMILAR_INDEX_KEY == sig and _SIMILAR_INDEX_ENTRIES:
+        return _SIMILAR_INDEX_ENTRIES, _SIMILAR_INDEX_BY_ID
+
+    entries: list[dict[str, Any]] = []
+    by_id: dict[int, dict[str, Any]] = {}
+    for m in catalog:
+        raw_id = m.get("id") or m.get("tmdb_id")
+        try:
+            mid = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        yr = _parse_year(m)
+        raw_score = _parse_numeric(m.get("score") or m.get("vote_average"), 6.5)
+        raw_votes = _parse_numeric(m.get("votes") or m.get("vote_count"), 0.0)
+        entry = {
+            "id": mid,
+            "movie": m,
+            "year": yr,
+            "is_released": m.get("is_released") is not False,
+            "lang": str(m.get("original_language") or m.get("lang_code") or "").strip().lower(),
+            "genres": frozenset(_normalize_str_set(m.get("genres"))),
+            "moods": frozenset(_normalize_str_set(m.get("moods"))),
+            "cast": frozenset(_normalize_str_set(m.get("cast"))),
+            "director": str(m.get("director") or "").strip().lower(),
+            "title_tokens": frozenset(
+                tok
+                for tok in str(m.get("title") or "").lower().replace(":", " ").replace("-", " ").split()
+                if len(tok) >= 4
+            ),
+            "raw_score": raw_score,
+            "quality": (min(10.0, raw_score) / 10.0) * (0.65 + 0.35 * min(1.0, math.log1p(max(0.0, raw_votes)) / 8.5)),
+        }
+        by_id[mid] = entry
+        if entry["is_released"] and yr >= _MIN_RELEASE_YEAR:
+            entries.append(entry)
+
+    _SIMILAR_INDEX_KEY = sig
+    _SIMILAR_INDEX_ENTRIES = entries
+    _SIMILAR_INDEX_BY_ID = by_id
+    return entries, by_id
+
+
+def clear_similar_cache() -> None:
+    global _SIMILAR_INDEX_KEY
+    _SIMILAR_RESPONSE_CACHE.clear()
+    _SIMILAR_INDEX_KEY = None
+
+
+def rank_similar_catalog_movies(
+    anchor_id: int,
+    catalog: list[dict[str, Any]],
+    *,
+    limit: int = 18,
+    lang: str | None = None,
+    exclude_ids: set[int] | None = None,
+) -> dict[str, Any] | None:
+    """Millisecond deterministic multi-signal similarity ranker over the full catalog."""
+    t0 = time.perf_counter()
+    entries, by_id = _get_or_build_similar_index(catalog)
+    anchor_entry = by_id.get(anchor_id)
+    if anchor_entry is None:
+        return None
+
+    anchor = anchor_entry["movie"]
+    anchor_genres = anchor_entry["genres"]
+    anchor_moods = anchor_entry["moods"]
+    anchor_cast = anchor_entry["cast"]
+    anchor_dir = anchor_entry["director"]
+    anchor_lang = anchor_entry["lang"]
+    anchor_year = anchor_entry["year"]
+    anchor_title_tokens = anchor_entry["title_tokens"]
+
+    lang_filter = (lang or "").strip().lower()
+    if lang_filter == "all":
+        lang_filter = ""
+    blocked = set(exclude_ids or ())
+    blocked.add(anchor_id)
+
+    scored: list[tuple[float, float, dict[str, Any], list[str]]] = []
+    for cand in entries:
+        mid = cand["id"]
+        if mid in blocked:
+            continue
+        cand_lang = cand["lang"]
+        if lang_filter and cand_lang != lang_filter:
+            continue
+
+        c_genres = cand["genres"]
+        g_inter = len(anchor_genres & c_genres) if (anchor_genres and c_genres) else 0
+        g_union = len(anchor_genres) + len(c_genres) - g_inter
+        genre_sim = (g_inter / g_union) if g_union else 0.0
+
+        c_moods = cand["moods"]
+        m_inter = len(anchor_moods & c_moods) if (anchor_moods and c_moods) else 0
+        m_union = len(anchor_moods) + len(c_moods) - m_inter
+        mood_sim = (m_inter / m_union) if m_union else 0.0
+
+        same_dir = 1.0 if (anchor_dir and anchor_dir == cand["director"]) else 0.0
+        shared_cast = len(anchor_cast & cand["cast"]) if (anchor_cast and cand["cast"]) else 0
+        cast_sim = 1.0 if shared_cast >= 2 else (0.5 if shared_cast == 1 else 0.0)
+
+        franchise_sim = (
+            1.0
+            if (genre_sim > 0.2 and anchor_title_tokens and not anchor_title_tokens.isdisjoint(cand["title_tokens"]))
+            else 0.0
+        )
+        lang_bonus = 0.12 if (anchor_lang and anchor_lang == cand_lang) else 0.0
+        year_prox = max(0.0, 1.0 - abs(cand["year"] - anchor_year) / 22.0) if anchor_year >= _MIN_RELEASE_YEAR else 0.5
+
+        total = (
+            0.34 * genre_sim
+            + 0.24 * mood_sim
+            + 0.14 * same_dir
+            + 0.10 * cast_sim
+            + 0.07 * franchise_sim
+            + 0.05 * year_prox
+            + 0.06 * cand["quality"]
+            + lang_bonus
+        )
+
+        scored.append((total, cand["raw_score"], cand, [str(int(same_dir)), str(shared_cast)]))
+
+    scored.sort(key=lambda row: (-row[0], -row[1]))
+
+    items: list[dict[str, Any]] = []
+    for sim_score, _, cand_entry, flags in scored[:limit]:
+        cand = cand_entry["movie"]
+        reasons: list[str] = []
+        if flags[0] == "1":
+            reasons.append(f"Same director ({cand.get('director')})")
+        if int(flags[1]) > 0:
+            reasons.append("Shared cast")
+        shared_g = sorted(anchor_genres & cand_entry["genres"])
+        if shared_g:
+            reasons.append(" · ".join(g.title() for g in shared_g[:2]))
+        shared_m = sorted(anchor_moods & cand_entry["moods"])
+        if shared_m and len(reasons) < 2:
+            reasons.append(f"Matching {shared_m[0]} tone")
+        actions = _verified_actions(cand)
+        primary_ott = next((a for a in actions if a["platform"] != "youtube"), actions[0] if actions else None)
+        items.append(
+            {
+                "id": cand_entry["id"],
+                "title": cand.get("title"),
+                "year": cand_entry["year"],
+                "original_language": cand.get("original_language") or cand.get("lang_code"),
+                "genres": cand.get("genres") or [],
+                "moods": cand.get("moods") or [],
+                "director": cand.get("director"),
+                "score": cand.get("score") or cand.get("vote_average"),
+                "poster": cand.get("poster") or cand.get("poster_path"),
+                "platforms": cand.get("platforms") or [],
+                "actions": actions,
+                "primary_ott": primary_ott,
+                "match_pct": min(99, max(55, int(round(sim_score * 100)))),
+                "reasons": reasons[:2],
+            }
+        )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "anchor": {
+            "id": anchor_id,
+            "title": anchor.get("title"),
+            "year": anchor_year,
+            "original_language": anchor_lang,
+        },
+        "items": items,
+        "count": len(items),
+        "elapsed_ms": elapsed_ms,
+        "cached": False,
+    }
 
 
 def _escape_like(value: str) -> str:
@@ -170,3 +510,82 @@ def hybrid_search_catalog(
         lang=lang,
         limit=limit,
     )
+
+
+@router.get("/similar/{movie_id}")
+def similar_catalog_movies(
+    response: Response,
+    movie_id: int = FastApiPath(..., ge=1, le=999_999_999),
+    lang: str | None = Query(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$"),
+    limit: int = Query(default=18, ge=1, le=40),
+    exclude: str = Query(default="", max_length=600),
+    _principal: Principal = Depends(require_any_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Millisecond similar-movie ranking endpoint backed by RAM-cached catalog + bounded LRU cache."""
+    t0 = time.perf_counter()
+    exclude_ids: set[int] = set()
+    if exclude.strip():
+        for raw_tok in exclude.split(",")[:100]:
+            tok = raw_tok.strip()
+            if tok.isdigit():
+                exclude_ids.add(int(tok))
+
+    norm_lang = (lang or "all").strip().lower() or "all"
+    exclude_key = ",".join(str(i) for i in sorted(exclude_ids))
+    cache_key = f"{movie_id}:{norm_lang}:{limit}:{exclude_key}"
+    now = time.monotonic()
+
+    cached_entry = _SIMILAR_RESPONSE_CACHE.get(cache_key)
+    if cached_entry is not None and (now - cached_entry[0]) <= _SIMILAR_CACHE_TTL_SEC:
+        _SIMILAR_RESPONSE_CACHE.move_to_end(cache_key)
+        hit_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        payload = dict(cached_entry[1])
+        payload["cached"] = True
+        payload["elapsed_ms"] = hit_ms
+        response.headers["Server-Timing"] = f"similar;dur={hit_ms}"
+        response.headers["X-Response-Time-Ms"] = str(hit_ms)
+        response.headers["X-Cache"] = "HIT"
+        return payload
+
+    catalog: list[dict[str, Any]] = []
+    try:
+        catalog = _load_full_catalog(conn)
+    except Exception:
+        catalog = []
+    if not catalog:
+        catalog = _load_static_catalog_cached()
+
+    result = rank_similar_catalog_movies(
+        movie_id,
+        catalog,
+        limit=limit,
+        lang=None if norm_lang == "all" else norm_lang,
+        exclude_ids=exclude_ids,
+    )
+    if result is None:
+        # Try static catalog fallback if DB catalog lacked the anchor ID
+        static_catalog = _load_static_catalog_cached()
+        if static_catalog and static_catalog is not catalog:
+            result = rank_similar_catalog_movies(
+                movie_id,
+                static_catalog,
+                limit=limit,
+                lang=None if norm_lang == "all" else norm_lang,
+                exclude_ids=exclude_ids,
+            )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Movie not found in catalog.")
+
+    _SIMILAR_RESPONSE_CACHE[cache_key] = (now, result)
+    _SIMILAR_RESPONSE_CACHE.move_to_end(cache_key)
+    while len(_SIMILAR_RESPONSE_CACHE) > _SIMILAR_CACHE_MAX:
+        _SIMILAR_RESPONSE_CACHE.popitem(last=False)
+
+    total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    result["elapsed_ms"] = total_ms
+    response.headers["Server-Timing"] = f"similar;dur={total_ms}"
+    response.headers["X-Response-Time-Ms"] = str(total_ms)
+    response.headers["X-Cache"] = "MISS"
+    return result
+

@@ -10,7 +10,7 @@
  */
 
 import type { Movie } from "../types";
-import type { SimilarMatchMode } from "../similarMovies";
+import type { SimilarMatchBreakdown, SimilarMatchMode } from "../similarMovies";
 
 export type FetchLike = typeof fetch;
 
@@ -18,8 +18,8 @@ const TMDB_API_BASE = "https://api.themoviedb.org/3";
 const TMDB_POSTER_BASE = "https://image.tmdb.org/t/p/w500";
 const TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/w780";
 const MIN_RELEASE_YEAR = 2000;
-const FETCH_TIMEOUT_MS = 5000;
-const PROVIDER_FETCH_TIMEOUT_MS = 2200;
+const FETCH_TIMEOUT_MS = 4500;
+const PROVIDER_FETCH_TIMEOUT_MS = 1400;
 
 const TMDB_GENRE_MAP: Record<number, string> = {
   12: "Adventure",
@@ -60,6 +60,19 @@ const INDIA_PROVIDER_NORMALIZE: Array<[RegExp, string]> = [
   [/google\s*play/i, "Google Play"],
 ];
 
+export interface GlobalAnchorMeta {
+  director?: string;
+  cast?: string;
+  runtime?: number | null;
+  release_date?: string;
+  vote_count?: number;
+  score_num?: number;
+  overview?: string;
+  genres?: string[];
+  keywords?: string[];
+  collectionName?: string | null;
+}
+
 export interface GlobalSimilarItem {
   movie: Movie;
   score: number;
@@ -68,12 +81,14 @@ export interface GlobalSimilarItem {
   indiaAvailable: boolean;
   isGlobalExpansion: boolean;
   collectionMatch?: boolean;
+  matchBreakdown?: SimilarMatchBreakdown;
 }
 
 export interface GlobalSimilarResult {
   ok: boolean;
   globalEnabled: boolean;
   collectionName?: string | null;
+  anchorMeta?: GlobalAnchorMeta;
   items: GlobalSimilarItem[];
   cached?: boolean;
 }
@@ -116,14 +131,17 @@ interface CacheEntry<T> {
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 240;
+const MAX_PROVIDER_CACHE_ENTRIES = 600;
 const similarCache = new Map<string, CacheEntry<GlobalSimilarResult>>();
 const searchCache = new Map<string, CacheEntry<Movie[]>>();
+const providerCache = new Map<number, CacheEntry<string[]>>();
 const inFlightSimilar = new Map<string, Promise<GlobalSimilarResult>>();
 const inFlightSearch = new Map<string, Promise<{ ok: boolean; globalEnabled: boolean; movies: Movie[] }>>();
 
 export function clearGlobalSimilarCaches(): void {
   similarCache.clear();
   searchCache.clear();
+  providerCache.clear();
   inFlightSimilar.clear();
   inFlightSearch.clear();
 }
@@ -225,6 +243,12 @@ async function fetchIndiaWatchProviders(
   apiKey: string,
   fetchImpl?: FetchLike
 ): Promise<string[]> {
+  if (!fetchImpl) {
+    const cached = providerCache.get(tmdbId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
   const data = await fetchTmdbJson<{
     results?: {
       IN?: {
@@ -236,7 +260,16 @@ async function fetchIndiaWatchProviders(
   }>(`/movie/${tmdbId}/watch/providers`, {}, apiKey, fetchImpl, PROVIDER_FETCH_TIMEOUT_MS);
 
   const inRegion = data?.results?.IN;
-  if (!inRegion) return [];
+  if (!inRegion) {
+    if (!fetchImpl && data) {
+      if (providerCache.size >= MAX_PROVIDER_CACHE_ENTRIES) {
+        const oldest = providerCache.keys().next().value;
+        if (oldest !== undefined) providerCache.delete(oldest);
+      }
+      providerCache.set(tmdbId, { value: [], expiresAt: Date.now() + CACHE_TTL_MS });
+    }
+    return [];
+  }
 
   const rawProviders = [
     ...(inRegion.flatrate || []),
@@ -250,7 +283,15 @@ async function fetchIndiaWatchProviders(
       unique.push(name);
     }
   }
-  return unique.slice(0, 4);
+  const sliced = unique.slice(0, 4);
+  if (!fetchImpl) {
+    if (providerCache.size >= MAX_PROVIDER_CACHE_ENTRIES) {
+      const oldest = providerCache.keys().next().value;
+      if (oldest !== undefined) providerCache.delete(oldest);
+    }
+    providerCache.set(tmdbId, { value: sliced, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+  return sliced;
 }
 
 function mapGenres(raw: TmdbRawMovie): { genres: string[]; genreIds: number[] } {
@@ -510,7 +551,15 @@ export async function fetchGlobalSimilarMovies(params: {
     .forEach((m, i) => upsert(m, "cast", i));
 
   // Filter & finalize multi-signal scores (NO penalty for non-India-OTT availability!)
-  const ranked: Array<{ cand: ScoredCandidate; finalScore: number; reason: string }> = [];
+  const ranked: Array<{
+    cand: ScoredCandidate;
+    finalScore: number;
+    reason: string;
+    matchedKeywords: string[];
+    sharedGenreNames: string[];
+    sameEra: boolean;
+    sameLanguage: boolean;
+  }> = [];
   for (const cand of candidates.values()) {
     const yearNum = Number.parseInt(String(cand.raw.release_date || "").slice(0, 4), 10) || 2020;
     const yearGap = Math.abs(yearNum - anchorYear);
@@ -531,18 +580,18 @@ export async function fetchGlobalSimilarMovies(params: {
     const genreBoost = Math.min(4.2, cand.sharedGenreCount * 1.4);
     // Thematic keyword match against candidate title/overview using precompiled word-boundary regexes
     let matchedKeywordLabel = "";
-    let matchedKeywordCount = 0;
+    const matchedKeywords: string[] = [];
     if (anchorKeywordMatchers.length > 0) {
       const candText = `${cand.raw.title || ""} ${cand.raw.overview || ""}`;
       for (let k = 0; k < anchorKeywordMatchers.length; k++) {
         if (anchorKeywordMatchers[k].re.test(candText)) {
           if (!matchedKeywordLabel) matchedKeywordLabel = anchorKeywordMatchers[k].label;
-          matchedKeywordCount++;
-          if (matchedKeywordCount >= 3) break;
+          matchedKeywords.push(anchorKeywordMatchers[k].label);
+          if (matchedKeywords.length >= 4) break;
         }
       }
     }
-    const keywordBoost = matchedKeywordCount > 0 ? Math.min(2.6, matchedKeywordCount * 1.15) : 0;
+    const keywordBoost = matchedKeywords.length > 0 ? Math.min(2.6, matchedKeywords.length * 1.15) : 0;
     const qualityBoost =
       voteAvg >= 7.5 && voteCount >= 200
         ? 2.2
@@ -559,7 +608,12 @@ export async function fetchGlobalSimilarMovies(params: {
       (cand.score + consensusBoost + genreBoost + keywordBoost + qualityBoost + eraBoost + langBoost).toFixed(3)
     );
 
-    const { genres } = mapGenres(cand.raw);
+    const { genres, genreIds } = mapGenres(cand.raw);
+    const sharedGenreNames = genreIds
+      .filter((gid) => anchorGenres.has(gid))
+      .map((gid) => TMDB_GENRE_MAP[gid])
+      .filter((name): name is string => Boolean(name));
+
     let reason = "";
     if (cand.fromCollection) {
       reason = collectionName ? `Same Franchise · ${collectionName}` : "Same Franchise";
@@ -577,7 +631,15 @@ export async function fetchGlobalSimilarMovies(params: {
       reason = "Global Cinema Match";
     }
 
-    ranked.push({ cand, finalScore, reason });
+    ranked.push({
+      cand,
+      finalScore,
+      reason,
+      matchedKeywords,
+      sharedGenreNames,
+      sameEra: yearGap <= 4,
+      sameLanguage: candLang === anchorLang,
+    });
   }
 
   ranked.sort((a, b) => b.finalScore - a.finalScore);
@@ -606,6 +668,32 @@ export async function fetchGlobalSimilarMovies(params: {
       cast: entry.cand.fromLeadCast ? leadCast[0]?.name || "" : "",
       why: entry.reason,
     });
+    if (entry.matchedKeywords.length > 0 && (!movie.keywords || movie.keywords.length === 0)) {
+      movie.keywords = entry.matchedKeywords;
+    }
+
+    const signals: string[] = [];
+    if (entry.cand.fromCollection) signals.push(collectionName || "Same Franchise");
+    if (entry.cand.fromDirector && directorCrew?.name) signals.push(`Same Director · ${directorCrew.name}`);
+    if (entry.cand.fromLeadCast && leadCast[0]?.name) signals.push(`Shared Cast · ${leadCast[0].name}`);
+    if (entry.cand.fromRecs && entry.cand.fromSimilar) signals.push("TMDB Dual Consensus");
+    if (entry.matchedKeywords.length > 0) signals.push(`Themes: ${entry.matchedKeywords.slice(0, 2).join(", ")}`);
+    if (entry.sharedGenreNames.length > 0) signals.push(entry.sharedGenreNames.slice(0, 2).join(" & "));
+
+    const matchBreakdown: SimilarMatchBreakdown = {
+      sharedGenres: entry.sharedGenreNames,
+      sharedMoods: [],
+      sharedCast: entry.cand.fromLeadCast && leadCast[0]?.name ? [leadCast[0].name] : [],
+      sharedDirector: entry.cand.fromDirector && directorCrew?.name ? directorCrew.name : null,
+      sharedKeywords: entry.matchedKeywords,
+      plotSimilarityPct: entry.cand.fromRecs && entry.cand.fromSimilar ? 84 : entry.matchedKeywords.length > 0 ? 74 : 58,
+      sameFranchise: entry.cand.fromCollection,
+      sameEra: entry.sameEra,
+      sameLanguage: entry.sameLanguage,
+      tasteAligned: false,
+      signals: signals.slice(0, 4),
+    };
+
     return {
       movie,
       score: entry.finalScore,
@@ -614,13 +702,33 @@ export async function fetchGlobalSimilarMovies(params: {
       indiaAvailable,
       isGlobalExpansion: true,
       collectionMatch: entry.cand.fromCollection,
+      matchBreakdown,
     };
   });
+
+  const anchorGenresList = mapGenres(detail).genres;
+  const anchorMeta: GlobalAnchorMeta = {
+    director: directorCrew?.name || "",
+    cast: (detail.credits?.cast || [])
+      .slice(0, 6)
+      .map((c) => c.name)
+      .filter((n): n is string => Boolean(n))
+      .join(", "),
+    runtime: typeof detail.runtime === "number" && detail.runtime > 0 ? detail.runtime : null,
+    release_date: detail.release_date || "",
+    vote_count: Number(detail.vote_count ?? 0) || 0,
+    score_num: Number(detail.vote_average ?? 0) || 0,
+    overview: detail.overview || "",
+    genres: anchorGenresList,
+    keywords: anchorKeywordMatchers.map((k) => k.label).slice(0, 8),
+    collectionName,
+  };
 
   const result: GlobalSimilarResult = {
     ok: true,
     globalEnabled: true,
     collectionName,
+    anchorMeta,
     items,
   };
 

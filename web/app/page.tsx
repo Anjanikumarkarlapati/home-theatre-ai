@@ -146,7 +146,6 @@ import {
   createDefaultPrimaryProfile,
   ensureWatchlistContains,
   getProfileStorageMode,
-  getUnlockedProfileId,
   isGoogleProfile,
   isGuestProfile,
   loadProfiles,
@@ -156,8 +155,10 @@ import {
   recordSearchEvent,
   removePendingShare,
   resetProfileData,
+  resolveInitialUnlockedProfileId,
   resolvePendingShareToWatchlist,
   saveProfiles,
+  setRememberedGoogleProfileId,
   setUnlockedProfileId,
   toggleProfileListId,
   updateProfileRating,
@@ -200,14 +201,22 @@ import {
 import {
   buildTasteModel,
   computeMuseDiscoveries,
+  rankMoviePoolForTaste,
   rankSurface,
   rankTasteHome,
   tasteDailyKey,
 } from "@/lib/tasteEngine";
+import { inferUserPersona } from "@/lib/mirofishPersonaEngine";
+import {
+  pickPersonalizedSurpriseMovie,
+  recordSurprisePick,
+} from "@/lib/surpriseMeEngine";
 import {
   handleSmartBack,
+  hasNativeVoiceSearch,
   normalizeTvKey,
   registerAndroidCallbacks,
+  startNativeVoiceSearch,
 } from "@/lib/tvBridge";
 import { useGeminiVoiceMic } from "@/lib/useGeminiVoiceMic";
 import type { CatalogMeta, Movie, PendingShareItem, Profile, QueuedImpression } from "@/lib/types";
@@ -278,6 +287,7 @@ export default function HomePage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [checkingGoogleSession, setCheckingGoogleSession] = useState(false);
 
   const [meta, setMeta] = useState<CatalogMeta | null>(null);
   const [moviesTe, setMoviesTe] = useState<Movie[]>([]);
@@ -389,7 +399,7 @@ export default function HomePage() {
       const loaded = loadProfiles();
       profilesRef.current = loaded;
       setProfiles(loaded);
-      unlocked = getUnlockedProfileId();
+      unlocked = resolveInitialUnlockedProfileId(loaded);
       if (unlocked && loaded.some((p) => p.id === unlocked)) {
         setActiveProfileId(unlocked);
       } else {
@@ -414,6 +424,13 @@ export default function HomePage() {
 
     if (isNeonAuthConfigured()) {
       let cancelled = false;
+      let sessionWaitTimer: ReturnType<typeof setTimeout> | null = null;
+      if (!unlocked) {
+        setCheckingGoogleSession(true);
+        sessionWaitTimer = setTimeout(() => {
+          if (!cancelled) setCheckingGoogleSession(false);
+        }, 1500);
+      }
       void getNeonAuthSession()
         .then((session) => {
           if (cancelled) return;
@@ -464,15 +481,21 @@ export default function HomePage() {
           }
           const unlockedProfile = unlocked ? current.find((p) => p.id === unlocked) : null;
           if (!unlocked || linked.copied || (unlockedProfile && isGoogleProfile(unlockedProfile))) {
+            setRememberedGoogleProfileId(profile.id);
             setUnlockedProfileId(profile.id);
             setActiveProfileId(profile.id);
           }
         })
         .catch(() => {
-          // Neon Auth unreachable: remain on profile gate or surface reconnect banner
+          // Neon Auth unreachable: remain on cached profile or show profile gate
+        })
+        .finally(() => {
+          if (sessionWaitTimer) clearTimeout(sessionWaitTimer);
+          if (!cancelled) setCheckingGoogleSession(false);
         });
       return () => {
         cancelled = true;
+        if (sessionWaitTimer) clearTimeout(sessionWaitTimer);
       };
     }
   }, []);
@@ -759,6 +782,11 @@ export default function HomePage() {
 
   const handleUnlock = useCallback((profile: Profile) => {
     setUnlockedProfileId(profile.id);
+    if (isGoogleProfile(profile)) {
+      setRememberedGoogleProfileId(profile.id);
+    } else {
+      setRememberedGoogleProfileId(null);
+    }
     setActiveProfileId(profile.id);
   }, []);
 
@@ -827,6 +855,7 @@ export default function HomePage() {
       hasUnsavedGoogleMutationRef.current = false;
       lastSavedStateSigRef.current = "";
       setGoogleAuthNeedsReconnect(false);
+      setRememberedGoogleProfileId(resolvedId);
       setUnlockedProfileId(resolvedId);
       setActiveProfileId(resolvedId);
       setPairOpen(false);
@@ -1153,6 +1182,7 @@ export default function HomePage() {
         profilesRef.current = nextProfiles;
         setProfiles(nextProfiles);
         if (resolvedProfile.id !== profileSnapshot.id) {
+          setRememberedGoogleProfileId(resolvedProfile.id);
           setUnlockedProfileId(resolvedProfile.id);
           setActiveProfileId(resolvedProfile.id);
         }
@@ -1311,6 +1341,7 @@ export default function HomePage() {
         }
         if (canonicalRemoteId !== profileId) {
           centralHydratedProfileRef.current = canonicalRemoteId;
+          setRememberedGoogleProfileId(canonicalRemoteId);
           setUnlockedProfileId(canonicalRemoteId);
           setActiveProfileId(canonicalRemoteId);
         }
@@ -1565,8 +1596,10 @@ export default function HomePage() {
     const nextProfiles = localOnly.length > 0 ? localOnly : [createDefaultPrimaryProfile()];
     profilesRef.current = nextProfiles;
     setProfiles(nextProfiles);
+    setRememberedGoogleProfileId(null);
     setUnlockedProfileId(null);
     setActiveProfileId(null);
+    setCheckingGoogleSession(false);
     setSelectedMovie(null);
     setPlusOpen(false);
     setPairOpen(false);
@@ -2548,7 +2581,14 @@ export default function HomePage() {
 
   // Primary Gemini Voice Mic (MediaRecorder + /api/nlp/transcribe + automatic browser SpeechRecognition fallback)
   const geminiMic = useGeminiVoiceMic({
-    languageHint: activeLang === "te" ? "te-in" : activeLang === "hi" ? "hi-in" : "auto",
+    languageHint:
+      activeLang === "te"
+        ? "te-in"
+        : activeLang === "hi"
+          ? "hi-in"
+          : activeLang === "en"
+            ? "en-in"
+            : "auto",
     autoStopOnSilence: false,
     fallbackToBrowserSpeech: true,
     onInterimTranscript: (interim) => {
@@ -2572,8 +2612,20 @@ export default function HomePage() {
   // Single source of truth eliminates async toggle / state-sync race
   const isListeningVoice = geminiMic.isRecording || geminiMic.isTranscribing;
 
-  // Device-aware Apple TV Voice Search (Gemini Mic + Browser fallback -> Phone Remote on Smart TV)
+  // Device-aware Single-Button Voice Search:
+  // 1. Native Android TV WebView mic bridge when available
+  // 2. Phone QR Remote on Smart TVs without native mic
+  // 3. Gemini Voice Mic + automatic Browser SpeechRecognition fallback on phones/laptops
   const handleTriggerVoice = useCallback(() => {
+    if (hasNativeVoiceSearch()) {
+      const started = startNativeVoiceSearch();
+      if (started) {
+        setActiveDestination("search");
+        showVoiceToast("Listening on TV remote mic…", 3500);
+        return;
+      }
+    }
+
     if (deviceProfile.voiceMode === "phone_remote") {
       setPairMode("voice");
       setPairOpen(true);
@@ -2688,19 +2740,36 @@ export default function HomePage() {
       }
 
       const action = normalizeTvKey(e.key, e.keyCode);
+      const hasAnyModal = Boolean(
+        selectedMovie ||
+          plusOpen ||
+          pairOpen ||
+          filterSheetOpen ||
+          assistantOpen ||
+          shareConfirm ||
+          ottPickerOpen ||
+          showcaseModal ||
+          incomingRec
+      );
+
+      if (action.type === "voice") {
+        e.preventDefault();
+        handleTriggerVoice();
+        return;
+      }
 
       if (action.type === "back" || isTvBackKeyEvent(e)) {
         const handled = handleSmartBack({
-          hasOpenModal: () =>
-            Boolean(
-              selectedMovie || plusOpen || pairOpen || filterSheetOpen || assistantOpen || shareConfirm
-            ),
+          hasOpenModal: () => hasAnyModal,
           closeModal: () => {
             if (selectedMovie) closeMovieModal();
             setPlusOpen(false);
             setPairOpen(false);
             setFilterSheetOpen(false);
             setAssistantOpen(false);
+            setOttPickerOpen(false);
+            setShowcaseModal(null);
+            setIncomingRec(null);
             setShareConfirm(null);
             setShareConfirmSearch("");
           },
@@ -2723,15 +2792,25 @@ export default function HomePage() {
         return;
       }
 
+      // Android TV / Fire TV hardware DPAD_CENTER (23 / 66 / 160) confirm activation
       if (
-        action.type === "shortcut" &&
-        deviceProfile.isTv &&
-        !selectedMovie &&
-        !plusOpen &&
-        !pairOpen &&
-        !assistantOpen &&
-        !shareConfirm
+        action.type === "confirm" &&
+        (e.keyCode === 23 || e.keyCode === 66 || e.keyCode === 160)
       ) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (
+          activeEl &&
+          (activeEl.tagName === "BUTTON" ||
+            activeEl.tagName === "A" ||
+            activeEl.getAttribute("role") === "button")
+        ) {
+          e.preventDefault();
+          activeEl.click();
+          return;
+        }
+      }
+
+      if (action.type === "shortcut" && deviceProfile.isTv && !hasAnyModal) {
         const item = menu[action.digit - 1];
         if (item) {
           e.preventDefault();
@@ -2746,16 +2825,13 @@ export default function HomePage() {
           action.type === "down" ||
           action.type === "left" ||
           action.type === "right") &&
-        !selectedMovie &&
-        !plusOpen &&
-        !pairOpen &&
-        !filterSheetOpen &&
-        !assistantOpen &&
-        !shareConfirm
+        !hasAnyModal
       ) {
         const activeEl = document.activeElement as HTMLElement | null;
         const onRailCard =
-          activeEl?.dataset.focusGroup === "rail" || activeEl?.dataset.railItem === "true";
+          activeEl?.dataset.focusGroup === "rail" ||
+          Boolean(activeEl?.dataset.railItem) ||
+          Boolean(activeEl?.dataset.movieId);
         if (deviceProfile.isTv || onRailCard) {
           const moved = moveSpatialFocus(action.type, {
             memory: railMemoryRef.current,
@@ -2777,6 +2853,9 @@ export default function HomePage() {
     filterSheetOpen,
     assistantOpen,
     shareConfirm,
+    ottPickerOpen,
+    showcaseModal,
+    incomingRec,
     activeDestination,
     activeMood,
     activePlatform,
@@ -2785,6 +2864,7 @@ export default function HomePage() {
     menu,
     resetFilters,
     closeMovieModal,
+    handleTriggerVoice,
   ]);
 
   const dailyKey = useMemo(() => tasteDailyKey(), []);
@@ -2805,6 +2885,18 @@ export default function HomePage() {
     };
     return buildTasteModel(moviesById, activeProfile?.data || emptyData);
   }, [moviesById, activeProfile]);
+
+  const userPersona = useMemo(
+    () =>
+      inferUserPersona(activeProfile?.data, tasteModel, {
+        activeLang,
+        isTv: deviceProfile.isTv,
+        isMobile:
+          deviceProfile.formFactor === "mobile" ||
+          deviceProfile.formFactor === "foldable",
+      }),
+    [activeProfile, tasteModel, activeLang, deviceProfile.isTv, deviceProfile.formFactor]
+  );
 
   const localSearchNlu = useMemo(() => {
     const q = deferredSearchQuery.trim();
@@ -3003,49 +3095,48 @@ export default function HomePage() {
     };
   }, [isGuest, deferredSearchQuery, activeLang, smartSearchResult.directMatches]);
 
-  // Malayalam & Tamil movies dubbed in Telugu + Underrated South Gems
+  // Malayalam & Tamil movies dubbed in Telugu + Underrated South Gems — personalized to user tastes & ratings
   const { malayalamDubs, tamilDubs, allSouthDubs, underratedGems } = useMemo(() => {
     const ignoredSet = new Set(activeProfile?.data.ignored || []);
     const mlIdSet = new Set(meta?.telugu_dubbed_ml || []);
     const taIdSet = new Set(meta?.telugu_dubbed_ta || []);
     const gemIdSet = new Set(meta?.underrated_gems || []);
 
-    const ml: Movie[] = [];
-    const ta: Movie[] = [];
-    const gems: Movie[] = [];
+    const mlRaw: Movie[] = [];
+    const taRaw: Movie[] = [];
+    const gemsRaw: Movie[] = [];
 
     for (const m of activeCatalog) {
       if (ignoredSet.has(m.id)) continue;
       if (mlIdSet.has(m.id) || isMalayalamTeluguDub(m)) {
-        ml.push(m);
+        mlRaw.push(m);
       } else if (taIdSet.has(m.id) || isTamilTeluguDub(m)) {
-        ta.push(m);
+        taRaw.push(m);
       }
       if (gemIdSet.has(m.id) && matchesLanguageSelection(m, activeLang)) {
-        gems.push(m);
+        gemsRaw.push(m);
       }
     }
 
-    const byQuality = (a: Movie, b: Movie) => {
-      const da = derivedIndex.get(a.id);
-      const db = derivedIndex.get(b.id);
-      const sa = (da?.quality.calibratedQuality ?? 0) + (da?.availableInIndia ? 0.12 : -0.1);
-      const sb = (db?.quality.calibratedQuality ?? 0) + (db?.availableInIndia ? 0.12 : -0.1);
-      return sb - sa || a.id - b.id;
+    const rankOpts = {
+      activePlatform,
+      ignoredIds: ignoredSet,
+      excludeWatched: true,
+      allowWatchedFallback: true,
     };
 
-    ml.sort(byQuality);
-    ta.sort(byQuality);
-    gems.sort(byQuality);
+    const ml = rankMoviePoolForTaste(mlRaw, tasteModel, `${dailyKey}:ml_dubs`, rankOpts);
+    const ta = rankMoviePoolForTaste(taRaw, tasteModel, `${dailyKey}:ta_dubs`, rankOpts);
+    const gems = rankMoviePoolForTaste(gemsRaw, tasteModel, `${dailyKey}:gems`, rankOpts);
+    const combined = rankMoviePoolForTaste([...mlRaw, ...taRaw], tasteModel, `${dailyKey}:south_dubs`, rankOpts);
 
-    const combined = [...ml, ...ta].sort(byQuality);
     return {
       malayalamDubs: ml,
       tamilDubs: ta,
       allSouthDubs: combined,
       underratedGems: gems,
     };
-  }, [activeCatalog, meta, activeProfile, derivedIndex, activeLang]);
+  }, [activeCatalog, meta, activeProfile, activeLang, activePlatform, tasteModel, dailyKey]);
 
   const homeDubFilteredMovies = useMemo(() => {
     const base =
@@ -3059,7 +3150,7 @@ export default function HomePage() {
     return hit.length > 0 ? hit : base;
   }, [homeDubFilter, malayalamDubs, tamilDubs, allSouthDubs, activePlatform]);
 
-  // Fast pre-indexed sort for filteredMovies (strictly enforces Malayalam-dubbed Telugu isolation!)
+  // Taste-personalized catalog pool for Top Picks, Just Added, and Classics (strictly enforces Malayalam-dubbed Telugu isolation & zero disliked leakage!)
   const filteredMovies = useMemo(() => {
     const base =
       activeLang === "te"
@@ -3089,18 +3180,12 @@ export default function HomePage() {
       return true;
     });
 
-    return [...matches].sort((a, b) => {
-      const da = derivedIndex.get(a.id);
-      const db = derivedIndex.get(b.id);
-      const scoreA =
-        (da?.quality.calibratedQuality ?? 0) +
-        (da?.availableInIndia ? 0.12 : -0.14) +
-        (a.is_new ? 0.04 : 0);
-      const scoreB =
-        (db?.quality.calibratedQuality ?? 0) +
-        (db?.availableInIndia ? 0.12 : -0.14) +
-        (b.is_new ? 0.04 : 0);
-      return scoreB - scoreA || a.id - b.id;
+    return rankMoviePoolForTaste(matches, tasteModel, `${dailyKey}:filtered`, {
+      activePlatform,
+      ignoredIds: ignoredSet,
+      excludeWatched: true,
+      allowWatchedFallback: true,
+      extraBonus: (mv) => (mv.is_new ? 0.04 : 0),
     });
   }, [
     activeLang,
@@ -3112,7 +3197,8 @@ export default function HomePage() {
     activeProfile,
     activeMood,
     activePlatform,
-    derivedIndex,
+    tasteModel,
+    dailyKey,
   ]);
 
   const activeFilters = useMemo(
@@ -3346,27 +3432,55 @@ export default function HomePage() {
 
   const newArrivals = useMemo(() => {
     const ottOnly = filteredMovies.filter((m) => Array.isArray(m.platforms) && m.platforms.length > 0);
-    if (!meta) return ottOnly.slice(0, 20);
-    const idSet = new Set(meta.new_arrivals);
-    const hits = ottOnly.filter((m) => idSet.has(m.id));
-    return hits.length > 0 ? hits : ottOnly.slice(0, 20);
-  }, [meta, filteredMovies]);
+    const ignoredSet = new Set(activeProfile?.data.ignored || []);
+    const pool = !meta
+      ? ottOnly
+      : (() => {
+          const idSet = new Set(meta.new_arrivals);
+          const hits = ottOnly.filter((m) => idSet.has(m.id));
+          return hits.length > 0 ? hits : ottOnly;
+        })();
+    return rankMoviePoolForTaste(pool, tasteModel, `${dailyKey}:just_added`, {
+      activePlatform,
+      limit: 20,
+      ignoredIds: ignoredSet,
+      excludeWatched: true,
+      allowWatchedFallback: true,
+      extraBonus: (mv) => (mv.is_new ? 0.08 : (mv.freshness || 0) * 0.05),
+    });
+  }, [meta, filteredMovies, activeProfile, tasteModel, dailyKey, activePlatform]);
 
   const upcomingOttMovies = useMemo(() => {
     const upIds = new Set(meta?.upcoming_ott || []);
-    return activeCatalog.filter(
+    const ignoredSet = new Set(activeProfile?.data.ignored || []);
+    const pool = activeCatalog.filter(
       (m) =>
         matchesLanguageSelection(m, activeLang) &&
         (!Array.isArray(m.platforms) || m.platforms.length === 0) &&
         (upIds.size === 0 || upIds.has(m.id))
     );
-  }, [meta, activeCatalog, activeLang]);
+    return rankMoviePoolForTaste(pool, tasteModel, `${dailyKey}:upcoming`, {
+      limit: 20,
+      ignoredIds: ignoredSet,
+      excludeWatched: false,
+      allowWatchedFallback: true,
+      allowUnreleased: true,
+    });
+  }, [meta, activeCatalog, activeLang, activeProfile, tasteModel, dailyKey]);
 
   const classics = useMemo(() => {
     if (!meta) return [];
     const idSet = new Set(meta.classics_2000s);
-    return filteredMovies.filter((m) => idSet.has(m.id));
-  }, [meta, filteredMovies]);
+    const ignoredSet = new Set(activeProfile?.data.ignored || []);
+    const pool = filteredMovies.filter((m) => idSet.has(m.id));
+    return rankMoviePoolForTaste(pool, tasteModel, `${dailyKey}:classics`, {
+      activePlatform,
+      limit: 20,
+      ignoredIds: ignoredSet,
+      excludeWatched: true,
+      allowWatchedFallback: true,
+    });
+  }, [meta, filteredMovies, activeProfile, tasteModel, dailyKey, activePlatform]);
 
   const newThisWeekResult = useMemo(() => {
     const watchedIds = new Set(activeProfile?.data.watched || []);
@@ -3432,10 +3546,10 @@ export default function HomePage() {
     const weeklyPremieres = !newThisWeekResult.fallbackUsed
       ? newThisWeekResult.allUnwatched
       : [];
-    const basePool = newArrivals.length > 0 ? newArrivals : filteredMovies;
+    const personalizedBase = tastePicks.length > 0 ? tastePicks : newArrivals.length > 0 ? newArrivals : filteredMovies;
     const seen = new Set<number>();
     const pool: Movie[] = [];
-    for (const m of [...weeklyPremieres, ...basePool]) {
+    for (const m of [...weeklyPremieres.slice(0, 2), ...personalizedBase, ...newArrivals, ...filteredMovies]) {
       if (seen.has(m.id)) continue;
       seen.add(m.id);
       pool.push(m);
@@ -3447,7 +3561,7 @@ export default function HomePage() {
     });
     const source = verified.length > 0 ? verified : pool;
     return source.slice(0, 5);
-  }, [newThisWeekResult, newArrivals, filteredMovies, derivedIndex]);
+  }, [newThisWeekResult, tastePicks, newArrivals, filteredMovies, derivedIndex]);
 
   const heroMovie = heroSlides[0] || null;
 
@@ -3457,11 +3571,75 @@ export default function HomePage() {
     (activeLang !== "te" ? 1 : 0);
 
   const handleDiceRoll = useCallback(() => {
-    const pool = tastePicks.length > 0 ? tastePicks : filteredMovies;
-    if (pool.length === 0) return;
-    const idx = Math.floor(Math.random() * pool.length);
-    openMovie(pool[idx], "dice", idx);
-  }, [tastePicks, filteredMovies, openMovie]);
+    const pick = pickPersonalizedSurpriseMovie({
+      catalog: activeCatalog,
+      profile: activeProfile?.data,
+      profileId: activeProfile?.id,
+      tasteModel,
+      dailyKey,
+      activeLang,
+      activePlatform,
+      activeMood,
+    });
+    if (pick) {
+      if (activeProfile?.id) {
+        recordSurprisePick(activeProfile.id, pick.movie.id);
+      }
+      openMovie(pick.movie, "dice", 0);
+      showVoiceToast(pick.reason, 4200);
+      return;
+    }
+    const fallbackPool = tastePicks.length > 0 ? tastePicks : filteredMovies;
+    if (fallbackPool.length === 0) return;
+    const idx = Math.floor(Math.random() * fallbackPool.length);
+    openMovie(fallbackPool[idx], "dice", idx);
+  }, [
+    activeCatalog,
+    activeProfile,
+    tasteModel,
+    dailyKey,
+    activeLang,
+    activePlatform,
+    activeMood,
+    tastePicks,
+    filteredMovies,
+    openMovie,
+    showVoiceToast,
+  ]);
+
+  const handlePersonaQuickAction = useCallback(() => {
+    const action = userPersona.persona.quickSingleButtonAction;
+    if (action === "surprise") {
+      handleDiceRoll();
+      return;
+    }
+    if (action === "similar") {
+      setActiveDestination("similar");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (action === "voice") {
+      handleTriggerVoice();
+      return;
+    }
+    if (action === "weeknight") {
+      const el = document.getElementById("section-weeknight_sub2h");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        handleDiceRoll();
+      }
+      return;
+    }
+    if (action === "new_this_week") {
+      const el = document.getElementById("section-new_this_week");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      return;
+    }
+    handleDiceRoll();
+  }, [userPersona.persona.quickSingleButtonAction, handleDiceRoll, handleTriggerVoice]);
 
   const handleSelectDestination = useCallback((dest: AppDestination) => {
     setActiveDestination(dest);
@@ -3473,10 +3651,10 @@ export default function HomePage() {
     }
   }, []);
 
-  if (!hydrated) {
+  if (!hydrated || (!activeProfile && checkingGoogleSession)) {
     return (
-      <main className="ht-gate-canvas flex min-h-screen flex-col items-center justify-center gap-2 text-[#B3B3B3]">
-        <span className="ht-brand-wordmark text-[34px] text-white">
+      <main className="ht-gate-canvas flex min-h-dvh w-full flex-col items-center justify-center gap-2 overflow-x-clip px-4 text-[#B3B3B3]">
+        <span className="ht-brand-wordmark text-[28px] text-white sm:text-[32px]">
           Cine<span className="text-[#E50914]">Q</span>
         </span>
         <span className="text-sm text-[#B3B3B3]">Loading your library…</span>
@@ -3541,7 +3719,7 @@ export default function HomePage() {
       data-share-flow={platformCaps.recommendedShareFlow}
       data-voice-mode={deviceProfile.voiceMode}
       data-tv-source={deviceProfile.tvDetectionSource}
-      className={`min-h-screen bg-[var(--bg-canvas)] text-white ${
+      className={`min-h-dvh w-full overflow-x-clip bg-[var(--bg-canvas)] text-white ${
         uiPrefs.textScale === "easy" ? "easy-mode" : ""
       } ${deviceProfile.isTv ? "ht-tv-mode" : ""}`}
     >
@@ -3680,6 +3858,7 @@ export default function HomePage() {
                 (similarAnchorId !== null
                   ? activeCatalog.find((m) => m.id === similarAnchorId)
                   : null) ||
+                tasteModel.anchorMovie ||
                 activeCatalog.find((m) => (ratings[String(m.id)] || 0) >= 4) ||
                 activeCatalog[0] ||
                 null
@@ -3687,6 +3866,19 @@ export default function HomePage() {
               watchlistIds={watchlistIds}
               ratings={ratings}
               excludedIds={tasteModel.excludedIds}
+              tasteModel={tasteModel}
+              persona={
+                userPersona
+                  ? {
+                      id: userPersona.persona.id,
+                      label: userPersona.persona.archetypeBadge || userPersona.persona.name,
+                      preferredGenres: userPersona.persona.preferredGenres,
+                      preferredMoods: userPersona.persona.preferredMoods,
+                      maxRuntimeMin: userPersona.persona.maxPreferredRuntime,
+                    }
+                  : null
+              }
+              activeLang={activeLang}
               onSelectAnchor={(m) => {
                 setSimilarAnchorId(m.id);
                 setSimilarAnchorMovieOverride(moviesById.has(m.id) ? null : m);
@@ -3926,11 +4118,63 @@ export default function HomePage() {
                 onOttLaunch={handleOttLaunch}
               />
 
-              {/* Contextual Browse Strip (clean inline Apple TV filter row below Hero) */}
+              {/* Contextual Browse Strip + Live Tailor-Made User Persona Bar */}
               <section
                 aria-label="Browse Filters"
                 className="mt-6 flex flex-col gap-3 border-b border-white/[0.07] pb-5"
               >
+                <div
+                  data-rail-id="home-persona-bar"
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-white sm:text-sm">
+                      {userPersona.personalizedGreeting}
+                    </p>
+                    <p className="truncate text-[11px] text-[#A3A3A3]">
+                      {userPersona.signalBasis} · {userPersona.tailoredVoicePrompt}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      id="ht-persona-quick-btn"
+                      data-rail-item="true"
+                      onClick={handlePersonaQuickAction}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5C518]/40 bg-[#F5C518]/12 px-3 text-xs font-semibold text-[#F5C518] transition-colors hover:bg-[#F5C518]/22"
+                    >
+                      <span>{userPersona.persona.quickSingleButtonLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="ht-home-voice-btn"
+                      data-rail-item="true"
+                      aria-pressed={isListeningVoice}
+                      onClick={handleTriggerVoice}
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                        isListeningVoice
+                          ? "border-[#E50914] bg-[#E50914] text-white"
+                          : "border-white/15 bg-[#181818] text-white hover:border-white/30 hover:bg-[#232323]"
+                      }`}
+                    >
+                      <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                        <path
+                          d="M10 2.5a2.5 2.5 0 0 0-2.5 2.5v4.5a2.5 2.5 0 0 0 5 0V5A2.5 2.5 0 0 0 10 2.5Z"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                        />
+                        <path
+                          d="M5.5 9.5a4.5 4.5 0 0 0 9 0M10 14v3.2M7.5 17.2h5"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <span>{isListeningVoice ? "Listening…" : "Voice Mic"}</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div
                   data-rail-id="home-browse-strip"
                   className="ht-rail-scroll flex items-center gap-2.5 overflow-x-auto py-1"

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeStreamingReply } from "@/lib/nlg";
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "@/lib/outlierDetector";
 import type { NlgMovieContext, NluConstraints } from "@/lib/nlpTypes";
 import {
@@ -151,8 +152,14 @@ export async function POST(request: NextRequest) {
         usedModel = nimRes.model;
         tier = "nim";
       }
+      const groundedReply = humanizeStreamingReply(replyText, {
+        query,
+        nlu,
+        matches,
+        nearbyMatches,
+      });
       const res = NextResponse.json({
-        reply: replyText,
+        reply: groundedReply,
         latencyMs: Date.now() - startedAt,
         model: usedModel,
         tier,
@@ -174,15 +181,26 @@ export async function POST(request: NextRequest) {
       })
     );
 
+    const needsUnavailableGuarantee =
+      matches.length > 0 && !matches[0].availableInIndia;
+
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
       async start(controller) {
+        let streamedSoFar = "";
         try {
           for await (const event of stream) {
             if (event.event_type === "step.delta" && event.delta?.type === "text" && event.delta.text) {
+              streamedSoFar += event.delta.text;
               const line = `data: ${JSON.stringify({ type: "delta", text: event.delta.text })}\n\n`;
               controller.enqueue(encoder.encode(line));
             }
+          }
+          if (needsUnavailableGuarantee && !streamedSoFar.includes(INDIAN_OTT_UNAVAILABLE_MSG)) {
+            const suffix = `${streamedSoFar.trim().endsWith(".") ? " " : ". "}${INDIAN_OTT_UNAVAILABLE_MSG}`;
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({ type: "delta", text: suffix })}\n\n`)
+            );
           }
           const doneLine = `data: ${JSON.stringify({
             type: "done",

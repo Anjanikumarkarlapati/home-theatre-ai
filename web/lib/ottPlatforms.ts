@@ -18,6 +18,9 @@ export type OttPlatformKey =
   | "mubi"
   | "vimovies"
   | "etvwin"
+  | "manoramamax"
+  | "mxplayer"
+  | "googleplay"
   | "youtube"
   | "other";
 
@@ -30,6 +33,7 @@ export interface OttPlatformMeta {
   brandColor: string;
   brandBg: string;
   androidPackage?: string;
+  allowedHosts: string[];
   aliases: string[];
   searchUrl: (query: string) => string;
 }
@@ -73,6 +77,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#E50914",
     brandBg: "#210709",
     androidPackage: "com.netflix.ninja",
+    allowedHosts: ["netflix.com"],
     aliases: ["netflix"],
     searchUrl: (q) => `https://www.netflix.com/search?q=${enc(q)}`,
   },
@@ -83,6 +88,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#00A8E1",
     brandBg: "#061C26",
     androidPackage: "com.amazon.amazonvideo.livingroom",
+    allowedHosts: ["primevideo.com", "amazon.in", "amazon.com"],
     aliases: ["amazon prime video", "prime video", "amazon prime", "prime"],
     searchUrl: (q) => `https://www.primevideo.com/search/ref=atv_nb_sr?phrase=${enc(q)}`,
   },
@@ -93,6 +99,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#2684FF",
     brandBg: "#0A1A30",
     androidPackage: "in.startv.hotstar",
+    allowedHosts: ["hotstar.com", "jiocinema.com"],
     aliases: ["jiohotstar", "hotstar", "disney+ hotstar", "disney hotstar", "jiocinema"],
     searchUrl: (q) => `https://www.hotstar.com/in/explore?search_query=${enc(q)}`,
   },
@@ -103,6 +110,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#FF6B00",
     brandBg: "#291405",
     androidPackage: "ahaflix.tv",
+    allowedHosts: ["aha.video"],
     aliases: ["aha", "aha video", "aha telugu"],
     searchUrl: (q) => `https://www.aha.video/search?q=${enc(q)}`,
   },
@@ -113,6 +121,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#A855F7",
     brandBg: "#1F1130",
     androidPackage: "com.graymatrix.did",
+    allowedHosts: ["zee5.com"],
     aliases: ["zee5", "zee 5"],
     searchUrl: (q) => `https://www.zee5.com/search?q=${enc(q)}`,
   },
@@ -123,6 +132,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#38BDF8",
     brandBg: "#0A202E",
     androidPackage: "com.sonyliv",
+    allowedHosts: ["sonyliv.com"],
     aliases: ["sonyliv", "sony liv"],
     searchUrl: (q) => `https://www.sonyliv.com/search?q=${enc(q)}`,
   },
@@ -133,6 +143,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#F5A623",
     brandBg: "#291C07",
     androidPackage: "com.suntv.sunnxt",
+    allowedHosts: ["sunnxt.com"],
     aliases: ["sun nxt", "sunnxt"],
     searchUrl: (q) => `https://www.sunnxt.com/search?q=${enc(q)}`,
   },
@@ -143,6 +154,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#F0EBE1",
     brandBg: "#1E1D1B",
     androidPackage: "com.apple.atve.androidtv.appletv",
+    allowedHosts: ["tv.apple.com", "apple.com"],
     aliases: ["apple tv", "apple tv+", "appletv"],
     searchUrl: (q) => `https://tv.apple.com/in/search?term=${enc(q)}`,
   },
@@ -153,6 +165,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#E8B923",
     brandBg: "#241D07",
     androidPackage: "com.lionsgateplay.videoapp",
+    allowedHosts: ["lionsgateplay.com"],
     aliases: ["lionsgate play", "lionsgate"],
     searchUrl: (q) => `https://lionsgateplay.com/en/search?q=${enc(q)}`,
   },
@@ -163,6 +176,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#3B82F6",
     brandBg: "#0A1733",
     androidPackage: "com.mubi",
+    allowedHosts: ["mubi.com"],
     aliases: ["mubi"],
     searchUrl: (q) => `https://mubi.com/en/search?query=${enc(q)}`,
   },
@@ -173,6 +187,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#EE2737",
     brandBg: "#26090D",
     androidPackage: "com.vodafone.vodafoneplay",
+    allowedHosts: ["myvi.in", "moviesandtv.myvi.in"],
     aliases: ["vi movies & tv", "vi movies", "vi"],
     searchUrl: (q) => `https://moviesandtv.myvi.in/search?q=${enc(q)}`,
   },
@@ -183,8 +198,42 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#EF4444",
     brandBg: "#260B0B",
     androidPackage: "com.etvwin.mobile",
+    allowedHosts: ["etvwin.com"],
     aliases: ["etv win", "etvwin"],
     searchUrl: (q) => `https://www.etvwin.com/search?q=${enc(q)}`,
+  },
+  manoramamax: {
+    key: "manoramamax",
+    displayName: "ManoramaMAX",
+    shortLabel: "ManoramaMAX",
+    brandColor: "#F97316",
+    brandBg: "#2A1506",
+    androidPackage: "com.mmtv.manoramamax",
+    allowedHosts: ["manoramamax.com"],
+    aliases: ["manoramamax", "manorama max"],
+    searchUrl: (q) => `https://www.manoramamax.com/search?q=${enc(q)}`,
+  },
+  mxplayer: {
+    key: "mxplayer",
+    displayName: "MX Player",
+    shortLabel: "MX Player",
+    brandColor: "#2563EB",
+    brandBg: "#091836",
+    androidPackage: "com.mxtech.videoplayer.ad",
+    allowedHosts: ["mxplayer.in"],
+    aliases: ["mx player", "mxplayer", "amazon mx player"],
+    searchUrl: (q) => `https://www.mxplayer.in/search?q=${enc(q)}`,
+  },
+  googleplay: {
+    key: "googleplay",
+    displayName: "Google Play Movies",
+    shortLabel: "Google Play",
+    brandColor: "#22C55E",
+    brandBg: "#082414",
+    androidPackage: "com.google.android.videos",
+    allowedHosts: ["play.google.com"],
+    aliases: ["google play", "google play movies", "google tv"],
+    searchUrl: (q) => `https://play.google.com/store/search?q=${enc(q)}&c=movies`,
   },
   youtube: {
     key: "youtube",
@@ -193,6 +242,7 @@ export const OTT_PLATFORMS: Record<Exclude<OttPlatformKey, "other">, OttPlatform
     brandColor: "#FF2E2E",
     brandBg: "#290808",
     androidPackage: "com.google.android.youtube.tv",
+    allowedHosts: ["youtube.com", "youtu.be"],
     aliases: ["youtube", "youtube movies", "trailer"],
     searchUrl: (q) => `https://www.youtube.com/results?search_query=${enc(q)}`,
   },
@@ -227,6 +277,9 @@ export function normalizeOttKey(name: string | undefined | null): OttPlatformKey
   if (!cleaned) return "other";
   const exact = ALIAS_INDEX.get(cleaned);
   if (exact) return exact;
+  if (cleaned.includes("mx player") || cleaned.includes("mxplayer")) return "mxplayer";
+  if (cleaned.includes("manorama")) return "manoramamax";
+  if (cleaned.includes("google play") || cleaned.includes("google tv")) return "googleplay";
   if (cleaned.includes("prime") || /\bamazon\b/.test(cleaned)) return "prime";
   if (cleaned.includes("netflix")) return "netflix";
   if (cleaned.includes("hotstar") || cleaned.includes("jiocinema")) return "jiohotstar";
@@ -377,6 +430,25 @@ export function resolveExternalFallbackAction(opts: {
   };
 }
 
+/**
+ * Verifies that a redirect URL belongs to the official domain of the target OTT platform.
+ * Prevents stale aggregator/TMDB/cross-platform URLs from misdirecting users.
+ */
+export function isUrlForOttPlatform(url: string | undefined | null, key: OttPlatformKey): boolean {
+  if (!isSafeHttpsUrl(url)) return false;
+  if (key === "other") return true;
+  const meta = OTT_PLATFORMS[key];
+  if (!meta) return false;
+  try {
+    const host = new URL(url.trim()).hostname.toLowerCase();
+    return meta.allowedHosts.some(
+      (allowed) => host === allowed || host.endsWith(`.${allowed}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
   const seen = new Set<string>();
   const resolved: ResolvedOttAction[] = [];
@@ -389,11 +461,17 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
 
     const meta = key !== "other" ? OTT_PLATFORMS[key] : null;
     const rawUrl = raw.launch_url?.trim();
-    const safeUrl = isSafeHttpsUrl(rawUrl)
+    const urlMatchesPlatform = isUrlForOttPlatform(rawUrl, key);
+    const safeUrl = urlMatchesPlatform && rawUrl
       ? rawUrl
       : buildFallbackOttUrl(raw.platform, movie.title, movie.year);
 
-    const safeTvUrl = isSafeTvDeepLink(raw.tv_url) ? raw.tv_url.trim() : safeUrl;
+    const rawTvUrl = raw.tv_url?.trim();
+    const safeTvUrl =
+      isSafeTvDeepLink(rawTvUrl) &&
+      (!rawTvUrl?.startsWith("https://") || isUrlForOttPlatform(rawTvUrl, key))
+        ? rawTvUrl
+        : safeUrl;
 
     resolved.push({
       key,
@@ -402,7 +480,7 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
       package: raw.package || meta?.androidPackage,
       tv_url: safeTvUrl,
       launch_url: safeUrl,
-      is_direct: Boolean(raw.is_direct && isSafeHttpsUrl(rawUrl)),
+      is_direct: Boolean(raw.is_direct && urlMatchesPlatform),
       access: raw.access,
       brandColor: meta?.brandColor || "#e66c49",
     });
@@ -416,4 +494,37 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
   }
 
   return resolved;
+}
+
+/**
+ * Picks the exact best OTT redirect action for a movie:
+ * 1. User's preferredPlatform if the movie actually streams on it
+ * 2. First verified direct Indian OTT link (non-YouTube)
+ * 3. First available Indian OTT platform (non-YouTube)
+ * 4. Any remaining available platform (e.g. YouTube)
+ */
+export function pickPrimaryOttAction(
+  movie: Movie,
+  preferredPlatform?: string | null
+): ResolvedOttAction | null {
+  const actions = resolveMovieOttActions(movie);
+  if (actions.length === 0) return null;
+
+  if (preferredPlatform && preferredPlatform !== "ALL") {
+    const prefKey = normalizeOttKey(preferredPlatform);
+    const exactPref = actions.find(
+      (a) =>
+        a.platform.toLowerCase() === preferredPlatform.trim().toLowerCase() ||
+        (prefKey !== "other" && a.key === prefKey)
+    );
+    if (exactPref) return exactPref;
+  }
+
+  const directNonYt = actions.find((a) => a.is_direct && a.key !== "youtube");
+  if (directNonYt) return directNonYt;
+
+  const nonYt = actions.find((a) => a.key !== "youtube");
+  if (nonYt) return nonYt;
+
+  return actions[0] ?? null;
 }

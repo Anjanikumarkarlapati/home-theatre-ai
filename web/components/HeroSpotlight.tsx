@@ -5,8 +5,7 @@ import { OttLogo } from "@/components/OttLogo";
 import { formatDubbedLabel, resolveMovieArtwork } from "@/lib/artworkSegregation";
 import {
   getOttActionLabel,
-  normalizeOttKey,
-  resolveMovieOttActions,
+  pickPrimaryOttAction,
   resolveTrailerUrl,
 } from "@/lib/ottPlatforms";
 import {
@@ -108,15 +107,8 @@ export function HeroSpotlight({
 
   const activeMovie = pool[resolvedIndex];
   const ott = assessIndianOttAvailability(activeMovie, preferredPlatform);
-  const actions = resolveMovieOttActions(activeMovie);
   const primaryAction = ott.availableInIndia
-    ? actions.find(
-        (a) =>
-          a.platform === ott.primaryPlatform ||
-          (ott.primaryPlatform && normalizeOttKey(a.platform) === normalizeOttKey(ott.primaryPlatform))
-      ) ||
-      actions[0] ||
-      null
+    ? pickPrimaryOttAction(activeMovie, ott.primaryPlatform || preferredPlatform)
     : null;
   const trailerUrl = resolveTrailerUrl(activeMovie);
   const playLabel = primaryAction ? getOttActionLabel(primaryAction) : "Watch Trailer";
@@ -173,11 +165,11 @@ export function HeroSpotlight({
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/28 to-transparent" />
 
         <div
-          className="ht-hero-content relative z-10 flex max-w-2xl flex-col justify-end p-6 sm:p-9 lg:p-12"
+          className="ht-hero-content relative z-10 flex max-w-2xl flex-col justify-end p-4 sm:p-7 lg:p-9"
           style={{ minHeight: "var(--hero-min-height)" }}
         >
           {/* Clean unboxed Apple TV editorial metadata line */}
-          <div className="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-[#B3B3B3]">
+          <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#B3B3B3]">
             <span className="font-semibold text-[#E50914]">Featured</span>
             {metaParts.map((part) => (
               <React.Fragment key={part}>
@@ -209,20 +201,20 @@ export function HeroSpotlight({
           </h1>
 
           <p
-            className="mt-3 line-clamp-2 max-w-[58ch] leading-relaxed text-[#E5E5E5]/90"
+            className="mt-2 line-clamp-2 max-w-[58ch] leading-relaxed text-[#E5E5E5]/90"
             style={{ fontSize: "var(--type-body)" }}
           >
             {activeMovie.why || activeMovie.overview}
           </p>
 
           {!ott.availableInIndia && (
-            <p className="mt-2.5 text-xs font-medium text-[#F5C518]" data-ott-unavailable="true">
+            <p className="mt-2 text-xs font-medium text-[#F5C518]" data-ott-unavailable="true">
               {INDIAN_OTT_UNAVAILABLE_MSG}
             </p>
           )}
 
           {/* Strictly 2 Hero CTAs inside #ht-hero */}
-          <div data-rail-id="hero-actions" className="mt-6 flex flex-wrap items-center gap-3.5">
+          <div data-rail-id="hero-actions" className="mt-4 flex flex-wrap items-center gap-2.5 sm:mt-5 sm:gap-3">
             <button
               type="button"
               id="ht-hero-play-btn"
@@ -239,7 +231,7 @@ export function HeroSpotlight({
                   onOttLaunch?.(activeMovie, primaryAction.platform);
                 }
               }}
-              className="ht-magnetic inline-flex min-h-[48px] items-center gap-2.5 whitespace-nowrap rounded-[12px] bg-[#E50914] px-7 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(229,9,20,0.32)] transition-colors hover:bg-[#F40612] active:scale-[0.97]"
+              className="ht-magnetic inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-[12px] bg-[#E50914] px-5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(229,9,20,0.32)] transition-colors hover:bg-[#F40612] active:scale-[0.97] sm:min-h-[46px] sm:px-6 sm:text-[15px]"
             >
               <OttLogo platform={playPlatform} size={18} />
               <span>{playLabel}</span>
@@ -250,7 +242,7 @@ export function HeroSpotlight({
               data-rail-item="true"
               {...detailsMag}
               onClick={() => onOpenDetails(activeMovie)}
-              className="ht-glass-elevated ht-magnetic inline-flex min-h-[48px] items-center justify-center whitespace-nowrap rounded-[12px] border border-white/18 px-7 text-[15px] font-semibold text-white transition-colors hover:bg-[#2d2d2d]/90 active:scale-[0.97]"
+              className="ht-glass-elevated ht-magnetic inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-[12px] border border-white/18 px-5 text-sm font-semibold text-white transition-colors hover:bg-[#2d2d2d]/90 active:scale-[0.97] sm:min-h-[46px] sm:px-6 sm:text-[15px]"
             >
               Details
             </button>

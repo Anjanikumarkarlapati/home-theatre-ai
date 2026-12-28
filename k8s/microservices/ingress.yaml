@@ -9,6 +9,7 @@ metadata:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
     nginx.ingress.kubernetes.io/load-balance: "ewma"
     nginx.ingress.kubernetes.io/upstream-keepalive-connections: "64"
     nginx.ingress.kubernetes.io/upstream-keepalive-requests: "1000"
@@ -39,6 +40,14 @@ spec:
     - host: cineq.example.com
       http:
         paths:
+          # Profile-scoped Recommendations, Retrain, Metrics & Concierge -> RecSys Microservice
+          - path: /api/v1/profiles/[^/]+/(recommendations|retrain|metrics|concierge)(/|$)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: cineq-recsys
+                port:
+                  name: http
           # Auth, Profile, Events & Impressions Microservice
           - path: /api/v1/auth
             pathType: Prefix

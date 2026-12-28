@@ -73,11 +73,11 @@
   --touch-min-target: 44px;
   --pointer-min-target: 32px;
   --tv-min-target: 48px;
-  --tv-safe-x: 16px;
-  --tv-safe-y: 12px;
-  --hero-min-height: 300px;
-  --poster-card-w: 152px;
-  --still-card-w: 248px;
+  --tv-safe-x: clamp(12px, 3.5vw, 16px);
+  --tv-safe-y: 10px;
+  --hero-min-height: clamp(224px, 38dvh, 296px);
+  --poster-card-w: clamp(128px, 37vw, 152px);
+  --still-card-w: clamp(212px, 66vw, 248px);
 
   /* Apple SwiftUI spring & deceleration motion tokens (compositor-only) */
   --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
@@ -90,50 +90,81 @@
 
   /* Optical typography scale across Phone -> Tablet -> Laptop -> Smart TV */
   --text-scale-factor: 1;
-  --type-hero: clamp(1.75rem, 3.8vw, 3rem);
-  --type-section: clamp(1.125rem, 1.8vw, 1.5rem);
+  --type-hero: clamp(1.5rem, 3.2vw, 2.75rem);
+  --type-section: clamp(1.0625rem, 1.6vw, 1.45rem);
   --type-body: 0.9375rem;
   --type-caption: 0.8125rem;
 }
 
+/* Compact phones (320px - 375px width) */
+@media (max-width: 375px) {
+  :root {
+    --tv-safe-x: 12px;
+    --hero-min-height: clamp(210px, 36dvh, 260px);
+    --poster-card-w: 124px;
+    --still-card-w: 204px;
+  }
+}
+
 @media (min-width: 768px) {
   :root {
-    --tv-safe-x: 28px;
-    --tv-safe-y: 20px;
-    --hero-min-height: 360px;
-    --poster-card-w: 174px;
-    --still-card-w: 280px;
-    --type-body: 1rem;
+    --tv-safe-x: 24px;
+    --tv-safe-y: 16px;
+    --hero-min-height: clamp(268px, 42dvh, 348px);
+    --poster-card-w: 164px;
+    --still-card-w: 268px;
+    --type-body: 0.96875rem;
   }
 }
 
 @media (min-width: 1024px) and (max-width: 1279px) {
   :root {
-    --tv-safe-x: max(36px, 3.2vw);
-    --tv-safe-y: 24px;
-    --hero-min-height: 392px;
-    --poster-card-w: 184px;
-    --still-card-w: 296px;
+    --tv-safe-x: max(28px, 2.8vw);
+    --tv-safe-y: 18px;
+    --hero-min-height: clamp(280px, 44dvh, 376px);
+    --poster-card-w: 174px;
+    --still-card-w: 284px;
   }
 }
 
 @media (min-width: 1280px) {
   :root {
-    --tv-safe-x: 48px;
-    --tv-safe-y: 24px;
-    --hero-min-height: 440px;
-    --poster-card-w: 194px;
-    --still-card-w: 316px;
+    --tv-safe-x: clamp(32px, 3vw, 48px);
+    --tv-safe-y: 20px;
+    --hero-min-height: clamp(296px, 45dvh, 420px);
+    --poster-card-w: 184px;
+    --still-card-w: 304px;
   }
 }
 
-@media (min-width: 1920px) {
+/* Laptop short-height viewports (e.g. 1366x768, 1280x720, 1536x864 or 125%-150% OS scaling) */
+@media (min-width: 768px) and (max-height: 800px) {
+  :root {
+    --tv-safe-x: clamp(20px, 2.8vw, 36px);
+    --tv-safe-y: 12px;
+    --hero-min-height: clamp(244px, 41dvh, 328px);
+    --poster-card-w: 162px;
+    --still-card-w: 264px;
+    --type-hero: clamp(1.45rem, 2.6vw, 2.2rem);
+  }
+}
+
+@media (min-width: 768px) and (max-height: 660px) {
+  :root {
+    --tv-safe-y: 10px;
+    --hero-min-height: clamp(216px, 39dvh, 280px);
+    --poster-card-w: 150px;
+    --still-card-w: 244px;
+  }
+}
+
+@media (min-width: 1920px) and (min-height: 900px) {
   :root {
     --tv-safe-x: 64px;
-    --tv-safe-y: 40px;
-    --hero-min-height: 500px;
-    --poster-card-w: 208px;
-    --still-card-w: 344px;
+    --tv-safe-y: 36px;
+    --hero-min-height: clamp(420px, 48dvh, 500px);
+    --poster-card-w: 204px;
+    --still-card-w: 336px;
     --type-body: 1.0625rem;
   }
 }
@@ -149,7 +180,7 @@
 /* 4:3 tablets and square-ish foldables */
 @media (max-aspect-ratio: 4/3) and (min-width: 768px) {
   :root {
-    --hero-min-height: 324px;
+    --hero-min-height: clamp(260px, 38dvh, 324px);
   }
 }
 
@@ -292,6 +323,8 @@ html,
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+  min-height: 100dvh;
+  width: 100%;
   overflow-x: clip;
   max-width: 100vw;
   -webkit-font-smoothing: antialiased;

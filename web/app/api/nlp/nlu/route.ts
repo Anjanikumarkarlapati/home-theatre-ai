@@ -6,6 +6,7 @@ import {
   type ConversationTurn,
   type NluConstraints,
 } from "@/lib/nlpTypes";
+import { buildLocalNluConstraints } from "@/lib/smartSearch";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
@@ -60,6 +61,11 @@ const NLU_RESPONSE_SCHEMA = {
           "zee5",
           "sunnxt",
           "appletv",
+          "etvwin",
+          "lionsgate",
+          "mubi",
+          "manoramamax",
+          "mxplayer",
           "youtube",
         ],
       },
@@ -79,7 +85,7 @@ const NLU_RESPONSE_SCHEMA = {
       type: "array",
       items: { type: "string" },
       description:
-        "Plot tropes or story styles requested (use canonical keys when applicable: twist, whodunit, heist, courtroom, time_loop, mind_bending, feel_good, girls_night, cozy, slow_burn, revenge, survival).",
+        "Plot tropes or story styles requested (use canonical keys when applicable: twist, whodunit, heist, courtroom, time_loop, mind_bending, feel_good, girls_night, cozy, slow_burn, revenge, survival, inspirational_comeback, family_parents, new_ott_drops).",
     },
     plotExceptions: {
       type: "array",
@@ -142,10 +148,11 @@ const NLU_RESPONSE_SCHEMA = {
 
 const NLU_SYSTEM_INSTRUCTION =
   "You are a fast, exact plot-aware Natural Language Understanding (NLU) parser for Home Theatre AI, an Indian OTT movie discovery platform covering Telugu (te, including Malayalam/Tamil Telugu dubs), Hindi (hi), and English (en) cinema.\n" +
-  "Parse the user's movie search or voice command into strict JSON:\n" +
-  "- Extract languages (te/hi/en), Indian OTT platforms (netflix, prime, jiohotstar, aha, sonyliv, zee5, sunnxt, appletv, youtube), genres, moods, runtime cap (e.g. 'under 2 hours' -> 120, 'short movie' -> 115, 'under 90 mins' -> 90), release year range (e.g. 'recent'/'latest' -> minYear 2023, '2000s' -> minYear 2000 & maxYear 2009), reference titles ('like RRR', 'similar to Drishyam'), and actors/directors.\n" +
-  "- Correct Indian cinema typos & nicknames: 'drishiyam'->'Drishyam', 'manjumel'->'Manjummel Boys', 'premaluu'->'Premalu', 'bahubali'->'Baahubali', 'fafa'->'Fahadh Faasil', 'rajamoli'/'ssr'->'S. S. Rajamouli', 'prabas'->'Prabhas', 'trivikram'->'Trivikram Srinivas'.\n" +
-  "- Extract plotTropes (twist, whodunit, heist, courtroom, time_loop, mind_bending, feel_good, girls_night, cozy, slow_burn, revenge, survival) and plotExceptions (no_dark_trauma, no_horror, no_sad_ending, no_gore, no_slapstick, no_crime). Examples:\n" +
+  "Parse the user's movie search, social media caption/clue, or voice command into strict JSON:\n" +
+  "- Extract languages (te/hi/en), Indian OTT platforms (netflix, prime, jiohotstar, aha, sonyliv, zee5, sunnxt, appletv, etvwin, lionsgate, mubi, manoramamax, mxplayer, youtube), genres, moods, runtime cap (e.g. 'under 2 hours' -> 120, 'short movie' -> 115, 'under 90 mins' -> 90), release year range (e.g. 'recent'/'latest' -> minYear 2023, '2000s' -> minYear 2000 & maxYear 2009), reference titles ('like RRR', 'similar to Drishyam'), and actors/directors.\n" +
+  "- For social captions/clues (Instagram Reels, YouTube Shorts, X, Threads, TikTok, Facebook), strip social noise (#reels, #shorts, #viral, #trending, @handles, URLs, 'movie name?', 'which movie is this') and extract the exact canonical movie title into cleanedQuery & referenceTitles plus any actor/director into people.\n" +
+  "- Correct Indian cinema typos & nicknames: 'drishiyam'->'Drishyam', 'manjumel'->'Manjummel Boys', 'premaluu'->'Premalu', 'bahubali'->'Baahubali', 'kalki'->'Kalki 2898 AD', 'fafa'->'Fahadh Faasil', 'rajamoli'/'ssr'->'S. S. Rajamouli', 'prabas'->'Prabhas', 'trivikram'->'Trivikram Srinivas'.\n" +
+  "- Extract plotTropes (twist, whodunit, heist, courtroom, time_loop, mind_bending, feel_good, girls_night, cozy, slow_burn, revenge, survival, inspirational_comeback, family_parents, new_ott_drops) and plotExceptions (no_dark_trauma, no_horror, no_sad_ending, no_gore, no_slapstick, no_crime). Examples:\n" +
   "  * 'comedy without dark trauma or tragedy' -> genres:['comedy'], plotExceptions:['no_dark_trauma','no_sad_ending']\n" +
   "  * 'thriller with twist ending no gore' -> genres:['thriller'], plotTropes:['twist'], plotExceptions:['no_gore']\n" +
   "  * 'girls night out movie' -> plotTropes:['girls_night','feel_good'], plotExceptions:['no_horror','no_gore','no_crime']\n" +
@@ -250,10 +257,28 @@ export async function POST(request: NextRequest) {
       parsedRaw = null;
     }
 
-    const nlu: NluConstraints = sanitizeNluConstraints(parsedRaw, query);
-    if (nlu.maxRuntimeMin === 0) nlu.maxRuntimeMin = null;
-    if (nlu.minYear === 0) nlu.minYear = null;
-    if (nlu.maxYear === 0) nlu.maxYear = null;
+    const nluRaw: NluConstraints = sanitizeNluConstraints(parsedRaw, query);
+    if (nluRaw.maxRuntimeMin === 0) nluRaw.maxRuntimeMin = null;
+    if (nluRaw.minYear === 0) nluRaw.minYear = null;
+    if (nluRaw.maxYear === 0) nluRaw.maxYear = null;
+
+    // Backfill deterministic local NLU signals (Indian OTT aliases, tropes, runtime caps, people)
+    const localFloor = buildLocalNluConstraints(query);
+    const nlu: NluConstraints = {
+      ...nluRaw,
+      languages: Array.from(new Set([...nluRaw.languages, ...localFloor.languages])).slice(0, 3),
+      ottPlatforms: Array.from(new Set([...nluRaw.ottPlatforms, ...localFloor.ottPlatforms])).slice(0, 4),
+      genres: Array.from(new Set([...nluRaw.genres, ...localFloor.genres])).slice(0, 4),
+      moods: Array.from(new Set([...nluRaw.moods, ...localFloor.moods])).slice(0, 4),
+      plotTropes: Array.from(new Set([...(nluRaw.plotTropes || []), ...(localFloor.plotTropes || [])])).slice(0, 5),
+      plotExceptions: Array.from(
+        new Set([...(nluRaw.plotExceptions || []), ...(localFloor.plotExceptions || [])])
+      ).slice(0, 5),
+      people: Array.from(new Set([...nluRaw.people, ...localFloor.people])).slice(0, 4),
+      maxRuntimeMin: nluRaw.maxRuntimeMin ?? localFloor.maxRuntimeMin,
+      minYear: nluRaw.minYear ?? localFloor.minYear,
+      maxYear: nluRaw.maxYear ?? localFloor.maxYear,
+    };
 
     const mergedConstraints = mergeNluConstraints(previousConstraints, nlu);
     void distributedPutJson(cacheKey, { nlu, mergedConstraints, model: GEMINI_TEXT_MODEL }, 300_000);

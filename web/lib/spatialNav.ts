@@ -234,7 +234,7 @@ export function findHorizontalRailSibling(
 ): HTMLElement | null {
   const railEl = active.closest<HTMLElement>("[data-rail-id]");
   if (!railEl) return null;
-  const items = Array.from(railEl.querySelectorAll<HTMLElement>("[data-rail-item='true'], [data-movie-id]"));
+  const items = Array.from(railEl.querySelectorAll<HTMLElement>("[data-rail-item], [data-movie-id]"));
   const idx = items.indexOf(active);
   if (idx === -1) return null;
   const nextIdx = direction === "right" ? idx + 1 : idx - 1;

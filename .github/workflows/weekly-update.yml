@@ -135,6 +135,7 @@ jobs:
             python -m pip install --quiet 'psycopg[binary]>=3.2'
           fi
           python tools/daily_taste_picks.py
+          python tools/mirofish_persona_loop.py --rounds 3
           python - <<'PY'
           import datetime, json, pathlib
 
@@ -385,11 +386,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main
-          git add index.html web/public/data/*.json data/ott_seen_dates.json
+          git add index.html web/public/data/*.json data/ott_seen_dates.json shared/mirofish_persona_report.json
           if git diff --cached --quiet; then
-            echo "No changes to index.html, web/public/data/*.json, or data/ott_seen_dates.json"
+            echo "No changes to index.html, web/public/data/*.json, data/ott_seen_dates.json, or shared/mirofish_persona_report.json"
           else
-            git commit -m "chore: update Telugu OTT moods, monthly releases & social pulse"
+            git commit -m "chore: daily OTT new-this-week update, recommendations refresh & persona report"
             git push
           fi
 

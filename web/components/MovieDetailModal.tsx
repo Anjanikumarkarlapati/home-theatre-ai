@@ -6,7 +6,7 @@ import {
   formatAccessType,
   getOttActionLabel,
   isSafeHttpsUrl,
-  normalizeOttKey,
+  pickPrimaryOttAction,
   resolveExternalFallbackAction,
   resolveMovieOttActions,
   resolveTrailerUrl,
@@ -157,13 +157,7 @@ export function MovieDetailModal({
   const ott = assessIndianOttAvailability(movie, preferredPlatform);
   const allOttActions = ott.availableInIndia ? resolveMovieOttActions(movie) : [];
   const primaryAction = ott.availableInIndia
-    ? allOttActions.find(
-        (a) =>
-          a.platform === ott.primaryPlatform ||
-          (ott.primaryPlatform && normalizeOttKey(a.platform) === normalizeOttKey(ott.primaryPlatform))
-      ) ||
-      allOttActions[0] ||
-      null
+    ? pickPrimaryOttAction(movie, ott.primaryPlatform || preferredPlatform)
     : null;
   const secondaryActions = primaryAction
     ? allOttActions.filter((a) => a.platform !== primaryAction.platform)

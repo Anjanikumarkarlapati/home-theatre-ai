@@ -83,23 +83,75 @@ function computeUnderDiscoveryScore(movie: Movie, isCuratedGem: boolean): number
 function computeTasteAffinity(movie: Movie, tasteModel?: TasteModel | null): number {
   if (!tasteModel || tasteModel.signalCount <= 0) return 0;
   let score = 0;
+
   const genres = Array.isArray(movie.genres) ? movie.genres : [];
   for (const g of genres) {
-    const w = tasteModel.genreWeights?.[g] ?? 0;
-    if (w > 0) score += Math.min(0.18, w * 0.14);
-    else if (w < 0) score += Math.max(-0.22, w * 0.16);
+    const key = String(g || "").trim().toLowerCase();
+    if (!key) continue;
+    const w = tasteModel.genreWeights?.[key] ?? 0;
+    if (w > 0) score += Math.min(0.22, w * 0.16);
+    else if (w < 0) score += Math.max(-0.26, w * 0.18);
   }
-  const director = String(movie.director || "").trim();
-  if (director && tasteModel.directorWeights?.[director]) {
-    score += Math.min(0.2, tasteModel.directorWeights[director] * 0.18);
-  }
-  const moods = Array.isArray(movie.moods) ? movie.moods : [];
-  for (const mood of moods) {
-    if (mood && tasteModel.moodWeights?.[mood]) {
-      score += Math.min(0.12, tasteModel.moodWeights[mood] * 0.12);
+
+  const rawDir = String(movie.director || "").trim();
+  if (rawDir) {
+    for (const part of rawDir.split(",")) {
+      const key = part.trim().toLowerCase();
+      if (!key) continue;
+      const w = tasteModel.directorWeights?.[key] ?? 0;
+      if (w > 0) score += Math.min(0.26, w * 0.2);
+      else if (w < 0) score += Math.max(-0.24, w * 0.18);
     }
   }
-  return Math.max(-0.35, Math.min(0.42, score));
+
+  const moods = Array.isArray(movie.moods) ? movie.moods : [];
+  for (const mood of moods) {
+    const key = String(mood || "").trim().toLowerCase();
+    if (!key) continue;
+    const w = tasteModel.moodWeights?.[key] ?? 0;
+    if (w > 0) score += Math.min(0.16, w * 0.14);
+    else if (w < 0) score += Math.max(-0.18, w * 0.15);
+  }
+
+  const rawCast = String(movie.cast || "").trim();
+  if (rawCast && tasteModel.actorWeights) {
+    let actorBoost = 0;
+    for (const part of rawCast.split(",").slice(0, 5)) {
+      const key = part.trim().toLowerCase();
+      if (!key) continue;
+      const w = tasteModel.actorWeights[key] ?? 0;
+      if (w > 0) actorBoost += Math.min(0.14, w * 0.12);
+      else if (w < 0) actorBoost += Math.max(-0.14, w * 0.12);
+    }
+    score += Math.max(-0.18, Math.min(0.22, actorBoost));
+  }
+
+  const keywords = Array.isArray(movie.keywords) ? movie.keywords : [];
+  if (keywords.length > 0 && tasteModel.keywordWeights) {
+    let kwBoost = 0;
+    for (const kw of keywords) {
+      const key = String(kw || "").trim().toLowerCase();
+      if (!key) continue;
+      const w = tasteModel.keywordWeights[key] ?? 0;
+      if (w > 0) kwBoost += Math.min(0.08, w * 0.08);
+      else if (w < 0) kwBoost += Math.max(-0.08, w * 0.08);
+    }
+    score += Math.max(-0.14, Math.min(0.16, kwBoost));
+  }
+
+  const platforms = Array.isArray(movie.platforms) ? movie.platforms : [];
+  if (platforms.length > 0 && tasteModel.platformWeights) {
+    let platBest = 0;
+    for (const plat of platforms) {
+      const key = String(plat || "").trim().toLowerCase();
+      if (!key) continue;
+      const w = tasteModel.platformWeights[key] ?? 0;
+      if (w > platBest) platBest = w;
+    }
+    if (platBest > 0) score += Math.min(0.08, platBest * 0.06);
+  }
+
+  return Math.max(-0.45, Math.min(0.55, score));
 }
 
 function matchesUnderratedLang(movie: Movie, activeLang: UnderratedLanguage): boolean {

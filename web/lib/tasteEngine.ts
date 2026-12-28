@@ -929,6 +929,8 @@ export function rankSurface(
   }
 
   if (surface === "trending_velocity") {
+    const tasteWeight =
+      model.signalCount >= 3 ? 0.38 : model.signalCount >= 1 ? 0.3 : 0.22;
     const scored: Array<{ movie: Movie; score: number }> = [];
     for (let i = 0; i < dedupedEntries.length; i++) {
       const entry = dedupedEntries[i];
@@ -955,10 +957,10 @@ export function rankSurface(
       const ottBoost = ott.availableInIndia ? 0.08 : -0.12;
 
       const s =
-        (hasLiveBuzz ? velNorm * 0.46 : 0.2) +
+        (hasLiveBuzz ? velNorm * 0.44 : 0.18) +
         badgeBoost +
-        taste * 0.22 +
-        qa.calibratedQuality * 0.24 +
+        taste * tasteWeight +
+        qa.calibratedQuality * 0.22 +
         fresh +
         ottBoost;
       scored.push({ movie: mv, score: s });
@@ -996,6 +998,16 @@ export function rankSurface(
     const anchorGenres = anchorEntry ? anchorEntry.genreSet : new Set(anchor.genres.map((g) => g.toLowerCase()));
     const anchorMoods = anchorEntry ? anchorEntry.moodSet : new Set(anchor.moods.map((m) => m.toLowerCase()));
     const anchorDir = (anchor.director || "").trim().toLowerCase();
+    const anchorActors = new Set(
+      String(anchor.cast || "")
+        .split(",")
+        .map((c) => c.trim().toLowerCase())
+        .filter((c) => c.length > 2)
+        .slice(0, 5)
+    );
+    const anchorKeywords = new Set(
+      (anchor.keywords || []).map((k) => k.trim().toLowerCase()).filter(Boolean)
+    );
     const anchorLang = (anchor.lang_code || "").toLowerCase();
     const bywPrefixHash = hashPrefix(`${dailyKey}:byw`);
 
@@ -1018,6 +1030,20 @@ export function rankSurface(
       if (anchorDir && entry.directorListLower.includes(anchorDir)) {
         sim += 0.45;
       }
+      if (anchorActors.size > 0 && entry.castListLower.length > 0) {
+        let sharedCast = 0;
+        for (let a = 0; a < entry.castListLower.length; a++) {
+          if (anchorActors.has(entry.castListLower[a])) sharedCast += 1;
+        }
+        if (sharedCast > 0) sim += Math.min(0.42, sharedCast * 0.24);
+      }
+      if (anchorKeywords.size > 0 && entry.keywordSet.size > 0) {
+        let sharedKw = 0;
+        for (const kw of entry.keywordSet) {
+          if (anchorKeywords.has(kw)) sharedKw += 1;
+        }
+        if (sharedKw > 0) sim += Math.min(0.36, sharedKw * 0.12);
+      }
       if (anchorLang && (mv.lang_code || "").toLowerCase() === anchorLang) {
         sim += 0.12;
       }
@@ -1027,9 +1053,15 @@ export function rankSurface(
       const ott = defaultPlat ? entry.ott : assessIndianOttAvailability(mv, opts.activePlatform);
       const daily = (seededJitterWithPrefix(bywPrefixHash, mv.id) - 0.5) * 0.04;
       const ottBoost = ott.availableInIndia ? 0.08 : -0.12;
+      const taste = tasteHomeScore(mv, model, dailyKey, {
+        stats,
+        preferredPlatform: opts.activePlatform,
+        entry,
+        dailyPrefixHash,
+      });
       scored.push({
         movie: mv,
-        score: Math.min(1.5, sim) * 0.6 + qa.calibratedQuality * 0.36 + ottBoost + daily,
+        score: Math.min(1.65, sim) * 0.52 + taste * 0.24 + qa.calibratedQuality * 0.28 + ottBoost + daily,
       });
     }
 
@@ -1054,3 +1086,102 @@ export function rankSurface(
 
   return [];
 }
+
+export interface RankMoviePoolOptions {
+  activePlatform?: string;
+  limit?: number;
+  /** Exclude watched/rated/watchlist items (default true). Disliked/ignored are ALWAYS excluded. */
+  excludeWatched?: boolean;
+  /** Allow unseen-empty curated rails (e.g. Classics/Upcoming) to backfill with non-disliked items. */
+  allowWatchedFallback?: boolean;
+  /** Allow unreleased upcoming OTT titles (only for Upcoming on OTT rail). */
+  allowUnreleased?: boolean;
+  /** Extra IDs to strictly suppress (e.g. profile.ignored). */
+  ignoredIds?: Set<number>;
+  /** Extra per-movie boost (e.g., freshness boost for Just Added). */
+  extraBonus?: (movie: Movie) => number;
+}
+
+/**
+ * Ranks any curated Home rail pool (Just Added, Top Picks, Classics, South Dubs, Upcoming)
+ * according to the user's Taste DNA, ratings, likes, dislikes, and Indian OTT availability.
+ * Strictly enforces year >= 2000 and zero disliked/ignored leakage.
+ */
+export function rankMoviePoolForTaste(
+  movies: Movie[],
+  model: TasteModel,
+  dailyKey: string = tasteDailyKey(),
+  opts: RankMoviePoolOptions = {}
+): Movie[] {
+  if (!movies || movies.length === 0) return [];
+  const minYear = RECSYS_CONTRACT.min_release_year;
+  const excludeWatched = opts.excludeWatched ?? true;
+  const allowWatchedFallback = opts.allowWatchedFallback ?? true;
+  const allowUnreleased = opts.allowUnreleased ?? false;
+  const ignoredIds = opts.ignoredIds;
+
+  const fastIdx = getCatalogFastIndex(movies);
+  const stats = fastIdx.qualityStats;
+  const dailyPrefixHash = hashPrefix(dailyKey);
+
+  const unseenScored: Array<{ movie: Movie; score: number }> = [];
+  const watchedFallback: Array<{ movie: Movie; score: number }> = [];
+  const seen = new Set<number>();
+
+  for (let i = 0; i < movies.length; i++) {
+    const mv = movies[i];
+    if (!mv || !Number.isFinite(mv.id) || seen.has(mv.id)) continue;
+    seen.add(mv.id);
+
+    const yr = Number(mv.year);
+    if (!Number.isFinite(yr) || yr < minYear) continue;
+    if (!allowUnreleased && !mv.is_released) continue;
+    if (model.negativeIds.has(mv.id)) continue;
+    if (ignoredIds && ignoredIds.has(mv.id)) continue;
+
+    const entry = fastIdx.entryById.get(mv.id);
+    const baseScore = tasteHomeScore(mv, model, dailyKey, {
+      stats,
+      preferredPlatform: opts.activePlatform,
+      entry,
+      dailyPrefixHash,
+    });
+    const bonus = opts.extraBonus ? opts.extraBonus(mv) : 0;
+    const total = baseScore + bonus;
+
+    if (excludeWatched && model.excludedIds.has(mv.id)) {
+      if (allowWatchedFallback) {
+        watchedFallback.push({ movie: mv, score: total - 0.15 });
+      }
+      continue;
+    }
+    unseenScored.push({ movie: mv, score: total });
+  }
+
+  const targetLimit = opts.limit ?? Math.max(unseenScored.length, watchedFallback.length);
+  const maxPerDirector = RECSYS_CONTRACT.surface_configs.home.max_per_director;
+
+  if (opts.limit && unseenScored.length >= Math.min(4, opts.limit)) {
+    return calibratedMmr(unseenScored, opts.limit, { maxPerDirector });
+  }
+
+  const primary =
+    unseenScored.length > 0
+      ? opts.limit
+        ? calibratedMmr(unseenScored, opts.limit, { maxPerDirector })
+        : [...unseenScored].sort((a, b) => b.score - a.score || a.movie.id - b.movie.id).map((s) => s.movie)
+      : [];
+
+  if (!allowWatchedFallback || watchedFallback.length === 0 || primary.length >= targetLimit) {
+    return primary;
+  }
+
+  const remaining = targetLimit - primary.length;
+  const fallback =
+    opts.limit
+      ? calibratedMmr(watchedFallback, remaining, { maxPerDirector })
+      : [...watchedFallback].sort((a, b) => b.score - a.score || a.movie.id - b.movie.id).map((s) => s.movie);
+
+  return [...primary, ...fallback].slice(0, targetLimit);
+}
+

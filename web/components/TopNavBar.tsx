@@ -127,8 +127,8 @@ export function TopNavBar({
       >
         <div
           data-rail-id="top-nav-tabs"
-          className={`mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between gap-4 ${
-            isTv ? "h-[76px]" : "h-[64px]"
+          className={`mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between gap-2 lg:gap-4 ${
+            isTv ? "h-[76px]" : "h-[56px] lg:h-[60px]"
           }`}
         >
           {/* Left Zone: Brand & optional Drawer button */}
@@ -192,7 +192,7 @@ export function TopNavBar({
                   className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-xl font-semibold tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] ${
                     isTv
                       ? "min-h-[50px] px-5 text-[18px]"
-                      : "min-h-[44px] px-4 text-[15px]"
+                      : "min-h-[40px] px-2.5 text-sm lg:min-h-[42px] lg:px-4 lg:text-[15px]"
                   } ${
                     active
                       ? "bg-white/[0.15] text-white"
@@ -273,7 +273,7 @@ export function TopNavBar({
                 </span>
               )}
               <span
-                className={`max-w-[140px] truncate whitespace-nowrap font-semibold text-white ${
+                className={`max-w-[92px] truncate whitespace-nowrap font-semibold text-white lg:max-w-[140px] ${
                   isTv ? "text-base" : "text-sm"
                 }`}
               >

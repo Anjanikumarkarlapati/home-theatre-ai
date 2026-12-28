@@ -92,6 +92,7 @@ export function launchOttDeepLink(
 export type NormalizedKeyAction =
   | { type: "confirm" }
   | { type: "back" }
+  | { type: "voice" }
   | { type: "up" | "down" | "left" | "right" }
   | { type: "shortcut"; digit: number }
   | { type: "none" };
@@ -102,6 +103,9 @@ export function normalizeTvKey(key: string, keyCode?: number): NormalizedKeyActi
   }
   if (key === "Escape" || key === "Back" || key === "GoBack" || (keyCode !== undefined && TV_BACK_KEYCODES.has(keyCode))) {
     return { type: "back" };
+  }
+  if (key === "BrowserSearch" || key === "Search" || key === "MediaSearch" || keyCode === 84) {
+    return { type: "voice" };
   }
   if (key === "ArrowUp" || keyCode === 38) return { type: "up" };
   if (key === "ArrowDown" || keyCode === 40) return { type: "down" };

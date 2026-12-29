@@ -39,7 +39,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: catalog-sync
-              image: anjanikumar007/home-theatre-ai-catalog-sync:0aa7e9a
+              image: anjanikumar007/home-theatre-ai-catalog-sync:814c547
               imagePullPolicy: IfNotPresent
               command:
                 - sh

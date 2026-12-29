@@ -39,7 +39,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: visual-still-sync
-              image: anjanikumar007/home-theatre-ai-backend:0aa7e9a
+              image: anjanikumar007/home-theatre-ai-backend:814c547
               imagePullPolicy: IfNotPresent
               command:
                 - sh

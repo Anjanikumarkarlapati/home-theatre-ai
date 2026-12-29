@@ -296,7 +296,11 @@ class PersonalRecSysPipeline:
         linucb_score = (
             cached_linucb
             if cached_linucb is not None
-            else self.linucb.fit_and_score(item_matrix, state, id_to_idx)
+            else (
+                self.linucb.fit_and_score(item_matrix, state, id_to_idx)
+                if train_models
+                else neutral
+            )
         )
 
         signals = {

@@ -12,7 +12,7 @@ data:
   HT_DISABLE_DOTENV: "1"
   UVICORN_WORKERS: "2"
   HT_TRUSTED_HOSTS: "cineq.example.com,api.cineq.example.com,cineq-backend,cineq-backend.cineq.svc.cluster.local"
-  API_ALLOWED_ORIGINS: "https://cineq.example.com"
+  HT_CORS_ORIGINS: "https://cineq.example.com"
   PYTHONUNBUFFERED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
   # Web Next.js runtime settings (non-secret)
@@ -21,4 +21,4 @@ data:
   HOSTNAME: "0.0.0.0"
   PORT: "3000"
   BACKEND_URL: "http://cineq-backend.cineq.svc.cluster.local:8000"
-  NEXT_PUBLIC_API_BASE: "https://cineq.example.com"
+  NEXT_PUBLIC_API_BASE_URL: "https://cineq.example.com"

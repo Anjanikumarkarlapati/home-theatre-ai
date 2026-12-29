@@ -14,6 +14,11 @@ on:
       - "tools/**"
       - "supabase/**"
       - "web/**"
+      - "docker/**"
+      - "docker-compose*.yml"
+      - "k8s/**"
+      - "services/**"
+      - "vercel.json"
       - "package-lock.json"
       - "remote.html"
       - "voice-config.js"
@@ -142,6 +147,26 @@ jobs:
                   print("FAIL:", line)
               sys.exit(1)
           print("OK: workflow YAML, permissions, script-injection, and ?key= checks passed")
+          PY
+
+      - name: Check Compose and K8s manifest syntax
+        run: |
+          if command -v docker >/dev/null 2>&1; then
+            docker compose -f docker-compose.yml config --quiet
+            docker compose -f docker-compose.microservices.yml config --quiet
+          fi
+          python - <<'PY'
+          import pathlib, sys, yaml
+          errors = []
+          for pattern in ("docker-compose*.yml", "k8s/**/*.yaml", "k8s/*.yaml"):
+              for p in sorted(pathlib.Path(".").glob(pattern)):
+                  docs = list(yaml.safe_load_all(p.read_text(encoding="utf-8")))
+                  if not docs:
+                      errors.append(f"{p}: empty YAML")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print("Infra YAML validation OK")
           PY
 
   web:

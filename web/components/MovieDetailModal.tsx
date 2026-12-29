@@ -375,7 +375,7 @@ export function MovieDetailModal({
                   type="button"
                   id="ht-no-ott-toggle-btn"
                   onClick={() => setNoOttToggle(true)}
-                  className="min-h-[38px] rounded-lg border border-white/15 bg-white/[0.04] px-3 text-xs font-medium text-[#D4D4D4] hover:border-white/30 hover:text-white"
+                  className="min-h-[44px] rounded-lg border border-white/15 bg-white/[0.04] px-3 text-xs font-medium text-[#D4D4D4] hover:border-white/30 hover:text-white"
                 >
                   Don&apos;t have this OTT? Show alternate link
                 </button>
@@ -386,7 +386,7 @@ export function MovieDetailModal({
                   href={externalFallback.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#60A5FA]/45 bg-[#60A5FA]/12 px-4 text-xs font-semibold text-[#BFDBFE] transition-colors hover:bg-[#60A5FA]/20"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#60A5FA]/45 bg-[#60A5FA]/12 px-4 text-xs font-semibold text-[#BFDBFE] transition-colors hover:bg-[#60A5FA]/20"
                 >
                   <span>{externalFallback.label}</span>
                   <span aria-hidden="true">↗</span>

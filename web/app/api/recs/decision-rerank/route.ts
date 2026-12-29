@@ -141,6 +141,7 @@ export async function POST(request: NextRequest) {
         latencyMs: Date.now() - startedAt,
       });
       cachedRes.headers.set("X-CineQ-LLM-Tier", "cache");
+      cachedRes.headers.set("Server-Timing", `total;dur=${Math.max(0.1, Date.now() - startedAt)}`);
       return applyCorsHeaders(request, cachedRes);
     }
 
@@ -266,6 +267,7 @@ export async function POST(request: NextRequest) {
     await distributedPutJson(cacheKey, payload, 600_000);
     const outRes = NextResponse.json(payload);
     outRes.headers.set("X-CineQ-LLM-Tier", "gemini");
+    outRes.headers.set("Server-Timing", `total;dur=${Math.max(0.1, Date.now() - startedAt)}`);
     return applyCorsHeaders(request, outRes);
   } catch (err) {
     const formatted = formatGeminiError(err);

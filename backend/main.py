@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
-import math
-from contextlib import asynccontextmanager
+import re
+import time
+import uuid
 
 import psycopg
 from fastapi import FastAPI, Request
@@ -13,93 +14,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.config import DEFAULT_CORS_ORIGINS, get_settings
-from backend.db import close_pool
+from backend.http_common import (
+    _SECURITY_ERROR_HEADERS,
+    RequestBodyLimitMiddleware,
+    _append_vary_origin,
+    _lifespan,
+    _sanitize_json,
+)
 from backend.routers import assistant, auth, catalog, events, health, nlp, profiles, recommendations, social
 
 logger = logging.getLogger("home_theatre_api")
-
-
-_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB (covers max 500-event batch at 4 KiB/event)
-
-
-class _RequestBodyTooLarge(Exception):
-    pass
-
-
-class RequestBodyLimitMiddleware:
-    """Enforce the request body limit while receiving, including chunked requests."""
-
-    def __init__(self, app, max_bytes: int = _MAX_REQUEST_BODY_BYTES):
-        self.app = app
-        self.max_bytes = max_bytes
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        received = 0
-
-        async def bounded_receive():
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > self.max_bytes:
-                    raise _RequestBodyTooLarge
-            return message
-
-        try:
-            await self.app(scope, bounded_receive, send)
-        except _RequestBodyTooLarge:
-            response = JSONResponse(
-                status_code=413,
-                content={"detail": "Request payload is too large."},
-                headers={
-                    "X-Content-Type-Options": "nosniff",
-                    "Cache-Control": "no-store",
-                    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-                },
-            )
-            await response(scope, receive, send)
-
-
-def _sanitize_json(value: object) -> object:
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
-    if isinstance(value, dict):
-        return {k: _sanitize_json(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_sanitize_json(v) for v in value]
-    if isinstance(value, Exception):
-        return str(value)
-    return value
-
-
-_SECURITY_ERROR_HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-}
-
-
-def _append_vary_origin(headers) -> None:
-    existing = headers.get("Vary")
-    if not existing:
-        headers["Vary"] = "Origin"
-        return
-    parts = [p.strip() for p in existing.split(",") if p.strip()]
-    if not any(p.lower() == "origin" for p in parts):
-        parts.append("Origin")
-        headers["Vary"] = ", ".join(parts)
-
-
-@asynccontextmanager
-async def _lifespan(_app: FastAPI):
-    try:
-        yield
-    finally:
-        close_pool()
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 def create_app() -> FastAPI:
@@ -115,6 +40,7 @@ def create_app() -> FastAPI:
         version=cfg.app_version,
         description="Netflix-style multi-profile API backed exclusively by Neon Lakebase Postgres 17.",
         debug=False,
+        redirect_slashes=False,
         docs_url="/docs" if is_dev else None,
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
@@ -138,32 +64,15 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
-        content_length = request.headers.get("content-length")
-        if content_length:
-            try:
-                parsed_length = int(content_length)
-            except ValueError:
-                return JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid Content-Length header."},
-                    headers=dict(_SECURITY_ERROR_HEADERS),
-                )
-            if parsed_length < 0:
-                return JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid Content-Length header."},
-                    headers=dict(_SECURITY_ERROR_HEADERS),
-                )
-            if parsed_length > _MAX_REQUEST_BODY_BYTES:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": "Request payload is too large."},
-                    headers=dict(_SECURITY_ERROR_HEADERS),
-                )
-
+        started = time.perf_counter()
+        raw_req_id = (request.headers.get("x-request-id") or "").strip()
+        request_id = raw_req_id if _REQUEST_ID_RE.fullmatch(raw_req_id) else uuid.uuid4().hex
         response = await call_next(request)
+        elapsed_ms = max(0.01, round((time.perf_counter() - started) * 1000.0, 2))
         path = request.url.path
         _append_vary_origin(response.headers)
+        response.headers.setdefault("X-Request-Id", request_id)
+        response.headers.setdefault("Server-Timing", f"app;dur={elapsed_ms}")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -206,8 +115,24 @@ def create_app() -> FastAPI:
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "X-TV-Poll-Secret"],
-        expose_headers=["Retry-After"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Requested-With",
+            "X-TV-Poll-Secret",
+            "X-Expected-Profile-Email",
+            "X-Expected-Local-User",
+            "X-Expected-Profile-Id",
+            "X-Request-Id",
+        ],
+        expose_headers=[
+            "Retry-After",
+            "X-CineQ-LLM-Tier",
+            "X-Request-Id",
+            "Server-Timing",
+            "X-Response-Time-Ms",
+            "X-Cache",
+        ],
         max_age=600,
     )
 

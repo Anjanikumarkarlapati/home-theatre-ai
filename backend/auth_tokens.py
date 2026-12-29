@@ -225,12 +225,22 @@ def _get_jwks_client(jwks_url: str) -> PyJWKClient:
         return client
 
 
-def _expected_neon_issuers(neon_auth_url: str) -> set[str]:
-    if not neon_auth_url:
+def _expected_neon_issuers(neon_auth_url: str, neon_auth_jwks_url: str = "") -> set[str]:
+    base = neon_auth_url.strip()
+    if not base and neon_auth_jwks_url.strip():
+        jwks = neon_auth_jwks_url.strip().rstrip("/")
+        marker = "/.well-known/jwks.json"
+        if jwks.lower().endswith(marker):
+            base = jwks[: -len(marker)]
+        else:
+            parsed_jwks = urlparse(jwks)
+            if parsed_jwks.scheme and parsed_jwks.netloc:
+                base = f"{parsed_jwks.scheme}://{parsed_jwks.netloc}"
+    if not base:
         return set()
-    parsed = urlparse(neon_auth_url)
+    parsed = urlparse(base)
     origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
-    candidates = {neon_auth_url.rstrip("/"), f"{neon_auth_url.rstrip('/')}/"}
+    candidates = {base.rstrip("/"), f"{base.rstrip('/')}/"}
     if origin:
         candidates.add(origin)
         candidates.add(f"{origin}/")
@@ -284,10 +294,20 @@ def verify_neon_auth_jwt(
     except Exception as exc:
         raise JWTAuthError("Unable to verify Neon Auth signing key.") from exc
 
-    if cfg.neon_auth_url:
+    expected_issuers = _expected_neon_issuers(cfg.neon_auth_url, cfg.neon_auth_jwks_url)
+    if expected_issuers:
         iss = str(payload.get("iss") or "").strip()
-        if not iss or iss not in _expected_neon_issuers(cfg.neon_auth_url):
+        if not iss or iss not in expected_issuers:
             raise JWTAuthError("Missing or unexpected Neon Auth token issuer.")
+    if cfg.neon_auth_audience:
+        raw_aud = payload.get("aud")
+        aud_values = (
+            [raw_aud.strip()]
+            if isinstance(raw_aud, str)
+            else [str(x).strip() for x in raw_aud] if isinstance(raw_aud, list) else []
+        )
+        if cfg.neon_auth_audience not in aud_values:
+            raise JWTAuthError("Missing or unexpected Neon Auth token audience.")
 
     sub = str(payload.get("sub") or "").strip()
     if not sub or len(sub) > 128:

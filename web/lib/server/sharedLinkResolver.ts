@@ -2220,6 +2220,23 @@ export async function expandMovieAliasWithGemini(params: {
 // Optional Server-side TMDB Lookup (When TMDB_API_KEY Exists)
 // ---------------------------------------------------------------------------
 
+function buildTmdbRequestInit(
+  apiKey: string,
+  signal: AbortSignal
+): { headers: Record<string, string>; queryKey: string | null; signal: AbortSignal; redirect: "manual"; credentials: "omit" } {
+  const isV4Token = apiKey.startsWith("eyJ") || apiKey.length > 40;
+  return {
+    credentials: "omit",
+    redirect: "manual",
+    signal,
+    headers: {
+      Accept: "application/json",
+      ...(isV4Token ? { Authorization: `Bearer ${apiKey}` } : {}),
+    },
+    queryKey: isV4Token ? null : apiKey,
+  };
+}
+
 export async function searchTmdbMovieSuggestion(
   title: string,
   year?: string,
@@ -2231,7 +2248,6 @@ export async function searchTmdbMovieSuggestion(
 
   const runSearch = async (withYear: string | null): Promise<TmdbMovieSuggestion[]> => {
     const params = new URLSearchParams({
-      api_key: apiKey,
       query: cleanedQuery,
       include_adult: "false",
     });
@@ -2244,13 +2260,18 @@ export async function searchTmdbMovieSuggestion(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
       try {
+        const reqInit = buildTmdbRequestInit(apiKey, controller.signal);
+        if (reqInit.queryKey) {
+          params.set("api_key", reqInit.queryKey);
+        }
         const res = await (fetchImpl ?? fetch)(
           `https://api.themoviedb.org/3/search/movie?${params.toString()}`,
           {
             method: "GET",
-            credentials: "omit",
-            signal: controller.signal,
-            headers: { Accept: "application/json" },
+            credentials: reqInit.credentials,
+            redirect: reqInit.redirect,
+            signal: reqInit.signal,
+            headers: reqInit.headers,
           }
         );
         if (!res.ok) {
@@ -2470,9 +2491,18 @@ export async function resolveDirectMovieUrl(
     const imdbId = m[1].toLowerCase();
     if (!apiKey) return null;
     try {
+      const reqInit = buildTmdbRequestInit(apiKey, AbortSignal.timeout(3000));
+      const qs = new URLSearchParams({ external_source: "imdb_id" });
+      if (reqInit.queryKey) qs.set("api_key", reqInit.queryKey);
       const res = await (fetchImpl ?? fetch)(
-        `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(apiKey)}&external_source=imdb_id`,
-        { method: "GET", credentials: "omit", headers: { Accept: "application/json" } }
+        `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?${qs.toString()}`,
+        {
+          method: "GET",
+          credentials: reqInit.credentials,
+          redirect: reqInit.redirect,
+          signal: reqInit.signal,
+          headers: reqInit.headers,
+        }
       );
       if (!res.ok) return null;
       const data = (await res.json()) as { movie_results?: Array<Record<string, unknown>> };
@@ -2491,9 +2521,19 @@ export async function resolveDirectMovieUrl(
     const tmdbId = m[1];
     if (!apiKey) return null;
     try {
+      const reqInit = buildTmdbRequestInit(apiKey, AbortSignal.timeout(3000));
+      const qs = new URLSearchParams();
+      if (reqInit.queryKey) qs.set("api_key", reqInit.queryKey);
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
       const res = await (fetchImpl ?? fetch)(
-        `https://api.themoviedb.org/3/movie/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(apiKey)}`,
-        { method: "GET", credentials: "omit", headers: { Accept: "application/json" } }
+        `https://api.themoviedb.org/3/movie/${encodeURIComponent(tmdbId)}${suffix}`,
+        {
+          method: "GET",
+          credentials: reqInit.credentials,
+          redirect: reqInit.redirect,
+          signal: reqInit.signal,
+          headers: reqInit.headers,
+        }
       );
       if (!res.ok) return null;
       const data = (await res.json()) as Record<string, unknown>;

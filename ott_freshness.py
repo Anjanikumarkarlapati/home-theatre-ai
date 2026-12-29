@@ -173,12 +173,14 @@ def has_verified_telugu_dub(movie: dict[str, Any]) -> bool:
         for x in list(movie.get("audio_langs") or []) + list(movie.get("audio_languages") or [])
         if x
     }
-    has_te_tag = dub_lang == "te" or "telugu_dubbed" in cats or "te" in audio_langs
-    if bool(movie.get("is_dub")) and (has_te_tag or orig in ("ml", "ta", "kn")):
+    has_te_tag = (dub_lang == "te" or "telugu_dubbed" in cats or "te" in audio_langs) and dub_lang in ("", "te")
+    if bool(movie.get("is_dub")) and dub_lang in ("", "te") and (has_te_tag or orig in ("ml", "ta", "kn")):
         return True
     if bool(movie.get("is_dubbed")) and has_te_tag:
         return True
-    if "telugu_dubbed" in cats:
+    if "te" in audio_langs and dub_lang in ("", "te"):
+        return True
+    if "telugu_dubbed" in cats and dub_lang in ("", "te"):
         return True
     return False
 
@@ -190,7 +192,7 @@ def is_telugu_or_dub(movie: dict[str, Any]) -> bool:
     orig = str(movie.get("original_language") or movie.get("lang_code") or "").strip().lower()
     if orig == "te" and not movie.get("is_dub"):
         return True
-    if int(movie.get("telugu_conf") or 0) >= 50 and orig in ("te", ""):
+    if int(movie.get("telugu_conf") or 0) >= 50 and orig in ("te", "") and not movie.get("is_dub"):
         return True
     return has_verified_telugu_dub(movie)
 
@@ -233,7 +235,7 @@ def _has_valid_action_mapping(movie: dict[str, Any]) -> bool:
             if not url.startswith("https://"):
                 return False
         return True
-    return True
+    return False
 
 
 def build_new_this_week_ott(

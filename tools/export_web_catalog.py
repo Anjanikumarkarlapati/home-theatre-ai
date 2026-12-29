@@ -67,9 +67,68 @@ from recommender import (
 )
 from recsys_models._features import extract_static_signals, flatten_catalog_cache
 
+try:
+    from tools.daily_taste_picks import (
+        DAILY_TASTE_PICKS_LIMIT,
+        compute_active_ist_festival,
+    )
+except ImportError:
+    DAILY_TASTE_PICKS_LIMIT = 20
+
+    def compute_active_ist_festival(_today: date) -> dict[str, Any] | None:
+        return None
+
 DEFAULT_INDEX_HTML = ROOT / "index.html"
 DEFAULT_CACHE_PATH = ROOT / ".catalog_cache.json"
+DEFAULT_TMDB_ENRICH_CACHE = ROOT / "data" / "tmdb_metadata_cache.json"
 DEFAULT_OUT_DIR = ROOT / "web" / "public" / "data"
+
+
+def _apply_tmdb_enrich_cache(movies: list[dict[str, Any]], enrich_cache_path: Path = DEFAULT_TMDB_ENRICH_CACHE) -> int:
+    if not enrich_cache_path.exists():
+        return 0
+    try:
+        cache = json.loads(enrich_cache_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return 0
+    if not isinstance(cache, dict):
+        return 0
+    updated = 0
+    for mv in movies:
+        meta = cache.get(str(int(mv.get("id") or 0)))
+        if not isinstance(meta, dict) or meta.get("not_found"):
+            continue
+        changed = False
+        if not mv.get("runtime") and meta.get("runtime"):
+            mv["runtime"] = int(meta["runtime"])
+            changed = True
+        if not mv.get("keywords") and meta.get("keywords"):
+            mv["keywords"] = list(meta["keywords"])
+            changed = True
+        if not mv.get("collection_id") and meta.get("collection_id") is not None:
+            mv["collection_id"] = int(meta["collection_id"])
+            if meta.get("collection_name"):
+                mv["collection_name"] = str(meta["collection_name"])[:120]
+            changed = True
+        elif "collection_id" not in mv and "collection_id" in meta:
+            mv["collection_id"] = meta["collection_id"]
+            mv["collection_name"] = meta.get("collection_name")
+        if not mv.get("director") and meta.get("director"):
+            mv["director"] = str(meta["director"])[:120]
+            changed = True
+        if not mv.get("cast") and meta.get("cast"):
+            raw_cast = meta["cast"]
+            mv["cast"] = ", ".join(str(x).strip() for x in raw_cast if str(x).strip())[:240] if isinstance(raw_cast, list) else str(raw_cast).strip()[:240]
+            changed = True
+        if not mv.get("poster_url") and meta.get("poster_url"):
+            mv["poster_url"] = str(meta["poster_url"])
+            changed = True
+        if not mv.get("backdrop_url") and meta.get("backdrop_url"):
+            mv["backdrop_url"] = str(meta["backdrop_url"])
+            changed = True
+        if changed:
+            updated += 1
+    return updated
 
 
 def classify_ott_arrivals_and_upcoming(
@@ -77,12 +136,19 @@ def classify_ott_arrivals_and_upcoming(
     build_day: date,
 ) -> tuple[list[int], list[int]]:
     """Split OTT-verified arrivals (`Just Added`) from theater/pre-OTT titles (`Upcoming on OTT`)."""
+    from datetime import timedelta
+
+    fresh_cutoff = (build_day - timedelta(days=30)).isoformat()
     ott_live = [
         x
         for x in movies
         if x.get("is_released")
         and len(x.get("platforms") or []) > 0
-        and (x.get("is_new") or "fresh_ott" in (x.get("categories") or []) or bool(x.get("ott_first_seen_at")))
+        and (
+            x.get("is_new")
+            or "fresh_ott" in (x.get("categories") or [])
+            or (str(x.get("ott_first_seen_at") or "")[:10] >= fresh_cutoff)
+        )
     ]
     if len(ott_live) < 12:
         seen_ids = {int(x["id"]) for x in ott_live}
@@ -163,17 +229,16 @@ def build_weekend_releases(
             "te" in audio
             or str(mv.get("dub_lang") or "").strip().lower() == "te"
             or "telugu_dubbed" in (mv.get("categories") or [])
-            or bool(mv.get("is_dub"))
         )
 
     def _matches_lang(mv: dict[str, Any], scope: str) -> bool:
         lc = str(mv.get("original_language") or mv.get("lang_code") or "").strip().lower()
         if scope == "te":
             return lc == "te" or _is_te_dub(mv)
-        if lc == "ml" and _is_te_dub(mv):
-            return False
         if scope == "all":
             return True
+        if scope in ("hi", "en") and lc == "ml" and _is_te_dub(mv):
+            return False
         return lc == scope and not _is_te_dub(mv)
 
     def _rank_scope(scope: str) -> list[int]:
@@ -254,6 +319,15 @@ def _parse_score_num(raw_score: Any) -> float:
     return float(m.group(1)) if m else 0.0
 
 
+try:
+    from social_pulse import CURATED_SOCIAL_BUZZ, norm_title_key as _norm_title_key
+except ImportError:
+    CURATED_SOCIAL_BUZZ = {}
+
+    def _norm_title_key(title: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", (title or "").lower())
+
+
 def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_day: date) -> dict[str, Any]:
     out = dict(movie)
     mid = int(out["id"])
@@ -291,6 +365,44 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     if out.get("collection_name"):
         out["collection_name"] = str(out["collection_name"])[:120]
     social = dict(out.get("social")) if isinstance(out.get("social"), dict) else {}
+    raw_buzz_source = str(social.get("buzz_source") or out.get("buzz_source") or "").strip().lower()
+    real_mentions = max(0, int(social.get("real_buzz_mentions") or out.get("real_buzz_mentions") or 0))
+    title_key = _norm_title_key(str(out.get("title") or ""))
+    curated_entry = CURATED_SOCIAL_BUZZ.get(title_key) if title_key else None
+    if raw_buzz_source in ("", "none", "unavailable") and real_mentions == 0:
+        if curated_entry:
+            x_b = int(curated_entry["x"])
+            ig_b = int(curated_entry["ig"])
+            r_b = int(curated_entry["reddit"])
+            social["buzz_source"] = "curated"
+            social["x_buzz"] = x_b
+            social["ig_buzz"] = ig_b
+            social["reddit_wom"] = r_b
+            social["social_score"] = round((0.32 * x_b) + (0.34 * ig_b) + (0.34 * r_b), 1)
+            social["badge"] = str(curated_entry["badge"]).strip()
+            social["note"] = str(curated_entry["note"]).strip()
+            social["real_buzz_mentions"] = 0
+            out["buzz_source"] = "curated"
+            out["real_buzz_mentions"] = 0
+        else:
+            social["buzz_source"] = "unavailable"
+            social["x_buzz"] = None
+            social["ig_buzz"] = None
+            social["reddit_wom"] = None
+            social["social_score"] = None
+            social["real_buzz_mentions"] = 0
+            bayes_val = float(social.get("bayesian") if social.get("bayesian") is not None else bayesian_quality)
+            social["match_pct"] = int(min(96, max(60, round(bayes_val * 10.5))))
+            note_val = str(social.get("note") or "")
+            if "chatter across" in note_val.lower() or "active india ott chatter" in note_val.lower():
+                social["note"] = "Ranked by Bayesian audience rating; live social buzz unavailable."
+            out["buzz_source"] = "unavailable"
+            out["real_buzz_mentions"] = 0
+    else:
+        social["buzz_source"] = raw_buzz_source or "unavailable"
+        social["real_buzz_mentions"] = real_mentions
+        out["buzz_source"] = social["buzz_source"]
+        out["real_buzz_mentions"] = real_mentions
     if "velocity_score" in social and social["velocity_score"] is not None:
         social["velocity_score"] = round(float(social["velocity_score"]), 4)
     if "rank_delta" in social and social["rank_delta"] is not None:
@@ -300,10 +412,10 @@ def _ensure_movie_fields(movie: dict[str, Any], bayesian_quality: float, build_d
     out["social"] = social
     out["classifier"] = out.get("classifier") if isinstance(out.get("classifier"), dict) else {}
     out["entity_id"] = canonical_entity_id(out)
-    is_telugu_dub = bool(out.get("is_dub")) or bool(out.get("is_dubbed")) or "telugu_dubbed" in out["categories"]
+    is_telugu_dub = "telugu_dubbed" in out["categories"] or str(out.get("dub_lang") or "").strip().lower() == "te"
     if is_telugu_dub:
         out["is_dub"] = True
-        out["dub_lang"] = str(out.get("dub_lang") or "te").strip().lower()
+        out["dub_lang"] = "te"
     elif out.get("dub_lang"):
         out["dub_lang"] = str(out.get("dub_lang")).strip().lower()
     audio_langs = {orig_lang}
@@ -423,6 +535,7 @@ def export_web_catalog(
         _ensure_movie_fields(mv, float(qualities[idx]) if qualities is not None and idx < len(qualities) else 0.5, build_day)
         for idx, mv in enumerate(filtered)
     ]
+    _apply_tmdb_enrich_cache(enriched)
     enriched = dedupe_canonical_entities(enriched, preferred_lang="te")
 
     # Deterministic sort: newest release date first, then Bayesian quality, then ID
@@ -527,7 +640,13 @@ def export_web_catalog(
     underrated_gems = [
         int(m["id"])
         for m in sorted(
-            [x for x in enriched if "underrated_gems" in x["categories"]],
+            [
+                x
+                for x in enriched
+                if "underrated_gems" in x["categories"]
+                and len(x.get("platforms") or []) > 0
+                and bool(x.get("is_ott_available", True))
+            ],
             key=lambda x: (float(x.get("bayesian_quality") or 0.0), int(x.get("year") or 0)),
             reverse=True,
         )
@@ -561,6 +680,9 @@ def export_web_catalog(
         "build_day": build_day.isoformat(),
         "total_movies": len(enriched),
         "counts_by_lang": dict(sorted(counts_by_lang.items())),
+        "daily_picks_count": DAILY_TASTE_PICKS_LIMIT,
+        "daily_picks_seed": build_day.isoformat(),
+        "active_ist_festival": compute_active_ist_festival(build_day),
         "menu": menu,
         "new_this_week": new_this_week,
         "released_today": released_today,

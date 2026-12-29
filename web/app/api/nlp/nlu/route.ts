@@ -214,7 +214,28 @@ export async function POST(request: NextRequest) {
       : "\nActive previous search constraints: none (this is a fresh search).";
 
     const cacheKey = `cache:nlu:${createHash("sha256")
-      .update(JSON.stringify({ q: query.toLowerCase(), prev: previousConstraints?.cleanedQuery || "" }))
+      .update(
+        JSON.stringify({
+          q: query.toLowerCase(),
+          prev: previousConstraints
+            ? {
+                cleanedQuery: previousConstraints.cleanedQuery || "",
+                languages: previousConstraints.languages || [],
+                ottPlatforms: previousConstraints.ottPlatforms || [],
+                genres: previousConstraints.genres || [],
+                moods: previousConstraints.moods || [],
+                plotTropes: previousConstraints.plotTropes || [],
+                plotExceptions: previousConstraints.plotExceptions || [],
+                maxRuntimeMin: previousConstraints.maxRuntimeMin ?? null,
+                minYear: previousConstraints.minYear ?? null,
+                maxYear: previousConstraints.maxYear ?? null,
+                referenceTitles: previousConstraints.referenceTitles || [],
+                people: previousConstraints.people || [],
+              }
+            : null,
+          turns: recentTurns.map((t) => String(t.query || "").slice(0, 100)),
+        })
+      )
       .digest("hex")
       .slice(0, 24)}`;
     const cachedNlu = await distributedGetJson<{
@@ -223,11 +244,12 @@ export async function POST(request: NextRequest) {
       model: string;
     }>(cacheKey);
     if (cachedNlu?.nlu) {
+      const dur = Math.max(0.1, Date.now() - startedAt);
       return applyCorsHeaders(
         request,
         NextResponse.json(
           { ...cachedNlu, latencyMs: Date.now() - startedAt, cached: true },
-          { headers: { "X-CineQ-LLM-Tier": "cache" } }
+          { headers: { "X-CineQ-LLM-Tier": "cache", "Server-Timing": `total;dur=${dur}` } }
         )
       );
     }
@@ -283,6 +305,7 @@ export async function POST(request: NextRequest) {
     const mergedConstraints = mergeNluConstraints(previousConstraints, nlu);
     void distributedPutJson(cacheKey, { nlu, mergedConstraints, model: GEMINI_TEXT_MODEL }, 300_000);
 
+    const dur = Math.max(0.1, Date.now() - startedAt);
     return applyCorsHeaders(
       request,
       NextResponse.json(
@@ -292,7 +315,7 @@ export async function POST(request: NextRequest) {
           latencyMs: Date.now() - startedAt,
           model: GEMINI_TEXT_MODEL,
         },
-        { headers: { "X-CineQ-LLM-Tier": "gemini" } }
+        { headers: { "X-CineQ-LLM-Tier": "gemini", "Server-Timing": `total;dur=${dur}` } }
       )
     );
   } catch (err) {

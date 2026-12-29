@@ -59,7 +59,7 @@ export function OttPlatformPickerModal({
             type="button"
             aria-label="Close OTT picker"
             onClick={onClose}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-lg text-white hover:bg-white/20"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-lg text-white hover:bg-white/20"
           >
             ×
           </button>

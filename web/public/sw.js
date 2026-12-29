@@ -1,4 +1,4 @@
-/* Home Theatre AI — PWA Service Worker v2 (offline catalog SWR, Web Share Target & installability) */
+/* CineQ — PWA Service Worker v2 (offline catalog SWR, Web Share Target & installability) */
 const CACHE_NAME = "ht-pwa-shell-v2";
 const DATA_CACHE_NAME = "ht-pwa-data-v2";
 const KEEP_CACHES = new Set([CACHE_NAME, DATA_CACHE_NAME]);

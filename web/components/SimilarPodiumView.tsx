@@ -168,6 +168,8 @@ export function SimilarPodiumView({
 
   const [globalMatches, setGlobalMatches] = useState<SimilarMovieMatch[]>([]);
   const [globalLoading, setGlobalLoading] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [globalRetryTick, setGlobalRetryTick] = useState(0);
   const [globalEnabled, setGlobalEnabled] = useState(true);
   const [globalCollectionName, setGlobalCollectionName] = useState<string | null>(null);
   const [globalAnchorMeta, setGlobalAnchorMeta] = useState<GlobalAnchorMeta | null>(null);
@@ -255,7 +257,10 @@ export function SimilarPodiumView({
     }
 
     const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
     setGlobalLoading(true);
+    setGlobalError(null);
+    setGlobalMatches([]);
     setGlobalCollectionName(null);
     setGlobalAnchorMeta(null);
 
@@ -269,7 +274,12 @@ export function SimilarPodiumView({
       credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
       signal: controller.signal,
     })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!r.ok) {
+          throw new Error(`HTTP ${r.status}`);
+        }
+        return r.json();
+      })
       .then(
         (
           data: {
@@ -291,6 +301,11 @@ export function SimilarPodiumView({
           if (controller.signal.aborted || !data) return;
           if (data.globalEnabled === false) {
             setGlobalEnabled(false);
+            setGlobalMatches([]);
+            return;
+          }
+          if (data.ok === false) {
+            setGlobalError("Could not load global matches right now.");
             setGlobalMatches([]);
             return;
           }
@@ -327,16 +342,21 @@ export function SimilarPodiumView({
       .catch(() => {
         if (!controller.signal.aborted) {
           setGlobalMatches([]);
+          setGlobalError("Global matches timed out or failed to load.");
         }
       })
       .finally(() => {
+        window.clearTimeout(timeoutId);
         if (!controller.signal.aborted) {
           setGlobalLoading(false);
         }
       });
 
-    return () => controller.abort();
-  }, [anchorMovie?.id, matchMode]);
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [anchorMovie?.id, matchMode, globalRetryTick]);
 
   // Live global TMDB search inside both the Anchor Picker and Floating Circle Switcher
   useEffect(() => {
@@ -680,7 +700,7 @@ export function SimilarPodiumView({
               src={backdropSrc}
               alt=""
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover opacity-30 blur-[2px] scale-105"
+              className="ht-tv-no-blur h-full w-full object-cover opacity-30 blur-[2px] scale-105"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#0B0B0B] via-[#0B0B0B]/88 to-[#0B0B0B]/45" />
             <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B0B] via-transparent to-transparent" />
@@ -985,7 +1005,7 @@ export function SimilarPodiumView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setMatchMode(opt.key)}
-                className={`min-h-[42px] rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                className={`min-h-[44px] rounded-xl px-3.5 text-xs font-semibold transition-colors ${
                   active
                     ? "bg-white text-black"
                     : "border border-white/[0.1] bg-[#181818] text-[#CCCCCC] hover:border-white/30 hover:text-white"
@@ -1008,7 +1028,7 @@ export function SimilarPodiumView({
             <button
               type="button"
               onClick={() => setAvailabilityScope("all")}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                 availabilityScope === "all"
                   ? "bg-white/[0.16] text-white"
                   : "text-[#A3A3A3] hover:text-white"
@@ -1019,7 +1039,7 @@ export function SimilarPodiumView({
             <button
               type="button"
               onClick={() => setAvailabilityScope("india")}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                 availabilityScope === "india"
                   ? "bg-white/[0.16] text-white"
                   : "text-[#A3A3A3] hover:text-white"
@@ -1030,7 +1050,7 @@ export function SimilarPodiumView({
             <button
               type="button"
               onClick={() => setAvailabilityScope("global_only")}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                 availabilityScope === "global_only"
                   ? "bg-white/[0.16] text-white"
                   : "text-[#A3A3A3] hover:text-white"
@@ -1047,12 +1067,24 @@ export function SimilarPodiumView({
                 Loading global matches…
               </span>
             )}
+            {!globalLoading && globalError && (
+              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200">
+                <span>{globalError}</span>
+                <button
+                  type="button"
+                  onClick={() => setGlobalRetryTick((t) => t + 1)}
+                  className="min-h-[44px] rounded px-2 font-semibold text-white underline underline-offset-2 hover:text-amber-100"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
 
             <div className="inline-flex rounded-xl border border-white/[0.1] bg-[#141414] p-1">
               <button
                 type="button"
                 onClick={() => setLanguageScope("all")}
-                className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                   languageScope === "all"
                     ? "bg-white/[0.16] text-white"
                     : "text-[#A3A3A3] hover:text-white"
@@ -1063,7 +1095,7 @@ export function SimilarPodiumView({
               <button
                 type="button"
                 onClick={() => setLanguageScope("same")}
-                className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                   languageScope === "same"
                     ? "bg-white/[0.16] text-white"
                     : "text-[#A3A3A3] hover:text-white"
@@ -1134,8 +1166,27 @@ export function SimilarPodiumView({
             const isDub = isDubbedIntoTelugu(movie);
             const signalSummary =
               matchBreakdown?.signals && matchBreakdown.signals.length > 0
-                ? matchBreakdown.signals.slice(0, 3)
+                ? matchBreakdown.signals.slice(0, 4)
                 : [];
+            const anchorYr = Number(String(enrichedAnchor?.year || "").slice(0, 4));
+            const candYr = Number(String(movie.year || "").slice(0, 4));
+            const yearDelta =
+              Number.isFinite(anchorYr) && anchorYr > 0 && Number.isFinite(candYr) && candYr > 0
+                ? Math.abs(anchorYr - candYr)
+                : null;
+            const eraLabel = matchBreakdown?.sameFranchise
+              ? movie.collection_name || "Same Franchise"
+              : matchBreakdown?.sameEra
+                ? yearDelta !== null && yearDelta <= 2
+                  ? "Same Timeline"
+                  : "Same Era"
+                : null;
+            const axisChips: string[] = [];
+            if (matchBreakdown?.sharedGenres?.length) axisChips.push(`Genre: ${matchBreakdown.sharedGenres.slice(0, 2).join(", ")}`);
+            if (matchBreakdown?.sharedDirector) axisChips.push(`Dir: ${matchBreakdown.sharedDirector}`);
+            if (matchBreakdown?.sharedCast?.length) axisChips.push(`Cast: ${matchBreakdown.sharedCast.slice(0, 2).join(", ")}`);
+            if (matchBreakdown?.sharedMoods?.length) axisChips.push(`Vibe: ${matchBreakdown.sharedMoods.slice(0, 2).join(", ")}`);
+            if (matchBreakdown?.sharedKeywords?.length) axisChips.push(`Theme: ${matchBreakdown.sharedKeywords.slice(0, 2).join(", ")}`);
 
             return (
               <article
@@ -1225,11 +1276,42 @@ export function SimilarPodiumView({
                       {reason}
                     </p>
 
-                    {/* Structured Why-It-Matched Breakdown */}
-                    {signalSummary.length > 0 && (
-                      <p className="line-clamp-2 text-[11px] leading-snug text-[#F5C518]/90">
-                        {signalSummary.join(" · ")}
-                      </p>
+                    {/* Structured Why-It-Matched Breakdown (genre, cast, director, vibe, era, timeline, franchise) */}
+                    {eraLabel && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] ${
+                            matchBreakdown?.sameFranchise
+                              ? "border border-[#F5C518]/50 bg-[#F5C518]/15 text-[#F5C518]"
+                              : "bg-white/[0.08] text-[#D4D4D8]"
+                          }`}
+                        >
+                          {eraLabel}
+                        </span>
+                        {runtimeLabel && (
+                          <span className="ht-tabular rounded-md bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-[#D4D4D8]">
+                            {runtimeLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {axisChips.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {axisChips.slice(0, 4).map((chip) => (
+                          <span
+                            key={chip}
+                            className="rounded-md bg-[#F5C518]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#FDE68A]"
+                          >
+                            {chip}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      signalSummary.length > 0 && (
+                        <p className="line-clamp-2 text-[11px] leading-snug text-[#F5C518]/90">
+                          {signalSummary.join(" · ")}
+                        </p>
+                      )
                     )}
 
                     {/* Director, Cast & Genres */}
@@ -1286,7 +1368,7 @@ export function SimilarPodiumView({
                                 directOtt.launch_url
                               )
                             }
-                            className="min-h-[40px] w-full whitespace-nowrap rounded-lg bg-[#E50914] px-3 text-xs font-bold text-white transition-colors hover:bg-[#f40612] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E50914]"
+                            className="min-h-[44px] w-full whitespace-nowrap rounded-lg bg-[#E50914] px-3 text-xs font-bold text-white transition-colors hover:bg-[#f40612] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E50914]"
                           >
                             {directOtt.is_direct
                               ? `Watch on ${directOtt.shortLabel}`
@@ -1296,14 +1378,14 @@ export function SimilarPodiumView({
                         <button
                           type="button"
                           onClick={() => onOpenMovie(movie)}
-                          className="min-h-[40px] flex-1 whitespace-nowrap rounded-lg bg-white/[0.1] px-2.5 text-xs font-bold text-white transition-colors hover:bg-white/[0.18] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                          className="min-h-[44px] flex-1 whitespace-nowrap rounded-lg bg-white/[0.1] px-2.5 text-xs font-bold text-white transition-colors hover:bg-white/[0.18] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                         >
                           Details
                         </button>
                         <button
                           type="button"
                           onClick={() => onSelectAnchor(movie)}
-                          className="min-h-[40px] flex-1 whitespace-nowrap rounded-lg border border-white/[0.12] bg-white/[0.04] px-2 text-xs font-semibold text-[#E5E5E5] transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                          className="min-h-[44px] flex-1 whitespace-nowrap rounded-lg border border-white/[0.12] bg-white/[0.04] px-2 text-xs font-semibold text-[#E5E5E5] transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                         >
                           Match This
                         </button>
@@ -1311,7 +1393,7 @@ export function SimilarPodiumView({
                           type="button"
                           onClick={() => onToggleWatchlist(movie)}
                           aria-label={inWatchlist ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
-                          className={`min-h-[40px] whitespace-nowrap rounded-lg px-2.5 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+                          className={`min-h-[44px] whitespace-nowrap rounded-lg px-2.5 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
                             inWatchlist
                               ? "bg-[#46D369]/20 text-[#46D369] hover:bg-[#46D369]/30"
                               : "border border-white/[0.12] bg-white/[0.04] text-white hover:bg-white/[0.14]"
@@ -1384,7 +1466,7 @@ export function SimilarPodiumView({
                   type="button"
                   onClick={() => setFloatingOpen(false)}
                   aria-label="Close movie quick switcher"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white focus-visible:outline-2 focus-visible:outline-white"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white focus-visible:outline-2 focus-visible:outline-white"
                 >
                   <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
                     <path strokeLinecap="round" d="M6 6l12 12M18 6 6 18" />

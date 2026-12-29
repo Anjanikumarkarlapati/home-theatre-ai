@@ -20,6 +20,7 @@ def test_daily_picks_count_is_20_and_boosts_new_ott_releases():
             "genres": ["Action", "Thriller"] if i % 2 == 0 else ["Comedy"],
             "moods": ["thriller"] if i % 2 == 0 else ["comedy"],
             "platforms": ["Netflix"],
+            "is_released": True,
             "is_ott_available": True,
             "bayesian_quality": 0.72,
             "ott_first_seen_at": "2026-12-25" if i in (24, 25) else "2024-05-01",

@@ -27,7 +27,7 @@ const SECURITY_HEADERS = {
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
-const DUMMY_HASH = hashPasswordScrypt("cineq-dummy-password-for-constant-time-verify");
+const DUMMY_HASH = hashPasswordScrypt(randomBytes(32).toString("base64url"));
 
 function hashPasswordScrypt(password: string): string {
   const salt = randomBytes(16).toString("base64url");
@@ -159,6 +159,14 @@ export async function POST(request: NextRequest) {
   }
 
   const profileId = `local_${username}`;
+  // Fail fast before mutating Postgres so register never leaves an orphan row without a session secret.
+  if ((process.env.HT_JWT_SECRET || "").trim().length < 32) {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: "Session secret is not configured." }, { status: 500, headers: SECURITY_HEADERS }),
+      { credentials: true }
+    );
+  }
   try {
     const sql = getSql();
     if (action === "register") {
@@ -178,16 +186,28 @@ export async function POST(request: NextRequest) {
           { credentials: true }
         );
       }
-      await sql`
-        INSERT INTO public.profiles (
-          id, local_username, display_name, avatar_initials,
-          account_type, auth_provider, password_hash, password_updated_at, last_synced_at
-        )
-        VALUES (
-          ${profileId}, ${username}, ${displayName}, ${initialsOf(displayName)},
-          'household', 'local', ${passwordHash}, now(), now()
-        )
-      `;
+      try {
+        await sql`
+          INSERT INTO public.profiles (
+            id, local_username, display_name, avatar_initials,
+            account_type, auth_provider, password_hash, password_updated_at, last_synced_at
+          )
+          VALUES (
+            ${profileId}, ${username}, ${displayName}, ${initialsOf(displayName)},
+            'household', 'local', ${passwordHash}, now(), now()
+          )
+        `;
+      } catch (insertErr) {
+        const pgCode = (insertErr as { code?: string })?.code;
+        if (pgCode === "23505") {
+          return applyCorsHeaders(
+            request,
+            NextResponse.json({ error: "Username is already taken." }, { status: 409, headers: SECURITY_HEADERS }),
+            { credentials: true }
+          );
+        }
+        throw insertErr;
+      }
       const token = await issueLocalSessionToken(username, displayName);
       if (!token) {
         return applyCorsHeaders(

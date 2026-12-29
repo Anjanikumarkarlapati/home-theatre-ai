@@ -12,6 +12,7 @@ Steps:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -97,6 +98,14 @@ _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
+_GENERIC_ANCHOR_TOKENS = frozenset(
+    set(_STOPWORDS)
+    | {kw for kws in _MOOD_KEYWORDS.values() for kw in kws}
+    | {p for pats in _LANG_PATTERNS.values() for p in pats}
+    | {"epic", "mass", "dark", "love", "funny", "good", "feel", "short", "crime", "drama", "action", "horror", "comedy", "thriller", "mystery", "romance", "family"}
+)
+
+
 def _extract_max_runtime(query_lower: str) -> int | None:
     m_min = re.search(r"(?:under|below|less than|<|<=|max|within)?\s*(\d{2,3})\s*(?:min|mins|minutes)\b", query_lower)
     if m_min:
@@ -108,7 +117,7 @@ def _extract_max_runtime(query_lower: str) -> int | None:
         val = int(round(float(m_hr.group(1)) * 60))
         if 30 <= val <= 300:
             return val
-    if re.search(r"\bshort\s+(?:movie|film|watch)\b", query_lower):
+    if re.search(r"\bshort\s+(?:[a-z0-9-]+\s+){0,3}(?:movie|film|watch)\b", query_lower):
         return 115
     return None
 
@@ -141,13 +150,19 @@ def _extract_anchor_titles(query: str, catalog: list[dict[str, Any]]) -> list[di
             if tl == phr:
                 matched = True
                 break
-            if len(phr) >= 3 and re.search(rf"(?<!\w){re.escape(phr)}(?!\w)", tl):
+            if len(phr) >= 3 and phr in tl and re.search(rf"(?<!\w){re.escape(phr)}(?!\w)", tl):
                 matched = True
                 break
-            if len(tl) >= 4 and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", phr):
+            if len(tl) >= 4 and tl in phr and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", phr):
                 matched = True
                 break
-        if not matched and len(tl) >= 4 and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", q_low):
+        if (
+            not matched
+            and len(tl) >= 4
+            and tl in q_low
+            and (" " in tl or tl not in _GENERIC_ANCHOR_TOKENS)
+            and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", q_low)
+        ):
             matched = True
         if matched and mid not in seen_ids:
             seen_ids.add(mid)
@@ -165,6 +180,9 @@ class AgenticRAGRecommender:
         if not _MODEL_NAME_RE.match(clean_model):
             raise ValueError(f"Invalid Gemini model identifier: {gemini_model!r}")
         self.gemini_model = clean_model
+        self._tfidf_cache_key: tuple[Any, ...] | None = None
+        self._tfidf_vectorizer: TfidfVectorizer | None = None
+        self._tfidf_doc_mat: Any = None
 
     def parse_intent(
         self,
@@ -239,14 +257,20 @@ class AgenticRAGRecommender:
             + list(constraints.get("keywords") or [])
         ).strip()
 
-        texts = [item_text(m) for m in catalog]
         lex_scores = np.zeros(n, dtype=np.float32)
         if q_terms:
             try:
-                vec = TfidfVectorizer(max_features=3000, ngram_range=(1, 2), sublinear_tf=True)
-                doc_mat = vec.fit_transform([t if t else "unknown" for t in texts])
-                q_vec = vec.transform([q_terms])
-                raw_lex = (doc_mat @ q_vec.T).toarray().ravel().astype(np.float32)
+                # Deterministic full-catalog cache key matching _features.py
+                sig_src = "|".join(f"{item_id(m)}:{str(m.get('title') or '')[:12]}" for m in catalog)
+                cache_key = (n, hashlib.blake2b(sig_src.encode("utf-8"), digest_size=12).hexdigest())
+                if self._tfidf_cache_key != cache_key or self._tfidf_vectorizer is None or self._tfidf_doc_mat is None:
+                    texts = [item_text(m) for m in catalog]
+                    vec = TfidfVectorizer(max_features=3000, ngram_range=(1, 2), sublinear_tf=True)
+                    self._tfidf_doc_mat = vec.fit_transform([t if t else "unknown" for t in texts])
+                    self._tfidf_vectorizer = vec
+                    self._tfidf_cache_key = cache_key
+                q_vec = self._tfidf_vectorizer.transform([q_terms])
+                raw_lex = (self._tfidf_doc_mat @ q_vec.T).toarray().ravel().astype(np.float32)
                 max_lex = float(raw_lex.max()) if raw_lex.size else 0.0
                 if max_lex > 1e-6:
                     lex_scores = raw_lex / max_lex
@@ -279,8 +303,33 @@ class AgenticRAGRecommender:
         ens = np.clip(np.asarray(ensemble_scores, dtype=np.float32), 0.0, 1.0)
         fused = 0.34 * dense_scores + 0.28 * lex_scores + 0.23 * ens + 0.15 * mood_scores
 
+        # Constraint-aware retrieval keeps recall high on tight lang/platform/runtime queries
+        target_langs = {l.lower() for l in (constraints.get("languages") or ())}
+        target_plats = [p.lower() for p in (constraints.get("platforms") or ())]
+        plat_res = [re.compile(rf"(?<!\w){re.escape(tp)}(?!\w)") for tp in target_plats]
+        max_rt = constraints.get("max_runtime")
         limit = max(1, min(int(retrieve_k), n))
-        order = np.argsort(-fused)[:limit]
+        if target_langs or plat_res or max_rt is not None:
+            eligible_idxs: list[int] = []
+            for i, m in enumerate(catalog):
+                if target_langs and item_lang(m) not in target_langs:
+                    continue
+                if plat_res:
+                    m_plats = [p.lower() for p in item_platforms(m)]
+                    if not any(rx.search(mp) for rx in plat_res for mp in m_plats):
+                        continue
+                if max_rt is not None:
+                    rt = item_runtime(m)
+                    if rt > 0 and rt > float(max_rt):
+                        continue
+                eligible_idxs.append(i)
+            if eligible_idxs:
+                elig_arr = np.asarray(eligible_idxs, dtype=np.int32)
+                order = elig_arr[np.argsort(-fused[elig_arr])[:limit]]
+            else:
+                order = np.argsort(-fused)[:limit]
+        else:
+            order = np.argsort(-fused)[:limit]
         results: list[tuple[int, float, dict[str, float]]] = []
         for idx in order.tolist():
             results.append(

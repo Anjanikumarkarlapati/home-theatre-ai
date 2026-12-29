@@ -7,7 +7,6 @@ import re
 from collections import Counter
 from typing import Any, Mapping, Sequence
 
-import numpy as np
 import psycopg
 
 logger = logging.getLogger("home_theatre_api.hybrid_rag")
@@ -54,6 +53,8 @@ def reciprocal_rank_fusion(
 
 
 def _to_halfvec_literal(vec: Sequence[float] | np.ndarray) -> str:
+    import numpy as np
+
     arr = np.asarray(vec, dtype=np.float32)
     norm = float(np.linalg.norm(arr))
     if norm > 1e-12:
@@ -122,6 +123,8 @@ def compute_user_taste_centroid(
         rows = cur.fetchall()
     if not rows:
         return None
+    import numpy as np
+
     acc: np.ndarray | None = None
     for row in rows:
         emb = _row_val(row, "embedding", 0)
@@ -143,16 +146,24 @@ def retrieve_hybrid_candidates(
     *,
     query_text: str = "",
     query_embedding: Sequence[float] | np.ndarray | None = None,
+    embedding_kind: str = "query",
     lang_scope: str = "all",
     excluded_ids: Sequence[int] = (),
     pool_size: int = 60,
     top_k: int = 24,
 ) -> list[dict[str, Any]]:
-    """Run dual-branch Neon Hybrid RAG (halfvec cosine + GIN ts_rank_cd) fused via RRF."""
+    """Run dual-branch Neon Hybrid RAG (halfvec cosine + GIN ts_rank_cd) fused via RRF.
+
+    When ``embedding_kind == "taste_centroid"`` and ``query_text`` produces lexical hits,
+    the dense branch acts strictly as a bounded personalization reranker so a user's
+    historical taste centroid never hijacks an explicit genre/mood/title query.
+    """
     excl = [int(x) for x in excluded_ids if int(x) > 0]
     scope = (lang_scope or "all").strip().lower()
     if scope not in ("all", "te", "hi", "en"):
         scope = "all"
+    emb_kind = (embedding_kind or "query").strip().lower()
+    use_savepoints = not bool(getattr(conn, "autocommit", False))
 
     # Strict Telugu-dubbed isolation: dubbed-into-Telugu titles appear only when scope == 'te'.
     lang_clause = ""
@@ -173,11 +184,12 @@ def retrieve_hybrid_candidates(
     lexical_scores: dict[int, float] = {}
 
     with conn.cursor() as cur:
-        # 1. Dense pgvector halfvec(768) branch (SAVEPOINT-guarded for clean fallback)
+        # 1. Dense pgvector halfvec(768) branch (SAVEPOINT-guarded when inside a transaction)
         if query_embedding is not None:
             vec_lit = _to_halfvec_literal(query_embedding)
             try:
-                cur.execute("SAVEPOINT sp_hybrid_dense")
+                if use_savepoints:
+                    cur.execute("SAVEPOINT sp_hybrid_dense")
                 params: list[Any] = [vec_lit, MIN_RELEASE_YEAR, *lang_params]
                 if excl:
                     params.append(excl)
@@ -201,17 +213,20 @@ def retrieve_hybrid_candidates(
                     if mid > 0:
                         dense_ids.append(mid)
                         dense_scores[mid] = float(_row_val(row, "cos_sim", 1, 0.0))
-                cur.execute("RELEASE SAVEPOINT sp_hybrid_dense")
+                if use_savepoints:
+                    cur.execute("RELEASE SAVEPOINT sp_hybrid_dense")
             except psycopg.Error as exc:
                 logger.warning("Dense vector branch fallback (%s)", type(exc).__name__)
-                cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_dense")
-                cur.execute("RELEASE SAVEPOINT sp_hybrid_dense")
+                if use_savepoints:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_dense")
+                    cur.execute("RELEASE SAVEPOINT sp_hybrid_dense")
 
         # 2. Lexical GIN tsvector branch (BM25-style ts_rank_cd with OR-joined tokens for natural-language recall)
         or_tsq = build_or_tsquery(query_text)
         if or_tsq:
             try:
-                cur.execute("SAVEPOINT sp_hybrid_lex")
+                if use_savepoints:
+                    cur.execute("SAVEPOINT sp_hybrid_lex")
                 params = [or_tsq, MIN_RELEASE_YEAR, *lang_params]
                 if excl:
                     params.append(excl)
@@ -235,14 +250,24 @@ def retrieve_hybrid_candidates(
                     if mid > 0:
                         lexical_ids.append(mid)
                         lexical_scores[mid] = float(_row_val(row, "lex_score", 1, 0.0))
-                cur.execute("RELEASE SAVEPOINT sp_hybrid_lex")
+                if use_savepoints:
+                    cur.execute("RELEASE SAVEPOINT sp_hybrid_lex")
             except psycopg.Error as exc:
                 logger.warning("Lexical FTS branch fallback (%s)", type(exc).__name__)
-                cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_lex")
-                cur.execute("RELEASE SAVEPOINT sp_hybrid_lex")
+                if use_savepoints:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_lex")
+                    cur.execute("RELEASE SAVEPOINT sp_hybrid_lex")
 
         token_count = len([t for t in or_tsq.split("|") if t.strip()]) if or_tsq else 0
-        if token_count >= 5:
+        effective_dense_ids = dense_ids
+        if emb_kind == "taste_centroid" and lexical_ids:
+            # Explicit text query + taste centroid: lexical match stays primary; centroid only
+            # personalizes matching titles (or backfills tail if lexical hits < top_k).
+            lex_set = set(lexical_ids)
+            corroborated_dense = [mid for mid in dense_ids if mid in lex_set]
+            effective_dense_ids = corroborated_dense if len(lexical_ids) >= min(6, int(top_k)) else dense_ids
+            dense_w, lex_w = 0.35, 1.35
+        elif token_count >= 5:
             dense_w, lex_w = 1.25, 0.75
         elif 1 <= token_count <= 3:
             dense_w, lex_w = 1.0, 1.05
@@ -250,7 +275,7 @@ def retrieve_hybrid_candidates(
             dense_w, lex_w = 1.15, 0.85
 
         fused = reciprocal_rank_fusion(
-            dense_ids,
+            effective_dense_ids,
             lexical_ids,
             dense_weight=dense_w,
             lexical_weight=lex_w,

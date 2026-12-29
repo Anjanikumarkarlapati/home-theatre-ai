@@ -10,8 +10,10 @@ from psycopg.types.json import Jsonb
 
 from backend.auth_deps import Principal, require_central_profile, require_scope
 from backend.db import get_conn
-from backend.recsys_runtime import invalidate_profile_recommendations
-from backend.routers.recommendations import schedule_profile_retrain
+from backend.recsys_runtime import (
+    invalidate_profile_recommendations,
+    safe_schedule_profile_retrain as schedule_profile_retrain,
+)
 from backend.schemas import (
     EventBatchRequest,
     EventBatchResponse,

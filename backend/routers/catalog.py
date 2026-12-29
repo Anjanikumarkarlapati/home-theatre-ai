@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -34,6 +35,7 @@ router = APIRouter(prefix="/catalog", tags=["catalog"])
 _MIN_RELEASE_YEAR = 2000
 _SIMILAR_CACHE_TTL_SEC = 600.0
 _SIMILAR_CACHE_MAX = 256
+_SIMILAR_LOCK = threading.RLock()
 _SIMILAR_RESPONSE_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 _STATIC_CATALOG_CACHE: list[dict[str, Any]] | None = None
 _STATIC_CATALOG_PATH = Path(__file__).resolve().parents[2] / "web" / "public" / "data" / "catalog.json"
@@ -133,7 +135,8 @@ def _parse_year(movie: dict[str, Any]) -> int:
 
 def _parse_numeric(raw: Any, default: float) -> float:
     if isinstance(raw, (int, float)):
-        return float(raw)
+        val = float(raw)
+        return val if math.isfinite(val) else default
     if not raw:
         return default
     s = str(raw).strip().replace(",", "")
@@ -154,9 +157,11 @@ def _parse_numeric(raw: Any, default: float) -> float:
 
 
 def _normalize_str_set(raw: Any) -> set[str]:
-    if not isinstance(raw, list):
-        return set()
-    return {str(v).strip().lower() for v in raw if str(v).strip()}
+    if isinstance(raw, list):
+        return {str(v).strip().lower() for v in raw if str(v).strip()}
+    if isinstance(raw, str):
+        return {p.strip().lower() for p in raw.split(",") if p.strip()}
+    return set()
 
 
 def _verified_actions(movie: dict[str, Any]) -> list[dict[str, Any]]:
@@ -215,6 +220,9 @@ def _get_or_build_similar_index(
             "genres": frozenset(_normalize_str_set(m.get("genres"))),
             "moods": frozenset(_normalize_str_set(m.get("moods"))),
             "cast": frozenset(_normalize_str_set(m.get("cast"))),
+            "keywords": frozenset(_normalize_str_set(m.get("keywords"))),
+            "collection_id": int(m["collection_id"]) if isinstance(m.get("collection_id"), (int, float)) and int(m["collection_id"]) > 0 else 0,
+            "directors": frozenset(p.strip().lower() for p in str(m.get("director") or "").split(",") if p.strip()),
             "director": str(m.get("director") or "").strip().lower(),
             "title_tokens": frozenset(
                 tok
@@ -259,7 +267,9 @@ def rank_similar_catalog_movies(
     anchor_genres = anchor_entry["genres"]
     anchor_moods = anchor_entry["moods"]
     anchor_cast = anchor_entry["cast"]
-    anchor_dir = anchor_entry["director"]
+    anchor_keywords = anchor_entry["keywords"]
+    anchor_col_id = anchor_entry["collection_id"]
+    anchor_dirs = anchor_entry["directors"]
     anchor_lang = anchor_entry["lang"]
     anchor_year = anchor_entry["year"]
     anchor_title_tokens = anchor_entry["title_tokens"]
@@ -289,25 +299,30 @@ def rank_similar_catalog_movies(
         m_union = len(anchor_moods) + len(c_moods) - m_inter
         mood_sim = (m_inter / m_union) if m_union else 0.0
 
-        same_dir = 1.0 if (anchor_dir and anchor_dir == cand["director"]) else 0.0
+        same_dir = 1.0 if (anchor_dirs and not anchor_dirs.isdisjoint(cand["directors"])) else 0.0
         shared_cast = len(anchor_cast & cand["cast"]) if (anchor_cast and cand["cast"]) else 0
         cast_sim = 1.0 if shared_cast >= 2 else (0.5 if shared_cast == 1 else 0.0)
+        kw_inter = len(anchor_keywords & cand["keywords"]) if (anchor_keywords and cand["keywords"]) else 0
+        kw_union = len(anchor_keywords) + len(cand["keywords"]) - kw_inter
+        kw_sim = (kw_inter / kw_union) if kw_union else 0.0
 
+        same_col = anchor_col_id > 0 and anchor_col_id == cand["collection_id"]
         franchise_sim = (
             1.0
-            if (genre_sim > 0.2 and anchor_title_tokens and not anchor_title_tokens.isdisjoint(cand["title_tokens"]))
+            if same_col or (genre_sim > 0.2 and anchor_title_tokens and not anchor_title_tokens.isdisjoint(cand["title_tokens"]))
             else 0.0
         )
         lang_bonus = 0.12 if (anchor_lang and anchor_lang == cand_lang) else 0.0
         year_prox = max(0.0, 1.0 - abs(cand["year"] - anchor_year) / 22.0) if anchor_year >= _MIN_RELEASE_YEAR else 0.5
 
         total = (
-            0.34 * genre_sim
-            + 0.24 * mood_sim
+            0.30 * genre_sim
+            + 0.22 * mood_sim
             + 0.14 * same_dir
-            + 0.10 * cast_sim
+            + 0.09 * cast_sim
+            + 0.08 * kw_sim
             + 0.07 * franchise_sim
-            + 0.05 * year_prox
+            + 0.04 * year_prox
             + 0.06 * cand["quality"]
             + lang_bonus
         )
@@ -408,8 +423,8 @@ def search_catalog(
             if items:
                 return items
 
-    clauses: list[str] = []
-    params: list[Any] = []
+    clauses: list[str] = ["year >= %s"]
+    params: list[Any] = [_MIN_RELEASE_YEAR]
     if q.strip():
         like = f"%{_escape_like(q.strip())}%"
         clauses.append("(title ILIKE %s ESCAPE '\\' OR director ILIKE %s ESCAPE '\\')")
@@ -536,17 +551,18 @@ def similar_catalog_movies(
     cache_key = f"{movie_id}:{norm_lang}:{limit}:{exclude_key}"
     now = time.monotonic()
 
-    cached_entry = _SIMILAR_RESPONSE_CACHE.get(cache_key)
-    if cached_entry is not None and (now - cached_entry[0]) <= _SIMILAR_CACHE_TTL_SEC:
-        _SIMILAR_RESPONSE_CACHE.move_to_end(cache_key)
-        hit_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        payload = dict(cached_entry[1])
-        payload["cached"] = True
-        payload["elapsed_ms"] = hit_ms
-        response.headers["Server-Timing"] = f"similar;dur={hit_ms}"
-        response.headers["X-Response-Time-Ms"] = str(hit_ms)
-        response.headers["X-Cache"] = "HIT"
-        return payload
+    with _SIMILAR_LOCK:
+        cached_entry = _SIMILAR_RESPONSE_CACHE.get(cache_key)
+        if cached_entry is not None and (now - cached_entry[0]) <= _SIMILAR_CACHE_TTL_SEC:
+            _SIMILAR_RESPONSE_CACHE.move_to_end(cache_key)
+            hit_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            payload = dict(cached_entry[1])
+            payload["cached"] = True
+            payload["elapsed_ms"] = hit_ms
+            response.headers["Server-Timing"] = f"similar;dur={hit_ms}"
+            response.headers["X-Response-Time-Ms"] = str(hit_ms)
+            response.headers["X-Cache"] = "HIT"
+            return payload
 
     catalog: list[dict[str, Any]] = []
     try:
@@ -577,10 +593,11 @@ def similar_catalog_movies(
     if result is None:
         raise HTTPException(status_code=404, detail="Movie not found in catalog.")
 
-    _SIMILAR_RESPONSE_CACHE[cache_key] = (now, result)
-    _SIMILAR_RESPONSE_CACHE.move_to_end(cache_key)
-    while len(_SIMILAR_RESPONSE_CACHE) > _SIMILAR_CACHE_MAX:
-        _SIMILAR_RESPONSE_CACHE.popitem(last=False)
+    with _SIMILAR_LOCK:
+        _SIMILAR_RESPONSE_CACHE[cache_key] = (now, result)
+        _SIMILAR_RESPONSE_CACHE.move_to_end(cache_key)
+        while len(_SIMILAR_RESPONSE_CACHE) > _SIMILAR_CACHE_MAX:
+            _SIMILAR_RESPONSE_CACHE.popitem(last=False)
 
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     result["elapsed_ms"] = total_ms

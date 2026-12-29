@@ -311,12 +311,15 @@ def apply_gemini_enrichment(
             or str(rep.get("director") or "").strip()
             or str(rep.get("cast") or "").strip()
         )
-        lang = str(entry.get("language") or "").lower()
-        final_lang = lang if lang in LANGUAGE_LABELS else str(rep.get("original_language") or "").lower()
-        if bool(entry.get("is_dub")) and not has_evidence:
-            is_dub_val: bool | None = None
+        lang = str(entry.get("language") or "").strip().lower()
+        final_lang = lang if lang in LANGUAGE_LABELS else str(rep.get("original_language") or "").strip().lower()
+        raw_is_dub = entry.get("is_dub")
+        if raw_is_dub is None:
+            is_dub_val: bool | None = rep.get("is_dub")
+        elif bool(raw_is_dub) and not has_evidence:
+            is_dub_val = None
         else:
-            is_dub_val = bool(entry.get("is_dub")) and final_lang not in ("en", "hi")
+            is_dub_val = bool(raw_is_dub) and final_lang not in ("en", "hi")
         gemini_moods = [str(mo).lower() for mo in (entry.get("moods") or []) if str(mo).lower() in MOOD_KEYS]
         why = re.sub(r"[\x00-\x1f\x7f\s]+", " ", str(entry.get("why") or "")).strip()[:160]
         valid_why = why if (why and not _BUZZWORD_RE.search(why)) else ""
@@ -338,7 +341,10 @@ def apply_gemini_enrichment(
     catalog["classics_2000s"] = _diversify(catalog.get("classics_2000s") or [])
 
     corrected = sum(
-        1 for mid, e in enriched.items() if str(e.get("language") or "") != orig_langs[mid] and str(e.get("language") or "") in LANGUAGE_LABELS
+        1
+        for mid, e in enriched.items()
+        if str(e.get("language") or "").strip().lower() != orig_langs[mid].strip().lower()
+        and str(e.get("language") or "").strip().lower() in LANGUAGE_LABELS
     )
     return (
         catalog,

@@ -36,10 +36,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
     CINEQ_SERVICE_NAME=catalog-sync-worker
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=10001:10001 tools/seed_visual_embeddings.py tools/export_web_catalog.py tools/daily_taste_picks.py tools/mirofish_persona_loop.py ./tools/
-COPY --chown=10001:10001 ott_freshness.py telugu_classifier.py recsys_contract.py ./
+COPY --chown=10001:10001 tools/seed_visual_embeddings.py tools/daily_taste_picks.py tools/mirofish_persona_loop.py ./tools/
 COPY --chown=10001:10001 shared ./shared
-COPY --chown=10001:10001 data/ott_seen_dates.json ./data/
 COPY --chown=10001:10001 web/public/data ./web/public/data
 
 USER 10001:10001

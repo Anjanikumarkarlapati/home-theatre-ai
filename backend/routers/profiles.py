@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from backend.auth_deps import (
     Principal,
+    check_expected_identity_headers,
     extract_client_ip,
     is_guest_profile_id,
     login_ip_rate_limiter,
@@ -23,8 +24,11 @@ from backend.auth_deps import (
 )
 from backend.auth_passwords import hash_password, verify_and_upgrade_password
 from backend.db import get_conn
-from backend.recsys_runtime import invalidate_profile_recommendations, precomputed_cache
-from backend.routers.recommendations import schedule_profile_retrain
+from backend.recsys_runtime import (
+    invalidate_profile_recommendations,
+    precomputed_cache,
+    safe_schedule_profile_retrain as schedule_profile_retrain,
+)
 from backend.schemas import (
     ADDON_KEY_PATTERN,
     PROFILE_COLORS,
@@ -66,7 +70,7 @@ def detect_suspicious_mass_wipe(
     """Block accidental >= 3 -> 0 clears unless explicitly confirmed."""
     if confirm_mass_clear:
         return None
-    for key in ("ratings", "watchlist", "watched"):
+    for key in ("ratings", "watchlist", "watched", "likes", "dislikes", "ignored", "in_progress", "custom_items", "pending_shares", "addons"):
         cur = int(existing.get(key, 0) or 0)
         nxt = int(incoming.get(key, 0) or 0)
         if cur >= _MASS_WIPE_THRESHOLD and nxt == 0:
@@ -534,6 +538,13 @@ def delete_rating(
             "DELETE FROM public.profile_ratings WHERE profile_id = %s AND tmdb_id = %s",
             (profile_id, tmdb_id),
         )
+        cur.execute(
+            """
+            INSERT INTO public.user_events (profile_id, event_type, tmdb_id, media_type, value, meta, device_class, client_event_id)
+            VALUES (%s, 'rate', %s, 'movie', 0, %s, 'api', %s)
+            """,
+            (profile_id, tmdb_id, Jsonb({"undo": True}), f"api:unrate:{profile_id}:{tmdb_id}:{secrets.token_hex(6)}"),
+        )
         invalidate_profile_recommendations(cur, profile_id)
         conn.commit()
     schedule_profile_retrain(
@@ -578,11 +589,18 @@ def upsert_list_item(
     event_map = {
         "like": "like",
         "dislike": "dislike",
+        "ignored": "ignore",
         "watchlist": "watchlist_add",
         "watched": "watch",
     }
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
+        if list_type in ("like", "dislike"):
+            opposite = "dislike" if list_type == "like" else "like"
+            cur.execute(
+                "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s AND tmdb_id = %s",
+                (profile_id, opposite, tmdb_id),
+            )
         cur.execute(
             """
             INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type, title, rating, reason, notes, metadata)
@@ -648,12 +666,28 @@ def delete_list_item(
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> None:
     require_same_profile(profile_id, principal)
+    undo_event_map = {
+        "like": "unlike",
+        "dislike": "undislike",
+        "ignored": "unignore",
+        "watchlist": "watchlist_remove",
+        "watched": "unwatch",
+    }
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         cur.execute(
             "DELETE FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s AND tmdb_id = %s",
             (profile_id, list_type, tmdb_id),
         )
+        undo_ev = undo_event_map.get(list_type)
+        if undo_ev:
+            cur.execute(
+                """
+                INSERT INTO public.user_events (profile_id, event_type, tmdb_id, media_type, value, meta, device_class, client_event_id)
+                VALUES (%s, %s, %s, 'movie', 1, %s, 'api', %s)
+                """,
+                (profile_id, undo_ev, tmdb_id, Jsonb({"undo": True}), f"api:{undo_ev}:{profile_id}:{tmdb_id}:{secrets.token_hex(6)}"),
+            )
         invalidate_profile_recommendations(cur, profile_id)
         conn.commit()
     schedule_profile_retrain(background_tasks, profile_id, new_events=1, has_rating_change=False)
@@ -666,67 +700,146 @@ def delete_list_item(
 def get_recommendations(
     profile_id: str,
     limit: int = Query(default=20, ge=1, le=200),
+    surface: str = Query(default="home", max_length=40),
     principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    safe_surface = _slugify(surface, "home")
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
-        cur.execute(
-            "SELECT * FROM public.profile_recommendations WHERE profile_id = %s ORDER BY score DESC, generated_at DESC LIMIT %s",
-            (profile_id, limit),
-        )
-        return list(cur.fetchall())
+        cur.execute("SAVEPOINT rec_get_surface")
+        try:
+            cur.execute(
+                "SELECT * FROM public.profile_recommendations WHERE profile_id = %s AND surface = %s ORDER BY score DESC, generated_at DESC LIMIT %s",
+                (profile_id, safe_surface, limit),
+            )
+            rows = list(cur.fetchall())
+            cur.execute("RELEASE SAVEPOINT rec_get_surface")
+            return rows
+        except psycopg.Error:
+            cur.execute("ROLLBACK TO SAVEPOINT rec_get_surface")
+            cur.execute(
+                "SELECT * FROM public.profile_recommendations WHERE profile_id = %s ORDER BY score DESC, generated_at DESC LIMIT %s",
+                (profile_id, limit),
+            )
+            return list(cur.fetchall())
 
 
 @router.put("/{profile_id}/recommendations", response_model=list[RecommendationResponse])
 def save_recommendations(
     profile_id: str,
     body: RecommendationBatchUpsert,
+    surface: str = Query(default="home", max_length=40),
     principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    safe_surface = _slugify(surface, "home")
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         if body.replace_existing:
-            cur.execute("DELETE FROM public.profile_recommendations WHERE profile_id = %s", (profile_id,))
-        for item in body.items:
-            cur.execute(
-                """
-                INSERT INTO public.profile_recommendations (
-                  profile_id, tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version
+            cur.execute("SAVEPOINT rec_del_surface")
+            try:
+                cur.execute(
+                    "DELETE FROM public.profile_recommendations WHERE profile_id = %s AND surface = %s",
+                    (profile_id, safe_surface),
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (profile_id, tmdb_id) DO UPDATE
-                SET media_type = EXCLUDED.media_type,
-                    title = EXCLUDED.title,
-                    score = EXCLUDED.score,
-                    match_pct = EXCLUDED.match_pct,
-                    reason = EXCLUDED.reason,
-                    anchor_tmdb_id = EXCLUDED.anchor_tmdb_id,
-                    model_version = EXCLUDED.model_version,
-                    generated_at = now()
-                """,
-                (
-                    profile_id,
-                    item.tmdb_id,
-                    item.media_type,
-                    item.title,
-                    item.score,
-                    item.match_pct,
-                    item.reason,
-                    item.anchor_tmdb_id,
-                    item.model_version,
-                ),
-            )
+                cur.execute("RELEASE SAVEPOINT rec_del_surface")
+            except psycopg.Error:
+                cur.execute("ROLLBACK TO SAVEPOINT rec_del_surface")
+                cur.execute("DELETE FROM public.profile_recommendations WHERE profile_id = %s", (profile_id,))
+        for rank_idx, item in enumerate(body.items, start=1):
+            cur.execute("SAVEPOINT rec_upsert_surface")
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO public.profile_recommendations (
+                      profile_id, surface, tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version, rank
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (profile_id, surface, tmdb_id) DO UPDATE
+                    SET media_type = EXCLUDED.media_type,
+                        title = EXCLUDED.title,
+                        score = EXCLUDED.score,
+                        match_pct = EXCLUDED.match_pct,
+                        reason = EXCLUDED.reason,
+                        anchor_tmdb_id = EXCLUDED.anchor_tmdb_id,
+                        model_version = EXCLUDED.model_version,
+                        rank = EXCLUDED.rank,
+                        generated_at = now()
+                    """,
+                    (
+                        profile_id,
+                        safe_surface,
+                        item.tmdb_id,
+                        item.media_type,
+                        item.title,
+                        item.score,
+                        item.match_pct,
+                        item.reason,
+                        item.anchor_tmdb_id,
+                        item.model_version,
+                        rank_idx,
+                    ),
+                )
+                cur.execute("RELEASE SAVEPOINT rec_upsert_surface")
+            except psycopg.Error:
+                cur.execute("ROLLBACK TO SAVEPOINT rec_upsert_surface")
+                cur.execute("SAVEPOINT rec_upsert_legacy")
+                cur.execute(
+                    """
+                    INSERT INTO public.profile_recommendations (
+                      profile_id, tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (profile_id, tmdb_id) DO UPDATE
+                    SET media_type = EXCLUDED.media_type,
+                        title = EXCLUDED.title,
+                        score = EXCLUDED.score,
+                        match_pct = EXCLUDED.match_pct,
+                        reason = EXCLUDED.reason,
+                        anchor_tmdb_id = EXCLUDED.anchor_tmdb_id,
+                        model_version = EXCLUDED.model_version,
+                        generated_at = now()
+                    """,
+                    (
+                        profile_id,
+                        item.tmdb_id,
+                        item.media_type,
+                        item.title,
+                        item.score,
+                        item.match_pct,
+                        item.reason,
+                        item.anchor_tmdb_id,
+                        item.model_version,
+                    ),
+                )
+                cur.execute("RELEASE SAVEPOINT rec_upsert_legacy")
         conn.commit()
         precomputed_cache.invalidate_mem(profile_id)
-        cur.execute(
-            "SELECT * FROM public.profile_recommendations WHERE profile_id = %s ORDER BY score DESC, generated_at DESC",
-            (profile_id,),
-        )
-        return list(cur.fetchall())
+        try:
+            from backend.cache import app_cache
+
+            app_cache.delete_prefix(f"precomp:{profile_id}:")
+        except Exception:
+            pass
+        cur.execute("SAVEPOINT rec_sel_surface")
+        try:
+            cur.execute(
+                "SELECT * FROM public.profile_recommendations WHERE profile_id = %s AND surface = %s ORDER BY score DESC, generated_at DESC",
+                (profile_id, safe_surface),
+            )
+            rows = list(cur.fetchall())
+            cur.execute("RELEASE SAVEPOINT rec_sel_surface")
+            return rows
+        except psycopg.Error:
+            cur.execute("ROLLBACK TO SAVEPOINT rec_sel_surface")
+            cur.execute(
+                "SELECT * FROM public.profile_recommendations WHERE profile_id = %s ORDER BY score DESC, generated_at DESC",
+                (profile_id,),
+            )
+            return list(cur.fetchall())
 
 
 # --- Custom Items ---
@@ -1085,12 +1198,14 @@ def _read_profile_state(cur: psycopg.Cursor[dict[str, Any]], profile_id: str) ->
 @router.get("/{profile_id}/state", response_model=ProfileStateResponse)
 def get_profile_state(
     profile_id: str,
+    request: Request,
     principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Hydrate complete central Neon profile state for a signed-in Google/central account."""
     require_central_profile(profile_id, principal)
     require_same_profile(profile_id, principal)
+    check_expected_identity_headers(request, profile_id)
     with conn.cursor() as cur:
         return _read_profile_state(cur, profile_id)
 
@@ -1099,6 +1214,7 @@ def get_profile_state(
 def save_profile_state(
     profile_id: str,
     body: ProfileStatePayload,
+    request: Request,
     background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
@@ -1106,6 +1222,7 @@ def save_profile_state(
     """Atomically persist full central Neon profile state for a signed-in Google/central account."""
     require_central_profile(profile_id, principal)
     require_same_profile(profile_id, principal)
+    check_expected_identity_headers(request, profile_id)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -1115,6 +1232,45 @@ def save_profile_state(
         prof = cur.fetchone()
         if not prof:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Profile '{profile_id}' not found.")
+
+        # 0. Mass-wipe circuit breaker BEFORE any destructive delete in authoritative mode
+        if body.sync_mode == "authoritative":
+            cur.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*)::int FROM public.profile_ratings WHERE profile_id = %s) AS ratings,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'watchlist') AS watchlist,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'watched') AS watched,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'like') AS likes,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'dislike') AS dislikes,
+                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'ignored') AS ignored,
+                  (SELECT COUNT(*)::int FROM public.profile_in_progress WHERE profile_id = %s) AS in_progress,
+                  (SELECT COUNT(*)::int FROM public.custom_items WHERE profile_id = %s) AS custom_items,
+                  (SELECT COUNT(*)::int FROM public.profile_pending_shares WHERE profile_id = %s) AS pending_shares,
+                  (SELECT COUNT(*)::int FROM public.profile_addons WHERE profile_id = %s) AS addons
+                """,
+                (profile_id,) * 10,
+            )
+            crow = cur.fetchone() or {}
+            wipe_error = detect_suspicious_mass_wipe(
+                {k: int(crow.get(k) or 0) for k in ("ratings", "watchlist", "watched", "likes", "dislikes", "ignored", "in_progress", "custom_items", "pending_shares", "addons")},
+                {
+                    "ratings": len(body.ratings),
+                    "watchlist": len(body.watchlist),
+                    "watched": len(body.watched),
+                    "likes": len(body.likes),
+                    "dislikes": len(body.dislikes),
+                    "ignored": len(body.ignored),
+                    "in_progress": len(body.in_progress),
+                    "custom_items": len(body.custom_items),
+                    "pending_shares": len(body.pending_shares),
+                    "addons": len(body.addons),
+                },
+                bool(body.confirm_mass_clear),
+            )
+            if wipe_error:
+                conn.rollback()
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=wipe_error)
 
         # 1. Non-destructive upsert for ratings (never wipe existing central Google ratings on empty/stale sync)
         for tmdb_key, stars in body.ratings.items():
@@ -1166,8 +1322,9 @@ def save_profile_state(
                 (profile_id, item.movie_id, item.platform, _ms_to_dt(item.launched_at)),
             )
 
-        # 4. Sync Pending Share Inbox
-        cur.execute("DELETE FROM public.profile_pending_shares WHERE profile_id = %s", (profile_id,))
+        # 4. Sync Pending Share Inbox (delete-and-replace strictly in authoritative mode)
+        if body.sync_mode == "authoritative":
+            cur.execute("DELETE FROM public.profile_pending_shares WHERE profile_id = %s", (profile_id,))
         for share in body.pending_shares:
             cur.execute(
                 """
@@ -1197,8 +1354,9 @@ def save_profile_state(
                 ),
             )
 
-        # 5. Sync custom items
-        cur.execute("DELETE FROM public.custom_items WHERE profile_id = %s", (profile_id,))
+        # 5. Sync custom items (delete-and-replace strictly in authoritative mode)
+        if body.sync_mode == "authoritative":
+            cur.execute("DELETE FROM public.custom_items WHERE profile_id = %s", (profile_id,))
         for custom in body.custom_items:
             cur.execute(
                 """
@@ -1216,8 +1374,9 @@ def save_profile_state(
                 ),
             )
 
-        # 6. Sync addons
-        cur.execute("DELETE FROM public.profile_addons WHERE profile_id = %s", (profile_id,))
+        # 6. Sync addons (delete-and-replace strictly in authoritative mode)
+        if body.sync_mode == "authoritative":
+            cur.execute("DELETE FROM public.profile_addons WHERE profile_id = %s", (profile_id,))
         seen_keys: set[str] = set()
         for addon in body.addons:
             label = addon.strip()[:80]
@@ -1237,33 +1396,6 @@ def save_profile_state(
             )
 
         if body.sync_mode == "authoritative":
-            cur.execute(
-                """
-                SELECT
-                  (SELECT COUNT(*)::int FROM public.profile_ratings WHERE profile_id = %s) AS ratings,
-                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'watchlist') AS watchlist,
-                  (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = 'watched') AS watched
-                """,
-                (profile_id, profile_id, profile_id),
-            )
-            crow = cur.fetchone() or {}
-            wipe_error = detect_suspicious_mass_wipe(
-                {
-                    "ratings": int(crow.get("ratings") or 0),
-                    "watchlist": int(crow.get("watchlist") or 0),
-                    "watched": int(crow.get("watched") or 0),
-                },
-                {
-                    "ratings": len(body.ratings),
-                    "watchlist": len(body.watchlist),
-                    "watched": len(body.watched),
-                },
-                bool(body.confirm_mass_clear),
-            )
-            if wipe_error:
-                conn.rollback()
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=wipe_error)
-
             rated_ids = [int(k) for k in body.ratings.keys() if int(k) > 0]
             if not rated_ids:
                 cur.execute("DELETE FROM public.profile_ratings WHERE profile_id = %s", (profile_id,))

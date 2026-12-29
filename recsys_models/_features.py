@@ -10,8 +10,9 @@ import hashlib
 import math
 import random
 import re
+import threading
 from collections import Counter, OrderedDict
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Iterable, Mapping
 
 try:
@@ -68,6 +69,7 @@ __all__ = [
 ]
 
 _EMB_CACHE: OrderedDict[tuple[Any, ...], tuple[list[int], dict[int, int], np.ndarray]] = OrderedDict()
+_EMB_CACHE_LOCK = threading.RLock()
 _EMB_CACHE_MAX = 8
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -210,21 +212,31 @@ def parse_ts(raw: Any) -> float:
     if raw is None:
         return 0.0
     if isinstance(raw, (int, float)):
-        return float(raw) if math.isfinite(float(raw)) else 0.0
+        val = float(raw)
+        if not math.isfinite(val):
+            return 0.0
+        return val / 1000.0 if abs(val) > 1e11 else val
     if isinstance(raw, datetime):
-        return float(raw.timestamp())
+        dt = raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+        return float(dt.timestamp())
     if isinstance(raw, date):
-        return float(datetime(raw.year, raw.month, raw.day).timestamp())
+        return float(datetime(raw.year, raw.month, raw.day, tzinfo=timezone.utc).timestamp())
     text = str(raw).strip()
     if not text:
         return 0.0
     try:
-        return float(text)
+        val = float(text)
+        if not math.isfinite(val):
+            return 0.0
+        return val / 1000.0 if abs(val) > 1e11 else val
     except ValueError:
         pass
     try:
         iso = text.replace("Z", "+00:00")
-        return float(datetime.fromisoformat(iso).timestamp())
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return float(dt.timestamp())
     except ValueError:
         return 0.0
 
@@ -333,10 +345,10 @@ def build_user_state(events: Iterable[Mapping[str, Any]] | None) -> dict[str, An
             seen.discard(mid)
             if mid in item_labels and item_labels[mid][3] == "watch":
                 item_labels.pop(mid, None)
-        elif t == "ignore":
+        elif t in ("ignore", "dismiss"):
             ignored.add(mid)
             watchlist.discard(mid)
-            item_labels[mid] = (0.0, 0.85, ts, t)
+            item_labels[mid] = (0.0, 0.85, ts, "ignore")
         elif t == "unignore":
             ignored.discard(mid)
             if mid in item_labels and item_labels[mid][3] == "ignore":
@@ -359,6 +371,13 @@ def build_user_state(events: Iterable[Mapping[str, Any]] | None) -> dict[str, An
                 item_labels[mid] = (0.7, 0.65, ts, t)
             pos_sequence.append({"item_id": mid, "ts": ts, "weight": 0.65, "type": t})
         elif t == "rate" and val is not None:
+            if val <= 0.0:
+                ratings.pop(mid, None)
+                liked.discard(mid)
+                disliked.discard(mid)
+                if mid in item_labels and item_labels[mid][3] == "rate":
+                    item_labels.pop(mid, None)
+                continue
             stars = max(1.0, min(5.0, val))
             ratings[mid] = stars
             label = (stars - 1.0) / 4.0
@@ -370,8 +389,11 @@ def build_user_state(events: Iterable[Mapping[str, Any]] | None) -> dict[str, An
             elif stars <= 2.0:
                 disliked.add(mid)
                 liked.discard(mid)
+                watchlist.discard(mid)
                 item_labels[mid] = (label, 1.0, ts, t)
             else:
+                liked.discard(mid)
+                disliked.discard(mid)
                 item_labels[mid] = (label, 0.7, ts, t)
 
     # Filter undone items from pos_sequence so disliked/unliked items never drive sequence taste
@@ -416,6 +438,7 @@ def l2_normalize_rows(mat: np.ndarray) -> np.ndarray:
     arr = np.asarray(mat, dtype=np.float32)
     if arr.ndim == 1:
         return l2_normalize_vec(arr)[None, :]
+    arr = np.where(np.isfinite(arr), arr, 0.0)
     norms = np.linalg.norm(arr, axis=1, keepdims=True)
     norms = np.where((norms <= 1e-12) | (~np.isfinite(norms)), 1.0, norms)
     return arr / norms
@@ -482,16 +505,18 @@ def build_catalog_embeddings(
         elif isinstance(embeddings, Mapping):
             emb_tag = f"map:{len(embeddings)}"
 
-    sig_src = "|".join(f"{mid}:{m.get('title','')[:16]}" for mid, m in zip(ids[:64], catalog[:64]))
+    sig_src = "|".join(f"{mid}:{m.get('title','')[:16]}" for mid, m in zip(ids, catalog))
     cache_key = (
         n,
         dim,
         emb_tag,
-        hashlib.blake2b(f"{ids[:16]}|{ids[-16:]}|{sig_src}".encode("utf-8"), digest_size=8).hexdigest(),
+        hashlib.blake2b(sig_src.encode("utf-8"), digest_size=12).hexdigest(),
     )
-    if embeddings is None and cache_key in _EMB_CACHE:
-        _EMB_CACHE.move_to_end(cache_key)
-        return _EMB_CACHE[cache_key]
+    if embeddings is None:
+        with _EMB_CACHE_LOCK:
+            if cache_key in _EMB_CACHE:
+                _EMB_CACHE.move_to_end(cache_key)
+                return _EMB_CACHE[cache_key]
 
     if isinstance(embeddings, np.ndarray) and embeddings.shape[0] == n:
         mat = _deterministic_project(np.asarray(embeddings, dtype=np.float32), dim)
@@ -618,6 +643,8 @@ def extract_static_signals(
         if social.get("bayesian") is not None:
             try:
                 b = float(social["bayesian"])
+                if not math.isfinite(b):
+                    b = bayesian_quality(m.get("vote_average"), m.get("vote_count"))
             except (TypeError, ValueError):
                 b = bayesian_quality(m.get("vote_average"), m.get("vote_count"))
         else:

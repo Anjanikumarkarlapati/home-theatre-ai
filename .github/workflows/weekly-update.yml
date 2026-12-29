@@ -123,12 +123,20 @@ jobs:
         run: python generate_feed.py
 
       - name: Export split static JSON catalog for Next.js
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           python tools/export_web_catalog.py
+          if [ -n "${TMDB_API_KEY:-}" ]; then
+            python tools/enrich_catalog_metadata.py --limit 120
+          else
+            python tools/enrich_catalog_metadata.py --cache-only
+          fi
           python -m pytest tests/test_web_catalog_export.py -q
 
       - name: Refresh daily 20 taste picks, auto TE/HI festivals & weekly metadata
         env:
+          # Must use least-privilege ht_runtime role (never schema owner); optional in offline/fork runs.
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           if [ -n "${DATABASE_URL:-}" ]; then
@@ -369,6 +377,56 @@ jobs:
           )
           PY
 
+      - name: RAG, franchise metadata & OTT redirect-loop safety gate
+        env:
+          HT_ENV: test
+        run: |
+          python -m pip install --quiet -r requirements-backend.txt
+          HT_JWT_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export HT_JWT_SECRET
+          python -m pytest tests/test_hybrid_rag.py tests/test_catalog_ott_franchise_and_upcoming.py -q
+          python - <<'PY'
+          import ipaddress, json, pathlib, sys
+          from urllib.parse import parse_qs, urlparse
+
+          catalog = json.loads(pathlib.Path("web/public/data/catalog.json").read_text(encoding="utf-8"))
+          redirect_params = {"url", "redirect", "redirect_uri", "next", "target", "goto", "dest"}
+          bad = []
+          checked = 0
+          for m in catalog:
+              for act in m.get("actions") or []:
+                  raw = str(act.get("launch_url") or "").strip()
+                  if not raw:
+                      continue
+                  checked += 1
+                  if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+                      bad.append((m.get("id"), "control-char", raw))
+                      continue
+                  p = urlparse(raw)
+                  host = (p.hostname or "").lower()
+                  if p.scheme != "https" or not host:
+                      bad.append((m.get("id"), "non-https-or-no-host", raw))
+                      continue
+                  if p.username is not None or p.password is not None:
+                      bad.append((m.get("id"), "embedded-credentials", raw))
+                      continue
+                  try:
+                      ipaddress.ip_address(host)
+                      bad.append((m.get("id"), "ip-literal", raw))
+                      continue
+                  except ValueError:
+                      pass
+                  qs = parse_qs(p.query)
+                  for key in redirect_params:
+                      for val in qs.get(key, []):
+                          if val.lower().startswith(("http://", "https://", "//")):
+                              bad.append((m.get("id"), f"open-redirect-param:{key}", raw))
+          if bad:
+              print(f"FAIL: {len(bad)} unsafe launch_url(s) found:", bad[:10], file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: redirect-loop & URL safety gate passed ({checked} HTTPS action URLs checked)")
+          PY
+
       - name: Sync new movies to Neon/Postgres (optional CD)
         env:
           # This secret must be a dedicated catalog writer, never the API or migration role.
@@ -387,6 +445,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main
           git add index.html web/public/data/*.json data/ott_seen_dates.json shared/mirofish_persona_report.json
+          if [ -f data/tmdb_metadata_cache.json ]; then
+            git add data/tmdb_metadata_cache.json
+          fi
           if git diff --cached --quiet; then
             echo "No changes to index.html, web/public/data/*.json, data/ott_seen_dates.json, or shared/mirofish_persona_report.json"
           else

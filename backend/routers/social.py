@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.auth_deps import extract_client_ip, social_rate_limiter
 from recsys_models.social_agent_predictor import (
     EvidentialReActSocialPredictor,
     ModalityEvidence,
@@ -42,6 +43,10 @@ _ALLOWED_EVIDENCE_TYPES = Literal[
 _PREDICTOR = EvidentialReActSocialPredictor(alpha=0.10)
 
 
+def _check_social_rate_limit(request: Request) -> None:
+    social_rate_limiter.hit(extract_client_ip(request), "social")
+
+
 class SocialEvidenceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -51,7 +56,7 @@ class SocialEvidenceIn(BaseModel):
     rank: int = Field(default=1, ge=1, le=20)
     year: Optional[int] = Field(default=None, ge=1900, le=2100)
     language: Optional[str] = Field(default=None, max_length=16)
-    tmdb_id: Optional[int] = Field(default=None, ge=1)
+    tmdb_id: Optional[int] = Field(default=None, ge=1, le=2_147_483_647)
     evidence_type: _ALLOWED_EVIDENCE_TYPES = "title_or_scene"
 
 
@@ -121,7 +126,8 @@ def social_model_info() -> dict:
 
 
 @router.post("/predict", response_model=SocialPredictResponse)
-def predict_social_movie(payload: SocialPredictRequest) -> SocialPredictResponse:
+def predict_social_movie(payload: SocialPredictRequest, request: Request) -> SocialPredictResponse:
+    _check_social_rate_limit(request)
     predictor = (
         _PREDICTOR
         if abs(payload.alpha - _PREDICTOR.alpha) < 1e-6

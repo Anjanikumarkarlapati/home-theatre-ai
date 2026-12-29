@@ -462,7 +462,7 @@ def _title_ok(title: str) -> bool:
     if len(key) < 4 or len(title) < 3:
         return False
     low = title.lower()
-    if low in _TITLE_STOP or any(w in low for w in ("imdb", "rating", "http", "www.")):
+    if low in _TITLE_STOP or re.search(r"(?<!\w)(?:imdb|ratings?|http|www\.)", low):
         return False
     if "(" in title or ")" in title:
         return False  # leftover list chrome like "(no dubbing)", year already stripped

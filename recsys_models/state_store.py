@@ -126,6 +126,16 @@ def _row_to_mapping(row: Any) -> dict[str, Any] | None:
     if isinstance(row, Mapping):
         return dict(row)
     try:
+        if len(row) >= 7:
+            return {
+                "model_version": row[0],
+                "ridge_w": row[1],
+                "linucb_a": row[2],
+                "linucb_b": row[3],
+                "event_count": row[4],
+                "state_meta": row[5],
+                "updated_at": row[6],
+            }
         return {
             "model_version": row[0],
             "ridge_w": row[1],
@@ -144,12 +154,13 @@ def load_model_state(
 ) -> dict[str, Any] | None:
     """Safely load and validate ``profile_model_state`` JSONB row for hot-path scoring."""
     savepoint_open = False
+    row: Any = None
     try:
         cur.execute("SAVEPOINT sp_profile_model_state")
         savepoint_open = True
         cur.execute(
             """
-            SELECT model_version, ridge_w, linucb_a, linucb_b, updated_at
+            SELECT model_version, ridge_w, linucb_a, linucb_b, event_count, state_meta, updated_at
             FROM public.profile_model_state
             WHERE profile_id = %s
             """,
@@ -158,15 +169,38 @@ def load_model_state(
         row = cur.fetchone()
         cur.execute("RELEASE SAVEPOINT sp_profile_model_state")
         savepoint_open = False
-    except Exception as exc:
-        logger.warning("Skipping profile_model_state load: %s", type(exc).__name__)
+    except Exception:
         if savepoint_open:
             try:
                 cur.execute("ROLLBACK TO SAVEPOINT sp_profile_model_state")
                 cur.execute("RELEASE SAVEPOINT sp_profile_model_state")
             except Exception:
                 pass
-        return None
+            savepoint_open = False
+        # Backward-compatible select for base schema without event_count/state_meta columns
+        try:
+            cur.execute("SAVEPOINT sp_profile_model_state_legacy")
+            savepoint_open = True
+            cur.execute(
+                """
+                SELECT model_version, ridge_w, linucb_a, linucb_b, updated_at
+                FROM public.profile_model_state
+                WHERE profile_id = %s
+                """,
+                (profile_id,),
+            )
+            row = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT sp_profile_model_state_legacy")
+            savepoint_open = False
+        except Exception as exc:
+            logger.warning("Skipping profile_model_state load: %s", type(exc).__name__)
+            if savepoint_open:
+                try:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_profile_model_state_legacy")
+                    cur.execute("RELEASE SAVEPOINT sp_profile_model_state_legacy")
+                except Exception:
+                    pass
+            return None
 
     mapped = _row_to_mapping(row)
     if mapped is None:

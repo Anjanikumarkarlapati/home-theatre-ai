@@ -561,7 +561,7 @@ CURATED_SOCIAL_BUZZ: dict[str, dict[str, Any]] = {
     "okkadu": {"x": 96, "ig": 95, "reddit": 97, "badge": "2000s Benchmark Action", "note": "Praised on r/tollywood and X as the gold standard of Telugu commercial screenplay."},
     "kushi": {"x": 94, "ig": 97, "reddit": 95, "badge": "2000s Rom-Com Icon", "note": "Soundtrack and chemistry trend non-stop on Telugu Instagram nostalgia pages."},
     "anand": {"x": 88, "ig": 95, "reddit": 97, "badge": "Feel-Good Comfort Gem", "note": "Top Reddit pick for rainy-evening Telugu comfort viewing."},
-    "godavari": {"x": 89, "ig": 96, "reddit": 97, "badge": " Aesthetic Comfort Cult", "note": "Beloved on Instagram & r/tollywood for breezy dialogues and Veturi/KM Radha Krishnan music."},
+    "godavari": {"x": 89, "ig": 96, "reddit": 97, "badge": "Aesthetic Comfort Cult", "note": "Beloved on Instagram & r/tollywood for breezy dialogues and Veturi/KM Radha Krishnan music."},
     "anukokundaokaroju": {"x": 89, "ig": 90, "reddit": 98, "badge": "Reddit Cult Mystery", "note": "Frequently cited on r/tollywood as Telugu cinema's sharpest neo-noir thriller."},
     "arundhati": {"x": 93, "ig": 94, "reddit": 95, "badge": "Folk Horror Milestone", "note": "Jejamma & Pasupathi face-off remains Telugu horror's gold standard."},
     "magadheera": {"x": 96, "ig": 96, "reddit": 95, "badge": "Epic Fantasy Landmark", "note": "100-warrior sequence & Keeravani score trend constantly on X cinema threads."},
@@ -577,7 +577,7 @@ CURATED_SOCIAL_BUZZ: dict[str, dict[str, Any]] = {
     "35chinnakathakaadhu": {"x": 91, "ig": 93, "reddit": 98, "badge": "Reddit Post-OTT Darling", "note": "Champion of organic word-of-mouth over big-star PR hype."},
     "balagam": {"x": 93, "ig": 95, "reddit": 97, "badge": "Rooted Telangana Classic", "note": "Historic family emotional connect across rural & urban TV households."},
     "masooda": {"x": 91, "ig": 90, "reddit": 97, "badge": "Pure Horror Word-of-Mouth", "note": "Highlighted on r/MoviesTelugu as the benchmark modern Telugu horror film."},
-    "goodachari": {"x": 92, "ig": 91, "reddit": 96, "badge": " sleek Telugu Spy Thriller", "note": "Top-recommended slick espionage thriller on Reddit and X."},
+    "goodachari": {"x": 92, "ig": 91, "reddit": 96, "badge": "Sleek Telugu Spy Thriller", "note": "Top-recommended slick espionage thriller on Reddit and X."},
     "agentsaisrinivasaathreya": {"x": 93, "ig": 94, "reddit": 98, "badge": "Detective Comedy Gem", "note": "Nellore detective wit + tight mystery praised universally by cinephiles."},
     "rrr": {"x": 99, "ig": 98, "reddit": 97, "badge": "Global Telugu Spectacle", "note": "Peak theatrical & home-theatre demo disc energy."},
     "kalki2898ad": {"x": 97, "ig": 96, "reddit": 93, "badge": "Sci-Fi Mytho Event", "note": "Mahabharata sequences & scale dominate X and home-theatre discussions."},
@@ -783,6 +783,34 @@ def extract_social_mentions(text: str, catalog_titles: dict[int, str]) -> dict[i
     return hits
 
 
+def extract_squashed_mentions(text: str, squashed_keys: list[str] | tuple[str, ...] | set[str]) -> dict[str, int]:
+    """Match squashed lowercase catalog keys (e.g. 'nuvvunaakunachav') against raw text word windows."""
+    raw_text = str(text or "")
+    if not raw_text or not squashed_keys:
+        return {}
+    key_set = {str(k).strip().lower() for k in squashed_keys if str(k).strip()}
+    # Extract alphanumeric tokens preserving original casing for short acronyms (<=3 chars)
+    tokens = re.findall(r"[A-Za-z0-9]+", raw_text)
+    if not tokens:
+        return {}
+    hits: dict[str, int] = {}
+    n_tokens = len(tokens)
+    for i in range(n_tokens):
+        low_acc = ""
+        for span in range(8):
+            j = i + span
+            if j >= n_tokens:
+                break
+            tok = tokens[j]
+            low_acc += tok.lower()
+            if low_acc in key_set:
+                # Require uppercase for <=3 char single-token acronyms to prevent common-word noise
+                if span == 0 and len(low_acc) <= 3 and not tok.isupper():
+                    continue
+                hits[low_acc] = hits.get(low_acc, 0) + 1
+    return hits
+
+
 _MAX_RSS_BYTES = 2 * 1024 * 1024
 
 
@@ -818,10 +846,7 @@ def fetch_live_reddit_mentions() -> dict[str, int]:
     raw_blob = " ".join(corpus_chunks)
     hits: dict[str, int] = {}
     if raw_blob:
-        title_map = {idx: key for idx, key in enumerate(CURATED_SOCIAL_BUZZ.keys())}
-        raw_hits = extract_social_mentions(raw_blob, title_map)
-        for idx, count in raw_hits.items():
-            hits[title_map[idx]] = count
+        hits = extract_squashed_mentions(raw_blob, list(CURATED_SOCIAL_BUZZ.keys()))
     # Optional cached Agent Reach snapshot (HT_AGENT_REACH_SNAPSHOT). Best-effort:
     # ranking must still work when no snapshot exists or the file is malformed.
     return merge_mentions(hits, load_snapshot())

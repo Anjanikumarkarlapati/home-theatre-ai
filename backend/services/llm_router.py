@@ -9,11 +9,13 @@ Tier 3: Safe deterministic fallback signal (`{"ok": False, "provider": "determin
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import re
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 import requests
 
@@ -55,13 +57,39 @@ def resolve_nim_keys() -> list[str]:
     return _dedupe([*multi, single])
 
 
+def _safe_nim_base_url(raw: str) -> str:
+    candidate = raw.strip().rstrip("/")
+    if not candidate:
+        return NIM_DEFAULT_BASE_URL
+    parsed = urlparse(candidate)
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        return NIM_DEFAULT_BASE_URL
+    host = parsed.hostname.lower()
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith((".local", ".internal")):
+        return NIM_DEFAULT_BASE_URL
+    try:
+        ip = ipaddress.ip_address(host)
+        if not ip.is_global:
+            return NIM_DEFAULT_BASE_URL
+    except ValueError:
+        pass
+    return candidate
+
+
 def _next_offset(pool_name: str, pool_size: int, cache: HybridCache | None = None) -> int:
     if pool_size <= 1:
         return 0
     if cache is not None:
         try:
-            count, _ = cache.incr_window(f"rr:{pool_name}", 86_400)
-            if count >= 1:
+            count = cache.incr_window(f"rr:{pool_name}", 86_400)
+            if count is not None and count >= 1:
                 return (count - 1) % pool_size
         except Exception:
             pass
@@ -117,16 +145,18 @@ class LlmRouter:
                 if self._is_cooling("gem", key):
                     continue
                 try:
-                    resp = self._post(
-                        gem_url,
-                        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                        json={
+                    post_kwargs: dict[str, Any] = {
+                        "headers": {"x-goog-api-key": key, "Content-Type": "application/json"},
+                        "json": {
                             "system_instruction": {"parts": [{"text": system}]},
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                             "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens},
                         },
-                        timeout=timeout,
-                    )
+                        "timeout": timeout,
+                    }
+                    if self._post is requests.post:
+                        post_kwargs["allow_redirects"] = False
+                    resp = self._post(gem_url, **post_kwargs)
                     if resp.status_code == 200:
                         data = resp.json()
                         text = (
@@ -140,16 +170,14 @@ class LlmRouter:
                             return {"ok": True, "provider": "gemini", "model": safe_gem_model, "text": text}
                     elif resp.status_code == 429:
                         self._mark_cooling("gem", key, 1800)
-                    elif resp.status_code in (400, 401, 403):
+                    elif resp.status_code in (400, 401, 403, 422):
                         return {"ok": False, "provider": "deterministic", "error": f"gemini_{resp.status_code}"}
                 except Exception:
                     continue
 
         nim_keys = resolve_nim_keys()
         if nim_keys:
-            nim_base = os.getenv("NVIDIA_NIM_BASE_URL", NIM_DEFAULT_BASE_URL).strip().rstrip("/")
-            if not nim_base.startswith("https://"):
-                nim_base = NIM_DEFAULT_BASE_URL
+            nim_base = _safe_nim_base_url(os.getenv("NVIDIA_NIM_BASE_URL", NIM_DEFAULT_BASE_URL))
             nim_model = os.getenv("NVIDIA_NIM_TEXT_MODEL", NIM_DEFAULT_TEXT_MODEL).strip() or NIM_DEFAULT_TEXT_MODEL
             if not _MODEL_NAME_RE.match(nim_model):
                 nim_model = NIM_DEFAULT_TEXT_MODEL
@@ -159,10 +187,9 @@ class LlmRouter:
                 if self._is_cooling("nim", key):
                     continue
                 try:
-                    resp = self._post(
-                        f"{nim_base}/chat/completions",
-                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                        json={
+                    nim_kwargs: dict[str, Any] = {
+                        "headers": {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                        "json": {
                             "model": nim_model,
                             "temperature": 0.2,
                             "max_tokens": max_tokens,
@@ -172,8 +199,11 @@ class LlmRouter:
                                 {"role": "user", "content": prompt},
                             ],
                         },
-                        timeout=timeout,
-                    )
+                        "timeout": timeout,
+                    }
+                    if self._post is requests.post:
+                        nim_kwargs["allow_redirects"] = False
+                    resp = self._post(f"{nim_base}/chat/completions", **nim_kwargs)
                     if resp.status_code == 200:
                         data = resp.json()
                         text = (
@@ -186,6 +216,8 @@ class LlmRouter:
                             return {"ok": True, "provider": "nim", "model": nim_model, "text": text}
                     elif resp.status_code == 429:
                         self._mark_cooling("nim", key, 60)
+                    elif resp.status_code in (400, 401, 403, 422):
+                        return {"ok": False, "provider": "deterministic", "error": f"nim_{resp.status_code}"}
                 except Exception:
                     continue
 

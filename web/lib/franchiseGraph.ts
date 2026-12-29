@@ -97,7 +97,7 @@ const FRANCHISE_RULES: FranchiseRule[] = [
   {
     key: "yrf_spy",
     label: "YRF Spy Universe",
-    pattern: /(?<!\w)(?:ek tha tiger|tiger zinda hai|tiger 3|pathaan|war|war 2|alpha)(?!\w)/i,
+    pattern: /(?<!\w)(?:ek tha tiger|tiger zinda hai|tiger 3|pathaan|war|war 2|alpha\s*:\s*spy)(?!\w)/i,
     allowedLangs: ["hi"],
     excludePattern: /\b(?:world war|star wars|civil war|infinity war|cold war|art of war|war horse|war dogs|alpha dog)\b/i,
   },
@@ -152,10 +152,15 @@ const FRANCHISE_RULES: FranchiseRule[] = [
     pattern: /(?<!\w)spider-?man:\s*(?:into|across|beyond)\s+the\s+spider-?verse(?!\w)/i,
   },
   {
+    key: "deadpool_xmen",
+    label: "X-Men & Deadpool",
+    pattern: /(?<!\w)(?:x-men|deadpool|wolverine|logan)(?!\w)/i,
+  },
+  {
     key: "marvel_mcu",
     label: "Marvel Universe",
     pattern:
-      /(?<!\w)(?:avengers|iron man|captain america|thor|guardians of the galaxy|black panther|doctor strange|deadpool|wolverine|x-men|logan|spider-man|venom|shang-chi|eternals|ant-man|captain marvel|black widow|thunderbolts|fantastic four)(?!\w)/i,
+      /(?<!\w)(?:avengers|iron man|captain america|thor|guardians of the galaxy|black panther|doctor strange|spider-man|venom|shang-chi|eternals|ant-man|captain marvel|black widow|thunderbolts|fantastic four)(?!\w)/i,
   },
   { key: "dune", label: "Dune Saga", pattern: /(?<!\w)dune(?::|\s|$)/i },
   { key: "kingsman", label: "Kingsman Franchise", pattern: /(?<!\w)(?:kingsman|the king's man|argylle)(?!\w)/i },
@@ -216,7 +221,6 @@ const FRANCHISE_RULES: FranchiseRule[] = [
   { key: "quiet_place", label: "A Quiet Place Series", pattern: /(?<!\w)a quiet place(?!\w)/i },
   { key: "bad_boys", label: "Bad Boys Series", pattern: /(?<!\w)bad boys(?!\w)/i },
   { key: "inside_out", label: "Inside Out Series", pattern: /(?<!\w)inside out(?!\w)/i },
-  { key: "deadpool_xmen", label: "X-Men & Deadpool", pattern: /(?<!\w)(?:x-men|deadpool|wolverine|logan)(?!\w)/i },
 ];
 
 const GENERIC_STEMS = new Set([

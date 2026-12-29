@@ -165,21 +165,59 @@ export async function POST(request: NextRequest) {
         tier,
       });
       res.headers.set("X-CineQ-LLM-Tier", tier);
+      res.headers.set("Server-Timing", `total;dur=${Math.max(0.1, Date.now() - startedAt)}`);
       return applyCorsHeaders(request, res);
     }
 
-    const stream = await withGeminiKeyFailover("interactive", (ai) =>
-      ai.interactions.create({
-        model: GEMINI_TEXT_MODEL,
-        system_instruction: NLG_SYSTEM_INSTRUCTION,
-        input: prompt,
-        generation_config: {
-          thinking_level: "minimal",
+    let stream;
+    try {
+      stream = await withGeminiKeyFailover("interactive", (ai) =>
+        ai.interactions.create({
+          model: GEMINI_TEXT_MODEL,
+          system_instruction: NLG_SYSTEM_INSTRUCTION,
+          input: prompt,
+          generation_config: {
+            thinking_level: "minimal",
+          },
+          stream: true,
+          store: false,
+        })
+      );
+    } catch (streamInitErr) {
+      const nimRes = await nimChatCompletion({
+        system: NLG_SYSTEM_INSTRUCTION,
+        user: prompt,
+        maxTokens: 220,
+      });
+      if (!nimRes.ok || !nimRes.text.trim()) throw streamInitErr;
+      const fallbackReply = humanizeStreamingReply(nimRes.text.trim(), {
+        query,
+        nlu,
+        matches,
+        nearbyMatches,
+      });
+      const enc = new TextEncoder();
+      const nimStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "delta", text: fallbackReply })}\n\n`));
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "done", latencyMs: Date.now() - startedAt, model: nimRes.model })}\n\n`));
+          controller.close();
         },
-        stream: true,
-        store: false,
-      })
-    );
+      });
+      return applyCorsHeaders(
+        request,
+        new Response(nimStream, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-CineQ-LLM-Tier": "nim",
+            "Server-Timing": `total;dur=${Math.max(0.1, Date.now() - startedAt)}`,
+          },
+        })
+      );
+    }
 
     const needsUnavailableGuarantee =
       matches.length > 0 && !matches[0].availableInIndia;
@@ -227,6 +265,7 @@ export async function POST(request: NextRequest) {
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",
           "X-CineQ-LLM-Tier": "gemini",
+          "Server-Timing": `total;dur=${Math.max(0.1, Date.now() - startedAt)}`,
         },
       })
     );

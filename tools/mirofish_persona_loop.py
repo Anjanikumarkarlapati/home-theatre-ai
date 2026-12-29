@@ -253,13 +253,15 @@ def _parse_year(movie: dict[str, Any]) -> int:
 
 
 def _lower_set(items: Any) -> set[str]:
+    if isinstance(items, str):
+        return {p.strip().lower() for p in items.split(",") if p.strip()}
     if not isinstance(items, list):
         return set()
     return {str(x).strip().lower() for x in items if str(x).strip()}
 
 
 def _is_eligible_released(movie: dict[str, Any]) -> bool:
-    return bool(movie.get("is_released", True)) and _parse_year(movie) >= 2000
+    return (movie.get("is_released") is True) and _parse_year(movie) >= 2000
 
 
 def _matches_lang(movie: dict[str, Any], preferred_lang: str) -> bool:
@@ -267,7 +269,13 @@ def _matches_lang(movie: dict[str, Any], preferred_lang: str) -> bool:
         return True
     lang_code = str(movie.get("lang_code") or movie.get("original_language") or "").lower()
     if preferred_lang == "te":
-        return lang_code == "te" or bool(movie.get("is_dub")) or bool(movie.get("is_dubbed"))
+        dub_lang = str(movie.get("dub_lang") or "").strip().lower()
+        cats = _lower_set(movie.get("categories"))
+        audio = _lower_set(movie.get("audio_langs") or movie.get("audio_languages"))
+        return lang_code == "te" or (
+            dub_lang in ("", "te")
+            and (dub_lang == "te" or "telugu_dubbed" in cats or "te" in audio)
+        )
     return lang_code == preferred_lang
 
 
@@ -385,7 +393,7 @@ def _score_movie_for_persona(
             " ".join(movie.get("keywords") or []),
         ]
     ).lower()
-    query_bonus = 0.15 * sum(1 for tok in search_tokens if tok in text_blob)
+    query_bonus = 0.15 * sum(1 for tok in search_tokens if re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", text_blob))
 
     max_rt = persona["max_preferred_runtime"]
     rt = int(movie.get("runtime") or 0)
@@ -473,28 +481,25 @@ def _search_catalog(catalog: list[dict[str, Any]], query: str) -> list[dict[str,
                 " ".join(mv.get("platforms") or []),
             ]
         ).lower()
-        score = sum(1 for tok in tokens if tok in haystack)
+        score = sum(1 for tok in tokens if re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", haystack))
         if score > 0:
             hits.append((score, mv))
     hits.sort(key=lambda p: (p[0], float(p[1].get("score_num") or 0)), reverse=True)
     return [m for _, m in hits[:20]]
 
 
-def _check_new_this_week_chronological(catalog: list[dict[str, Any]]) -> bool:
-    candidates = [
-        m
-        for m in catalog
-        if _is_eligible_released(m)
-        and m.get("is_ott_available")
-        and (m.get("ott_first_seen_at") or m.get("release_date"))
-    ]
-    candidates.sort(
-        key=lambda m: str(m.get("ott_first_seen_at") or m.get("release_date") or ""),
-        reverse=True,
-    )
-    top12 = candidates[:12]
-    dates = [str(m.get("ott_first_seen_at") or m.get("release_date") or "") for m in top12]
-    return dates == sorted(dates, reverse=True)
+def _check_new_this_week_chronological(catalog: list[dict[str, Any]], meta_path: Path = META_PATH) -> bool:
+    by_id = {int(m["id"]): m for m in catalog if m.get("id")}
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        ntw_ids = [int(x) for x in (meta.get("new_this_week") or []) if int(x) in by_id]
+        if ntw_ids:
+            dates = [
+                str(by_id[mid].get("ott_first_seen_at") or by_id[mid].get("release_date") or "")[:10]
+                for mid in ntw_ids
+            ]
+            return all(by_id[mid].get("is_ott_available") for mid in ntw_ids) and dates == sorted(dates, reverse=True)
+    return False
 
 
 def run_mirofish_loop(

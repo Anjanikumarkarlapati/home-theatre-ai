@@ -314,6 +314,109 @@ main h2 {
   font-size: 17px;
 }
 
+/* CineQ 10-Foot Smart TV Cinema Edition — strictly gated under .ht-tv-mode (zero desktop/phone bleed) */
+.ht-tv-mode {
+  --accent-cinema-gold: #f5c518;
+  --tv-edition-surface: #0b0b0f;
+  background-image:
+    radial-gradient(ellipse 86% 44% at 50% 0%, rgba(245, 197, 24, 0.11), transparent 68%),
+    radial-gradient(ellipse 68% 36% at 90% 14%, rgba(229, 9, 20, 0.09), transparent 64%);
+}
+
+.ht-tv-mode #ht-top-nav {
+  background-color: #09090d !important;
+  border-bottom: 1px solid rgba(245, 197, 24, 0.28);
+}
+
+.ht-tv-mode section[data-rail-id],
+.ht-tv-mode section[id^="section-"] {
+  border-left: 4px solid transparent;
+  padding-left: 16px;
+  transition: border-color 180ms ease;
+}
+
+.ht-tv-mode section[data-rail-id]:focus-within,
+.ht-tv-mode section[id^="section-"]:focus-within {
+  border-left-color: #f5c518;
+}
+
+.ht-tv-mode .ht-tv-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1.5px solid rgba(245, 197, 24, 0.72);
+  background: rgba(245, 197, 24, 0.14);
+  color: #f5c518;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  padding: 5px 8px;
+  text-transform: uppercase;
+}
+
+.ht-tv-mode #ht-hero {
+  border-color: rgba(245, 197, 24, 0.24);
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.78);
+}
+
+.ht-tv-mode .ht-card-focus:focus-visible {
+  transform: translate3d(0, -8px, 0) scale(1.075);
+}
+
+.ht-tv-mode .ht-card-halo {
+  inset: -4px;
+  border: 3.5px solid #ffffff;
+  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.9), 0 24px 44px rgba(0, 0, 0, 0.85);
+}
+
+.ht-tv-mode #ht-tv-quick-dock {
+  background-color: #101016;
+  border: 1px solid rgba(245, 197, 24, 0.28);
+}
+
+.ht-tv-mode #ht-tv-quick-dock button {
+  min-height: 46px;
+  font-size: 14.5px;
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+
+/* Disable any CSS blur() filter on imagery inside TV mode for smooth low-RAM TV GPUs */
+.ht-tv-mode img,
+.ht-tv-mode .ht-tv-no-blur {
+  filter: none !important;
+}
+
+/* TV-only glanceable card metadata (runtime + franchise/collection badge) */
+.ht-tv-only-inline,
+.ht-tv-only-flex {
+  display: none;
+}
+
+.ht-tv-mode .ht-tv-only-inline {
+  display: inline;
+}
+
+.ht-tv-mode .ht-tv-only-flex {
+  display: inline-flex;
+}
+
+.ht-tv-mode .ht-rail-cv {
+  margin-top: 3.25rem;
+}
+
+.ht-tv-mode .ht-card-meta {
+  font-size: 17px;
+}
+
+.ht-tv-mode button:not(.ht-card-focus):focus-visible,
+.ht-tv-mode a:focus-visible {
+  outline: 3.5px solid #ffffff;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.9);
+}
+
 html {
   scroll-padding-top: 84px;
   scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom));

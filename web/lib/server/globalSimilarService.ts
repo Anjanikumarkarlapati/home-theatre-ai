@@ -135,6 +135,7 @@ const MAX_PROVIDER_CACHE_ENTRIES = 600;
 const similarCache = new Map<string, CacheEntry<GlobalSimilarResult>>();
 const searchCache = new Map<string, CacheEntry<Movie[]>>();
 const providerCache = new Map<number, CacheEntry<string[]>>();
+const directorCache = new Map<number, CacheEntry<string>>();
 const inFlightSimilar = new Map<string, Promise<GlobalSimilarResult>>();
 const inFlightSearch = new Map<string, Promise<{ ok: boolean; globalEnabled: boolean; movies: Movie[] }>>();
 
@@ -142,6 +143,7 @@ export function clearGlobalSimilarCaches(): void {
   similarCache.clear();
   searchCache.clear();
   providerCache.clear();
+  directorCache.clear();
   inFlightSimilar.clear();
   inFlightSearch.clear();
 }
@@ -181,7 +183,7 @@ function buildTmdbFetchInit(apiKey: string, signal: AbortSignal): {
   signal: AbortSignal;
 } {
   // Support both TMDB v4 Read Access Token (JWT) and v3 API Key transparently
-  if (apiKey.length > 50 && apiKey.includes(".")) {
+  if (apiKey.startsWith("eyJ") || (apiKey.length > 50 && apiKey.includes("."))) {
     return {
       queryKey: null,
       headers: {
@@ -292,6 +294,36 @@ async function fetchIndiaWatchProviders(
     providerCache.set(tmdbId, { value: sliced, expiresAt: Date.now() + CACHE_TTL_MS });
   }
   return sliced;
+}
+
+async function fetchCandidateDirector(
+  tmdbId: number,
+  apiKey: string,
+  fetchImpl?: FetchLike
+): Promise<string> {
+  if (!fetchImpl) {
+    const cached = directorCache.get(tmdbId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+  const data = await fetchTmdbJson<{
+    crew?: Array<{ name?: string; job?: string }>;
+  }>(`/movie/${tmdbId}/credits`, {}, apiKey, fetchImpl, PROVIDER_FETCH_TIMEOUT_MS);
+  const dirs = (data?.crew || [])
+    .filter((c) => c.job === "Director" && c.name)
+    .map((c) => String(c.name || "").trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  const value = dirs.join(", ");
+  if (!fetchImpl && data) {
+    if (directorCache.size >= MAX_PROVIDER_CACHE_ENTRIES) {
+      const oldest = directorCache.keys().next().value;
+      if (oldest !== undefined) directorCache.delete(oldest);
+    }
+    directorCache.set(tmdbId, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+  return value;
 }
 
 function mapGenres(raw: TmdbRawMovie): { genres: string[]; genreIds: number[] } {
@@ -429,7 +461,7 @@ export async function fetchGlobalSimilarMovies(params: {
   );
 
   if (!detail || !Number.isInteger(detail.id)) {
-    return { ok: true, globalEnabled: true, items: [] };
+    return { ok: false, globalEnabled: true, items: [] };
   }
 
   const anchorGenres = new Set(mapGenres(detail).genreIds);
@@ -645,16 +677,28 @@ export async function fetchGlobalSimilarMovies(params: {
   ranked.sort((a, b) => b.finalScore - a.finalScore);
   const topSlice = ranked.slice(0, limit);
 
-  // Fetch accurate Indian watch providers for top candidates in parallel (keep movies with 0 IN providers!)
-  const providerLists = await Promise.all(
-    topSlice.map((entry) =>
-      fetchIndiaWatchProviders(Number(entry.cand.raw.id), apiKey, params.fetchImpl)
-    )
-  );
+  // Fetch accurate Indian watch providers & missing directors for top candidates in parallel (keep non-India-OTT picks!)
+  const [providerLists, directorLists] = await Promise.all([
+    Promise.all(
+      topSlice.map((entry) =>
+        fetchIndiaWatchProviders(Number(entry.cand.raw.id), apiKey, params.fetchImpl)
+      )
+    ),
+    Promise.all(
+      topSlice.map((entry, idx) =>
+        entry.cand.fromDirector && directorCrew?.name
+          ? Promise.resolve(directorCrew.name)
+          : idx < 12
+            ? fetchCandidateDirector(Number(entry.cand.raw.id), apiKey, params.fetchImpl)
+            : Promise.resolve("")
+      )
+    ),
+  ]);
 
   const maxScore = topSlice[0]?.finalScore || 1;
   const items: GlobalSimilarItem[] = topSlice.map((entry, idx) => {
     const platforms = providerLists[idx] || [];
+    const candidateDirector = directorLists[idx] || (entry.cand.fromDirector ? directorCrew?.name || "" : "");
     const indiaAvailable = platforms.length > 0;
     const rawPct = entry.cand.fromCollection
       ? 96 - Math.min(6, idx)
@@ -664,7 +708,7 @@ export async function fetchGlobalSimilarMovies(params: {
       platforms,
       collectionId: entry.cand.fromCollection ? collectionId : null,
       collectionName: entry.cand.fromCollection ? collectionName : null,
-      director: entry.cand.fromDirector ? directorCrew?.name || "" : "",
+      director: candidateDirector,
       cast: entry.cand.fromLeadCast ? leadCast[0]?.name || "" : "",
       why: entry.reason,
     });

@@ -1,5 +1,5 @@
 /**
- * Cross-platform device capability adapter for Home Theatre AI.
+ * Cross-platform device capability adapter for CineQ.
  *
  * Isolates runtime detection across:
  * - iOS / iPadOS (Safari / WebKit — no Web Share Target; recommend Shortcuts or Capacitor Share Extension)

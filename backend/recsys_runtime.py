@@ -785,3 +785,25 @@ def evaluate_impressions_and_sync_champion(
         "metrics_by_version": metrics,
         "total_impressions": len(rows),
     }
+
+
+def safe_schedule_profile_retrain(
+    background_tasks: Any,
+    profile_id: str,
+    *,
+    new_events: int = 1,
+    has_rating_change: bool = False,
+    force: bool = False,
+) -> bool:
+    """Delegate to recommendations router when ML deps are installed; no-op on zero-ML services."""
+    try:
+        from backend.routers.recommendations import schedule_profile_retrain
+    except ModuleNotFoundError:
+        return False
+    return schedule_profile_retrain(
+        background_tasks,
+        profile_id,
+        new_events=new_events,
+        has_rating_change=has_rating_change,
+        force=force,
+    )

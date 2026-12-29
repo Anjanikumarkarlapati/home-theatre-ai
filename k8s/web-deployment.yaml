@@ -60,7 +60,7 @@ spec:
               app.kubernetes.io/name: cineq-web
       containers:
         - name: web
-          image: ghcr.io/cineq/cineq-web:v1.0.0
+          image: anjanikumar007/home-theatre-ai-web:0aa7e9a
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

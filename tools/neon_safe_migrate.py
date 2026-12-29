@@ -35,7 +35,7 @@ _BLOCKED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 _USER_TABLE_DELETE_RE = re.compile(
-    r"\bDELETE\s+FROM\s+(?:public\.)?(profile_ratings|profile_movie_lists|custom_items|profile_pending_shares|profile_in_progress|profile_share_history|profile_addons)\b([^;]*);",
+    r"\bDELETE\s+FROM\s+(?:public\.)?(profile_ratings|profile_movie_lists|custom_items|profile_pending_shares|profile_in_progress|profile_share_history|profile_addons|profile_recommendations|user_events|impressions|profile_sessions|pairing_codes|profile_model_state)\b([^;]*);",
     re.IGNORECASE | re.DOTALL,
 )
 

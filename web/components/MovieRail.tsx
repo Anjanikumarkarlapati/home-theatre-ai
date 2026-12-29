@@ -39,6 +39,7 @@ function MovieRailInner({
   railId,
   title,
   subtitle,
+  accentColor,
   initialVisibleCount = 8,
   onViewAll,
   movies,
@@ -82,8 +83,15 @@ function MovieRailInner({
     <section id={id} className="ht-rail-cv mt-9 sm:mt-11 lg:mt-13">
       <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="ht-section-title font-semibold tracking-[-0.018em] text-white">
-            {title}
+          <h2 className="ht-section-title flex items-center gap-2.5 font-semibold tracking-[-0.018em] text-white">
+            {accentColor && (
+              <span
+                aria-hidden="true"
+                className="h-4 w-1 shrink-0 rounded-full"
+                style={{ backgroundColor: accentColor }}
+              />
+            )}
+            <span>{title}</span>
           </h2>
           {subtitle && (
             <p className="ht-rail-subtitle mt-1 text-[13px] leading-snug text-[#A8A8B2] sm:text-sm">
@@ -100,7 +108,7 @@ function MovieRailInner({
               type="button"
               data-view-all-rail={railId}
               onClick={() => (onViewAll ? onViewAll() : setExpanded((v) => !v))}
-              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/14 bg-white/[0.05] px-4 text-xs font-semibold text-white/90 transition-colors hover:border-white/30 hover:bg-white/[0.12] hover:text-white pointer-fine:min-h-[38px]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/14 bg-white/[0.05] px-4 text-xs font-semibold text-white/90 transition-colors hover:border-white/30 hover:bg-white/[0.12] hover:text-white sm:pointer-fine:min-h-[38px]"
             >
               <span>
                 {expanded && !onViewAll ? "Show Less" : "View All"}
@@ -114,7 +122,7 @@ function MovieRailInner({
 
           {/* Fine-pointer magnetic glass scroll paddles */}
           {!expanded && (
-            <div className="hidden items-center gap-1.5 pointer-fine:flex">
+            <div className="hidden items-center gap-1.5 sm:pointer-fine:flex">
               <button
                 type="button"
                 aria-label={`Scroll ${title} left`}

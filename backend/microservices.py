@@ -19,6 +19,9 @@ and scrubbed exception handlers from `backend.main`:
 from __future__ import annotations
 
 import logging
+import re
+import time
+import uuid
 from typing import Literal
 
 import psycopg
@@ -28,8 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.config import DEFAULT_CORS_ORIGINS, get_settings
-from backend.main import (
-    _MAX_REQUEST_BODY_BYTES,
+from backend.http_common import (
     _SECURITY_ERROR_HEADERS,
     RequestBodyLimitMiddleware,
     _append_vary_origin,
@@ -39,6 +41,7 @@ from backend.main import (
 from backend.routers import health
 
 logger = logging.getLogger("cineq_microservices")
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 ServiceKind = Literal["auth-profile", "recsys", "ai-social"]
 
@@ -57,6 +60,7 @@ def create_service_app(service: ServiceKind) -> FastAPI:
         title=titles[service],
         version=cfg.app_version,
         debug=False,
+        redirect_slashes=False,
         docs_url="/docs" if is_dev else None,
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
@@ -79,32 +83,15 @@ def create_service_app(service: ServiceKind) -> FastAPI:
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
-        content_length = request.headers.get("content-length")
-        if content_length:
-            try:
-                parsed_length = int(content_length)
-            except ValueError:
-                return JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid Content-Length header."},
-                    headers=dict(_SECURITY_ERROR_HEADERS),
-                )
-            if parsed_length < 0:
-                return JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid Content-Length header."},
-                    headers=dict(_SECURITY_ERROR_HEADERS),
-                )
-            if parsed_length > _MAX_REQUEST_BODY_BYTES:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": "Request payload is too large."},
-                    headers=dict(_SECURITY_ERROR_HEADERS),
-                )
-
+        started = time.perf_counter()
+        raw_req_id = (request.headers.get("x-request-id") or "").strip()
+        request_id = raw_req_id if _REQUEST_ID_RE.fullmatch(raw_req_id) else uuid.uuid4().hex
         response = await call_next(request)
+        elapsed_ms = max(0.01, round((time.perf_counter() - started) * 1000.0, 2))
         path = request.url.path
         _append_vary_origin(response.headers)
+        response.headers.setdefault("X-Request-Id", request_id)
+        response.headers.setdefault("Server-Timing", f"app;dur={elapsed_ms}")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -134,8 +121,24 @@ def create_service_app(service: ServiceKind) -> FastAPI:
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "X-TV-Poll-Secret"],
-        expose_headers=["Retry-After"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Requested-With",
+            "X-TV-Poll-Secret",
+            "X-Expected-Profile-Email",
+            "X-Expected-Local-User",
+            "X-Expected-Profile-Id",
+            "X-Request-Id",
+        ],
+        expose_headers=[
+            "Retry-After",
+            "X-CineQ-LLM-Tier",
+            "X-Request-Id",
+            "Server-Timing",
+            "X-Response-Time-Ms",
+            "X-Cache",
+        ],
         max_age=600,
     )
 

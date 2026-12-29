@@ -73,18 +73,28 @@ loadRootServerFallbackEnv();
 
 const isStandalone = !isStaticExport && process.env.NEXT_OUTPUT_STANDALONE === "1";
 
+const BASE_PAGE_CSP =
+  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'";
+const PAGE_CSP =
+  process.env.VERCEL === "1" || process.env.HT_ENFORCE_HTTPS_CSP === "1"
+    ? `${BASE_PAGE_CSP}; upgrade-insecure-requests`
+    : BASE_PAGE_CSP;
+const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
 const GLOBAL_SECURITY_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "no-referrer" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), payment=(), usb=(), browsing-topics=(), microphone=(self)" },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+  { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
   { key: "X-DNS-Prefetch-Control", value: "off" },
 ];
 
 const nextConfig: NextConfig = {
   ...(isStaticExport
-    ? { output: "export" as const }
+    ? { output: "export" as const, typescript: { tsconfigPath: "tsconfig.build.json" } }
     : isStandalone
       ? { output: "standalone" as const }
       : {}),
@@ -112,12 +122,17 @@ const nextConfig: NextConfig = {
           return [
             {
               source: "/:path*",
-              headers: GLOBAL_SECURITY_HEADERS,
+              headers: [
+                ...GLOBAL_SECURITY_HEADERS,
+                { key: "Content-Security-Policy", value: PAGE_CSP },
+              ],
             },
             {
               source: "/api/:path*",
               headers: [
                 ...GLOBAL_SECURITY_HEADERS,
+                { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+                { key: "Content-Security-Policy", value: API_CSP },
                 { key: "Cache-Control", value: "no-store, max-age=0" },
                 { key: "Pragma", value: "no-cache" },
               ],

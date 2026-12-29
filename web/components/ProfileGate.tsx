@@ -523,6 +523,11 @@ export function ProfileGate({
           <span className={`ht-brand-wordmark text-white ${isTv ? "text-[26px]" : "text-[22px] sm:text-[24px]"}`}>
             Cine<span className="text-[#E50914]">Q</span>
           </span>
+          {isTv && (
+            <span className="ht-tv-badge" aria-label="TV Cinema Edition">
+              TV
+            </span>
+          )}
         </div>
 
         <h1
@@ -571,7 +576,7 @@ export function ProfileGate({
                     type="button"
                     id="ht-gate-tv-qr-btn"
                     onClick={onOpenGoogleQr}
-                    className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98]"
+                    className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-bold text-[#141414] ring-2 ring-[#F5C518]/80 shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98]"
                   >
                     <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
                       <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
@@ -596,7 +601,7 @@ export function ProfileGate({
                     type="button"
                     id="ht-gate-tv-code-btn"
                     onClick={onOpenTvCode}
-                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-4 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white/[0.14]"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-4 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white/[0.14]"
                   >
                     Use Phone / TV Code
                   </button>
@@ -685,7 +690,7 @@ export function ProfileGate({
                       data-profile-id={p.id}
                       disabled={busy || googleBusy}
                       onClick={() => handleSelectProfile(p)}
-                      className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {renderProfileAvatar(p, idx + 1, true)}
                       <div>
@@ -705,7 +710,7 @@ export function ProfileGate({
                           setShowExistingConfirmPw(false);
                           setSetPwError(null);
                         }}
-                        className="min-h-[36px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white"
+                        className="min-h-[44px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white"
                       >
                         Set password
                       </button>
@@ -718,7 +723,7 @@ export function ProfileGate({
                     type="button"
                     id="ht-gate-guest-btn"
                     onClick={handleContinueAsGuest}
-                    className="min-h-[42px] rounded-xl border border-white/[0.14] bg-white/[0.05] px-4 text-sm font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white"
+                    className="min-h-[44px] rounded-xl border border-white/[0.14] bg-white/[0.05] px-4 text-sm font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.1] hover:text-white"
                   >
                     Continue as Guest
                   </button>
@@ -764,7 +769,7 @@ export function ProfileGate({
                 type="button"
                 aria-label={showExistingPw ? "Hide new password" : "Show new password"}
                 onClick={() => setShowExistingPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-lg px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showExistingPw ? "Hide" : "Show"}
               </button>
@@ -808,7 +813,7 @@ export function ProfileGate({
                 type="button"
                 aria-label={showExistingConfirmPw ? "Hide confirm password" : "Show confirm password"}
                 onClick={() => setShowExistingConfirmPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-lg px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showExistingConfirmPw ? "Hide" : "Show"}
               </button>
@@ -902,7 +907,7 @@ export function ProfileGate({
                 type="button"
                 aria-label={showUnlockPw ? "Hide password" : "Show password"}
                 onClick={() => setShowUnlockPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-lg px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showUnlockPw ? "Hide" : "Show"}
               </button>
@@ -986,7 +991,7 @@ export function ProfileGate({
                   type="button"
                   aria-label={showNewPw ? "Hide new password" : "Show new password"}
                   onClick={() => setShowNewPw((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                  className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-lg px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
                 >
                   {showNewPw ? "Hide" : "Show"}
                 </button>
@@ -1039,7 +1044,7 @@ export function ProfileGate({
                 type="button"
                 aria-label={showNewConfirmPw ? "Hide confirm password" : "Show confirm password"}
                 onClick={() => setShowNewConfirmPw((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-lg px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 {showNewConfirmPw ? "Hide" : "Show"}
               </button>
@@ -1112,7 +1117,7 @@ export function ProfileGate({
               <button
                 type="button"
                 onClick={() => setAddStep(1)}
-                className="min-h-[40px] rounded-xl bg-[#232323] px-3.5 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                className="min-h-[44px] rounded-xl bg-[#232323] px-3.5 text-xs font-medium text-[#B3B3B3] hover:text-white"
               >
                 Back
               </button>

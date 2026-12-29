@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth_deps import Principal, assistant_rate_limiter, extract_client_ip, require_principal
 from backend.db import get_conn
+from backend.schemas import _validate_jsonb_size
 
 router = APIRouter(prefix="/nlp", tags=["conversational search"])
 MAX_TEXT = 400
@@ -74,7 +75,28 @@ class TranscribeRequest(BaseModel):
     duration_ms: int = Field(ge=1, le=15000)
 
 
+ALLOWED_LANGS = {"auto", "en", "te", "hi", "ta", "ml", "en-IN", "te-IN", "hi-IN"}
+
+
+def _guard_llm_principal(principal: Principal) -> None:
+    if principal.auth_level == "open" or "concierge:llm" not in principal.scopes:
+        raise HTTPException(403, "Sign in with a password or Google account to use conversational search.")
+
+
+def _pcm_to_wav(raw: bytes, sample_rate: int = 24000, channels: int = 1, bits_per_sample: int = 16) -> bytes:
+    if raw[:4] == b"RIFF":
+        return raw
+    buf = BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(bits_per_sample // 8)
+        wf.setframerate(sample_rate)
+        wf.writeframes(raw)
+    return buf.getvalue()
+
+
 def _limit(conn: psycopg.Connection[dict[str, Any]], request: Request, principal: Principal) -> None:
+    _guard_llm_principal(principal)
     assistant_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id)
 
 
@@ -82,8 +104,8 @@ def _model_call(model: str, contents: list[dict[str, Any]], *, config: dict[str,
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "Conversational search is unavailable until the service is configured.")
-    safe_model = re.sub(r"[^A-Za-z0-9._-]", "", model)
-    if not safe_model:
+    safe_model = model.strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", safe_model):
         raise HTTPException(503, "Conversational search model is not configured.")
     try:
         with httpx.Client(timeout=20, follow_redirects=False) as client:
@@ -93,6 +115,8 @@ def _model_call(model: str, contents: list[dict[str, Any]], *, config: dict[str,
                 json={"contents": contents, "generationConfig": config or {"temperature": 0.2}},
             )
             response.raise_for_status()
+            if len(response.content) > 8 * 1024 * 1024:
+                raise HTTPException(502, "The language service returned an oversized response.")
             return response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, "The language service could not complete this request.") from exc
@@ -107,12 +131,16 @@ def _model_name(env: str, default: str) -> str:
 
 
 @router.post("/nlu")
-def nlu(body: NluRequest, request: Request, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> dict[str, Any]:
+def nlu(body: NluRequest, request: Request, response: Response, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> dict[str, Any]:
+    response.headers["X-CineQ-LLM-Tier"] = "gemini"
     _limit(conn, request, principal)
+    try:
+        _validate_jsonb_size({"previous": body.previous, "turns": body.turns}, field_name="nlu_context")
+    except ValueError as exc:
+        raise HTTPException(413, str(exc)) from exc
     cleaned_input = re.sub(r"\s+", " ", _SOCIAL_NOISE_RE.sub(" ", body.query)).strip() or body.query.strip()
     prompt = {
         "query": cleaned_input,
-        "raw_query": body.query,
         "previous_constraints": body.previous,
         "recent_turns": body.turns[-3:],
         "contract": {
@@ -135,7 +163,7 @@ def nlu(body: NluRequest, request: Request, principal: Principal = Depends(requi
                 )
             }],
         }],
-        config={"responseMimeType": "application/json", "temperature": 0.1},
+        config={"responseMimeType": "application/json", "temperature": 0.1, "maxOutputTokens": 512},
     )
     try:
         parsed = json.loads(_text(result))
@@ -143,18 +171,23 @@ def nlu(body: NluRequest, request: Request, principal: Principal = Depends(requi
         raise HTTPException(502, "The language service returned an invalid search interpretation.") from exc
     if not isinstance(parsed, dict):
         raise HTTPException(502, "The language service returned an invalid search interpretation.")
-    parsed["ottPlatforms"] = [x for x in parsed.get("ottPlatforms", []) if x in OTT]
+    raw_ott = parsed.get("ottPlatforms")
+    parsed["ottPlatforms"] = [x for x in raw_ott if isinstance(x, str) and x in OTT] if isinstance(raw_ott, list) else []
     return parsed
 
 
 @router.post("/nlg")
 def nlg(body: NlgRequest, request: Request, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> StreamingResponse:
     _limit(conn, request, principal)
+    try:
+        _validate_jsonb_size({"constraints": body.constraints, "results": body.results}, field_name="nlg_context")
+    except ValueError as exc:
+        raise HTTPException(413, str(exc)) from exc
     safe_results = [
         {k: item.get(k) for k in ("title", "year", "lang", "genres", "platforms", "runtime", "reason")}
         for item in body.results
     ]
-    no_ott = any(not item.get("platforms") for item in safe_results)
+    no_ott = bool(safe_results) and all(not item.get("platforms") for item in safe_results)
     result = _model_call(
         _model_name("GEMINI_NLG_MODEL", os.getenv("GEMINI_NLU_MODEL", "gemini-3.5-flash-lite")),
         [{
@@ -178,25 +211,29 @@ def nlg(body: NlgRequest, request: Request, principal: Principal = Depends(requi
             yield "data: " + json.dumps({"text": answer[i:i + 24]}, ensure_ascii=False) + "\n\n"
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-CineQ-LLM-Tier": "gemini"})
 
 
 @router.post("/transcribe")
-def transcribe(body: TranscribeRequest, request: Request, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> dict[str, str]:
+def transcribe(body: TranscribeRequest, request: Request, response: Response, principal: Principal = Depends(require_principal), conn=Depends(get_conn)) -> dict[str, str]:
     _limit(conn, request, principal)
     if body.mime_type.lower() not in ALLOWED_AUDIO:
         raise HTTPException(415, "Unsupported audio format.")
+    if len(body.audio_base64) > (MAX_AUDIO * 4) // 3 + 64:
+        raise HTTPException(413, "Audio must be between 1 byte and 3 MiB.")
     try:
         raw = base64.b64decode(body.audio_base64, validate=True)
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, "Invalid audio payload.") from exc
     if not raw or len(raw) > MAX_AUDIO:
         raise HTTPException(413, "Audio must be between 1 byte and 3 MiB.")
+    safe_lang = body.language if body.language in ALLOWED_LANGS else "auto"
     model = _model_name("GEMINI_TRANSCRIBE_MODEL", "gemini-3.5-transcribe")
-    result = _model_call(model, [{"role": "user", "parts": [{"text": f"Transcribe this audio exactly. Language: {body.language}. Return transcript only."}, {"inline_data": {"mime_type": body.mime_type, "data": base64.b64encode(raw).decode("ascii")}}]}])
+    result = _model_call(model, [{"role": "user", "parts": [{"text": f"Transcribe this audio exactly. Language: {safe_lang}. Return transcript only."}, {"inline_data": {"mime_type": body.mime_type, "data": base64.b64encode(raw).decode("ascii")}}]}])
     transcript = _text(result)[:MAX_TEXT]
     if not transcript:
         raise HTTPException(422, "No speech was detected. Please try again.")
+    response.headers["X-CineQ-LLM-Tier"] = "gemini"
     return {"transcript": transcript}
 
 
@@ -206,6 +243,10 @@ def tts(body: TtsRequest, request: Request, principal: Principal = Depends(requi
     model = _model_name("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
     result = _model_call(model, [{"role": "user", "parts": [{"text": "Say naturally in a warm, clear voice: " + body.text}]}], config={"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}})
     audio = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("inlineData", {}).get("data")
-    if not audio:
+    if not audio or not isinstance(audio, str):
         raise HTTPException(502, "Speech audio was not returned by the language service.")
-    return Response(base64.b64decode(audio), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    try:
+        audio_bytes = base64.b64decode(audio, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(502, "Speech audio payload was invalid.") from exc
+    return Response(_pcm_to_wav(audio_bytes), media_type="audio/wav", headers={"Cache-Control": "no-store", "X-CineQ-LLM-Tier": "gemini"})

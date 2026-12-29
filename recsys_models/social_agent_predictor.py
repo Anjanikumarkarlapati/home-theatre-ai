@@ -374,6 +374,8 @@ class EvidentialReActSocialPredictor:
             and not conflict_detected
             and "single_actor_trap_guard" not in flags
             and "dual_vision_disagreement" not in flags
+            and "pre_2000_catalog_guard" not in flags
+            and "spam_or_promotional_caption" not in flags
             and (
                 top.calibrated_score >= 0.72
                 or (len(top.supporting_modalities) >= 2 and top.calibrated_score >= 0.62)

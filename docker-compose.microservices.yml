@@ -16,9 +16,12 @@
 services:
   redis:
     image: redis:7.4-alpine
+    user: "999:999"
     restart: unless-stopped
     command:
       - redis-server
+      - --dir
+      - /tmp
       - --save
       - ""
       - --appendonly
@@ -261,7 +264,7 @@ services:
       - ALL
     tmpfs:
       - /tmp:noexec,nosuid,size=64m
-      - /app/web/.next/cache:noexec,nosuid,size=64m
+      - /app/web/.next/cache:noexec,nosuid,size=64m,uid=10001,gid=10001,mode=0755
     networks:
       - cineq_internal
       - cineq_edge

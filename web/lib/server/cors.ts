@@ -19,8 +19,8 @@ export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
 ];
 
 const CORS_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret, X-Expected-Profile-Email, X-Expected-Local-User";
-const CORS_EXPOSE_HEADERS = "Retry-After, X-CineQ-LLM-Tier";
+const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret, X-Expected-Profile-Email, X-Expected-Local-User, X-Expected-Profile-Id, X-Request-Id";
+const CORS_EXPOSE_HEADERS = "Retry-After, X-CineQ-LLM-Tier, X-Request-Id, Server-Timing, X-Response-Time-Ms, X-Cache";
 
 function parseCanonicalOrigin(rawOrigin: string): string | null {
   const trimmed = rawOrigin.trim();

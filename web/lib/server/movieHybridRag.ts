@@ -61,6 +61,10 @@ export interface HybridRagRetrieveParams {
   queryText: string;
   actors?: string[];
   language?: string;
+  /** Optional strict catalog language isolation matching backend/services/hybrid_rag.py. */
+  langScope?: "all" | "te" | "hi" | "en";
+  /** Optional watched/disliked TMDB IDs excluded at retrieval time. */
+  excludedIds?: number[];
   poolSize?: number;
   topK?: number;
   /** Inject custom SQL runner for unit tests; pass `null` to explicitly disable Neon. */
@@ -201,6 +205,32 @@ export async function retrieveMoviesViaHybridRag(
   const poolSize = Math.max(5, Math.min(40, params.poolSize ?? 24));
   const topK = Math.max(1, Math.min(10, params.topK ?? 5));
   const orTsquery = buildSafeOrTsquery(enrichedQuery);
+  const excl = Array.from(
+    new Set((params.excludedIds || []).map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))
+  );
+
+  // Build parameterized language & exclusion clauses (strict parity with backend/services/hybrid_rag.py)
+  const buildFilterSql = (startIdx: number): { clause: string; extraParams: unknown[] } => {
+    const parts: string[] = [
+      "AND COALESCE(lower(m.metadata->>'is_released') NOT IN ('false', '0', 'no'), true)",
+    ];
+    const extraParams: unknown[] = [];
+    let idx = startIdx;
+    if (params.langScope === "te") {
+      parts.push("AND (m.lang_code = 'te' OR (m.is_dubbed = true AND 'te' = ANY(m.audio_languages)))");
+    } else if (params.langScope === "hi" || params.langScope === "en") {
+      parts.push(`AND m.lang_code = $${idx} AND COALESCE(m.is_dubbed, false) = false`);
+      extraParams.push(params.langScope);
+      idx += 1;
+    } else if (params.langScope === "all") {
+      parts.push("AND COALESCE(m.is_dubbed, false) = false");
+    }
+    if (excl.length > 0) {
+      parts.push(`AND NOT (m.tmdb_id = ANY($${idx}::int[]))`);
+      extraParams.push(excl);
+    }
+    return { clause: parts.join("\n          "), extraParams };
+  };
 
   const embedPromise =
     params.embedFn === null
@@ -212,17 +242,19 @@ export async function retrieveMoviesViaHybridRag(
   const lexicalIds: number[] = [];
   const lexicalScores = new Map<number, number>();
 
+  const lexFilter = buildFilterSql(4);
   const lexicalPromise = orTsquery
     ? runner(
         `
         SELECT m.tmdb_id, ts_rank_cd(m.search_tsv, to_tsquery('simple', $1))::float8 AS lex_score
         FROM public.catalog_movies m
         WHERE m.year >= $2
+          ${lexFilter.clause}
           AND m.search_tsv @@ to_tsquery('simple', $1)
         ORDER BY lex_score DESC, m.vote_average DESC
         LIMIT $3
         `,
-        [orTsquery, HYBRID_RAG_MIN_YEAR, poolSize]
+        [orTsquery, HYBRID_RAG_MIN_YEAR, poolSize, ...lexFilter.extraParams]
       ).catch(() => [])
     : Promise.resolve([]);
 
@@ -238,16 +270,18 @@ export async function retrieveMoviesViaHybridRag(
 
   const vecLiteral = embedding ? toNormalizedHalfvecLiteral(embedding) : null;
   if (vecLiteral) {
+    const denseFilter = buildFilterSql(4);
     const denseRows = await runner(
       `
       SELECT m.tmdb_id, (1.0 - (e.embedding <=> $1::halfvec))::float8 AS cos_sim
       FROM public.catalog_embeddings e
       JOIN public.catalog_movies m ON m.tmdb_id = e.tmdb_id
       WHERE m.year >= $2
+        ${denseFilter.clause}
       ORDER BY e.embedding <=> $1::halfvec ASC
       LIMIT $3
       `,
-      [vecLiteral, HYBRID_RAG_MIN_YEAR, poolSize]
+      [vecLiteral, HYBRID_RAG_MIN_YEAR, poolSize, ...denseFilter.extraParams]
     ).catch(() => []);
 
     for (const row of denseRows) {

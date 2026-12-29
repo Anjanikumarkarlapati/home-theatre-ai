@@ -60,7 +60,7 @@ spec:
               app.kubernetes.io/name: cineq-backend
       containers:
         - name: backend
-          image: ghcr.io/cineq/cineq-backend:v1.0.0
+          image: anjanikumar007/home-theatre-ai-backend:0aa7e9a
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

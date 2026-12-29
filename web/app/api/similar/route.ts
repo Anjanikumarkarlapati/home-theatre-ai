@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { applyCorsHeaders, handleCorsPreflight } from "@/lib/server/cors";
-import { createRateLimiter } from "@/lib/server/rateLimit";
+import { applyCorsHeaders, handleCorsPreflight, isAllowedOrigin } from "@/lib/server/cors";
+import { enforceDistributedRateLimit } from "@/lib/server/distributedStore";
 import {
   fetchGlobalSimilarMovies,
   searchGlobalTmdbMovies,
@@ -21,15 +21,10 @@ const ALLOWED_MODES = new Set<SimilarMatchMode>([
   "timeline",
 ]);
 
-const similarRateLimiter = createRateLimiter({
-  windowMs: 5 * 60 * 1000,
-  maxRequests: 60,
-  maxTrackedIps: 500,
-});
-
 const CACHE_HEADERS = {
   "Cache-Control": "public, max-age=300, stale-while-revalidate=1800",
   "X-Content-Type-Options": "nosniff",
+  "Vary": "Origin",
 } as const;
 
 function buildTimingHeaders(startedAt: number, cached?: boolean): Record<string, string> {
@@ -42,18 +37,19 @@ function buildTimingHeaders(startedAt: number, cached?: boolean): Record<string,
   };
 }
 
-function getClientKey(req: NextRequest): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  const ip = fwd ? fwd.split(",")[0]?.trim() : req.headers.get("x-real-ip")?.trim();
-  return ip || "local";
-}
-
 export function OPTIONS(req: NextRequest) {
   return handleCorsPreflight(req);
 }
 
 export async function GET(req: NextRequest) {
-  const rl = similarRateLimiter.check(getClientKey(req));
+  const origin = req.headers.get("origin");
+  if (origin && !isAllowedOrigin(req)) {
+    return NextResponse.json(
+      { ok: false, error: "Origin not allowed." },
+      { status: 403, headers: CACHE_HEADERS }
+    );
+  }
+  const rl = await enforceDistributedRateLimit(req.headers, "similar", 60, 5 * 60 * 1000);
   if (!rl.allowed) {
     return applyCorsHeaders(
       req,
@@ -63,6 +59,7 @@ export async function GET(req: NextRequest) {
           status: 429,
           headers: {
             ...CACHE_HEADERS,
+            "Cache-Control": "no-store",
             "Retry-After": String(rl.retryAfterSec),
           },
         }

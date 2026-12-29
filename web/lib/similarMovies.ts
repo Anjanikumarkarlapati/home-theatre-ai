@@ -112,6 +112,38 @@ function norm(value: string): string {
   return value.trim().toLowerCase();
 }
 
+const MOOD_LABEL_CACHE = new Map<string, string>();
+function formatMoodLabel(raw: string): string {
+  const cached = MOOD_LABEL_CACHE.get(raw);
+  if (cached !== undefined) return cached;
+  const cleaned = raw.trim().replace(/[_-]+/g, " ");
+  const out = cleaned ? cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase()) : "";
+  if (MOOD_LABEL_CACHE.size < 128) MOOD_LABEL_CACHE.set(raw, out);
+  return out;
+}
+
+const DARK_MOOD_KEYS = new Set(["dark", "gritty", "noir", "edge_of_seat", "edge-of-seat", "intense", "suspense", "tense"]);
+const LIGHT_MOOD_KEYS = new Set(["feel-good", "feel_good", "light", "lighthearted", "wholesome", "breezy", "fun", "heartwarming"]);
+const EFFECTIVE_POLARITY_CACHE = new WeakMap<PrecomputedMovieEntry, TonePolarity>();
+
+function getEffectivePolarity(entry: PrecomputedMovieEntry): TonePolarity {
+  if (entry.polarity !== "neutral") return entry.polarity;
+  const hit = EFFECTIVE_POLARITY_CACHE.get(entry);
+  if (hit !== undefined) return hit;
+  let hasDark = false;
+  let hasLight = false;
+  const moods = entry.moodsLower;
+  for (let i = 0; i < moods.length; i++) {
+    const mk = moods[i];
+    if (DARK_MOOD_KEYS.has(mk)) hasDark = true;
+    else if (LIGHT_MOOD_KEYS.has(mk)) hasLight = true;
+  }
+  const result: TonePolarity =
+    hasDark && !hasLight ? "dark" : hasLight && !hasDark ? "light" : "neutral";
+  EFFECTIVE_POLARITY_CACHE.set(entry, result);
+  return result;
+}
+
 const POLARITY_CACHE = new WeakMap<Movie, TonePolarity>();
 const TIMELINE_CACHE = new WeakMap<Movie, Set<string>>();
 
@@ -353,34 +385,67 @@ export function rankSimilarMovies(
   if (mode === "franchise") {
     if (!franchise) return [];
     const keepWatched = options?.includeWatchedInFranchise ?? false;
+    const minYear = 2000;
+    const aEntry = fastIdx.entryById.get(anchor.id);
+    const aGenres = aEntry ? aEntry.genreSet : new Set((anchor.genres || []).map(norm));
+    const aMoods = aEntry ? aEntry.moodSet : new Set((anchor.moods || []).map(norm));
+    const aCast = aEntry ? new Set(aEntry.castListLower) : new Set(splitPeopleFast(anchor.cast).map(norm));
+    const aDirs = aEntry ? new Set(aEntry.directorListLower) : new Set(splitPeopleFast(anchor.director).map(norm));
+    const aKws = aEntry
+      ? aEntry.keywordSet
+      : new Set((anchor.keywords || []).map(fastNormalize).filter((k) => k.length >= 3));
+    const aYear = aEntry ? aEntry.yearNum : Number(anchor.year) || 0;
+    const aLang = aEntry ? aEntry.origLang : getOriginalLanguage(anchor) || norm(anchor.lang_code || "");
     return franchise.movies
-      .filter((m) => (keepWatched ? true : !(excludedIds && excludedIds.has(m.id))))
+      .filter((m) => {
+        if (m.is_released === false) return false;
+        const yr = parseInt(String(m.year || m.release_date || "").slice(0, 4), 10);
+        if (Number.isFinite(yr) && yr > 0 && yr < minYear) return false;
+        return keepWatched ? true : !(excludedIds && excludedIds.has(m.id));
+      })
       .slice(0, limit)
-      .map((movie, idx) => ({
-        movie,
-        score: 100 - idx * 0.5,
-        reason: `${franchise.franchiseLabel}${movie.year ? ` · ${movie.year}` : ""}`,
-        matchPct: Math.max(90, 98 - idx),
-        indiaAvailable: (fastIdx.entryById.get(movie.id)?.ott.availableInIndia) ?? (movie.platforms || []).length > 0,
-        matchBreakdown: {
-          sharedGenres: (movie.genres || []).slice(0, 3),
-          sharedMoods: (movie.moods || []).slice(0, 2),
-          sharedCast: [],
-          sharedDirector:
-            movie.director &&
-            anchor.director &&
-            norm(movie.director) === norm(anchor.director)
-              ? movie.director.split(",")[0].trim()
-              : null,
-          sharedKeywords: [],
-          plotSimilarityPct: 92,
-          sameFranchise: true,
-          sameEra: true,
-          sameLanguage: norm(movie.lang_code || "") === norm(anchor.lang_code || ""),
-          tasteAligned: false,
-          signals: [franchise.franchiseLabel],
-        },
-      }));
+      .map((movie, idx) => {
+        const mEntry = fastIdx.entryById.get(movie.id);
+        const sharedGenres = (movie.genres || []).filter((g) => aGenres.has(norm(g))).slice(0, 3);
+        const sharedMoods = (movie.moods || []).filter((md) => aMoods.has(norm(md))).slice(0, 2);
+        const sharedCast = (mEntry ? mEntry.castList : splitPeopleFast(movie.cast))
+          .filter((c) => aCast.has(norm(c)))
+          .slice(0, 3);
+        const mDirs = mEntry ? mEntry.directorList : splitPeopleFast(movie.director);
+        const sharedDirector = mDirs.find((d) => aDirs.has(norm(d))) ?? null;
+        const sharedKeywords = (movie.keywords || [])
+          .filter((kw) => {
+            const nk = fastNormalize(kw);
+            return nk.length >= 3 && aKws.has(nk);
+          })
+          .slice(0, 4);
+        const mYear = mEntry ? mEntry.yearNum : Number(movie.year) || 0;
+        const mLang = mEntry ? mEntry.origLang : getOriginalLanguage(movie) || norm(movie.lang_code || "");
+        const signals = [franchise.franchiseLabel];
+        if (sharedDirector) signals.push(`Same Director · ${sharedDirector}`);
+        if (sharedCast.length > 0) signals.push(`Shared Cast · ${sharedCast[0]}`);
+        if (sharedKeywords.length > 0) signals.push(`Themes: ${sharedKeywords.slice(0, 2).join(", ")}`);
+        return {
+          movie,
+          score: 100 - idx * 0.5,
+          reason: `${franchise.franchiseLabel}${movie.year ? ` · ${movie.year}` : ""}`,
+          matchPct: Math.max(90, 98 - idx),
+          indiaAvailable: (mEntry?.ott.availableInIndia) ?? (movie.platforms || []).length > 0,
+          matchBreakdown: {
+            sharedGenres: sharedGenres.length > 0 ? sharedGenres : (movie.genres || []).slice(0, 3),
+            sharedMoods: sharedMoods.map(formatMoodLabel),
+            sharedCast,
+            sharedDirector,
+            sharedKeywords,
+            plotSimilarityPct: Math.max(82, Math.round(fastIdx.plotCosine(anchor.id, movie.id) * 185)),
+            sameFranchise: true,
+            sameEra: aYear > 0 && mYear > 0 && Math.abs(aYear - mYear) <= 4,
+            sameLanguage: Boolean(aLang && mLang === aLang),
+            tasteAligned: false,
+            signals: signals.slice(0, 4),
+          },
+        };
+      });
   }
 
   const languageScope: SimilarLanguageScope = options?.languageScope ?? "all";
@@ -447,6 +512,19 @@ export function rankSimilarMovies(
   const anchorPolarity = anchorEntry
     ? anchorEntry.polarity
     : classifyPolarityFallback(anchor, anchorGenres, anchorMoods, anchorBlob);
+  let effAnchorPolarity: TonePolarity = anchorPolarity;
+  if (anchorEntry) {
+    effAnchorPolarity = getEffectivePolarity(anchorEntry);
+  } else if (effAnchorPolarity === "neutral") {
+    let hasDark = false;
+    let hasLight = false;
+    for (const mk of anchorMoods) {
+      if (DARK_MOOD_KEYS.has(mk)) hasDark = true;
+      else if (LIGHT_MOOD_KEYS.has(mk)) hasLight = true;
+    }
+    if (hasDark && !hasLight) effAnchorPolarity = "dark";
+    else if (hasLight && !hasDark) effAnchorPolarity = "light";
+  }
   const anchorTimeline = anchorEntry
     ? anchorEntry.timelineTags
     : timelineTagsFallback(anchor, anchorBlob);
@@ -612,7 +690,7 @@ export function rankSimilarMovies(
       continue;
     }
 
-    const mPolarity = entry.polarity;
+    const mPolarity = getEffectivePolarity(entry);
     const mTimeline = entry.timelineTags;
 
     let sharedTimelineCount = 0;
@@ -640,15 +718,17 @@ export function rankSimilarMovies(
       plotSim = dot > 1 ? 1 : dot < 0 ? 0 : dot;
     }
 
-    // Exact keyword overlap precision signal
+    // Exact keyword overlap precision signal (zero array allocation)
     let sharedKeywordCount = 0;
     if (hasAnchorKeywords && entry.keywordSet.size > 0) {
-      const [smallKw, largeKw] =
-        anchorKeywords.size <= entry.keywordSet.size
-          ? [anchorKeywords, entry.keywordSet]
-          : [entry.keywordSet, anchorKeywords];
-      for (const kw of smallKw) {
-        if (largeKw.has(kw)) sharedKeywordCount++;
+      if (anchorKeywords.size <= entry.keywordSet.size) {
+        for (const kw of anchorKeywords) {
+          if (entry.keywordSet.has(kw)) sharedKeywordCount++;
+        }
+      } else {
+        for (const kw of entry.keywordSet) {
+          if (anchorKeywords.has(kw)) sharedKeywordCount++;
+        }
       }
     }
     const keywordPrecisionBoost = sharedKeywordCount > 0 ? Math.min(2.8, sharedKeywordCount * 1.15) : 0;
@@ -795,35 +875,40 @@ export function rankSimilarMovies(
         break;
       }
       case "vibe": {
-        if (sharedMoodCount === 0 && mPolarity !== anchorPolarity && plotSim < 0.12 && sharedKeywordCount === 0) {
+        if (sharedMoodCount === 0 && mPolarity !== effAnchorPolarity && plotSim < 0.12 && sharedKeywordCount === 0) {
           continue;
         }
-        const polarityBonus = mPolarity === anchorPolarity && anchorPolarity !== "neutral" ? 3.5 : 0;
+        const polarityBonus = mPolarity === effAnchorPolarity && effAnchorPolarity !== "neutral" ? 3.5 : 0;
         score =
           sharedMoodCount * 3.2 +
           polarityBonus +
           plotSim * 4.4 +
           keywordPrecisionBoost * 0.8 +
+          runtimeBonus * 0.6 +
           semanticBoost +
           langBonus * 0.65 +
           quality +
           tasteTie * 0.5 +
           mediumToneMismatchPenalty +
           oppositePolarityPenalty;
+        const mLabel0 = formatMoodLabel(sm0);
+        const mLabel1 = formatMoodLabel(sm1);
         reason =
           sharedMoodCount > 0
-            ? sm1
-              ? `${sm0} · ${sm1}`
-              : sm0
+            ? mLabel1
+              ? `${mLabel0} · ${mLabel1}`
+              : mLabel0
             : plotSim >= 0.16 || sharedKeywordCount >= 2
               ? "Similar story & tone"
-              : `${anchorPolarity === "dark" ? "Dark & Gritty" : "Warm & Light"} vibe`;
+              : `${effAnchorPolarity === "dark" ? "Dark & Gritty" : "Warm & Light"} vibe`;
         break;
       }
       case "era": {
         score =
           (5 - yearGap) * 2.1 +
           sharedGenreCount * 1.6 +
+          sharedMoodCount * 0.9 +
+          runtimeBonus * 0.5 +
           (sameLang ? 1.2 : 0.4) +
           plotSim * 2.5 +
           keywordPrecisionBoost * 0.4 +
@@ -844,7 +929,9 @@ export function rankSimilarMovies(
         reason =
           sharedTimelineCount > 0
             ? TIMELINE_LABEL_BY_KEY.get(firstSharedTimelineKey) || `${movie.year}`
-            : `Released ${movie.year}`;
+            : sharedKeywordCount > 0
+              ? `Shared themes · ${movie.year}`
+              : `Released ${movie.year}`;
         break;
       }
       case "all":
@@ -902,7 +989,11 @@ export function rankSimilarMovies(
         else if (sharedCastCount > 0) reason = `With ${sc0}`;
         else if ((plotSim >= 0.2 || sharedKeywordCount >= 2) && sharedGenreCount > 0) {
           reason = `Similar plot · ${sg0}`;
-        } else if (sharedMoodCount > 0) reason = sm1 ? `${sm0} · ${sm1}` : sm0;
+        } else if (sharedMoodCount > 0) {
+          const ml0 = formatMoodLabel(sm0);
+          const ml1 = formatMoodLabel(sm1);
+          reason = ml1 ? `${ml0} · ${ml1}` : ml0;
+        }
         else if (sharedGenreCount > 0) reason = sg1 ? `${sg0} · ${sg1}` : sg0;
         else reason = "Similar story & themes";
         break;
@@ -952,7 +1043,7 @@ export function rankSimilarMovies(
       if (picked.length >= limit) break;
       const item = merged[i];
       const isFranchise = franchisePeerIds.has(item.movie.id);
-      const dir = (item.movie.director || "").trim().toLowerCase();
+      const dir = fastIdx.entryById.get(item.movie.id)?.directorListLower[0] || "";
       if (!isFranchise && dir && (dirCounts[dir] || 0) >= maxPerDirector) {
         continue;
       }
@@ -981,7 +1072,7 @@ export function rankSimilarMovies(
     const sharedMoods: string[] = [];
     const mMoods = mv.moods || [];
     for (let i = 0; i < mMoods.length; i++) {
-      if (anchorMoods.has(norm(mMoods[i]))) sharedMoods.push(mMoods[i]);
+      if (anchorMoods.has(norm(mMoods[i]))) sharedMoods.push(formatMoodLabel(mMoods[i]));
     }
 
     const sharedCast: string[] = [];

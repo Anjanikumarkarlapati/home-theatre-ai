@@ -368,22 +368,31 @@ export async function POST(request: NextRequest) {
         : verifiedMatchId && calibratedConfidence >= CONFIRM_THRESHOLD
           ? "confirm"
           : "pending";
+    const latencyMs = Date.now() - startedAt;
 
     return applyCorsHeaders(
       request,
-      NextResponse.json({
-        model: GEMINI_DECISION_MODEL,
-        extractionModel: extractedByLlm ? extractionModel : "client_hints",
-        tier,
-        extractedTitles,
-        extractedClues,
-        verifiedMatchId,
-        confidence: calibratedConfidence,
-        isMovieReferenceProb: Number(isMovieReferenceProb.toFixed(3)),
-        tmdbSuggestions,
-        canonical,
-        latencyMs: Date.now() - startedAt,
-      })
+      NextResponse.json(
+        {
+          model: GEMINI_DECISION_MODEL,
+          extractionModel: extractedByLlm ? extractionModel : "client_hints",
+          tier,
+          extractedTitles,
+          extractedClues,
+          verifiedMatchId,
+          confidence: calibratedConfidence,
+          isMovieReferenceProb: Number(isMovieReferenceProb.toFixed(3)),
+          tmdbSuggestions,
+          canonical,
+          latencyMs,
+        },
+        {
+          headers: {
+            "X-CineQ-LLM-Tier": "gemini",
+            "Server-Timing": `total;dur=${Math.max(0.1, latencyMs)}`,
+          },
+        }
+      )
     );
   } catch (err) {
     const formatted = formatGeminiError(err);

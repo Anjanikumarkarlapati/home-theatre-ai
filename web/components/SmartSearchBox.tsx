@@ -119,7 +119,7 @@ export function SmartSearchBox({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           aria-label="Search movies, actors, directors, moods, or nearby titles"
-          className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/15 bg-[#141414] py-2 pl-3 pr-9 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
+          className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/15 bg-[#141414] py-2 pl-3 pr-12 text-sm text-[#FFFFFF] placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
         />
         {value.length > 0 && (
           <button
@@ -129,7 +129,7 @@ export function SmartSearchBox({
               onChange("");
               setOpen(false);
             }}
-            className="absolute right-1.5 flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-[#8C8C8C] hover:bg-[#181818] hover:text-[#FFFFFF]"
+            className="absolute right-0.5 flex h-11 w-11 items-center justify-center rounded-lg text-sm font-bold text-[#8C8C8C] hover:bg-[#181818] hover:text-[#FFFFFF]"
           >
             ×
           </button>

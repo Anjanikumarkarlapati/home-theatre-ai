@@ -1,6 +1,7 @@
--- Home Theatre AI: Neon (Lakebase Postgres 17) Multi-Profile Schema
+-- Home Theatre AI: Neon (Lakebase Postgres 17+) Multi-Profile Schema
 -- Project: home-theatre-ai (winter-scene-97280118)
 -- Replaces Supabase completely — zero auth.users / auth.uid() / Supabase role dependencies.
+-- Kept in parity with forward-only migrations 002–018 (017 & 018 pending prod apply).
 --
 -- Exact scan only while K < 10,000 movies: intentionally NO HNSW index.
 
@@ -37,11 +38,24 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   avatar_url TEXT,
   google_linked_at TIMESTAMPTZ,
   last_synced_at TIMESTAMPTZ,
+  local_username TEXT,
   is_primary BOOLEAN NOT NULL DEFAULT FALSE,
   sort_order INT NOT NULL DEFAULT 100,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT chk_profiles_no_guest_id CHECK (id !~* '^guest[-_]'),
+  CONSTRAINT chk_profiles_no_email_for_non_google CHECK (
+    COALESCE(account_type, 'household') = 'google' OR position('@' in id) = 0
+  ),
+  CONSTRAINT chk_profiles_local_username_fmt CHECK (
+    local_username IS NULL
+    OR (
+      account_type = 'household'
+      AND auth_provider = 'local'
+      AND local_username ~ '^[a-z0-9_.-]{3,32}$'
+      AND id = ('local_' || local_username)
+    )
+  ),
   CONSTRAINT chk_profiles_google_identity CHECK (
     account_type <> 'google'
     OR (
@@ -73,6 +87,7 @@ ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS google_email TEXT;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS google_linked_at TIMESTAMPTZ;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMPTZ;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS local_username TEXT;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_profiles_token_version_pos') THEN
@@ -122,6 +137,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_google_user_id
 CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_google_email_lower
   ON public.profiles (lower(google_email))
   WHERE account_type = 'google' AND google_email IS NOT NULL AND char_length(trim(google_email)) > 0;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_local_username
+  ON public.profiles (local_username)
+  WHERE local_username IS NOT NULL;
 
 -- Guardrail: enforce unique primary profile at the database level
 CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_single_primary
@@ -270,7 +289,26 @@ CREATE TABLE IF NOT EXISTS public.profile_pending_shares (
   UNIQUE (profile_id, url)
 );
 
--- 4. Ranked per-profile recommendations snapshot (surface-scoped precomputed cache)
+-- 3d. Central social-share history (migration 008; Google accounts only)
+CREATE TABLE IF NOT EXISTS public.profile_share_history (
+  id BIGSERIAL PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
+  url TEXT NOT NULL CHECK (char_length(trim(url)) BETWEEN 1 AND 500),
+  source_host TEXT NOT NULL DEFAULT 'social' CHECK (char_length(trim(source_host)) BETWEEN 1 AND 80),
+  tmdb_id INT NULL CHECK (tmdb_id IS NULL OR tmdb_id > 0),
+  resolved_title TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT 'auto_added' CHECK (action IN ('auto_added', 'pending', 'removed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_share_history_recent
+  ON public.profile_share_history (profile_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_profile_share_history_tmdb
+  ON public.profile_share_history (profile_id, tmdb_id)
+  WHERE tmdb_id IS NOT NULL;
+
+-- 4. Ranked per-profile recommendations snapshot (surface-scoped precomputed cache; migration 014 PK)
 CREATE TABLE IF NOT EXISTS public.profile_recommendations (
   profile_id TEXT NOT NULL REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   tmdb_id INT NOT NULL,
@@ -283,35 +321,43 @@ CREATE TABLE IF NOT EXISTS public.profile_recommendations (
   anchor_tmdb_id INT,
   model_version TEXT NOT NULL DEFAULT 'stage0-v1',
   model_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
+  rank INTEGER NOT NULL DEFAULT 0,
   is_stale BOOLEAN NOT NULL DEFAULT FALSE,
   generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (profile_id, tmdb_id)
+  PRIMARY KEY (profile_id, surface, tmdb_id)
 );
 
 -- Non-destructive column additions for existing Neon databases
 ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS surface TEXT NOT NULL DEFAULT 'home';
 ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS model_scores JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS rank INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.profile_recommendations ADD COLUMN IF NOT EXISTS is_stale BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 5. Append-only event stream (ratings, likes, dislikes, watched, watchlist, launches, searches)
--- Note: client_event_id is globally UNIQUE for backwards compatibility; consider migrating to
--- UNIQUE (profile_id, client_event_id) in a future breaking migration for untrusted multi-tenancy.
+-- Per-profile client_event_id uniqueness (migration 014) prevents cross-tenant suppression oracles.
 CREATE TABLE IF NOT EXISTS public.user_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   profile_id TEXT NOT NULL DEFAULT 'primary' REFERENCES public.profiles(id) ON UPDATE CASCADE ON DELETE CASCADE,
   event_type TEXT NOT NULL CHECK (event_type IN (
     'rate', 'like', 'unlike', 'dislike', 'undislike', 'watch', 'unwatch',
     'ignore', 'unignore', 'dismiss', 'watchlist_add', 'watchlist_remove', 'ott_launch',
-    'search', 'skip', 'profile_info_update'
+    'search', 'skip', 'movie_open', 'profile_info_update'
   )),
   tmdb_id INT NOT NULL DEFAULT 0,
   media_type TEXT NOT NULL DEFAULT 'movie',
   value NUMERIC,
   meta JSONB NOT NULL DEFAULT '{}'::jsonb,
   device_class TEXT NOT NULL DEFAULT 'web',
-  client_event_id TEXT NOT NULL UNIQUE,
+  client_event_id TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_events_profile_client_event
+  ON public.user_events (profile_id, client_event_id)
+  WHERE client_event_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_user_events_profile_type
+  ON public.user_events (profile_id, event_type);
 
 -- 6. Impressions log for recommendation evaluation (dwell-gated + idempotent)
 CREATE TABLE IF NOT EXISTS public.impressions (
@@ -468,9 +514,48 @@ CREATE TABLE IF NOT EXISTS public.catalog_movies (
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   is_dubbed BOOLEAN NOT NULL DEFAULT FALSE,
   audio_languages TEXT[] NOT NULL DEFAULT '{}'::text[],
+  collection_id INTEGER,
+  collection_name TEXT,
+  ott_first_seen_at TIMESTAMPTZ,
+  is_ott_available BOOLEAN NOT NULL DEFAULT TRUE,
   search_tsv tsvector,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE OR REPLACE FUNCTION public.catalog_movies_search_tsv_update()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.search_tsv :=
+    setweight(to_tsvector('simple', coalesce(NEW.title, '')), 'A') ||
+    setweight(to_tsvector('simple', coalesce(NEW.metadata->>'original_title', '')), 'A') ||
+    setweight(to_tsvector('simple', coalesce(NEW.director, '')), 'B') ||
+    setweight(to_tsvector('simple', coalesce(array_to_string(NEW.genres, ' '), '')), 'B') ||
+    setweight(to_tsvector('simple', coalesce(array_to_string(NEW.moods, ' '), '')), 'B') ||
+    setweight(to_tsvector('simple', coalesce(NEW.metadata->>'cast', '')), 'B') ||
+    setweight(to_tsvector('simple', coalesce(NEW.metadata->>'keywords', '')), 'B') ||
+    setweight(to_tsvector('simple', coalesce(NEW.metadata->>'overview', '')), 'C');
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_catalog_movies_search_tsv ON public.catalog_movies;
+CREATE TRIGGER trg_catalog_movies_search_tsv
+  BEFORE INSERT OR UPDATE ON public.catalog_movies
+  FOR EACH ROW EXECUTE FUNCTION public.catalog_movies_search_tsv_update();
+
+CREATE INDEX IF NOT EXISTS idx_catalog_movies_search_tsv
+  ON public.catalog_movies USING gin (search_tsv);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_movies_year_lang
+  ON public.catalog_movies (lang_code, year DESC, vote_average DESC)
+  WHERE year >= 2000;
+
+CREATE INDEX IF NOT EXISTS idx_catalog_movies_collection_id
+  ON public.catalog_movies (collection_id)
+  WHERE collection_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_catalog_movies_ott_freshness
+  ON public.catalog_movies (lang_code, is_ott_available, ott_first_seen_at DESC NULLS LAST);
 
 -- Triggers for updated_at maintenance
 DROP TRIGGER IF EXISTS trg_profiles_updated_at ON public.profiles;
@@ -628,3 +713,210 @@ CREATE TABLE IF NOT EXISTS public.shared_link_cache (
 
 CREATE INDEX IF NOT EXISTS idx_shared_link_cache_expires_at
   ON public.shared_link_cache (expires_at);
+
+-- 13. Distributed LLM quota/cooldown state (Tier 2 behind Redis/Upstash; migration 014)
+CREATE TABLE IF NOT EXISTS public.llm_distributed_state (
+  state_key   TEXT PRIMARY KEY,
+  counter_val BIGINT NOT NULL DEFAULT 0,
+  meta_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_llm_distributed_state_expires_at
+  ON public.llm_distributed_state (expires_at);
+
+-- 14. Forward-only migration ledger (owner-only; migration 015)
+CREATE TABLE IF NOT EXISTS public.schema_migrations (
+  version    TEXT PRIMARY KEY,
+  filename   TEXT NOT NULL,
+  sha256     TEXT NOT NULL,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 15. Append-only user-data recovery audit log (owner-only, NO FK cascade; migrations 015 + 018)
+CREATE TABLE IF NOT EXISTS public.profile_state_audit_log (
+  audit_id   BIGSERIAL PRIMARY KEY,
+  table_name TEXT NOT NULL,
+  profile_id TEXT,
+  operation  TEXT NOT NULL CHECK (operation IN ('UPDATE', 'DELETE')),
+  old_row    JSONB NOT NULL,
+  new_row    JSONB,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_state_audit_profile_time
+  ON public.profile_state_audit_log (profile_id, table_name, changed_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_profile_state_audit_changed_at
+  ON public.profile_state_audit_log (changed_at DESC);
+
+CREATE OR REPLACE FUNCTION public.ht_archive_user_data()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_old JSONB := to_jsonb(OLD);
+  v_new JSONB := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(NEW) ELSE NULL END;
+  v_pid TEXT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND (v_old - 'updated_at' - 'last_synced_at') = (v_new - 'updated_at' - 'last_synced_at') THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_TABLE_NAME = 'profiles' THEN
+    v_old := v_old - 'password_hash';
+    IF v_new IS NOT NULL THEN
+      v_new := v_new - 'password_hash';
+    END IF;
+    v_pid := COALESCE(v_old ->> 'id', v_new ->> 'id');
+  ELSE
+    v_pid := COALESCE(v_old ->> 'profile_id', v_new ->> 'profile_id');
+  END IF;
+
+  INSERT INTO public.profile_state_audit_log (table_name, profile_id, operation, old_row, new_row)
+  VALUES (TG_TABLE_NAME, v_pid, TG_OP, v_old, v_new);
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_audit_profile_ratings ON public.profile_ratings;
+CREATE TRIGGER trg_audit_profile_ratings
+  BEFORE UPDATE OR DELETE ON public.profile_ratings
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_profile_movie_lists ON public.profile_movie_lists;
+CREATE TRIGGER trg_audit_profile_movie_lists
+  BEFORE UPDATE OR DELETE ON public.profile_movie_lists
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_custom_items ON public.custom_items;
+CREATE TRIGGER trg_audit_custom_items
+  BEFORE UPDATE OR DELETE ON public.custom_items
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_profile_pending_shares ON public.profile_pending_shares;
+CREATE TRIGGER trg_audit_profile_pending_shares
+  BEFORE UPDATE OR DELETE ON public.profile_pending_shares
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_profile_in_progress ON public.profile_in_progress;
+CREATE TRIGGER trg_audit_profile_in_progress
+  BEFORE UPDATE OR DELETE ON public.profile_in_progress
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_profile_share_history ON public.profile_share_history;
+CREATE TRIGGER trg_audit_profile_share_history
+  BEFORE UPDATE OR DELETE ON public.profile_share_history
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_profile_addons ON public.profile_addons;
+CREATE TRIGGER trg_audit_profile_addons
+  BEFORE UPDATE OR DELETE ON public.profile_addons
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+DROP TRIGGER IF EXISTS trg_audit_profiles ON public.profiles;
+CREATE TRIGGER trg_audit_profiles
+  BEFORE UPDATE OR DELETE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.ht_archive_user_data();
+
+-- Guard Google accounts against accidental ON DELETE CASCADE wipe (migrations 015 + 018)
+CREATE OR REPLACE FUNCTION public.ht_guard_google_profile_delete()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF COALESCE(OLD.account_type, 'household') = 'google'
+     AND current_setting('ht.allow_google_profile_delete', true) IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'Refusing to delete Google profile % without SET LOCAL ht.allow_google_profile_delete = ''true''', OLD.id;
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_google_profile_delete ON public.profiles;
+CREATE TRIGGER trg_guard_google_profile_delete
+  BEFORE DELETE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.ht_guard_google_profile_delete();
+
+-- 16. Daily TTL janitor for L2 ephemeral state tables (migrations 016 + 018)
+CREATE OR REPLACE FUNCTION public.ht_prune_expired_ephemeral_state()
+RETURNS JSONB
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_llm BIGINT := 0;
+  v_link BIGINT := 0;
+  v_pair BIGINT := 0;
+  v_rate BIGINT := 0;
+BEGIN
+  IF to_regclass('public.llm_distributed_state') IS NOT NULL THEN
+    DELETE FROM public.llm_distributed_state WHERE expires_at < now() - interval '1 hour';
+    GET DIAGNOSTICS v_llm = ROW_COUNT;
+  END IF;
+
+  IF to_regclass('public.shared_link_cache') IS NOT NULL THEN
+    DELETE FROM public.shared_link_cache WHERE expires_at < now() - interval '1 hour';
+    GET DIAGNOSTICS v_link = ROW_COUNT;
+  END IF;
+
+  IF to_regclass('public.pairing_codes') IS NOT NULL THEN
+    DELETE FROM public.pairing_codes WHERE expires_at < now() - interval '1 hour';
+    GET DIAGNOSTICS v_pair = ROW_COUNT;
+  END IF;
+
+  IF to_regclass('public.auth_rate_limits') IS NOT NULL THEN
+    DELETE FROM public.auth_rate_limits WHERE window_start < now() - interval '24 hours';
+    GET DIAGNOSTICS v_rate = ROW_COUNT;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'pruned_llm_state', v_llm,
+    'pruned_shared_link_cache', v_link,
+    'pruned_pairing_codes', v_pair,
+    'pruned_auth_rate_limits', v_rate
+  );
+END;
+$$;
+
+-- 17. Multimodal visual embedding index (pgvector halfvec(768), RLS enforced; migration 017)
+CREATE TABLE IF NOT EXISTS public.catalog_visual_embeddings (
+  id BIGSERIAL PRIMARY KEY,
+  tmdb_id INTEGER NOT NULL,
+  asset_kind TEXT NOT NULL CHECK (asset_kind IN ('poster', 'backdrop', 'still')),
+  asset_hash TEXT NOT NULL UNIQUE,
+  image_url TEXT NOT NULL,
+  embedding halfvec(768) NOT NULL,
+  model_version TEXT NOT NULL DEFAULT 'gemini-embedding-2',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_visual_embeddings_tmdb_id
+  ON public.catalog_visual_embeddings (tmdb_id);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_visual_embeddings_model
+  ON public.catalog_visual_embeddings (model_version, asset_kind);
+
+ALTER TABLE public.catalog_visual_embeddings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.catalog_visual_embeddings FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS catalog_visual_embeddings_read ON public.catalog_visual_embeddings;
+CREATE POLICY catalog_visual_embeddings_read
+  ON public.catalog_visual_embeddings
+  FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS catalog_visual_embeddings_write_owner ON public.catalog_visual_embeddings;
+CREATE POLICY catalog_visual_embeddings_write_owner
+  ON public.catalog_visual_embeddings
+  FOR ALL
+  TO CURRENT_USER
+  USING (true)
+  WITH CHECK (true);

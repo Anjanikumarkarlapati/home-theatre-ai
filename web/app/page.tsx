@@ -359,6 +359,8 @@ export default function HomePage() {
   const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
 
   const lastFocusedCardRef = useRef<number | null>(null);
+  const voiceDeepLinkHandledRef = useRef(false);
+  const triggerVoiceRef = useRef<() => void>(() => {});
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const railMemoryRef = useRef(createRailFocusMemory());
@@ -526,6 +528,9 @@ export default function HomePage() {
     });
   }, []);
 
+  // Strict TV scoping: only activate TV Cinema Edition inside Smart TV mode (.ht-tv-mode)
+  const isTvEdition = deviceProfile.isTv;
+
   // Multi-device & Smart TV detector — uses pure fluid CSS variables (zero CSS zoom!)
   useEffect(() => {
     const updateDevice = () => {
@@ -533,6 +538,7 @@ export default function HomePage() {
         const next = detectBrowserDeviceProfile(tvOverride, { remoteKeyDetected });
         setDeviceProfile(next);
         document.documentElement.classList.toggle("ht-tv-mode", next.isTv);
+        document.documentElement.classList.toggle("ht-tv-edition", next.isTv);
         // Ensure legacy CSS zoom is never set (causes blurriness & scroll jitter)
         if (document.documentElement.style.zoom) {
           document.documentElement.style.zoom = "";
@@ -736,13 +742,23 @@ export default function HomePage() {
     [activeProfile]
   );
 
-  // Handle PWA shortcut deep links (?dest=search|similar|list, ?action=surprise)
+  // Handle PWA shortcut deep links (?dest=search|similar|list, ?voice=1, ?action=surprise)
   useEffect(() => {
     if (typeof window === "undefined" || loading || !activeProfile) return;
     const params = new URLSearchParams(window.location.search);
     const dest = params.get("dest");
+    let urlChanged = false;
     if (dest === "search" || dest === "similar" || dest === "list") {
       setActiveDestination(dest);
+    }
+    if (params.get("voice") === "1" && !voiceDeepLinkHandledRef.current) {
+      voiceDeepLinkHandledRef.current = true;
+      setActiveDestination("search");
+      params.delete("voice");
+      urlChanged = true;
+      window.setTimeout(() => {
+        triggerVoiceRef.current();
+      }, 180);
     }
     if (params.get("action") === "surprise" && activeCatalog.length > 0) {
       const pool = activeCatalog.filter((m) => m.is_released && (m.platforms || []).length > 0);
@@ -751,6 +767,9 @@ export default function HomePage() {
         setSelectedMovie(pick);
       }
       params.delete("action");
+      urlChanged = true;
+    }
+    if (urlChanged) {
       const nextQs = params.toString();
       window.history.replaceState({}, "", `${window.location.pathname}${nextQs ? `?${nextQs}` : ""}`);
     }
@@ -2642,6 +2661,7 @@ export default function HomePage() {
     showVoiceToast("Listening… Speak clearly, then tap the mic again when done.", 5000);
     geminiMic.toggle();
   }, [deviceProfile.voiceMode, geminiMic, showVoiceToast]);
+  triggerVoiceRef.current = handleTriggerVoice;
 
   // Register Android TV WebView callbacks
   useEffect(() => {
@@ -3721,7 +3741,7 @@ export default function HomePage() {
       data-tv-source={deviceProfile.tvDetectionSource}
       className={`min-h-dvh w-full overflow-x-clip bg-[var(--bg-canvas)] text-white ${
         uiPrefs.textScale === "easy" ? "easy-mode" : ""
-      } ${deviceProfile.isTv ? "ht-tv-mode" : ""}`}
+      } ${deviceProfile.isTv ? "ht-tv-mode" : ""} ${isTvEdition ? "ht-tv-edition" : ""}`}
     >
       {/* Apple TV 3-Zone Top Navigation Bar + Compact Mobile Header + Optional GPU Side Drawer */}
       <TopNavBar
@@ -3730,6 +3750,7 @@ export default function HomePage() {
         navLayout={uiPrefs.navLayout}
         autoMinimizeBar={uiPrefs.autoMinimizeBar}
         isTv={deviceProfile.isTv}
+        tvEdition={isTvEdition}
         isGuest={isGuest}
         profileName={activeProfile.name}
         profileAvatarUrl={activeProfile.avatarUrl}
@@ -4118,6 +4139,81 @@ export default function HomePage() {
                 onOttLaunch={handleOttLaunch}
               />
 
+              {/* TV-only Living-Room Quick-Jump Rail Dock & QR Pairing Controls */}
+              {deviceProfile.isTv && (
+                <nav
+                  id="ht-tv-quick-dock"
+                  aria-label="TV quick jump dock"
+                  data-rail-id="tv-quick-dock"
+                  className="mt-4 flex items-center justify-between gap-2 overflow-x-auto rounded-2xl px-3.5 py-2.5 [scrollbar-width:none]"
+                >
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="mr-1 text-[12px] font-bold uppercase tracking-[0.12em] text-[#F5C518]">
+                      Jump
+                    </span>
+                    {[
+                      { label: "New", targetId: "section-new_this_week" },
+                      { label: "Continue", targetId: "section-continue_watching" },
+                      { label: "Top 10", targetId: "section-trending_velocity" },
+                      { label: "Under 2h", targetId: "section-weeknight_sub2h" },
+                      { label: "Classics", targetId: "section-classics_2000s" },
+                    ].map((item) => (
+                      <button
+                        key={item.targetId}
+                        type="button"
+                        data-rail-item="true"
+                        onClick={() => {
+                          const el = document.getElementById(item.targetId);
+                          if (el) {
+                            el.scrollIntoView({ behavior: "smooth", block: "start" });
+                            el.querySelector<HTMLElement>("[data-rail-item='true']")?.focus();
+                          }
+                        }}
+                        className="rounded-xl border border-white/15 bg-white/[0.06] font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.14]"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      data-rail-item="true"
+                      onClick={() => handleSelectDestination("similar")}
+                      className="rounded-xl border border-white/15 bg-white/[0.06] font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.14]"
+                    >
+                      Similar
+                    </button>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="ht-tv-dock-mic-btn"
+                      data-rail-item="true"
+                      onClick={() => {
+                        setPairMode("voice");
+                        setPairOpen(true);
+                      }}
+                      className="rounded-xl border border-[#F5C518]/60 bg-[#F5C518]/14 font-bold text-[#F5C518] transition-colors hover:bg-[#F5C518]/24"
+                    >
+                      Mic (QR)
+                    </button>
+                    {isGuest && (
+                      <button
+                        type="button"
+                        id="ht-tv-dock-google-qr-btn"
+                        data-rail-item="true"
+                        onClick={() => {
+                          setPairMode("google-login");
+                          setPairOpen(true);
+                        }}
+                        className="rounded-xl bg-white font-bold text-[#111111] transition-colors hover:bg-[#E5E5E5]"
+                      >
+                        Google (QR)
+                      </button>
+                    )}
+                  </div>
+                </nav>
+              )}
+
               {/* Contextual Browse Strip + Live Tailor-Made User Persona Bar */}
               <section
                 aria-label="Browse Filters"
@@ -4141,7 +4237,7 @@ export default function HomePage() {
                       id="ht-persona-quick-btn"
                       data-rail-item="true"
                       onClick={handlePersonaQuickAction}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5C518]/40 bg-[#F5C518]/12 px-3 text-xs font-semibold text-[#F5C518] transition-colors hover:bg-[#F5C518]/22"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#F5C518]/40 bg-[#F5C518]/12 px-3 text-xs font-semibold text-[#F5C518] transition-colors hover:bg-[#F5C518]/22 sm:min-h-[38px]"
                     >
                       <span>{userPersona.persona.quickSingleButtonLabel}</span>
                     </button>
@@ -4151,7 +4247,7 @@ export default function HomePage() {
                       data-rail-item="true"
                       aria-pressed={isListeningVoice}
                       onClick={handleTriggerVoice}
-                      className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors sm:min-h-[38px] ${
                         isListeningVoice
                           ? "border-[#E50914] bg-[#E50914] text-white"
                           : "border-white/15 bg-[#181818] text-white hover:border-white/30 hover:bg-[#232323]"
@@ -4192,7 +4288,7 @@ export default function HomePage() {
                         data-rail-item="true"
                         aria-pressed={activeLang === opt.key}
                         onClick={() => setActiveLang(opt.key)}
-                        className={`min-h-[38px] whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                        className={`min-h-[44px] whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold transition-colors sm:min-h-[38px] ${
                           activeLang === opt.key
                             ? "bg-white text-black shadow-sm"
                             : "text-[#B3B3B3] hover:bg-white/[0.06] hover:text-white"
@@ -4211,7 +4307,7 @@ export default function HomePage() {
                     aria-haspopup="dialog"
                     aria-expanded={ottPickerOpen}
                     onClick={() => setOttPickerOpen(true)}
-                    className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors sm:min-h-[42px] ${
                       activePlatform !== "ALL"
                         ? "border-[#F5C518]/60 bg-[#F5C518]/15 text-white"
                         : "border-white/14 bg-[#181818] text-white hover:border-white/30 hover:bg-[#232323]"
@@ -4234,7 +4330,7 @@ export default function HomePage() {
                     id="ht-mobile-filters-chip"
                     data-rail-item="true"
                     onClick={() => setFilterSheetOpen(true)}
-                    className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors sm:min-h-[42px] ${
                       activeFilterCount > 0
                         ? "border-[#E50914] bg-[#E50914]/15 text-white"
                         : "border-white/14 bg-[#181818] text-[#C8C8CE] hover:border-white/28 hover:text-white"
@@ -4254,7 +4350,7 @@ export default function HomePage() {
                     id="ht-surprise-me-btn"
                     data-rail-item="true"
                     onClick={handleDiceRoll}
-                    className="ht-surprise-cta inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-bold transition-transform active:scale-95 pointer-fine:min-h-[42px]"
+                    className="ht-surprise-cta inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-bold transition-transform active:scale-95 sm:pointer-fine:min-h-[42px]"
                   >
                     <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
                       <path d="M10 2l1.8 4.6L16.5 8.5l-4.7 1.9L10 15l-1.8-4.6L3.5 8.5l4.7-1.9L10 2Z" fill="currentColor" />
@@ -4278,7 +4374,7 @@ export default function HomePage() {
                             : "standard";
                       handleUpdateUiPrefs({ ...uiPrefs, textScale: nextScale });
                     }}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors pointer-fine:min-h-[42px] ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors sm:pointer-fine:min-h-[42px] ${
                       uiPrefs.textScale !== "standard"
                         ? "border-white/45 bg-white text-black"
                         : "border-white/14 bg-[#181818] text-[#D4D4D8] hover:border-white/30 hover:text-white"
@@ -4299,7 +4395,7 @@ export default function HomePage() {
                       type="button"
                       data-rail-item="true"
                       onClick={resetFilters}
-                      className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-medium text-[#B3B3B3] hover:text-white pointer-fine:min-h-[42px]"
+                      className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-medium text-[#B3B3B3] hover:text-white sm:pointer-fine:min-h-[42px]"
                     >
                       Clear
                     </button>
@@ -4346,7 +4442,7 @@ export default function HomePage() {
                               data-ntw-filter={chip.id}
                               aria-pressed={active}
                               onClick={() => setNewThisWeekFilter(chip.id)}
-                              className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors pointer-fine:min-h-[34px] ${
+                              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors sm:min-h-[34px] ${
                                 active
                                   ? chip.id === "today"
                                     ? "bg-[#E50914] text-white"
@@ -4529,7 +4625,7 @@ export default function HomePage() {
                               data-underrated-filter={chip.id}
                               aria-pressed={active}
                               onClick={() => setUnderratedFilter(chip.id)}
-                              className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors pointer-fine:min-h-[34px] ${
+                              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors sm:min-h-[34px] ${
                                 active
                                   ? "bg-white text-black shadow-sm"
                                   : "text-[#B3B3B3] hover:bg-white/[0.06] hover:text-white"
@@ -4834,7 +4930,7 @@ export default function HomePage() {
                   {underratedGems.length > 0 && (
                     <MovieRail
                       id="section-underrated-gems"
-                      railId="rail-underrated_gems"
+                      railId="rail-underrated_south"
                       title="Underrated South Indian Gems"
                       subtitle="Critically acclaimed Telugu, Malayalam & Tamil films worth discovering"
                       movies={underratedGems}
@@ -4947,7 +5043,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleTriggerVoice}
-              className="min-h-[36px] rounded-lg bg-[#E50914] px-3 font-semibold text-white"
+              className="min-h-[44px] rounded-lg bg-[#E50914] px-3 font-semibold text-white sm:min-h-[36px]"
             >
               Stop
             </button>
@@ -4968,7 +5064,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={handleUndoDismiss}
-            className="min-h-[36px] shrink-0 rounded-lg bg-[#E50914] px-3 font-semibold text-white hover:bg-[#F40612]"
+            className="min-h-[44px] shrink-0 rounded-lg bg-[#E50914] px-3 font-semibold text-white hover:bg-[#F40612] sm:min-h-[36px]"
           >
             Undo
           </button>
@@ -5000,7 +5096,7 @@ export default function HomePage() {
                 type="button"
                 aria-label="Close share confirmation"
                 onClick={() => setShareConfirm(null)}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414] text-base"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414] text-base sm:h-9 sm:w-9"
               >
                 ×
               </button>
@@ -5065,7 +5161,7 @@ export default function HomePage() {
                 onChange={(e) => setShareConfirmSearch(e.target.value)}
                 placeholder="Or search another movie title…"
                 aria-label="Search catalog to match shared link"
-                className="min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none sm:min-h-[40px]"
               />
               {shareConfirmSearch.trim().length >= 2 && (
                 <div className="mt-2 space-y-1.5">
@@ -5118,7 +5214,7 @@ export default function HomePage() {
                   setPendingShareConfirmId(null);
                   setActiveDestination("list");
                 }}
-                className="mt-3 min-h-[40px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] text-xs font-semibold text-[#B3B3B3] hover:text-white"
+                className="mt-3 min-h-[44px] w-full rounded-xl border border-white/[0.12] bg-[#0D0D0D] text-xs font-semibold text-[#B3B3B3] hover:text-white sm:min-h-[40px]"
               >
                 {pendingShareConfirmId
                   ? "Keep in Pending Share Inbox"

@@ -47,7 +47,7 @@ spec:
               app.kubernetes.io/name: cineq-ai-social
       containers:
         - name: ai-social
-          image: ghcr.io/cineq/cineq-ai-social:v1.0.0
+          image: anjanikumar007/home-theatre-ai-ai-social:0aa7e9a
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

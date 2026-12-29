@@ -22,6 +22,8 @@ from collections import Counter
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from recsys_contract import CONTRACT
+
 __all__ = [
     "MIN_RELEASE_YEAR",
     "MIN_ENGLISH_YEAR",
@@ -55,11 +57,24 @@ __all__ = [
 
 DEFAULT_HALF_LIFE_DAYS = 30.0
 DEFAULT_NEW_WINDOW_DAYS = 21
-MIN_RELEASE_YEAR = 2000
+MIN_RELEASE_YEAR = int(CONTRACT.get("min_release_year", 2000))
 MIN_ENGLISH_YEAR = MIN_RELEASE_YEAR  # backward-compatible alias
+DEFAULT_DIRECTOR_CAP = int(CONTRACT.get("director_fatigue_cap_per_rail", 2))
+_SURFACE_CONFIGS: Mapping[str, Any] = CONTRACT.get("surface_configs") or {}
 DEFAULT_BAYES_PRIOR_M = 55.0
 DEFAULT_BAYES_PRIOR_C = 6.6
 DEFAULT_MMR_LAMBDA = 0.72
+
+
+def _surface_cfg(surface: str) -> tuple[dict[str, float], int, int | None]:
+    raw = _SURFACE_CONFIGS.get(surface)
+    cfg = raw if isinstance(raw, Mapping) else {}
+    raw_weights = cfg.get("weights") if isinstance(cfg.get("weights"), Mapping) else {}
+    weights = {str(k): float(v) for k, v in raw_weights.items()}
+    max_dir = int(cfg.get("max_per_director") or DEFAULT_DIRECTOR_CAP)
+    raw_rt = cfg.get("strict_max_runtime")
+    strict_rt = int(raw_rt) if isinstance(raw_rt, (int, float)) and int(raw_rt) > 0 else None
+    return weights, max(1, max_dir), strict_rt
 _YEAR_PREFIX_RE = re.compile(r"^(1[89]\d{2}|20\d{2}|2100)(?:\D|$)")
 
 
@@ -1445,7 +1460,7 @@ def calibrated_mmr_select(
             lw = lead_word(m)
             lead_pen = 0.45 if (lw and lead_counts.get(lw, 0) >= 1) else 0.0
             dirs = _split_people(m.get("director"), 2)
-            dir_pen = 0.22 if any(dir_counts.get(d, 0) >= 2 for d in dirs) else 0.0
+            dir_pen = 0.22 if any(dir_counts.get(d, 0) >= DEFAULT_DIRECTOR_CAP for d in dirs) else 0.0
             max_sim = max((_metadata_similarity(m, p) for p in picked_items), default=0.0)
             cal_bonus = 0.0
             if target_mix:
@@ -1565,7 +1580,11 @@ def dedupe_canonical_entities(
     return out
 
 
-def _cap_per_director(movies: Sequence[dict[str, Any]], max_per_director: int = 2, limit: int = 16) -> list[dict[str, Any]]:
+def _cap_per_director(
+    movies: Sequence[dict[str, Any]],
+    max_per_director: int = DEFAULT_DIRECTOR_CAP,
+    limit: int = 16,
+) -> list[dict[str, Any]]:
     """Enforce a hard per-director fatigue cap while preserving rank order."""
     counts: dict[str, int] = {}
     picked: list[dict[str, Any]] = []
@@ -1678,32 +1697,60 @@ def rank_surface(
     eligible = [m for m in deduped if int(m.get("id") or m.get("tmdb_id") or 0) not in excluded_all]
 
     if surf == "weeknight_sub2h":
+        weights, max_dir, strict_rt = _surface_cfg("weeknight_sub2h")
+        max_rt = strict_rt if strict_rt is not None else 120
+        affinity_map = ctx.get("affinity_by_id") if isinstance(ctx.get("affinity_by_id"), Mapping) else {}
+        w_q = weights.get("quality", 0.40)
+        w_a = weights.get("affinity", 0.48)
+        w_f = weights.get("freshness", 0.12)
         sub2h = [
             m
             for m in eligible
-            if (rt := _extract_runtime_minutes(m)) is not None and 0 < rt <= 120
+            if (rt := _extract_runtime_minutes(m)) is not None and 0 < rt <= max_rt
         ]
         sub2h.sort(
             key=lambda m: (
-                float(m.get("bayesian_quality") or 0.0) + 0.25 * freshness_score(m.get("release_date"), today),
-                -int(_extract_runtime_minutes(m) or 120),
+                w_q * float(m.get("bayesian_quality") or 0.0)
+                + w_a * float(affinity_map.get(int(m.get("id") or m.get("tmdb_id") or 0), 0.5))
+                + w_f * freshness_score(m.get("release_date"), today),
+                -int(_extract_runtime_minutes(m) or max_rt),
             ),
             reverse=True,
         )
-        return _cap_per_director(sub2h, max_per_director=2, limit=limit)
+        return _cap_per_director(sub2h, max_per_director=max_dir, limit=limit)
 
     if surf == "trending_velocity":
+        weights, max_dir, _ = _surface_cfg("trending_velocity")
+        w_v = weights.get("velocity", 0.58)
+        w_q = weights.get("quality", 0.24)
+        w_f = weights.get("freshness", 0.18)
+        max_vel = max(
+            (
+                float((m.get("social") if isinstance(m.get("social"), Mapping) else {}).get("velocity_score") or 0.0)
+                for m in eligible
+            ),
+            default=1.0,
+        )
+        vel_denom = max(1.0, max_vel)
+
         def _vel_key(m: dict[str, Any]) -> tuple[float, int, float]:
             soc = m.get("social") if isinstance(m.get("social"), Mapping) else {}
-            vel = float(soc.get("velocity_score") or 0.0)
+            vel = max(0.0, float(soc.get("velocity_score") or 0.0))
             delta = int(soc.get("rank_delta") or 0)
             bq = float(m.get("bayesian_quality") or 0.0)
-            return (vel, delta, bq)
+            fresh = freshness_score(m.get("release_date"), today)
+            blended = w_v * (vel / vel_denom) + w_q * bq + w_f * fresh
+            return (blended, delta, bq)
 
         ranked = sorted(eligible, key=_vel_key, reverse=True)
-        return _cap_per_director(ranked, max_per_director=2, limit=limit)
+        return _cap_per_director(ranked, max_per_director=max_dir, limit=limit)
 
     if surf == "because_you_watched":
+        weights, max_dir, _ = _surface_cfg("because_you_watched")
+        affinity_map = ctx.get("affinity_by_id") if isinstance(ctx.get("affinity_by_id"), Mapping) else {}
+        w_sim = weights.get("anchor_similarity", 0.62)
+        w_q = weights.get("quality", 0.28)
+        w_a = weights.get("affinity", 0.10)
         anchor_movie = ctx.get("anchor_movie")
         if anchor_movie is None and ctx.get("anchor_id") is not None:
             try:
@@ -1718,15 +1765,21 @@ def rank_surface(
         ]
         candidates.sort(
             key=lambda m: (
-                0.7 * _metadata_similarity(m, anchor_movie)
-                + 0.3 * float(m.get("bayesian_quality") or 0.0)
+                w_sim * _metadata_similarity(m, anchor_movie)
+                + w_q * float(m.get("bayesian_quality") or 0.0)
+                + w_a * float(affinity_map.get(int(m.get("id") or m.get("tmdb_id") or 0), 0.5))
             ),
             reverse=True,
         )
-        return _cap_per_director(candidates, max_per_director=2, limit=limit)
+        return _cap_per_director(candidates, max_per_director=max_dir, limit=limit)
 
     if surf == "muse":
+        weights, max_dir, _ = _surface_cfg("muse")
+        w_q = weights.get("quality", 0.34)
+        w_b = weights.get("bridge", 0.30)
+        w_n = weights.get("novelty", 0.36)
         pref = str(preferred_lang or ctx.get("preferred_lang") or "te").strip().lower()
+        anchor_movie = ctx.get("anchor_movie") if isinstance(ctx.get("anchor_movie"), Mapping) else None
         cross_lang = [
             m
             for m in eligible
@@ -1735,27 +1788,36 @@ def rank_surface(
         pool = cross_lang if cross_lang else eligible
         pool.sort(
             key=lambda m: (
-                float(m.get("bayesian_quality") or 0.0),
+                w_q * float(m.get("bayesian_quality") or 0.0)
+                + w_b * (_metadata_similarity(m, anchor_movie) if anchor_movie is not None else 0.5)
+                + w_n * (1.0 - min(1.0, math.log1p(max(0.0, float(m.get("popularity") or 0.0))) / 6.0)),
                 freshness_score(m.get("release_date"), today),
             ),
             reverse=True,
         )
-        return _cap_per_director(pool, max_per_director=2, limit=limit)
+        return _cap_per_director(pool, max_per_director=max_dir, limit=limit)
 
     # Default: "home"
+    weights, max_dir, _ = _surface_cfg("home")
+    w_q = weights.get("quality", 0.34)
+    w_a = weights.get("affinity", 0.52)
+    w_f = weights.get("freshness", 0.08)
+    w_v = weights.get("velocity", 0.06)
     scores_map = ctx.get("scores") if isinstance(ctx.get("scores"), Mapping) else {}
+    affinity_map = ctx.get("affinity_by_id") if isinstance(ctx.get("affinity_by_id"), Mapping) else {}
     score_lookup = {
         int(m.get("id") or m.get("tmdb_id") or 0): float(
             scores_map.get(
                 int(m.get("id") or m.get("tmdb_id") or 0),
-                0.65 * float(m.get("bayesian_quality") or 0.0)
-                + 0.25 * freshness_score(m.get("release_date"), today)
-                + 0.10 * float((m.get("social") or {}).get("velocity_score") or 0.0),
+                w_q * float(m.get("bayesian_quality") or 0.0)
+                + w_a * float(affinity_map.get(int(m.get("id") or m.get("tmdb_id") or 0), 0.5))
+                + w_f * freshness_score(m.get("release_date"), today)
+                + w_v * min(1.0, max(0.0, float((m.get("social") or {}).get("velocity_score") or 0.0))),
             )
         )
         for m in eligible
     }
-    picked_ids = calibrated_mmr(
+    picked_ids = calibrated_mmr_select(
         eligible,
         score_lookup,
         k=limit,
@@ -1764,5 +1826,5 @@ def rank_surface(
         min_year=MIN_RELEASE_YEAR,
     )
     picked_movies = [by_id[mid] for mid in picked_ids if mid in by_id]
-    return _cap_per_director(picked_movies, max_per_director=2, limit=limit)
+    return _cap_per_director(picked_movies, max_per_director=max_dir, limit=limit)
 

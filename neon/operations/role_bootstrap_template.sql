@@ -18,12 +18,21 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.profiles, public.profile_addons, public.profile_movie_lists,
   public.profile_recommendations, public.user_events, public.impressions,
   public.profile_sessions, public.pairing_codes, public.profile_model_state,
-  public.custom_items, public.profile_ratings, public.auth_rate_limits
+  public.custom_items, public.profile_ratings, public.auth_rate_limits,
+  public.profile_in_progress, public.profile_pending_shares,
+  public.profile_share_history, public.shared_link_cache,
+  public.llm_distributed_state
 TO ht_runtime;
-GRANT SELECT ON public.catalog_movies, public.catalog_embeddings, public.model_registry TO ht_runtime;
+GRANT SELECT ON
+  public.catalog_movies, public.catalog_embeddings,
+  public.catalog_visual_embeddings, public.model_registry
+TO ht_runtime;
+-- Note: profile_state_audit_log and schema_migrations remain owner-only (no ht_runtime SELECT/DELETE).
 
 -- Scheduled feed sync can write only shared catalog tables.
-GRANT SELECT, INSERT, UPDATE ON public.catalog_movies, public.catalog_embeddings TO ht_catalog_writer;
+GRANT SELECT, INSERT, UPDATE ON
+  public.catalog_movies, public.catalog_embeddings, public.catalog_visual_embeddings
+TO ht_catalog_writer;
 
 -- Verify before placing either URL into hosting/GitHub secrets:
 -- SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles

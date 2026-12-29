@@ -115,11 +115,13 @@ class AdversarialHardNegativeSampler:
         pos_t = F.normalize(torch.from_numpy(pos_arr), p=2, dim=-1, eps=1e-8)
         u_t = torch.from_numpy(self._user_centroid).unsqueeze(0)
         has_real_neg = neg_embs is not None and len(neg_embs) > 0
-        real_neg_t = (
-            F.normalize(torch.from_numpy(np.asarray(neg_embs, dtype=np.float32)), p=2, dim=-1, eps=1e-8)
-            if has_real_neg
-            else None
-        )
+        if has_real_neg:
+            rn_arr = np.asarray(neg_embs, dtype=np.float32)
+            if rn_arr.ndim == 1 and rn_arr.size > 0:
+                rn_arr = rn_arr[None, :]
+            real_neg_t = F.normalize(torch.from_numpy(rn_arr), p=2, dim=-1, eps=1e-8)
+        else:
+            real_neg_t = None
 
         n_fake = max(8, min(24, pos_arr.shape[0] * 2))
         d_loss_val = 0.0

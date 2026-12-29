@@ -541,6 +541,11 @@ def create_pairing_code(
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Mint a single-use 6-char CSPRNG pairing code bound to the authenticated TV profile."""
+    if principal.auth_level == "open":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sign in with a password or Google account before generating a remote pairing code.",
+        )
     cfg = get_settings()
     pairing_code_rate_limiter.hit_db(conn, _client_ip(request), principal.profile_id)
     code = generate_pairing_code()

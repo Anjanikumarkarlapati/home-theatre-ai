@@ -355,6 +355,34 @@ retrain_rate_limiter = SlidingWindowRateLimiter(max_attempts=6, window_seconds=3
 concierge_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=60, namespace="concierge")
 smart_search_rate_limiter = SlidingWindowRateLimiter(max_attempts=30, window_seconds=60, namespace="smart_search")
 assistant_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=60, namespace="assistant")
+social_rate_limiter = SlidingWindowRateLimiter(max_attempts=60, window_seconds=60, namespace="social")
+
+
+def check_expected_identity_headers(request: Request, profile_id: str) -> None:
+    """Validate optional X-Expected-* headers; on mismatch wipe refresh cookie and return 409."""
+    target = (profile_id or "").strip().lower()
+    exp_id = (request.headers.get("x-expected-profile-id") or "").strip().lower()
+    exp_email = (request.headers.get("x-expected-profile-email") or "").strip().lower()
+    exp_local = (request.headers.get("x-expected-local-user") or "").strip().lower().lstrip("@")
+    mismatch = False
+    if exp_id and exp_id != target:
+        mismatch = True
+    if exp_email and exp_email != target:
+        mismatch = True
+    if exp_local:
+        expected_local_id = f"local_{exp_local}"
+        if expected_local_id != target and exp_local != target:
+            mismatch = True
+    if mismatch:
+        cfg = get_settings()
+        samesite = "None" if cfg.cookie_secure else "Lax"
+        secure_attr = "; Secure" if cfg.cookie_secure else ""
+        cookie_hdr = f"ht_refresh=; Path=/api/v1/auth; Max-Age=0; HttpOnly; SameSite={samesite}{secure_attr}"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account session mismatch. Please re-authenticate.",
+            headers={"Set-Cookie": cookie_hdr, "Cache-Control": "no-store"},
+        )
 
 
 def _normalize_origin(raw: str) -> str | None:

@@ -98,14 +98,18 @@ export async function POST(request: NextRequest) {
     }
 
     // Unary gemini-3.8-flash-lite-tts returns a complete audio/wav file (24kHz mono 16-bit).
+    const dur = Math.max(0.1, Date.now() - startedAt);
     return applyCorsHeaders(
       request,
-      NextResponse.json({
-        audioBase64: audio.data,
-        mimeType: audio.mime_type || "audio/wav",
-        latencyMs: Date.now() - startedAt,
-        model: GEMINI_TTS_MODEL,
-      })
+      NextResponse.json(
+        {
+          audioBase64: audio.data,
+          mimeType: audio.mime_type || "audio/wav",
+          latencyMs: Date.now() - startedAt,
+          model: GEMINI_TTS_MODEL,
+        },
+        { headers: { "X-CineQ-LLM-Tier": "gemini", "Server-Timing": `total;dur=${dur}` } }
+      )
     );
   } catch (err) {
     const formatted = formatGeminiError(err);

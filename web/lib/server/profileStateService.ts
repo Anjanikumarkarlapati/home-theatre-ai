@@ -73,6 +73,12 @@ export interface ProfileCollectionCounts {
   ratings: number;
   watchlist: number;
   watched: number;
+  likes?: number;
+  dislikes?: number;
+  ignored?: number;
+  inProgress?: number;
+  customItems?: number;
+  pendingShares?: number;
 }
 
 const MASS_WIPE_THRESHOLD = 3;
@@ -87,8 +93,18 @@ export function detectSuspiciousMassWipe(
   confirmMassClear: boolean
 ): string | null {
   if (confirmMassClear) return null;
-  for (const key of ["ratings", "watchlist", "watched"] as const) {
-    if (existing[key] >= MASS_WIPE_THRESHOLD && incoming[key] === 0) {
+  for (const key of [
+    "ratings",
+    "watchlist",
+    "watched",
+    "likes",
+    "dislikes",
+    "ignored",
+    "inProgress",
+    "customItems",
+    "pendingShares",
+  ] as const) {
+    if ((existing[key] ?? 0) >= MASS_WIPE_THRESHOLD && (incoming[key] ?? 0) === 0) {
       return `Refusing to clear all ${key} (${existing[key]} -> 0) without explicit confirmation.`;
     }
   }
@@ -169,8 +185,21 @@ export function deriveCanonicalGoogleProfileId(
 }
 
 function getExpectedNeonAuthIssuers(): string[] | undefined {
-  const base = getNeonAuthBaseUrl();
-  if (!base) return undefined;
+  let base = getNeonAuthBaseUrl();
+  if (!base) {
+    const jwks = getJwksUrl();
+    if (!jwks) return undefined;
+    const marker = "/.well-known/jwks.json";
+    if (jwks.toLowerCase().endsWith(marker)) {
+      base = jwks.slice(0, -marker.length).replace(/\/+$/, "");
+    } else {
+      try {
+        base = new URL(jwks).origin;
+      } catch {
+        return undefined;
+      }
+    }
+  }
   try {
     const origin = new URL(base).origin;
     return base === origin ? [origin] : [base, origin];
@@ -197,10 +226,12 @@ export async function verifyNeonAuthBearerToken(
 
   try {
     const expectedIssuers = getExpectedNeonAuthIssuers();
+    const expectedAudience = (process.env.NEON_AUTH_AUDIENCE || "").trim();
     const { payload } = await jwtVerify(token, jwks, {
       algorithms: ALLOWED_ALGS,
       requiredClaims: ["sub", "exp"],
       ...(expectedIssuers ? { issuer: expectedIssuers } : {}),
+      ...(expectedAudience ? { audience: expectedAudience } : {}),
     });
     const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
     if (!sub || GUEST_ID_RE.test(sub)) return null;
@@ -612,7 +643,13 @@ export async function mergeCentralProfileState(
       SELECT
         (SELECT COUNT(*)::int FROM public.profile_ratings WHERE profile_id = ${profileId}) AS ratings,
         (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'watchlist') AS watchlist,
-        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'watched') AS watched
+        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'watched') AS watched,
+        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'like') AS likes,
+        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'dislike') AS dislikes,
+        (SELECT COUNT(*)::int FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type = 'ignored') AS ignored,
+        (SELECT COUNT(*)::int FROM public.profile_in_progress WHERE profile_id = ${profileId}) AS "inProgress",
+        (SELECT COUNT(*)::int FROM public.custom_items WHERE profile_id = ${profileId}) AS "customItems",
+        (SELECT COUNT(*)::int FROM public.profile_pending_shares WHERE profile_id = ${profileId}) AS "pendingShares"
     `;
     const crow = (countRows[0] || {}) as Partial<ProfileCollectionCounts>;
     const wipeError = detectSuspiciousMassWipe(
@@ -620,11 +657,23 @@ export async function mergeCentralProfileState(
         ratings: Number(crow.ratings) || 0,
         watchlist: Number(crow.watchlist) || 0,
         watched: Number(crow.watched) || 0,
+        likes: Number(crow.likes) || 0,
+        dislikes: Number(crow.dislikes) || 0,
+        ignored: Number(crow.ignored) || 0,
+        inProgress: Number(crow.inProgress) || 0,
+        customItems: Number(crow.customItems) || 0,
+        pendingShares: Number(crow.pendingShares) || 0,
       },
       {
         ratings: Object.keys(payload.ratings).length,
         watchlist: payload.watchlist.length,
         watched: payload.watched.length,
+        likes: payload.likes.length,
+        dislikes: payload.dislikes.length,
+        ignored: payload.ignored.length,
+        inProgress: payload.inProgress.length,
+        customItems: payload.customItems.length,
+        pendingShares: payload.pendingShares.length,
       },
       payload.confirmMassClear
     );

@@ -11,7 +11,7 @@ const INCOMING_SHARE_KEY = "ht_incoming_share_v1";
  *
  * Reads incoming GET query params (`title`, `text`, `url`), extracts URLs from `text`
  * (Android Share quirk), validates against the strict social host allowlist, stores the
- * payload in sessionStorage, and hands off immediately to the main Home Theatre shell
+ * payload in sessionStorage, and hands off immediately to the main CineQ shell
  * without introducing any redesigned screens.
  */
 export default function ShareTargetPage() {

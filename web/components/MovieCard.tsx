@@ -175,7 +175,7 @@ function MovieCardInner({
               /* Clean typographic monogram poster fallback */
               <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#232323] to-[#141414] p-4 text-center">
                 <span className="ht-tabular text-2xl font-bold tracking-tight text-white/30">
-                  {initials || "HT"}
+                  {initials || "CQ"}
                 </span>
                 <span className="mt-2 line-clamp-2 text-xs font-semibold text-white">
                   {movie.title}
@@ -241,6 +241,15 @@ function MovieCardInner({
                 {userRating}★
               </span>
             )}
+
+            {movie.collection_name && (
+              <span
+                className="ht-tv-only-flex pointer-events-none absolute bottom-2 right-2 z-10 items-center rounded-md border border-[#F5C518]/65 bg-[#09090D]/92 px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[#F5C518]"
+                aria-label={`Franchise: ${movie.collection_name}`}
+              >
+                Franchise
+              </span>
+            )}
           </div>
 
           {/* Clean unboxed Netflix/Meta metadata caption strictly below artwork */}
@@ -272,6 +281,11 @@ function MovieCardInner({
                   <span className="uppercase">{movie.lang_code}</span>
                 </>
               )}
+              {!showProgress && movie.runtime ? (
+                <span className="ht-tv-only-inline ht-tabular text-[#D4D4D8]">
+                  · {movie.runtime >= 60 ? `${Math.floor(movie.runtime / 60)}h ${movie.runtime % 60}m` : `${movie.runtime}m`}
+                </span>
+              ) : null}
             </div>
 
             {dubLabel && (
@@ -316,7 +330,7 @@ function MovieCardInner({
               e.stopPropagation();
               onQuickToggleWatchlist(movie);
             }}
-            className={`ht-card-quick-action absolute left-2 top-2 z-20 flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md ring-1 transition-[transform,background-color,color,opacity] duration-200 active:scale-90 pointer-coarse:h-11 pointer-coarse:w-11 ${
+            className={`ht-card-quick-action absolute left-2 top-2 z-20 flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md ring-1 transition-[transform,background-color,color,opacity] duration-200 active:scale-90 sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 ${
               inWatchlist
                 ? "bg-[#34D399]/92 text-[#07150F] ring-[#A7F3D0]/70 shadow-[0_6px_18px_rgba(52,211,153,0.35)]"
                 : "bg-black/72 text-white/95 ring-white/28 hover:bg-[#F5C518] hover:text-black hover:ring-[#FDE68A] pointer-fine:opacity-0 pointer-fine:group-hover/card:opacity-100 pointer-fine:focus:opacity-100"
@@ -343,7 +357,7 @@ function MovieCardInner({
               e.stopPropagation();
               onDismiss(movie);
             }}
-            className="ht-card-quick-action absolute right-1.5 top-1.5 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:opacity-85"
+            className="ht-card-quick-action absolute right-1.5 top-1.5 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-black/80 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:opacity-85"
           >
             ×
           </button>

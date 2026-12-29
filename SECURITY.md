@@ -1,6 +1,6 @@
 # Security Policy — Home Theatre AI (Telugu Cinema TV)
 
-Last reviewed: 2026-12-21 (multi-component security hardening pass)
+Last reviewed: 2026-12-28 (see [docs/SECURITY_AND_REA_AUDIT.md](docs/SECURITY_AND_REA_AUDIT.md) and [docs/API_CONTRACT.md](docs/API_CONTRACT.md))
 
 ## Architecture & secret boundaries
 
@@ -28,8 +28,11 @@ Last reviewed: 2026-12-21 (multi-component security hardening pass)
 
 ### FastAPI backend & Neon Postgres (`backend/`, `neon/`)
 - Profile passwords use Argon2id hashing (`backend/auth_passwords.py`) with legacy PBKDF2 upgrade support and validated cost/iteration parameters.
-- Authentication uses signed JWTs (`HT_JWT_SECRET`, issuer/audience validation, `HttpOnly; Secure; SameSite` refresh cookies) with timing-oracle mitigations and scope checks.
-- Login/auth rate limiting is DB-backed (`neon/migrations/004_rate_limit_and_security.sql`) with safe rollback on error.
+- Authentication uses signed JWTs (`HT_JWT_SECRET`, issuer/audience validation, `HttpOnly; Secure; SameSite` refresh cookies; `HT_COOKIE_SECURE=false` is rejected outside `local`/`test`) with timing-oracle mitigations, `X-Expected-*` `409` mismatch + cookie-wipe checks on `/state`, and scope checks.
+- Neon Auth JWT verification derives expected issuers from `NEON_AUTH_URL` or `NEON_AUTH_JWKS_URL` and enforces `NEON_AUTH_AUDIENCE` when configured.
+- `llm_router.py` disables HTTP redirects (`allow_redirects=False`) and validates `NVIDIA_NIM_BASE_URL` (strict HTTPS, no userinfo/query/fragment/private IP literals) before sending provider API keys.
+- FastAPI monolith and microservices set `redirect_slashes=False`, emit `X-Request-Id` and `Server-Timing`, and keep `auth-profile` free of eager ML (`numpy`/`sklearn`/`torch`) imports.
+- Login/auth/social rate limiting is Redis/DB-backed (`neon/migrations/004_rate_limit_and_security.sql` + bounded L1 fallback) with `HT_TRUST_PROXY`-aware IP extraction and safe rollback on error.
 - CORS disallows wildcard `*` origins (`HT_CORS_ORIGINS` allowlist).
 - SQL queries use strict `%s` parameterization, with `SAVEPOINT`-guarded `halfvec(768)` exact-scan fallback in recommendations.
 - Legacy Supabase schema (`supabase/migrations/20261219_single_profile_recsys.sql`) enables owner-scoped Row Level Security on all 6 tables.

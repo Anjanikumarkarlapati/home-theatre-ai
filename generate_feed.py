@@ -72,6 +72,8 @@ def _is_publishable_movie(movie: Any, build_day: date) -> bool:
         return False
     if mid in VERIFIED_PRE2000_RERELEASE_IDS:
         return False
+    if movie.get("adult") is True:
+        return False
     return is_recommendable(movie, build_day, min_year=MIN_RELEASE_YEAR)
 from telugu_classifier import (
     MOODS as CLASSIFIER_MOODS,
@@ -426,7 +428,7 @@ def normalize_provider(provider_id: int | None, provider_name: str | None) -> st
     for canonical, meta in OTT_PLATFORMS.items():
         for alias in meta["aliases"]:
             if alias == "aha":
-                if low == "aha" or low.startswith("aha ") or " aha" in low:
+                if re.search(r"(?<!\w)aha(?!\w)", low):
                     return canonical
             elif alias in low:
                 return canonical
@@ -538,8 +540,18 @@ def _choose_launch_url(platform: str, web_url: str, deeplink_url: str) -> str:
     if raw.startswith("intent://"):
         m = re.search(r"scheme=([a-zA-Z0-9+.-]+)", raw)
         if m:
-            return f"{m.group(1)}://" + raw[len("intent://") :].split("#Intent;", 1)[0]
-    return web or raw
+            scheme = m.group(1).lower()
+            if scheme in _SAFE_LAUNCH_SCHEMES:
+                return f"{scheme}://" + raw[len("intent://") :].split("#Intent;", 1)[0]
+    candidate = web or raw
+    if candidate and urlparse(candidate).scheme.lower() in _SAFE_LAUNCH_SCHEMES:
+        return candidate
+    return ""
+
+
+_SAFE_LAUNCH_SCHEMES: frozenset[str] = frozenset(
+    {"https", "http", "hotstar", "sunnxt", "netflix", "primevideo", "aha", "zee5", "sonyliv", "jiocinema", "etvwin", "vnd.youtube", "youtube"}
+)
 
 
 def _build_urls_for_offer(
@@ -801,7 +813,7 @@ def _prime_title_matches(movie_title: str, original_title: str, page_title: str)
             continue
         if _title_tokens(cand) & p_tokens:
             return True
-        if norm_c in norm_p or norm_p in norm_c:
+        if len(norm_c) >= 4 and len(norm_p) >= 4 and (norm_c in norm_p or norm_p in norm_c):
             return True
         if SequenceMatcher(None, norm_c, norm_p).ratio() >= 0.70:
             return True
@@ -2301,6 +2313,8 @@ def finalize_catalog(
 
     buckets: dict[str, list[dict[str, Any]]] = {"te": [], "hi": [], "en": []}
     for m in just_added_pool.values():
+        if not m.get("platforms"):
+            continue
         bucket = _just_added_bucket(m)
         if bucket:
             buckets[bucket].append(m)

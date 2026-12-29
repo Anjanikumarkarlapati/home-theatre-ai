@@ -184,13 +184,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const dur = Math.max(0.1, Date.now() - startedAt);
     return applyCorsHeaders(
       request,
-      NextResponse.json({
-        transcript,
-        latencyMs: Date.now() - startedAt,
-        model: usedModel,
-      })
+      NextResponse.json(
+        {
+          transcript,
+          latencyMs: Date.now() - startedAt,
+          model: usedModel,
+        },
+        { headers: { "X-CineQ-LLM-Tier": "gemini", "Server-Timing": `total;dur=${dur}` } }
+      )
     );
   } catch (err) {
     const formatted = formatGeminiError(err);

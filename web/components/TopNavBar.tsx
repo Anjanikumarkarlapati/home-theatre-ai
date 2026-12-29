@@ -13,6 +13,7 @@ interface TopNavBarProps {
   navLayout: NavLayoutMode;
   autoMinimizeBar: boolean;
   isTv: boolean;
+  tvEdition?: boolean;
   isGuest: boolean;
   profileName: string;
   profileAvatarUrl?: string | null;
@@ -48,6 +49,7 @@ export function TopNavBar({
   navLayout,
   autoMinimizeBar,
   isTv,
+  tvEdition = false,
   isGuest,
   profileName,
   profileAvatarUrl,
@@ -140,7 +142,7 @@ export function TopNavBar({
                 aria-label="Open navigation drawer"
                 aria-expanded={drawerOpen}
                 onClick={() => setDrawerOpen(true)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-[#B3B3B3] transition-colors hover:bg-white/[0.08] hover:text-white"
+                className="flex h-11 w-11 items-center justify-center rounded-xl text-[#B3B3B3] transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
                   <path
@@ -171,6 +173,11 @@ export function TopNavBar({
               >
                 Cine<span className="text-[#E50914]">Q</span>
               </span>
+              {(isTv || tvEdition) && (
+                <span className="ht-tv-badge" aria-label="TV Cinema Edition">
+                  TV
+                </span>
+              )}
             </button>
           </div>
 
@@ -192,7 +199,7 @@ export function TopNavBar({
                   className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-xl font-semibold tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] ${
                     isTv
                       ? "min-h-[50px] px-5 text-[18px]"
-                      : "min-h-[40px] px-2.5 text-sm lg:min-h-[42px] lg:px-4 lg:text-[15px]"
+                      : "min-h-[44px] px-2.5 text-sm lg:px-4 lg:text-[15px]"
                   } ${
                     active
                       ? "bg-white/[0.15] text-white"
@@ -227,7 +234,7 @@ export function TopNavBar({
               onClick={onOpenVoice}
               {...voiceMag}
               className={`ht-magnetic relative flex items-center justify-center rounded-full border transition-colors active:scale-[0.95] ${
-                isTv ? "h-12 w-12" : "h-10 w-10"
+                isTv ? "h-12 w-12" : "h-11 w-11"
               } ${
                 voiceListening
                   ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
@@ -253,7 +260,7 @@ export function TopNavBar({
               onClick={onOpenAccount}
               {...accountMag}
               className={`ht-magnetic flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.06] py-1 pl-1.5 pr-3.5 text-left transition-colors hover:bg-white/[0.14] active:scale-[0.97] ${
-                isTv ? "min-h-[48px]" : "min-h-[40px]"
+                isTv ? "min-h-[48px]" : "min-h-[44px]"
               }`}
             >
               {profileAvatarUrl ? (
@@ -292,7 +299,7 @@ export function TopNavBar({
               title="Switch Account"
               onClick={onLockSwitch}
               className={`hidden items-center rounded-xl px-3 font-medium text-[#B3B3B3] transition-colors hover:bg-white/[0.08] hover:text-white md:inline-flex ${
-                isTv ? "min-h-[48px] text-sm" : "h-10 text-xs"
+                isTv ? "min-h-[48px] text-sm" : "min-h-[44px] text-xs"
               }`}
             >
               Switch
@@ -303,10 +310,14 @@ export function TopNavBar({
           <div
             id="ht-tv-remote-hints"
             aria-label="TV remote controls"
-            className="mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between border-t border-white/[0.08] py-2 text-[14px] font-medium text-[#B3B3B3]"
+            className="mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between border-t border-[#F5C518]/20 py-2 text-[15px] font-medium text-[#D4D4D8]"
           >
-            <span>D-Pad Move · OK Open · Back Return</span>
-            <span className="text-[#8C8C8C]">Keys 1–9 Quick Moods</span>
+            <span>
+              <span className="font-bold text-[#F5C518]">D-Pad</span> Move ·{" "}
+              <span className="font-bold text-[#F5C518]">OK</span> Open ·{" "}
+              <span className="font-bold text-[#F5C518]">Back</span> Return
+            </span>
+            <span className="text-[#B3B3B3]">Keys 1–9 Quick Moods · QR Mic &amp; Google Sync Ready</span>
           </div>
         )}
       </header>
@@ -320,7 +331,7 @@ export function TopNavBar({
         <button
           type="button"
           onClick={() => onSelectDestination("home")}
-          className="flex min-h-[40px] items-center gap-2 text-left"
+          className="flex min-h-[44px] items-center gap-2 text-left"
         >
           <img src={withBasePath("/logo.svg")} alt="" aria-hidden="true" className="h-6 w-6 rounded-md" />
           <span className="whitespace-nowrap text-[15px] font-bold tracking-[-0.02em] text-white">
@@ -333,7 +344,7 @@ export function TopNavBar({
             type="button"
             aria-label={voiceLabel}
             onClick={onOpenVoice}
-            className={`relative flex h-10 w-10 items-center justify-center rounded-full border transition-transform active:scale-[0.94] ${
+            className={`relative flex h-11 w-11 items-center justify-center rounded-full border transition-transform active:scale-[0.94] ${
               voiceListening
                 ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
                 : "border-white/[0.12] bg-white/[0.06] text-white"
@@ -354,7 +365,7 @@ export function TopNavBar({
             type="button"
             aria-label={`Account & Settings (${profileName})`}
             onClick={onOpenAccount}
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] active:scale-[0.94]"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] active:scale-[0.94]"
           >
             {profileAvatarUrl ? (
               <img
@@ -405,7 +416,7 @@ export function TopNavBar({
               type="button"
               aria-label="Close drawer"
               onClick={() => setDrawerOpen(false)}
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[#B3B3B3] hover:bg-white/[0.08] hover:text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-[#B3B3B3] hover:bg-white/[0.08] hover:text-white"
             >
               ×
             </button>

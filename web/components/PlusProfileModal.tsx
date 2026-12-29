@@ -334,7 +334,7 @@ export function PlusProfileModal({
               type="button"
               aria-pressed={uiPrefs.navLayout === opt.key}
               onClick={() => updatePref("navLayout", opt.key)}
-              className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors ${
                 uiPrefs.navLayout === opt.key
                   ? "bg-white text-black"
                   : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
@@ -364,7 +364,7 @@ export function PlusProfileModal({
               type="button"
               aria-pressed={uiPrefs.continueWatchingArt === opt.key}
               onClick={() => updatePref("continueWatchingArt", opt.key)}
-              className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                 uiPrefs.continueWatchingArt === opt.key
                   ? "bg-white text-black"
                   : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
@@ -392,7 +392,7 @@ export function PlusProfileModal({
               type="button"
               aria-pressed={uiPrefs.textScale === opt.key}
               onClick={() => updatePref("textScale", opt.key)}
-              className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors ${
                 uiPrefs.textScale === opt.key
                   ? "bg-white text-black"
                   : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
@@ -402,37 +402,6 @@ export function PlusProfileModal({
             </button>
           ))}
         </div>
-      </div>
-
-      {/* Festival & Seasonal Home Row Override (Asia/Kolkata) */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
-        <label
-          htmlFor="ht-seasonal-override"
-          className="block text-xs font-semibold text-white"
-        >
-          Seasonal &amp; Festival Home Row (IST)
-        </label>
-        <p className="mt-0.5 text-xs text-[#8C8C8C]">
-          Auto-detects Global &amp; Indian festival windows in Asia/Kolkata, or pick a season manually.
-        </p>
-        <select
-          id="ht-seasonal-override"
-          value={uiPrefs.seasonalOverride || "auto"}
-          onChange={(e) => updatePref("seasonalOverride", e.target.value)}
-          className="mt-2.5 min-h-[40px] w-full rounded-lg border border-white/[0.12] bg-[#0D0D0D] px-3 text-xs font-semibold text-white focus:border-white/40 focus:outline-none"
-        >
-          <option value="auto">Auto (IST Calendar Window)</option>
-          <option value="christmas">Christmas &amp; Holiday Movies (Dec 18–26)</option>
-          <option value="sankranthi">Sankranthi &amp; Pongal (Jan 12–16)</option>
-          <option value="diwali">Diwali Blockbusters (Lunar Window)</option>
-          <option value="holi">Holi Colors &amp; Rom-Coms (Lunar Window)</option>
-          <option value="ugadi">Ugadi New Year (Lunar Window)</option>
-          <option value="eid">Eid Festive Cinema (Lunar Window)</option>
-          <option value="halloween">Halloween Thrills &amp; Chills (Oct 24–31)</option>
-          <option value="summer">Summer Blockbusters (Apr–Jun)</option>
-          <option value="monsoon">Monsoon Cozy Picks (Jun–Sep)</option>
-          <option value="off">Off (Hide Seasonal Row)</option>
-        </select>
       </div>
 
       {/* Motion, Glass & Hero Switches */}
@@ -503,7 +472,7 @@ export function PlusProfileModal({
                 type="button"
                 aria-pressed={active}
                 onClick={() => togglePinnedOtt(ott)}
-                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-medium transition-colors ${
                   active
                     ? "bg-[#E50914] text-white"
                     : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
@@ -536,7 +505,7 @@ export function PlusProfileModal({
                 type="button"
                 aria-pressed={tvOverride === opt.key}
                 onClick={() => onChangeTvOverride(opt.key)}
-                className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                className={`min-h-[44px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
                   tvOverride === opt.key
                     ? "bg-white text-black"
                     : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
@@ -579,7 +548,7 @@ export function PlusProfileModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/18 bg-[#141414] text-lg text-white hover:bg-white/10"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/18 bg-[#141414] text-lg text-white hover:bg-white/10"
           >
             ×
           </button>
@@ -639,12 +608,12 @@ export function PlusProfileModal({
                 onChange={(e) => setEditUsername(e.target.value)}
                 aria-label="Change username"
                 placeholder="Change username"
-                className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0D0D0D] px-2.5 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
+                className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
               />
               <button
                 type="submit"
                 id="ht-save-username-btn"
-                className="min-h-[38px] shrink-0 rounded-lg bg-white/12 px-3 text-xs font-semibold text-white hover:bg-white/20"
+                className="min-h-[44px] shrink-0 rounded-lg bg-white/12 px-3.5 text-xs font-semibold text-white hover:bg-white/20"
               >
                 Save
               </button>
@@ -701,14 +670,14 @@ export function PlusProfileModal({
                           setConfirmGuestReset(false);
                           setStatus({ kind: "ok", text: "Guest ratings and lists cleared." });
                         }}
-                        className="min-h-[36px] rounded-lg bg-[#E50914] px-3 text-xs font-semibold text-white"
+                        className="min-h-[44px] rounded-lg bg-[#E50914] px-3.5 text-xs font-semibold text-white"
                       >
                         Confirm
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmGuestReset(false)}
-                        className="min-h-[36px] rounded-lg bg-white/10 px-3 text-xs font-medium text-white"
+                        className="min-h-[44px] rounded-lg bg-white/10 px-3.5 text-xs font-medium text-white"
                       >
                         Cancel
                       </button>
@@ -745,7 +714,7 @@ export function PlusProfileModal({
                     setTab(t.key);
                     setStatus(null);
                   }}
-                  className={`min-h-[42px] rounded-xl text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
                     tab === t.key
                       ? "bg-[#E50914] text-white"
                       : "border border-white/12 bg-[#141414] text-[#B3B3B3] hover:text-white"
@@ -781,7 +750,7 @@ export function PlusProfileModal({
                           text: `Merged local history from ${guestMergeCandidate.name}.`,
                         });
                       }}
-                      className="mt-2.5 min-h-[40px] rounded-lg bg-[#46D369] px-3.5 text-xs font-semibold text-black hover:opacity-90"
+                      className="mt-2.5 min-h-[44px] rounded-lg bg-[#46D369] px-3.5 text-xs font-semibold text-black hover:opacity-90"
                     >
                       Merge Local Guest History
                     </button>
@@ -955,7 +924,7 @@ export function PlusProfileModal({
                           type="button"
                           aria-label={showCurrentPass ? "Hide current password" : "Show current password"}
                           onClick={() => setShowCurrentPass((v) => !v)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                          className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-md px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
                         >
                           {showCurrentPass ? "Hide" : "Show"}
                         </button>
@@ -979,7 +948,7 @@ export function PlusProfileModal({
                         type="button"
                         aria-label={showNewPass ? "Hide new password" : "Show new password"}
                         onClick={() => setShowNewPass((v) => !v)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                        className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-md px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
                       >
                         {showNewPass ? "Hide" : "Show"}
                       </button>
@@ -1020,7 +989,7 @@ export function PlusProfileModal({
                         type="button"
                         aria-label={showConfirmPass ? "Hide confirm password" : "Show confirm password"}
                         onClick={() => setShowConfirmPass((v) => !v)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-[#B3B3B3] hover:text-white"
+                        className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-md px-2 text-xs font-medium text-[#B3B3B3] hover:text-white"
                       >
                         {showConfirmPass ? "Hide" : "Show"}
                       </button>

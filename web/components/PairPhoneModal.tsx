@@ -276,7 +276,9 @@ export function PairPhoneModal({
     >
       <div
         ref={panelRef}
-        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:p-6"
+        className={`max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl border bg-[#121216] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:p-6 ${
+          isTv ? "max-w-lg border-[#F5C518]/40 shadow-[0_28px_80px_rgba(0,0,0,0.88)] sm:px-7 sm:py-5" : "max-w-md border-[#FFFFFF]/15 bg-[#181818]"
+        }`}
       >
         <div className="mb-2 flex justify-center sm:hidden">
           <span className="h-1 w-10 rounded-full bg-[#FFFFFF]/25" aria-hidden="true" />
@@ -314,7 +316,7 @@ export function PairPhoneModal({
                     viewBox={qrSvgData.viewBox}
                     role="img"
                     aria-label={`QR code to sign in with Google on TV code ${code}`}
-                    className="h-44 w-44"
+                    className={isTv ? "h-52 w-52" : "h-44 w-44"}
                     shapeRendering="crispEdges"
                   >
                     <rect width="100%" height="100%" fill="#FFFFFF" />
@@ -379,8 +381,8 @@ export function PairPhoneModal({
         ) : (
           <>
             {qrSvgData && (
-              <div className="mt-4 flex justify-center">
-                <div className="rounded-2xl bg-white p-2.5 shadow-lg">
+              <div className={isTv ? "mt-2.5 flex justify-center" : "mt-4 flex justify-center"}>
+                <div className="rounded-2xl bg-white p-2 shadow-lg">
                   <svg
                     id="ht-pair-qr"
                     viewBox={qrSvgData.viewBox}
@@ -398,7 +400,9 @@ export function PairPhoneModal({
 
             <div
               id="ht-pair-code"
-              className="my-4 rounded-2xl border border-[#F5C518]/40 bg-[#141414] py-3.5 text-4xl font-bold tracking-[0.35em] text-[#F5C518]"
+              className={`rounded-2xl border border-[#F5C518]/40 bg-[#141414] font-bold tracking-[0.35em] text-[#F5C518] ${
+                isTv ? "my-2.5 py-2 text-3xl" : "my-4 py-3.5 text-4xl"
+              }`}
             >
               {code}
             </div>

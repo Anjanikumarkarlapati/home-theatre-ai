@@ -272,7 +272,7 @@ export function HeroSpotlight({
                   aria-selected={selected}
                   aria-label={`Show ${item.title}`}
                   onClick={() => selectSlide(idx)}
-                  className="flex min-h-[32px] items-center px-0.5"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center px-0.5 sm:min-h-[32px] sm:min-w-0"
                 >
                   <span
                     className={`block h-1.5 rounded-full transition-[width,background-color] duration-200 ${
@@ -283,12 +283,12 @@ export function HeroSpotlight({
               );
             })}
           </div>
-          <div className="hidden items-center gap-1.5 pointer-fine:flex">
+          <div className="hidden items-center gap-1.5 sm:pointer-fine:flex">
             <button
               type="button"
               aria-label="Previous featured movie"
               onClick={() => selectSlide((resolvedIndex - 1 + pool.length) % pool.length)}
-              className="ht-glass-elevated flex h-8 w-8 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d]"
+              className="ht-glass-elevated flex h-11 w-11 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d] sm:h-8 sm:w-8"
             >
               ‹
             </button>
@@ -296,7 +296,7 @@ export function HeroSpotlight({
               type="button"
               aria-label="Next featured movie"
               onClick={() => selectSlide((resolvedIndex + 1) % pool.length)}
-              className="ht-glass-elevated flex h-8 w-8 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d]"
+              className="ht-glass-elevated flex h-11 w-11 items-center justify-center rounded-full border text-sm text-white hover:bg-[#2d2d2d] sm:h-8 sm:w-8"
             >
               ›
             </button>

@@ -121,6 +121,7 @@ class Settings:
     pairing_code_ttl_seconds: int = 300
     neon_auth_url: str = ""
     neon_auth_jwks_url: str = ""
+    neon_auth_audience: str = ""
     redis_url: str = ""
     gemini_model: str = "gemini-3.8-flash"
     tmdb_api_key: str = ""
@@ -149,8 +150,8 @@ class Settings:
             jwt_secret = raw_secret or secrets.token_urlsafe(48)
 
         cookie_secure = _parse_bool(os.getenv("HT_COOKIE_SECURE"), default=(not is_dev))
-        if env == "production" and not cookie_secure:
-            raise RuntimeError("HT_COOKIE_SECURE cannot be false when HT_ENV=production.")
+        if not is_dev and not cookie_secure:
+            raise RuntimeError("HT_COOKIE_SECURE cannot be false outside local/test environments.")
         database_url = os.getenv("DATABASE_URL", "").strip()
         _validate_database_tls(database_url, env)
         origins: list[str] = []
@@ -180,6 +181,7 @@ class Settings:
             jwt_audience=os.getenv("HT_JWT_AUDIENCE", "home-theatre-ai-clients").strip() or "home-theatre-ai-clients",
             neon_auth_url=neon_auth_url,
             neon_auth_jwks_url=neon_auth_jwks_url,
+            neon_auth_audience=os.getenv("NEON_AUTH_AUDIENCE", "").strip(),
             redis_url=os.getenv("REDIS_URL", "").strip(),
             gemini_model=gemini_model,
             tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),

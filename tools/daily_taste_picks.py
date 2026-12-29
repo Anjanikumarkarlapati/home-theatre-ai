@@ -82,10 +82,13 @@ def rank_daily_picks_for_profile(
         mid = int(mv.get("id") or 0)
         if mid <= 0 or mid in excluded:
             continue
-        if mv.get("is_released") is False:
+        if mv.get("is_released") is not True:
             continue
         yr_raw = str(mv.get("year") or mv.get("release_date") or "")[:4]
         if not yr_raw.isdigit() or int(yr_raw) < 2000:
+            continue
+        rel_date = str(mv.get("release_date") or "")[:10]
+        if rel_date and len(rel_date) == 10 and rel_date > day_iso:
             continue
         if len(mv.get("platforms") or []) == 0:
             continue
@@ -133,7 +136,12 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
                     (pid,),
                 )
                 ratings = cur.fetchall()
-                excluded = {int(r["tmdb_id"]) for r in ratings}
+                cur.execute(
+                    "SELECT tmdb_id FROM public.profile_movie_lists WHERE profile_id = %s AND list_type IN ('dislike', 'ignored', 'watched')",
+                    (pid,),
+                )
+                list_excluded = {int(r["tmdb_id"]) for r in cur.fetchall()}
+                excluded = {int(r["tmdb_id"]) for r in ratings} | list_excluded
                 liked_genres: dict[str, float] = {}
                 liked_moods: dict[str, float] = {}
                 by_id = {int(m["id"]): m for m in catalog if m.get("id")}
@@ -155,6 +163,8 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
                     build_day=today,
                     limit=DAILY_TASTE_PICKS_LIMIT,
                 )
+                if not picks:
+                    continue
                 cur.execute(
                     "DELETE FROM public.profile_recommendations WHERE profile_id = %s AND surface = 'home'",
                     (pid,),

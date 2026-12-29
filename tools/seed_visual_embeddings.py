@@ -22,6 +22,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -85,8 +86,18 @@ def fetch_image_bytes(url: str, timeout: float = 8.0) -> tuple[bytes, str] | Non
 def fetch_tmdb_still_urls(tmdb_id: int, tmdb_api_key: str, max_stills: int = 3) -> list[str]:
     if not tmdb_api_key:
         return []
-    url = f"https://api.themoviedb.org/3/movie/{int(tmdb_id)}/images?api_key={tmdb_api_key}&include_image_language=null,en,te,hi"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    key = tmdb_api_key.strip()
+    is_v4 = len(key) > 50 and "." in key
+    headers = {"Accept": "application/json"}
+    if is_v4:
+        url = f"https://api.themoviedb.org/3/movie/{int(tmdb_id)}/images?include_image_language=null,en,te,hi"
+        headers["Authorization"] = f"Bearer {key}"
+    else:
+        url = (
+            f"https://api.themoviedb.org/3/movie/{int(tmdb_id)}/images"
+            f"?api_key={urllib.parse.quote(key, safe='')}&include_image_language=null,en,te,hi"
+        )
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=8.0) as resp:
             if resp.status != 200:

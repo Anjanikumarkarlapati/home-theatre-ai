@@ -285,11 +285,49 @@ def genre_prior(movie: dict[str, Any]) -> dict[str, float]:
     return dict(scores)
 
 
+_PREFIX_STEMS: frozenset[str] = frozenset(
+    {
+        "investigat",
+        "smuggl",
+        "interrogat",
+        "obsess",
+        "stalk",
+        "abduct",
+        "kidnap",
+        "impersonat",
+        "entangle",
+        "exorcis",
+    }
+)
+
+
+def _word_re(term: str) -> re.Pattern[str]:
+    low = term.lower()
+    escaped = re.escape(low)
+    if low in _PREFIX_STEMS:
+        return re.compile(rf"(?<!\w){escaped}")
+    return re.compile(rf"(?<!\w){escaped}(?!\w)")
+
+
+_KEYWORD_PRIOR_RES: dict[str, list[re.Pattern[str]]] = {
+    mood: [_word_re(t) for t in terms] for mood, terms in KEYWORD_PRIORS.items()
+}
+_HORROR_TERM_RES: tuple[re.Pattern[str], ...] = tuple(_word_re(t) for t in HORROR_TERMS)
+_TENSION_EDGE_RES: tuple[re.Pattern[str], ...] = tuple(_word_re(t) for t in TENSION_TERMS[:16])
+_TELUGU_POS_RES: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(rf"(?<!\w){m}(?!\w)") for m in ("telugu", "tollywood", "telangana", "andhra")
+)
+_TELUGU_NEG_RES: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(rf"(?<!\w){re.escape(m)}(?!\w)")
+    for m in ("dubbed in telugu", "telugu dubbed", "tamil original", "hindi original")
+)
+
+
 def keyword_prior(text: str) -> dict[str, float]:
     low = (text or "").lower()
     scores: dict[str, float] = defaultdict(float)
-    for mood, terms in KEYWORD_PRIORS.items():
-        hits = sum(1 for term in terms if term in low)
+    for mood, patterns in _KEYWORD_PRIOR_RES.items():
+        hits = sum(1 for pat in patterns if pat.search(low))
         if hits:
             # Diminishing returns: three matched signals are already strong evidence.
             scores[mood] += min(hits, 4) * 0.34
@@ -442,7 +480,7 @@ class TeluguClassifier:
         if len(test) < 6 or len(train) < 30:
             return {}
 
-        snapshot = (self.vocab, self.idf, self._index, dict(self.weights), dict(self.intercept))
+        snapshot = (self.vocab, self.idf, self._index, dict(self.weights), dict(self.intercept), dict(self.stats))
         self.fit(train, with_holdout=False)
         tp = fp = fn = 0
         for m in movies:
@@ -457,7 +495,7 @@ class TeluguClassifier:
         precision = tp / (tp + fp) if tp + fp else 0.0
         recall = tp / (tp + fn) if tp + fn else 0.0
         f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
-        self.vocab, self.idf, self._index, self.weights, self.intercept = snapshot
+        self.vocab, self.idf, self._index, self.weights, self.intercept, self.stats = snapshot
         return {
             "holdout_movies": len(test),
             "precision": round(precision, 3),
@@ -495,7 +533,7 @@ class TeluguClassifier:
                 evidence = min(1.0, g + k)
                 text_weight = 0.35 * (0.30 + 0.70 * evidence)
                 score = text_weight * text_scores.get(mood, 0.0) + 0.43 * g + 0.22 * k
-            if key and key in _seed_keys(mood):
+            if key and len(key) >= 4 and key in _seed_keys(mood):
                 score = max(score, 0.93)
             out[mood] = round(min(0.99, max(0.01, score)), 3)
 
@@ -508,7 +546,7 @@ class TeluguClassifier:
             except (TypeError, ValueError):
                 continue
         low_text = (text or "").lower()
-        horror_hits = sum(1 for term in HORROR_TERMS if term in low_text)
+        horror_hits = sum(1 for pat in _HORROR_TERM_RES if pat.search(low_text))
         if (27 in gids or horror_hits >= 2) and 10751 not in gids:
             out["family"] = round(min(out.get("family", 0.0), 0.22), 3)
         if 80 in gids and 53 in gids and 10751 not in gids and 35 not in gids:
@@ -529,9 +567,10 @@ class TeluguClassifier:
         elif 0 < vote < 5.0:
             base -= 6
         overview = str(movie.get("overview") or "").lower()
-        hits = sum(1 for t in TENSION_TERMS[:16] if t in overview)
+        hits = sum(1 for pat in _TENSION_EDGE_RES if pat.search(overview))
         base += min(hits, 5) * 3
-        if norm_key(str(movie.get("title") or "")) in _seed_keys("edge_of_seat"):
+        ekey = norm_key(str(movie.get("title") or ""))
+        if len(ekey) >= 4 and ekey in _seed_keys("edge_of_seat"):
             base = max(base, 90)
         return int(min(97, max(18, round(base))))
 
@@ -556,13 +595,13 @@ class TeluguClassifier:
         elif lang:
             conf, verdict = 30, f"Tagged {lang} - not a Telugu original"
         else:
-            conf, verdict = 62, "Language unverified (no TMDB metadata yet)"
+            conf, verdict = 40, "Language unverified (no TMDB metadata yet)"
 
-        if any(m in blob for m in ("telugu", "tollywood", "telangana", "andhra")):
+        if any(pat.search(blob) for pat in _TELUGU_POS_RES):
             conf += 6
         if _TELUGU_SCRIPT_RE.search(str(movie.get("title") or "")):
             conf += 6
-        if any(m in blob for m in ("dubbed in telugu", "telugu dubbed", "tamil original", "hindi original")):
+        if any(pat.search(blob) for pat in _TELUGU_NEG_RES):
             conf -= 18
         return {"conf": int(min(98, max(8, conf))), "verdict": verdict}
 
@@ -870,6 +909,12 @@ def classify_movie(movie: dict[str, Any], classifier: TeluguClassifier, router: 
         # the "This example is {}." hypothesis template); they decide 60% of the final
         # bucket so the hard titles get the strong model's judgement.
         moods = {k: round(0.60 * float(zs.get(k, 0.0)) + 0.40 * moods.get(k, 0.0), 3) for k in MOODS}
+        gids_nli = {int(g) for g in (movie.get("genre_ids") or []) if str(g).isdigit()}
+        horror_nli = sum(1 for pat in _HORROR_TERM_RES if pat.search((movie_text(movie) or "").lower()))
+        if (27 in gids_nli or horror_nli >= 2) and 10751 not in gids_nli:
+            moods["family"] = round(min(moods.get("family", 0.0), 0.22), 3)
+        if 80 in gids_nli and 53 in gids_nli and 10751 not in gids_nli and 35 not in gids_nli:
+            moods["family"] = round(min(moods.get("family", 0.0), 0.32), 3)
         movie["zero_shot"] = dict(zs)
         movie["classifier_engine"] = "nli"
     movie["mood_scores"] = moods
@@ -991,6 +1036,8 @@ def classify_catalog(
     # propagate so duplicate dicts across fresh/mood/monthly rails never diverge.
     for mid, group in by_id.items():
         rep = max(group, key=lambda x: (len(movie_text(x)), 1 if x.get("_zero_shot") else 0))
+        if any(bool(x.get("is_dub")) for x in group):
+            rep["is_dub"] = True
         classify_movie(rep, classifier, None)
         rep["categories"] = _merge_unique([*rep.get("categories", []), *bucket_cats.get(mid, [])])
         rep["classifier_engine"] = str(rep.get("classifier_engine") or classifier.tier)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import math
 import time
@@ -400,6 +401,9 @@ def schedule_profile_retrain(
     force: bool = False,
 ) -> bool:
     """Schedule debounced offline training for a profile on FastAPI BackgroundTasks."""
+    if importlib.util.find_spec("numpy") is None:
+        # Zero-ML microservice (e.g. auth-profile): recs are already invalidated in Postgres.
+        return False
     if not retrain_triggers.should_trigger(
         profile_id,
         new_events=new_events,
@@ -812,16 +816,34 @@ def _retrieve_concierge_hybrid_rag(
     top_k: int,
 ) -> list[dict[str, Any]]:
     """Run pgvector + lexical GIN FTS Hybrid RAG for concierge with safe fallback to []."""
-    disliked_ids: set[int] = set()
-    for ev in events:
-        etype = str(ev.get("event_type") or "").strip().lower()
-        mid = int(ev.get("tmdb_id") or 0)
-        val = ev.get("value")
-        if mid > 0 and (
-            etype in ("dislike", "ignore", "dismiss", "skip")
-            or (etype == "rate" and val is not None and float(val) <= 2.0)
-        ):
-            disliked_ids.add(mid)
+    from recsys_models._features import build_user_state
+
+    user_state = build_user_state(events)
+    disliked_ids: set[int] = set(user_state["disliked_ids"]) | set(user_state["ignored_ids"])
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SAVEPOINT sp_concierge_dislikes")
+            try:
+                cur.execute(
+                    """
+                    SELECT tmdb_id FROM public.profile_movie_lists
+                    WHERE profile_id = %s AND list_type IN ('dislike', 'ignored')
+                    UNION
+                    SELECT tmdb_id FROM public.profile_ratings
+                    WHERE profile_id = %s AND stars <= 2
+                    """,
+                    (profile_id, profile_id),
+                )
+                for row in cur.fetchall() or []:
+                    mid = int(row["tmdb_id"] if isinstance(row, dict) else row[0])
+                    if mid > 0:
+                        disliked_ids.add(mid)
+                cur.execute("RELEASE SAVEPOINT sp_concierge_dislikes")
+            except Exception:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_concierge_dislikes")
+                cur.execute("RELEASE SAVEPOINT sp_concierge_dislikes")
+    except Exception:
+        pass
 
     centroid = None
     try:
@@ -846,6 +868,7 @@ def _retrieve_concierge_hybrid_rag(
             conn,
             query_text=query,
             query_embedding=centroid,
+            embedding_kind="taste_centroid",
             lang_scope=lang_scope,
             excluded_ids=sorted(disliked_ids),
             top_k=max(top_k * 2, 24),

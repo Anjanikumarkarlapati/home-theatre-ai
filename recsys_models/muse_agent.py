@@ -14,6 +14,7 @@ Hard invariants:
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from datetime import date
 from typing import Any, Mapping, Sequence
@@ -71,21 +72,25 @@ def _collect_all_excluded_ids(events: Sequence[Mapping[str, Any]], state: Mappin
 def _extract_anchor_ids(events: Sequence[Mapping[str, Any]], state: Mapping[str, Any]) -> list[int]:
     """Identify positive 4-5 star ratings or explicit likes to serve as taste bridges."""
     strong: dict[int, float] = {}
-    for idx, ev in enumerate(events or ()):
-        norm = normalize_event(ev, fallback_idx=idx)
-        if norm is None:
-            continue
+    ordered = sorted(
+        (n for idx, ev in enumerate(events or ()) if (n := normalize_event(ev, fallback_idx=idx)) is not None),
+        key=lambda n: (float(n.get("ts") or 0.0), int(n.get("idx") or 0)),
+    )
+    for norm in ordered:
         mid = int(norm["item_id"])
         etype = str(norm["type"])
         val = norm.get("value")
-        if etype in ("rate",) and val is not None:
-            if float(val) >= 4.0:
-                strong[mid] = max(strong.get(mid, 0.0), float(val))
-            elif float(val) <= 2.5:
+        if etype == "rate" and val is not None:
+            fval = float(val)
+            if fval <= 0.0:
+                strong.pop(mid, None)
+            elif fval >= 4.0:
+                strong[mid] = max(strong.get(mid, 0.0), fval)
+            elif fval <= 2.5:
                 strong.pop(mid, None)
         elif etype == "like":
             strong[mid] = max(strong.get(mid, 0.0), 4.0)
-        elif etype in ("unlike", "dislike", "ignore"):
+        elif etype in ("unlike", "dislike", "ignore", "dismiss"):
             strong.pop(mid, None)
 
     if strong:
@@ -132,7 +137,7 @@ def _bridge_details(
         cos_sim = 0.0
         if cand_vec is not None and a_idx < mat_rows:
             raw_cos = float(cand_vec @ item_matrix[a_idx])
-            cos_sim = max(0.0, min(1.0, raw_cos))
+            cos_sim = max(0.0, min(1.0, raw_cos)) if math.isfinite(raw_cos) else 0.0
 
         blended = 0.55 * cos_sim + 0.45 * min(1.0, dna_score)
         if blended > best_score:

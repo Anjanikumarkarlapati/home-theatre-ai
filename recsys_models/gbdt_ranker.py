@@ -397,12 +397,13 @@ class CalibratedActionHeads:
             self.heads = {}
             return {"active": False, **summary}
 
-        action_by_item: dict[int, set[str]] = {}
+        events_by_item: dict[int, list[tuple[float, str]]] = {}
         for ev in events:
             mid = int(ev.get("tmdb_id") or ev.get("itemId") or 0)
             etype = str(ev.get("event_type") or ev.get("type") or "").strip().lower()
+            ets = parse_ts(ev.get("occurred_at") or ev.get("ts") or ev.get("timestamp"))
             if mid > 0 and etype:
-                action_by_item.setdefault(mid, set()).add(etype)
+                events_by_item.setdefault(mid, []).append((ets, etype))
 
         x_rows: list[np.ndarray] = []
         head_labels: dict[str, list[int]] = {name: [] for name in self.HEAD_EVENTS}
@@ -411,7 +412,8 @@ class CalibratedActionHeads:
             idx = id_to_idx.get(mid)
             if idx is None:
                 continue
-            acts = action_by_item.get(mid, set())
+            imp_ts = parse_ts(imp.get("shown_at") or imp.get("ts") or imp.get("timestamp"))
+            acts = {et for ets, et in events_by_item.get(mid, ()) if imp_ts <= 0.0 or ets >= imp_ts}
             x_rows.append(feature_matrix[idx])
             for head_name, trigger_types in self.HEAD_EVENTS.items():
                 head_labels[head_name].append(1 if (acts & trigger_types) else 0)

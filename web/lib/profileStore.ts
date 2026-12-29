@@ -361,6 +361,12 @@ function sanitizePendingShares(arr: unknown): PendingShareItem[] {
     const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim().slice(0, 64) : "";
     const url = typeof rec.url === "string" ? rec.url.trim().slice(0, 500) : "";
     if (!id || !url || seen.has(id)) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:") continue;
+    } catch {
+      continue;
+    }
     seen.add(id);
     const rawHost = rec.sourceHost ?? rec.source_host;
     const rawTextVal = rec.rawText ?? rec.raw_text;

@@ -27,12 +27,18 @@ export function OPTIONS(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const startedAt = performance.now();
   const guard = await withLlmAuthAndLimits(req, {
     routeKey: "resolve_shared_link",
     maxBodyBytes: 8 * 1024 * 1024, // caps multi-frame clip + optional short audio payload pre-parse
     rpmLimit: 20,
   });
   if (!guard.ok) return guard.response;
+  const timedHeaders = (tier?: string): Record<string, string> => ({
+    ...NO_STORE_HEADERS,
+    "Server-Timing": `total;dur=${Math.max(0.1, Number((performance.now() - startedAt).toFixed(2)))}`,
+    ...(tier ? { "X-CineQ-LLM-Tier": tier } : {}),
+  });
   try {
     const parsedBody = parseJsonBytes(guard.rawBytes);
     if (!parsedBody) {
@@ -94,7 +100,10 @@ export async function POST(req: NextRequest) {
 
       return applyCorsHeaders(
         req,
-        NextResponse.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE_HEADERS })
+        NextResponse.json(result, {
+          status: result.ok ? 200 : 400,
+          headers: timedHeaders(result.cached ? "cache" : result.missingGeminiKey ? "deterministic" : "gemini"),
+        })
       );
     }
 
@@ -210,7 +219,12 @@ export async function POST(req: NextRequest) {
       bypassCache: body?.bypassCache === true,
     });
 
-    return applyCorsHeaders(req, NextResponse.json(result, { status: 200, headers: NO_STORE_HEADERS }));
+    const tier = result.cached
+      ? "cache"
+      : result.missingGeminiKey || result.source === "no_public_signals" || result.source === "direct_movie_id"
+        ? "deterministic"
+        : "gemini";
+    return applyCorsHeaders(req, NextResponse.json(result, { status: 200, headers: timedHeaders(tier) }));
   } catch {
     return applyCorsHeaders(
       req,

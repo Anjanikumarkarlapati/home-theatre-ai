@@ -1,17 +1,17 @@
 {
   "engine": "MiroFish-CineQ-Loop-v1",
   "source_architecture": "https://github.com/666ghj/MiroFish",
-  "generated_at": "2026-12-28T14:20:11.626404+00:00",
-  "rounds_per_persona": 3,
+  "generated_at": "2026-12-29T13:19:00.004442+00:00",
+  "rounds_per_persona": 5,
   "graph_summary": {
-    "node_count": 2107,
+    "node_count": 8727,
     "movie_count": 1350,
-    "director_nodes": 728,
-    "actor_nodes": 0,
+    "director_nodes": 1017,
+    "actor_nodes": 3443,
     "genre_nodes": 17,
     "platform_nodes": 12,
-    "keyword_nodes": 0,
-    "telugu_dub_count": 45
+    "keyword_nodes": 2888,
+    "telugu_dub_count": 52
   },
   "persona_count": 6,
   "overall_score": 100,
@@ -93,6 +93,38 @@
           "surprise_repeated": false,
           "voice_query": "best Telugu crime thriller",
           "voice_search_hit_count": 20
+        },
+        {
+          "round": 4,
+          "signal_count": 18,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 1441228,
+          "surprise_repeated": false,
+          "voice_query": "twist mystery movies on Netflix",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 5,
+          "signal_count": 20,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 1124838,
+          "surprise_repeated": false,
+          "voice_query": "best Telugu crime thriller",
+          "voice_search_hit_count": 20
         }
       ],
       "avg_taste_hit_rate_at_5": 1.0,
@@ -100,41 +132,6 @@
       "surprise_non_repeat_rate": 1.0,
       "all_invariants_passed": true,
       "predicted_top_picks": [
-        {
-          "id": 1208735,
-          "title": "Thandel",
-          "year": "2025",
-          "genres": [
-            "Romance",
-            "Action",
-            "Drama",
-            "Thriller"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 1025125,
-          "title": "Kishkindha Kaandam",
-          "year": "2024",
-          "genres": [
-            "Thriller",
-            "Mystery",
-            "Drama",
-            "Adventure"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 1441228,
-          "title": "Irumudi",
-          "year": "2026",
-          "genres": [
-            "Drama",
-            "Action",
-            "Thriller"
-          ],
-          "runtime": null
-        },
         {
           "id": 1124838,
           "title": "Kingdom",
@@ -144,18 +141,51 @@
             "Thriller",
             "Drama"
           ],
-          "runtime": null
+          "runtime": 160
         },
         {
-          "id": 1034158,
-          "title": "Operation Valentine",
-          "year": "2024",
+          "id": 690957,
+          "title": "Pushpa: The Rise",
+          "year": "2021",
+          "genres": [
+            "Action",
+            "Drama",
+            "Thriller"
+          ],
+          "runtime": 179
+        },
+        {
+          "id": 1799570,
+          "title": "Sugriva",
+          "year": "2026",
+          "genres": [
+            "Action",
+            "Drama",
+            "Thriller"
+          ],
+          "runtime": 96
+        },
+        {
+          "id": 1227241,
+          "title": "Maa Inti Bangaram",
+          "year": "2026",
           "genres": [
             "Action",
             "Thriller",
-            "Adventure"
+            "Drama"
           ],
-          "runtime": null
+          "runtime": 158
+        },
+        {
+          "id": 1688062,
+          "title": "Razor",
+          "year": "2026",
+          "genres": [
+            "Thriller",
+            "Drama",
+            "Action"
+          ],
+          "runtime": 130
         }
       ]
     },
@@ -214,7 +244,7 @@
           "released_compliant": true,
           "weeknight_strict_sub2h": true,
           "new_this_week_chronological": true,
-          "surprise_pick_id": 369925,
+          "surprise_pick_id": 801505,
           "surprise_repeated": false,
           "voice_query": "feel good movies to watch with parents",
           "voice_search_hit_count": 20
@@ -230,7 +260,39 @@
           "released_compliant": true,
           "weeknight_strict_sub2h": true,
           "new_this_week_chronological": true,
-          "surprise_pick_id": 801505,
+          "surprise_pick_id": 80921,
+          "surprise_repeated": false,
+          "voice_query": "clean Telugu family comedy",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 4,
+          "signal_count": 18,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 369925,
+          "surprise_repeated": false,
+          "voice_query": "feel good movies to watch with parents",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 5,
+          "signal_count": 20,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 458641,
           "surprise_repeated": false,
           "voice_query": "clean Telugu family comedy",
           "voice_search_hit_count": 20
@@ -242,28 +304,6 @@
       "all_invariants_passed": true,
       "predicted_top_picks": [
         {
-          "id": 801505,
-          "title": "Varudu Kaavalenu",
-          "year": "2021",
-          "genres": [
-            "Family",
-            "Romance",
-            "Drama"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 80921,
-          "title": "Badri",
-          "year": "2000",
-          "genres": [
-            "Romance",
-            "Drama",
-            "Family"
-          ],
-          "runtime": null
-        },
-        {
           "id": 458641,
           "title": "Rarandoi Veduka Chudham",
           "year": "2017",
@@ -272,7 +312,7 @@
             "Family",
             "Romance"
           ],
-          "runtime": null
+          "runtime": 150
         },
         {
           "id": 344823,
@@ -283,7 +323,19 @@
             "Drama",
             "Family"
           ],
-          "runtime": null
+          "runtime": 162
+        },
+        {
+          "id": 371676,
+          "title": "Loafer",
+          "year": "2015",
+          "genres": [
+            "Drama",
+            "Family",
+            "Action",
+            "Romance"
+          ],
+          "runtime": 135
         },
         {
           "id": 82255,
@@ -295,7 +347,19 @@
             "Romance",
             "Family"
           ],
-          "runtime": null
+          "runtime": 180
+        },
+        {
+          "id": 492261,
+          "title": "Malli Raava",
+          "year": "2017",
+          "genres": [
+            "Drama",
+            "Family",
+            "Romance",
+            "Comedy"
+          ],
+          "runtime": 128
         }
       ]
     },
@@ -368,6 +432,38 @@
           "surprise_repeated": false,
           "voice_query": "Malayalam thriller dubbed in Telugu",
           "voice_search_hit_count": 20
+        },
+        {
+          "round": 4,
+          "signal_count": 18,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 1479832,
+          "surprise_repeated": false,
+          "voice_query": "mind bending sci-fi like Inception",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 5,
+          "signal_count": 20,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 4435,
+          "surprise_repeated": false,
+          "voice_query": "Malayalam thriller dubbed in Telugu",
+          "voice_search_hit_count": 20
         }
       ],
       "avg_taste_hit_rate_at_5": 1.0,
@@ -375,29 +471,6 @@
       "surprise_non_repeat_rate": 1.0,
       "all_invariants_passed": true,
       "predicted_top_picks": [
-        {
-          "id": 8453,
-          "title": "Fanaa",
-          "year": "2006",
-          "genres": [
-            "Action",
-            "Drama",
-            "Romance",
-            "Thriller"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 1479832,
-          "title": "DC",
-          "year": "2026",
-          "genres": [
-            "Romance",
-            "Action",
-            "Drama"
-          ],
-          "runtime": null
-        },
         {
           "id": 4435,
           "title": "Aśoka",
@@ -410,7 +483,32 @@
             "Romance",
             "War"
           ],
-          "runtime": null
+          "runtime": 175
+        },
+        {
+          "id": 1713024,
+          "title": "Rudramkota",
+          "year": "2023",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Drama",
+            "Thriller"
+          ],
+          "runtime": 123
+        },
+        {
+          "id": 661043,
+          "title": "Malang",
+          "year": "2020",
+          "genres": [
+            "Romance",
+            "Action",
+            "Adventure",
+            "Crime",
+            "Thriller"
+          ],
+          "runtime": 135
         },
         {
           "id": 19978,
@@ -422,19 +520,18 @@
             "Thriller",
             "Crime"
           ],
-          "runtime": null
+          "runtime": 181
         },
         {
-          "id": 50939,
-          "title": "Naan Mahaan Alla",
-          "year": "2010",
+          "id": 1355228,
+          "title": "Gandhari",
+          "year": "2026",
           "genres": [
             "Action",
             "Drama",
-            "Thriller",
-            "Crime"
+            "Thriller"
           ],
-          "runtime": null
+          "runtime": 117
         }
       ]
     },
@@ -487,7 +584,7 @@
           "released_compliant": true,
           "weeknight_strict_sub2h": true,
           "new_this_week_chronological": true,
-          "surprise_pick_id": 70160,
+          "surprise_pick_id": 1236153,
           "surprise_repeated": false,
           "voice_query": "fast paced sci-fi movie",
           "voice_search_hit_count": 20
@@ -503,7 +600,39 @@
           "released_compliant": true,
           "weeknight_strict_sub2h": true,
           "new_this_week_chronological": true,
-          "surprise_pick_id": 1236153,
+          "surprise_pick_id": 49026,
+          "surprise_repeated": false,
+          "voice_query": "short thriller under 2 hours",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 4,
+          "signal_count": 18,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 70160,
+          "surprise_repeated": false,
+          "voice_query": "fast paced sci-fi movie",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 5,
+          "signal_count": 20,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 9693,
           "surprise_repeated": false,
           "voice_query": "short thriller under 2 hours",
           "voice_search_hit_count": 20
@@ -515,27 +644,15 @@
       "all_invariants_passed": true,
       "predicted_top_picks": [
         {
-          "id": 1236153,
-          "title": "Mercy",
-          "year": "2026",
+          "id": 9693,
+          "title": "Children of Men",
+          "year": "2018",
           "genres": [
             "Sci-Fi",
             "Thriller",
-            "Crime",
-            "Mystery"
+            "Action"
           ],
-          "runtime": null
-        },
-        {
-          "id": 49026,
-          "title": "The Dark Knight Rises",
-          "year": "2012",
-          "genres": [
-            "Action",
-            "Crime",
-            "Thriller"
-          ],
-          "runtime": null
+          "runtime": 109
         },
         {
           "id": 1265609,
@@ -546,29 +663,41 @@
             "Sci-Fi",
             "Thriller"
           ],
-          "runtime": null
+          "runtime": 110
         },
         {
-          "id": 9693,
-          "title": "Children of Men",
-          "year": "2018",
+          "id": 1236045,
+          "title": "Animals",
+          "year": "2026",
           "genres": [
-            "Sci-Fi",
             "Thriller",
-            "Action"
+            "Drama",
+            "Action",
+            "Crime"
           ],
-          "runtime": null
+          "runtime": 106
         },
         {
-          "id": 1124,
-          "title": "The Prestige",
-          "year": "2006",
+          "id": 272,
+          "title": "Batman Begins",
+          "year": "2005",
           "genres": [
             "Drama",
-            "Mystery",
-            "Sci-Fi"
+            "Crime",
+            "Action"
           ],
-          "runtime": null
+          "runtime": 140
+        },
+        {
+          "id": 1306368,
+          "title": "The Rip",
+          "year": "2026",
+          "genres": [
+            "Action",
+            "Thriller",
+            "Crime"
+          ],
+          "runtime": 113
         }
       ]
     },
@@ -621,7 +750,7 @@
           "released_compliant": true,
           "weeknight_strict_sub2h": true,
           "new_this_week_chronological": true,
-          "surprise_pick_id": 402672,
+          "surprise_pick_id": 61202,
           "surprise_repeated": false,
           "voice_query": "inspirational comeback movie",
           "voice_search_hit_count": 20
@@ -637,7 +766,39 @@
           "released_compliant": true,
           "weeknight_strict_sub2h": true,
           "new_this_week_chronological": true,
-          "surprise_pick_id": 4435,
+          "surprise_pick_id": 1384512,
+          "surprise_repeated": false,
+          "voice_query": "classic Hindi drama",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 4,
+          "signal_count": 18,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 596650,
+          "surprise_repeated": false,
+          "voice_query": "inspirational comeback movie",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 5,
+          "signal_count": 20,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 127501,
           "surprise_repeated": false,
           "voice_query": "classic Hindi drama",
           "voice_search_hit_count": 20
@@ -649,63 +810,59 @@
       "all_invariants_passed": true,
       "predicted_top_picks": [
         {
-          "id": 4435,
-          "title": "Aśoka",
-          "year": "2001",
-          "genres": [
-            "Action",
-            "Adventure",
-            "Drama",
-            "History",
-            "Romance",
-            "War"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 14073,
-          "title": "Jodhaa Akbar",
-          "year": "2008",
-          "genres": [
-            "Romance",
-            "History",
-            "Drama"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 61202,
-          "title": "Zindagi Na Milegi Dobara",
-          "year": "2011",
+          "id": 127501,
+          "title": "Barfi!",
+          "year": "2012",
           "genres": [
             "Drama",
-            "Comedy",
-            "Romance"
+            "Romance",
+            "Comedy"
           ],
-          "runtime": null
+          "runtime": 151
         },
         {
-          "id": 432527,
-          "title": "Padmaavat",
+          "id": 547654,
+          "title": "Badhaai Ho",
           "year": "2018",
           "genres": [
-            "Drama",
-            "History",
-            "Romance"
+            "Comedy",
+            "Romance",
+            "Drama"
           ],
-          "runtime": null
+          "runtime": 125
         },
         {
-          "id": 1384512,
-          "title": "Tera Yaar Hoon Main",
-          "year": "2026",
+          "id": 11807,
+          "title": "Jab We Met",
+          "year": "2007",
           "genres": [
-            "Action",
+            "Drama",
+            "Comedy",
+            "Romance"
+          ],
+          "runtime": 138
+        },
+        {
+          "id": 21297,
+          "title": "Wake Up Sid",
+          "year": "2009",
+          "genres": [
             "Comedy",
             "Drama",
             "Romance"
           ],
-          "runtime": null
+          "runtime": 138
+        },
+        {
+          "id": 339274,
+          "title": "Tamasha",
+          "year": "2015",
+          "genres": [
+            "Romance",
+            "Drama",
+            "Comedy"
+          ],
+          "runtime": 139
         }
       ]
     },
@@ -778,6 +935,38 @@
           "surprise_repeated": false,
           "voice_query": "trending Telugu action movies",
           "voice_search_hit_count": 20
+        },
+        {
+          "round": 4,
+          "signal_count": 18,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 1208735,
+          "surprise_repeated": false,
+          "voice_query": "new OTT releases this week",
+          "voice_search_hit_count": 20
+        },
+        {
+          "round": 5,
+          "signal_count": 20,
+          "taste_hit_rate_at_5": 1.0,
+          "similar_precision_at_5": 1.0,
+          "zero_hallucinated_ids": true,
+          "zero_dislike_leakage": true,
+          "year_2000_compliant": true,
+          "released_compliant": true,
+          "weeknight_strict_sub2h": true,
+          "new_this_week_chronological": true,
+          "surprise_pick_id": 1541705,
+          "surprise_repeated": false,
+          "voice_query": "trending Telugu action movies",
+          "voice_search_hit_count": 20
         }
       ],
       "avg_taste_hit_rate_at_5": 1.0,
@@ -785,41 +974,6 @@
       "surprise_non_repeat_rate": 1.0,
       "all_invariants_passed": true,
       "predicted_top_picks": [
-        {
-          "id": 1045385,
-          "title": "Miss. Shetty Mr. Polishetty",
-          "year": "2023",
-          "genres": [
-            "Comedy",
-            "Drama",
-            "Romance",
-            "Thriller"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 1208735,
-          "title": "Thandel",
-          "year": "2025",
-          "genres": [
-            "Romance",
-            "Action",
-            "Drama",
-            "Thriller"
-          ],
-          "runtime": null
-        },
-        {
-          "id": 802735,
-          "title": "Raja Raja Chora",
-          "year": "2021",
-          "genres": [
-            "Comedy",
-            "Romance",
-            "Crime"
-          ],
-          "runtime": null
-        },
         {
           "id": 1541705,
           "title": "Thimmarajupalli TV",
@@ -829,7 +983,30 @@
             "Drama",
             "Romance"
           ],
-          "runtime": null
+          "runtime": 124
+        },
+        {
+          "id": 85813,
+          "title": "Murari",
+          "year": "2001",
+          "genres": [
+            "Drama",
+            "Romance",
+            "Thriller",
+            "Family"
+          ],
+          "runtime": 170
+        },
+        {
+          "id": 1439584,
+          "title": "Ugly Story",
+          "year": "2026",
+          "genres": [
+            "Romance",
+            "Drama",
+            "Thriller"
+          ],
+          "runtime": 123
         },
         {
           "id": 1786215,
@@ -843,6 +1020,18 @@
             "Romance"
           ],
           "runtime": null
+        },
+        {
+          "id": 81088,
+          "title": "Mass",
+          "year": "2004",
+          "genres": [
+            "Drama",
+            "Action",
+            "Crime",
+            "Romance"
+          ],
+          "runtime": 162
         }
       ]
     }

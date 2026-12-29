@@ -183,19 +183,21 @@ export default function RemotePage() {
       setStatus("Enter a valid TV pairing code (4–6 chars) first.");
       return;
     }
-    setApprovedCode(code);
-    setDeliveryState("idle");
     if (isApiBaseConfigured() && code.length === 6 && exchangedCodeRef.current !== code) {
-      exchangedCodeRef.current = code;
       try {
         await exchangePairingCode(code);
+        exchangedCodeRef.current = code;
+        setApprovedCode(code);
+        setDeliveryState("idle");
         setStatus(`Approved & securely paired with TV #${code}. Speak, search, or share a link.`);
         return;
       } catch {
-        setStatus(`Approved local pairing with TV #${code} (backend offline or code expired).`);
+        setStatus(`Pairing code #${code} was rejected or backend is unreachable. Check the TV screen and try again.`);
         return;
       }
     }
+    setApprovedCode(code);
+    setDeliveryState("idle");
     setStatus(`Approved pairing with TV #${code}. Speak, tap a mood, or send a social link.`);
   };
 
@@ -274,11 +276,18 @@ export default function RemotePage() {
     }
     const urlMatch = clean.match(/https?:\/\/[^\s"'<>]+/i);
     const shareUrl = urlMatch ? urlMatch[0] : clean;
-    if (
-      !/^https:\/\/(www\.|m\.|mobile\.|old\.|music\.|vm\.|vt\.)?(instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|fb\.com|x\.com|twitter\.com|youtube\.com|youtube-nocookie\.com|youtu\.be|tiktok\.com|reddit\.com|redd\.it)\b/i.test(
-        shareUrl
-      )
-    ) {
+    let validShareHost = false;
+    try {
+      const parsed = new URL(shareUrl);
+      validShareHost =
+        parsed.protocol === "https:" &&
+        /^(www\.|m\.|mobile\.|old\.|music\.|vm\.|vt\.)?(instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|fb\.com|x\.com|twitter\.com|youtube\.com|youtube-nocookie\.com|youtu\.be|tiktok\.com|reddit\.com|redd\.it)$/i.test(
+          parsed.hostname
+        );
+    } catch {
+      validShareHost = false;
+    }
+    if (!validShareHost) {
       setStatus(
         "Only HTTPS Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, or Reddit links can be sent to your TV."
       );

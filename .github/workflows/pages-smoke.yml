@@ -292,13 +292,12 @@ jobs:
                       f"New This Week must sit above Taste Home: {positions}"
                   )
 
-              # Verify filter chips toggle cleanly
-              page.locator("[data-ntw-filter='dubbed']").click()
-              page.wait_for_timeout(100)
-              page.locator("[data-ntw-filter='today']").click()
-              page.wait_for_timeout(100)
-              page.locator("[data-ntw-filter='all']").click()
-              page.wait_for_timeout(100)
+              # Verify present filter chips toggle cleanly (zero-count chips are hidden)
+              for chip_id in ("dubbed", "today", "all"):
+                  chip = page.locator(f"[data-ntw-filter='{chip_id}']")
+                  if chip.count() > 0:
+                      chip.first.click()
+                      page.wait_for_timeout(100)
 
               # Verify rating a card from #rail-new_this_week removes it immediately
               ntw_cards_before = page.locator("#rail-new_this_week .ht-card").evaluate_all(

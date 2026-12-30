@@ -47,7 +47,7 @@ spec:
               app.kubernetes.io/name: cineq-recsys
       containers:
         - name: recsys
-          image: anjanikumar007/home-theatre-ai-recsys:814c547
+          image: anjanikumar007/home-theatre-ai-recsys:e0ca474
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

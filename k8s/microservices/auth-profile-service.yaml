@@ -47,7 +47,7 @@ spec:
               app.kubernetes.io/name: cineq-auth-profile
       containers:
         - name: auth-profile
-          image: anjanikumar007/home-theatre-ai-auth-profile:814c547
+          image: anjanikumar007/home-theatre-ai-auth-profile:e0ca474
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

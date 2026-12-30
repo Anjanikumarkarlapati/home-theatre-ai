@@ -46,7 +46,7 @@ spec:
               app.kubernetes.io/name: cineq-web-gateway
       containers:
         - name: web-gateway
-          image: anjanikumar007/home-theatre-ai-web:814c547
+          image: anjanikumar007/home-theatre-ai-web:e0ca474
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

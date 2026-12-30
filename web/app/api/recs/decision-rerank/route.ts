@@ -106,6 +106,10 @@ export async function POST(request: NextRequest) {
         : "General household viewer who enjoys acclaimed cinema across Telugu, Hindi, and English.";
     const categoryLabel =
       typeof body.categoryLabel === "string" ? body.categoryLabel.trim().slice(0, 120) : "";
+    const reactionEvidence =
+      typeof body.reactionEvidence === "string"
+        ? body.reactionEvidence.replace(/[\r\n]+/g, " ").trim().slice(0, 1200)
+        : "";
     const activeLang =
       typeof body.activeLang === "string" ? body.activeLang.trim().slice(0, 16) : "all";
 
@@ -116,8 +120,11 @@ export async function POST(request: NextRequest) {
       )
       .join("\n");
 
+    // Pin static rubric header first for Gemini implicit prefix caching.
     const inputText = [
+      "Task: Evaluate candidate movies strictly against the user's verified reaction history, taste DNA, and language scope. Never reward titles that mirror disliked examples.",
       `User Persona & Taste DNA: ${personaSummary}`,
+      reactionEvidence ? `Retrieved User Reactions (AUBR): ${reactionEvidence}` : "",
       `Active Language View: ${activeLang}`,
       categoryLabel ? `Target Category / Seasonal Row: ${categoryLabel}` : "",
       `Candidate Movies:\n${catalogContext}`,
@@ -129,6 +136,7 @@ export async function POST(request: NextRequest) {
       .update(
         JSON.stringify({
           personaSummary,
+          reactionEvidence,
           activeLang,
           categoryLabel,
           ids: candidates.map((c) => c.id),
@@ -161,13 +169,15 @@ export async function POST(request: NextRequest) {
 
     const hasDislikeContext =
       personaSummary.toLowerCase().includes("avoid genres:") ||
-      personaSummary.toLowerCase().includes("disliked examples:");
+      personaSummary.toLowerCase().includes("disliked examples:") ||
+      reactionEvidence.toLowerCase().includes("user disliked/rejected:");
+    const hasPositiveReactions = reactionEvidence.toLowerCase().includes("user loved/liked:");
 
     const questions: Record<string, DecisionQuestion> = {};
     for (const c of candidates) {
       questions[`fit_${c.id}`] = {
         type: "score",
-        instructions: `How strongly does movie "${c.title}" (id=${c.id}) match the user's persona, taste DNA, and viewing quality expectations?`,
+        instructions: `How strongly does movie "${c.title}" (id=${c.id}) match the user's persona, taste DNA, and retrieved reaction history?`,
         criteria: [
           "Poor fit or mismatches user taste and tone",
           "Weak fit with minor genre overlap only",
@@ -176,6 +186,12 @@ export async function POST(request: NextRequest) {
           "Exceptional must-watch match tailored to this user persona",
         ],
       };
+      if (hasPositiveReactions) {
+        questions[`alike_${c.id}`] = {
+          type: "noul",
+          instructions: `Would someone who loved the movies in "User Loved/Liked" genuinely find "${c.title}" (id=${c.id}) movie-alike in tone, pacing, or storytelling craft?`,
+        };
+      }
       if (categoryLabel) {
         questions[`cat_${c.id}`] = {
           type: "noul",
@@ -237,6 +253,10 @@ export async function POST(request: NextRequest) {
         }
 
         const categoryFit = typeof cat?.noul === "number" ? cat.noul : 1.0;
+        const alikeProb =
+          hasPositiveReactions && typeof answers[`alike_${c.id}`]?.noul === "number"
+            ? Math.max(0, Math.min(1, answers[`alike_${c.id}`].noul!))
+            : null;
         const vetoProb =
           hasDislikeContext && typeof answers[`veto_${c.id}`]?.noul === "number"
             ? Math.max(0, Math.min(1, answers[`veto_${c.id}`].noul!))
@@ -244,7 +264,10 @@ export async function POST(request: NextRequest) {
         // Clamp client-supplied baseScore so untrusted positional priors cannot hijack Decisions reranking.
         const rawBase = typeof c.baseScore === "number" ? c.baseScore : 0.5;
         const base = Math.max(0.25, Math.min(0.75, rawBase));
-        const rawCombined = base * 0.2 + rubricNorm * 0.65 + categoryFit * 0.15;
+        const rawCombined =
+          alikeProb !== null
+            ? base * 0.18 + rubricNorm * 0.52 + alikeProb * 0.18 + categoryFit * 0.12
+            : base * 0.2 + rubricNorm * 0.65 + categoryFit * 0.15;
         // Soft-veto factor smoothly suppresses disliked-vibe matches without breaking list length
         const combinedScore = Number((rawCombined * (1 - 0.55 * vetoProb)).toFixed(5));
 
@@ -255,6 +278,7 @@ export async function POST(request: NextRequest) {
           rubricNorm: Number(rubricNorm.toFixed(4)),
           fitConfidence: fit?.confidence ?? null,
           categoryFit: categoryLabel ? Number(categoryFit.toFixed(4)) : null,
+          alikeProb: alikeProb !== null ? Number(alikeProb.toFixed(4)) : null,
           vetoProb: hasDislikeContext ? Number(vetoProb.toFixed(4)) : null,
         };
       })

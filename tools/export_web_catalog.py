@@ -85,20 +85,66 @@ DEFAULT_EMBEDDING_CACHE = ROOT / ".embedding_cache.json"
 DEFAULT_OUT_DIR = ROOT / "web" / "public" / "data"
 
 
+def _load_neon_catalog_embeddings() -> dict[int, list[float]]:
+    """Read-only fetch of pgvector halfvec/vector rows from Neon `catalog_embeddings` when DATABASE_URL is available."""
+    import os
+
+    db_url = os.environ.get("DATABASE_URL", "").strip()
+    if not db_url:
+        env_path = ROOT / ".env"
+        if env_path.exists():
+            try:
+                for line in env_path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("DATABASE_URL="):
+                        db_url = line.split("=", 1)[1].strip().strip('"').strip("'")
+                        break
+            except OSError:
+                return {}
+    if not db_url:
+        return {}
+    try:
+        import psycopg
+
+        out: dict[int, list[float]] = {}
+        with psycopg.connect(db_url, connect_timeout=8) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT tmdb_id, embedding::text FROM public.catalog_embeddings")
+                for tmdb_id, emb_txt in cur.fetchall():
+                    if not emb_txt:
+                        continue
+                    s = str(emb_txt).strip()
+                    if s.startswith("[") and s.endswith("]"):
+                        vals = [float(x) for x in s[1:-1].split(",") if x]
+                        if vals:
+                            out[int(tmdb_id)] = vals
+        return out
+    except Exception:
+        return {}
+
+
 def export_quantized_embeddings(
     movies: list[dict[str, Any]],
     out_dir: Path,
     emb_cache_path: Path = DEFAULT_EMBEDDING_CACHE,
     raw_by_id: dict[int, dict[str, Any]] | None = None,
+    *,
+    use_neon: bool | None = None,
 ) -> dict[str, int]:
     """Export int8-quantized unit-L2 catalog embeddings (`embeddings.bin` + `embeddings-index.json`) if available."""
-    if not emb_cache_path.exists() or not movies:
+    if not movies:
         return {}
-    try:
-        raw_cache = json.loads(emb_cache_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw_cache, dict) or not raw_cache:
+    raw_cache: dict[str, Any] = {}
+    if emb_cache_path.exists():
+        try:
+            loaded = json.loads(emb_cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw_cache = loaded
+        except (OSError, ValueError):
+            raw_cache = {}
+    should_query_neon = (emb_cache_path == DEFAULT_EMBEDDING_CACHE) if use_neon is None else use_neon
+    neon_embeddings: dict[int, list[float]] = _load_neon_catalog_embeddings() if should_query_neon else {}
+    if not raw_cache and not neon_embeddings:
         return {}
     try:
         import numpy as np
@@ -112,7 +158,7 @@ def export_quantized_embeddings(
         mid = int(mv.get("id") or 0)
         if mid <= 0:
             continue
-        vec = raw_cache.get(str(mid))
+        vec = neon_embeddings.get(mid) or raw_cache.get(str(mid))
         if not isinstance(vec, list):
             for candidate in (mv, (raw_by_id or {}).get(mid)):
                 if not isinstance(candidate, dict):

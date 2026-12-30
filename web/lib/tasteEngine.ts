@@ -545,6 +545,21 @@ export interface RankFilterOptions {
   activeMood?: string;
   /** Optional IDs already shown in higher-priority Home rails to avoid cross-rail duplication */
   seenIds?: Set<number>;
+  /** Optional client/Neon semantic centroid similarity boosts in [0, 1] keyed by tmdb_id */
+  semanticBoostById?: Record<number, number> | null;
+}
+
+/**
+ * Multi-Interest Taste Clustering:
+ * Extracts up to 3 distinct top positive genre interests from `TasteModel` so multi-genre
+ * users receive balanced "Custom Made For You" coverage instead of one dominant genre
+ * crowding out secondary interests.
+ */
+export function extractMultiInterestClusters(model: TasteModel, maxClusters: number = 3): string[] {
+  const entries = Object.entries(model.genreWeights || {})
+    .filter(([, w]) => w > 0.35)
+    .sort((a, b) => b[1] - a[1]);
+  return entries.slice(0, maxClusters).map(([g]) => g.toLowerCase());
 }
 
 function passesActiveFilters(mv: Movie, opts?: RankFilterOptions, entry?: ReturnType<typeof getCatalogFastIndex>["entries"][number]): boolean {
@@ -580,6 +595,10 @@ export function rankTasteHome(
   );
   const stats = fastIdx.qualityStats;
   const dailyPrefixHash = hashPrefix(dailyKey);
+  const semanticBoostById = filters?.semanticBoostById ?? null;
+  const clusters = extractMultiInterestClusters(model, 3);
+  const secondaryClusters = clusters.length >= 2 ? new Set(clusters.slice(1)) : null;
+
   const scored: Array<{ movie: Movie; score: number }> = [];
   for (let i = 0; i < dedupedEntries.length; i++) {
     const entry = dedupedEntries[i];
@@ -588,15 +607,22 @@ export function rankTasteHome(
     if (model.excludedIds.has(mv.id) || model.negativeIds.has(mv.id)) continue;
     if (filters?.seenIds && filters.seenIds.has(mv.id)) continue;
     if (!passesActiveFilters(mv, filters, entry)) continue;
-    scored.push({
-      movie: mv,
-      score: tasteHomeScore(mv, model, dailyKey, {
-        stats,
-        preferredPlatform: filters?.activePlatform,
-        entry,
-        dailyPrefixHash,
-      }),
+    let score = tasteHomeScore(mv, model, dailyKey, {
+      stats,
+      preferredPlatform: filters?.activePlatform,
+      entry,
+      dailyPrefixHash,
     });
+    if (semanticBoostById) {
+      const sem = semanticBoostById[mv.id];
+      if (typeof sem === "number" && sem > 0) {
+        score += Math.min(1, sem) * 1.15;
+      }
+    }
+    if (secondaryClusters && mv.genres.some((g) => secondaryClusters.has(g.toLowerCase()))) {
+      score += 0.22;
+    }
+    scored.push({ movie: mv, score });
   }
   return calibratedMmr(scored, limit, {
     maxPerDirector: RECSYS_CONTRACT.surface_configs.home.max_per_director,

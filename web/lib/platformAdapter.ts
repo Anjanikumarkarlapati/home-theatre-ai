@@ -49,13 +49,13 @@ export function detectDevicePlatform(
     (typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0);
 
   if (!ua) return "web";
-  if (ua.includes("tizen") || (ua.includes("samsungbrowser") && ua.includes("tv")) || ua.includes("maple")) {
+  if (ua.includes("tizen") || (ua.includes("samsungbrowser") && ua.includes("tv")) || /\bmaple\s*\d/.test(ua)) {
     return "tizen";
   }
   if (ua.includes("webos") || ua.includes("web0s") || ua.includes("netcast") || ua.includes("lgtv")) {
     return "webos";
   }
-  if (ua.includes("aft") || ua.includes("firetv") || ua.includes("fire tv") || ua.includes("vegaos") || (ua.includes("silk") && ua.includes("tv"))) {
+  if (/\baft[a-z0-9]{1,5}\b/.test(ua) || ua.includes("firetv") || ua.includes("fire tv") || ua.includes("vegaos") || (ua.includes("silk") && ua.includes("tv"))) {
     return "fire_tv";
   }
   if (ua.includes("appletv") || ua.includes("apple tv") || ua.includes("tvos")) {
@@ -68,13 +68,13 @@ export function detectDevicePlatform(
     return "vidaa_tv";
   }
   if (
-    /android.*tv|androidtv|googletv|chromecast|bravia|shield|mibox|mi\s*box|mitv|oneplus\s*tv|realmetv|vu\s*tv|tcl.*android/.test(
+    /android.*tv|androidtv|googletv|chromecast|\bcrkey\b|\bsabrina\b|\bboreal\b|bravia|shield|mibox|mi\s*box|mitv|oneplus\s*tv|realmetv|vu\s*tv|tcl.*android/.test(
       ua
     )
   ) {
     return "android_tv";
   }
-  if (/smart-tv|smarttv|hbbtv|vizio|smartcast|vewd|opera\s*tv|playstation|xbox|settopbox|\bstb\b/.test(ua)) {
+  if (/smart-tv|smarttv|hbbtv|vizio|smartcast|vewd|opera\s*tv|omi\/|nettv|ce-html|playstation|xbox|settopbox|\bstb\b/.test(ua)) {
     return "smart_tv";
   }
   if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod") || (ua.includes("macintosh") && maxTouchPoints > 1)) {

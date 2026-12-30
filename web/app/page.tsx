@@ -145,7 +145,7 @@ import {
 } from "@/lib/underratedGems";
 import { isFestivalEligibleLanguage } from "@/lib/seasonalCalendar";
 import { buildRailEditorialCopy } from "@/lib/nlg";
-import { rerankWithDecisionApi } from "@/lib/decisionClient";
+import { rerankWithDecisionApi, retrieveRelevantUserReactions } from "@/lib/decisionClient";
 import {
   detectBrowserDeviceProfile,
   detectDeviceProfile,
@@ -3353,12 +3353,22 @@ export default function HomePage() {
         .slice(0, 4)
         .map(([g]) => g);
 
+      const candidates = baseTastePicks.slice(0, 16);
+      const { summary: reactionEvidence } = retrieveRelevantUserReactions({
+        candidates,
+        ratings: activeProfile?.data.ratings,
+        likes: activeProfile?.data.likes,
+        dislikes: activeProfile?.data.dislikes,
+        moviesById,
+      });
+
       void rerankWithDecisionApi({
-        movies: baseTastePicks.slice(0, 16),
+        movies: candidates,
         model: tasteModel,
         activeLang,
         dislikedGenres,
         dislikedTitles,
+        reactionEvidence,
         signal: controller.signal,
       }).then((res) => {
         if (!controller.signal.aborted && res?.orderedIds?.length) {

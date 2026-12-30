@@ -13,6 +13,11 @@ import {
 } from "@/lib/similarMovies";
 import { getWebApiUrl, isCrossOriginWebApi } from "@/lib/apiClient";
 import { isDubbedIntoTelugu, selectTmdbImageWidth } from "@/lib/artworkSegregation";
+import {
+  computeAnchorSemanticBoosts,
+  loadClientEmbeddings,
+  type ClientEmbeddingStore,
+} from "@/lib/clientEmbeddings";
 import { resolveMovieFranchise } from "@/lib/franchiseGraph";
 import { pickPrimaryOttAction } from "@/lib/ottPlatforms";
 import { tasteDailyKey, tasteHomeScore } from "@/lib/tasteEngine";
@@ -24,6 +29,7 @@ interface ClientGlobalCacheEntry {
   globalEnabled: boolean;
   collectionName: string | null;
   anchorMeta: GlobalAnchorMeta | null;
+  semanticBoostById: Record<number, number> | null;
   items: SimilarMovieMatch[];
 }
 
@@ -176,6 +182,18 @@ export function SimilarPodiumView({
   const [globalMatches, setGlobalMatches] = useState<SimilarMovieMatch[]>([]);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [globalSemanticBoosts, setGlobalSemanticBoosts] = useState<Record<number, number> | null>(null);
+  const [embeddingStore, setEmbeddingStore] = useState<ClientEmbeddingStore | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void loadClientEmbeddings().then((store) => {
+      if (active && store) setEmbeddingStore(store);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [globalRetryTick, setGlobalRetryTick] = useState(0);
   const [globalEnabled, setGlobalEnabled] = useState(true);
   const [globalCollectionName, setGlobalCollectionName] = useState<string | null>(null);
@@ -260,6 +278,7 @@ export function SimilarPodiumView({
       setGlobalCollectionName(cached.collectionName);
       setGlobalAnchorMeta(cached.anchorMeta);
       setGlobalMatches(cached.items);
+      setGlobalSemanticBoosts(cached.semanticBoostById);
       setGlobalLoading(false);
       return;
     }
@@ -271,6 +290,7 @@ export function SimilarPodiumView({
     setGlobalMatches([]);
     setGlobalCollectionName(null);
     setGlobalAnchorMeta(null);
+    setGlobalSemanticBoosts(null);
 
     const url = getWebApiUrl(
       `/api/similar/?tmdbId=${encodeURIComponent(String(anchorMovie.id))}&mode=${encodeURIComponent(matchMode)}&limit=20`
@@ -295,6 +315,7 @@ export function SimilarPodiumView({
             globalEnabled?: boolean;
             collectionName?: string | null;
             anchorMeta?: GlobalAnchorMeta;
+            semanticBoostById?: Record<number, number>;
             items?: Array<{
               movie: Movie;
               score: number;
@@ -322,6 +343,11 @@ export function SimilarPodiumView({
           const aMeta = data.anchorMeta || null;
           setGlobalCollectionName(colName);
           setGlobalAnchorMeta(aMeta);
+          const semBoosts =
+            data.semanticBoostById && typeof data.semanticBoostById === "object"
+              ? data.semanticBoostById
+              : null;
+          setGlobalSemanticBoosts(semBoosts);
           const items: SimilarMovieMatch[] = Array.isArray(data.items)
             ? data.items.map((it) => ({
                 movie: it.movie,
@@ -343,6 +369,7 @@ export function SimilarPodiumView({
             globalEnabled: true,
             collectionName: colName,
             anchorMeta: aMeta,
+            semanticBoostById: semBoosts,
             items,
           });
         }
@@ -519,7 +546,17 @@ export function SimilarPodiumView({
     }
   }, [anchorMovie?.id, effectiveFranchiseName, matchMode]);
 
-  // Local catalog matches (uses enrichedAnchor so live TMDB credits/genres/keywords improve local ranking too!)
+  // Fuse offline int8 client embeddings (works on GitHub TV & offline) with live Neon pgvector boosts
+  const mergedSemanticBoosts = useMemo(() => {
+    if (!enrichedAnchor || matchMode === "franchise") return null;
+    const localBoosts = computeAnchorSemanticBoosts(embeddingStore, enrichedAnchor.id);
+    const hasLocal = Object.keys(localBoosts).length > 0;
+    const hasGlobal = Boolean(globalSemanticBoosts && Object.keys(globalSemanticBoosts).length > 0);
+    if (!hasLocal && !hasGlobal) return null;
+    return hasGlobal ? { ...localBoosts, ...globalSemanticBoosts } : localBoosts;
+  }, [embeddingStore, enrichedAnchor, globalSemanticBoosts, matchMode]);
+
+  // Local catalog matches (uses enrichedAnchor + fused client/Neon semantic embeddings!)
   const localMatches = useMemo(() => {
     if (!enrichedAnchor) return [];
     const effectiveExcluded =
@@ -532,8 +569,19 @@ export function SimilarPodiumView({
       tasteModel,
       persona,
       includeWatchedInFranchise: true,
+      semanticBoostById: mergedSemanticBoosts,
     });
-  }, [enrichedAnchor, catalog, matchMode, excludedIds, languageScope, activeLang, tasteModel, persona]);
+  }, [
+    enrichedAnchor,
+    catalog,
+    matchMode,
+    excludedIds,
+    languageScope,
+    activeLang,
+    tasteModel,
+    persona,
+    mergedSemanticBoosts,
+  ]);
 
   // Blend local + global TMDB matches seamlessly, deduplicating by movie ID and preserving non-India-OTT titles!
   const allBlendedMatches = useMemo(() => {

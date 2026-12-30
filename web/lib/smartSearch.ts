@@ -132,7 +132,7 @@ const STOP_WORDS = new Set([
 ]);
 
 const INDIAN_CINEMA_TITLE_ALIASES: Array<[RegExp, string]> = [
-  [/\bdrishiyam\b|\bdrushyam\b/gi, "drishyam"],
+  [/\bdrishiyam\b/gi, "drishyam"],
   [/\bmanjumel+\b|\bmanjummal\b/gi, "manjummel"],
   [/\bpremaluu+\b/gi, "premalu"],
   [/\bbahuabli\b|\bbahubali\b/gi, "baahubali"],

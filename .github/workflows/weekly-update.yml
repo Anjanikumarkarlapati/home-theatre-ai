@@ -46,6 +46,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -443,10 +445,13 @@ jobs:
           fi
 
       - name: Commit and push updated index.html
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase --autostash origin main
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" pull --rebase --autostash origin main
           git add index.html web/public/data/*.json data/ott_seen_dates.json shared/mirofish_persona_report.json
           if [ -f data/tmdb_metadata_cache.json ]; then
             git add data/tmdb_metadata_cache.json
@@ -455,7 +460,7 @@ jobs:
             echo "No changes to index.html, web/public/data/*.json, data/ott_seen_dates.json, or shared/mirofish_persona_report.json"
           else
             git commit -m "chore: daily OTT new-this-week update, recommendations refresh & persona report"
-            git push
+            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin main
           fi
 
       - name: Upload build diagnostics on failure

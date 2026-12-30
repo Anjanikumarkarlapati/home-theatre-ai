@@ -3,7 +3,12 @@
 import React, { useEffect, useRef } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import { FILTER_PLATFORMS } from "@/lib/ottPlatforms";
-import { trapFocusInContainer } from "@/lib/spatialNav";
+import {
+  isTvBackKeyEvent,
+  moveSpatialFocus,
+  trapFocusInContainer,
+} from "@/lib/spatialNav";
+import { normalizeTvKey } from "@/lib/tvBridge";
 import { useSpringSheetDismiss } from "@/lib/useApplePhysics";
 import type { MenuItem } from "@/lib/types";
 
@@ -13,6 +18,7 @@ interface MobileFilterSheetProps {
   activeMood: string;
   activePlatform: string;
   menu: MenuItem[];
+  isTv?: boolean;
   onLangChange: (lang: "all" | "te" | "hi" | "en") => void;
   onMoodChange: (mood: string) => void;
   onPlatformChange: (plat: string) => void;
@@ -33,6 +39,7 @@ export function MobileFilterSheet({
   activeMood,
   activePlatform,
   menu,
+  isTv = false,
   onLangChange,
   onMoodChange,
   onPlatformChange,
@@ -54,9 +61,24 @@ export function MobileFilterSheet({
     const firstBtn = sheetRef.current?.querySelector<HTMLElement>("button");
     firstBtn?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" || isTvBackKeyEvent(event)) {
         event.preventDefault();
         closeRef.current();
+        return;
+      }
+      const action = normalizeTvKey(event.key, event.keyCode);
+      if (
+        (action.type === "up" ||
+          action.type === "down" ||
+          action.type === "left" ||
+          action.type === "right") &&
+        (isTv || document.documentElement.dataset.inputMode === "dpad")
+      ) {
+        const moved = moveSpatialFocus(action.type, {
+          container: sheetRef.current || undefined,
+          strictAxis: false,
+        });
+        if (moved) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -65,7 +87,7 @@ export function MobileFilterSheet({
       window.removeEventListener("keydown", onKeyDown);
       restoreFocusRef.current?.focus();
     };
-  }, [open]);
+  }, [open, isTv]);
 
   if (!open) return null;
 

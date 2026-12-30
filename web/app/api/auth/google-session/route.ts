@@ -7,8 +7,12 @@ import {
 } from "@/lib/server/cors";
 import {
   attachGoogleBridgeCookie,
+  BRIDGE_TTL_SEC,
+  bumpProfileTokenVersion,
   checkExpectedEmailGuard,
   clearGoogleBridgeCookie,
+  CROSS_ORIGIN_BEARER_TTL_SEC,
+  getProfileTokenVersion,
   issueGoogleBridgeToken,
   resolveRequestGoogleIdentity,
 } from "@/lib/server/googleSessionBridge";
@@ -36,6 +40,7 @@ async function handleSessionRequest(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
   const rate = await enforceDistributedRateLimit(request.headers, "google_session", 60, 60_000);
+  const rlOpts = { credentials: true, rateLimit: { limit: rate.limit, remaining: rate.remaining } };
   if (!rate.allowed) {
     return applyCorsHeaders(
       request,
@@ -49,7 +54,7 @@ async function handleSessionRequest(request: NextRequest) {
           },
         }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 
@@ -64,7 +69,7 @@ async function handleSessionRequest(request: NextRequest) {
         { status: 409, headers: SECURITY_HEADERS }
       );
       clearGoogleBridgeCookie(res);
-      return applyCorsHeaders(request, res, { credentials: true });
+      return applyCorsHeaders(request, res, rlOpts);
     }
   }
   if (!resolved) {
@@ -75,7 +80,7 @@ async function handleSessionRequest(request: NextRequest) {
           { authenticated: false, user: null },
           { status: 200, headers: SECURITY_HEADERS }
         ),
-        { credentials: true }
+        rlOpts
       );
     }
     return applyCorsHeaders(
@@ -84,7 +89,7 @@ async function handleSessionRequest(request: NextRequest) {
         { authenticated: false, error: "Valid Google session token required." },
         { status: 401, headers: SECURITY_HEADERS }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 
@@ -103,7 +108,12 @@ async function handleSessionRequest(request: NextRequest) {
         return false;
       }
     })();
-    const bridgeToken = await issueGoogleBridgeToken(enrichedIdentity);
+    const tokenVersion = (await getProfileTokenVersion(profileId)) ?? 1;
+    const bridgeToken = await issueGoogleBridgeToken(
+      enrichedIdentity,
+      BRIDGE_TTL_SEC,
+      tokenVersion
+    );
     if (!bridgeToken) {
       return applyCorsHeaders(
         request,
@@ -111,11 +121,11 @@ async function handleSessionRequest(request: NextRequest) {
           { authenticated: false, error: "Session bridge secret not configured." },
           { status: 500, headers: SECURITY_HEADERS }
         ),
-        { credentials: true }
+        rlOpts
       );
     }
     const shortBridgeToken = isCrossOriginReq
-      ? await issueGoogleBridgeToken(enrichedIdentity, 900)
+      ? await issueGoogleBridgeToken(enrichedIdentity, CROSS_ORIGIN_BEARER_TTL_SEC, tokenVersion)
       : null;
     if (isCrossOriginReq && !shortBridgeToken) {
       return applyCorsHeaders(
@@ -124,7 +134,7 @@ async function handleSessionRequest(request: NextRequest) {
           { authenticated: false, error: "Session bridge secret not configured." },
           { status: 500, headers: SECURITY_HEADERS }
         ),
-        { credentials: true }
+        rlOpts
       );
     }
     const res = NextResponse.json(
@@ -142,7 +152,7 @@ async function handleSessionRequest(request: NextRequest) {
       { status: 200, headers: SECURITY_HEADERS }
     );
     attachGoogleBridgeCookie(res, bridgeToken);
-    return applyCorsHeaders(request, res, { credentials: true });
+    return applyCorsHeaders(request, res, rlOpts);
   } catch (err) {
     const rawStatus =
       typeof err === "object" &&
@@ -161,7 +171,7 @@ async function handleSessionRequest(request: NextRequest) {
         },
         { status, headers: SECURITY_HEADERS }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 }
@@ -174,7 +184,7 @@ export async function POST(request: NextRequest) {
   return handleSessionRequest(request);
 }
 
-export function DELETE(request: NextRequest) {
+export async function DELETE(request: NextRequest) {
   if (!isAllowedOrigin(request)) {
     return rejectDisallowedOrigin(request);
   }
@@ -187,6 +197,12 @@ export function DELETE(request: NextRequest) {
       ),
       { credentials: true }
     );
+  }
+  const resolved = await resolveRequestGoogleIdentity(request, {
+    requireCsrfForCookie: true,
+  });
+  if (resolved?.identity?.email) {
+    await bumpProfileTokenVersion(resolved.identity.email);
   }
   const res = NextResponse.json({ ok: true }, { status: 200, headers: SECURITY_HEADERS });
   clearGoogleBridgeCookie(res);

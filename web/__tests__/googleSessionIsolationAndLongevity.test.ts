@@ -26,12 +26,12 @@ describe("Task 1.1: Google Session Isolation (S-1) & 180-Day Sliding Longevity (
     vi.restoreAllMocks();
   });
 
-  it("uses 180-day TTL and 150-day sliding renewal threshold", () => {
-    expect(BRIDGE_TTL_SEC).toBe(180 * 24 * 60 * 60);
-    expect(BRIDGE_SLIDING_RENEW_SEC).toBe(150 * 24 * 60 * 60);
-    expect(shouldRenewBridgeCookie("neon_jwt", 180 * 86400)).toBe(true);
-    expect(shouldRenewBridgeCookie("bridge_cookie", 149 * 86400)).toBe(true);
-    expect(shouldRenewBridgeCookie("bridge_cookie", 170 * 86400)).toBe(false);
+  it("uses 30-day TTL and 23-day sliding renewal threshold", () => {
+    expect(BRIDGE_TTL_SEC).toBe(30 * 24 * 60 * 60);
+    expect(BRIDGE_SLIDING_RENEW_SEC).toBe(23 * 24 * 60 * 60);
+    expect(shouldRenewBridgeCookie("neon_jwt", 30 * 86400)).toBe(true);
+    expect(shouldRenewBridgeCookie("bridge_cookie", 22 * 86400)).toBe(true);
+    expect(shouldRenewBridgeCookie("bridge_cookie", 28 * 86400)).toBe(false);
   });
 
   it("blocks mismatched X-Expected-Profile-Email and allows matching or empty", () => {

@@ -12,7 +12,11 @@ import {
   distributedIncrementWindow,
   distributedPutJson,
 } from "@/lib/server/distributedStore";
-import { getClientIp } from "@/lib/server/rateLimit";
+import {
+  getClientIp,
+  getEphemeralRateLimitBlock,
+  setEphemeralRateLimitBlock,
+} from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +71,11 @@ function safeHashEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 }
 
-function rateLimitedResponse(request: NextRequest, resetAtMs: number): NextResponse {
+function rateLimitedResponse(
+  request: NextRequest,
+  resetAtMs: number,
+  limit: number
+): NextResponse {
   const retryAfterSec = Math.max(1, Math.ceil((resetAtMs - Date.now()) / 1000));
   return applyCorsHeaders(
     request,
@@ -80,7 +88,8 @@ function rateLimitedResponse(request: NextRequest, resetAtMs: number): NextRespo
           "Retry-After": String(retryAfterSec),
         },
       }
-    )
+    ),
+    { rateLimit: { limit, remaining: 0 } }
   );
 }
 
@@ -93,13 +102,20 @@ export async function POST(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
 
-  const rl = await distributedIncrementWindow(
-    `tvpair:start:${getClientIp(request.headers)}`,
-    60_000
-  );
-  if (rl.count > START_LIMIT_PER_MIN) {
-    return rateLimitedResponse(request, rl.resetAtMs);
+  const rlKey = `tvpair:start:${getClientIp(request.headers)}`;
+  const blockedUntil = getEphemeralRateLimitBlock(rlKey);
+  if (blockedUntil !== null) {
+    return rateLimitedResponse(request, blockedUntil, START_LIMIT_PER_MIN);
   }
+  const rl = await distributedIncrementWindow(rlKey, 60_000);
+  if (rl.count > START_LIMIT_PER_MIN) {
+    setEphemeralRateLimitBlock(rlKey, rl.resetAtMs);
+    return rateLimitedResponse(request, rl.resetAtMs, START_LIMIT_PER_MIN);
+  }
+  const rlMeta = {
+    limit: START_LIMIT_PER_MIN,
+    remaining: Math.max(0, START_LIMIT_PER_MIN - rl.count),
+  };
 
   let code = generatePairCode();
   if (await distributedGetJson<TvPairRecord>(`tvpair:${code}`)) {
@@ -119,7 +135,8 @@ export async function POST(request: NextRequest) {
     NextResponse.json(
       { code, pollSecret, expiresInSec: PAIR_TTL_SEC },
       { status: 201, headers: SECURITY_HEADERS }
-    )
+    ),
+    { rateLimit: rlMeta }
   );
 }
 
@@ -128,13 +145,22 @@ export async function GET(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
 
-  const rl = await distributedIncrementWindow(
-    `tvpair:poll:${getClientIp(request.headers)}`,
-    60_000
-  );
-  if (rl.count > POLL_LIMIT_PER_MIN) {
-    return rateLimitedResponse(request, rl.resetAtMs);
+  const rlKey = `tvpair:poll:${getClientIp(request.headers)}`;
+  const blockedUntil = getEphemeralRateLimitBlock(rlKey);
+  if (blockedUntil !== null) {
+    return rateLimitedResponse(request, blockedUntil, POLL_LIMIT_PER_MIN);
   }
+  const rl = await distributedIncrementWindow(rlKey, 60_000);
+  if (rl.count > POLL_LIMIT_PER_MIN) {
+    setEphemeralRateLimitBlock(rlKey, rl.resetAtMs);
+    return rateLimitedResponse(request, rl.resetAtMs, POLL_LIMIT_PER_MIN);
+  }
+  const rlOpts = {
+    rateLimit: {
+      limit: POLL_LIMIT_PER_MIN,
+      remaining: Math.max(0, POLL_LIMIT_PER_MIN - rl.count),
+    },
+  };
 
   const url = new URL(request.url);
   const code = (url.searchParams.get("code") || "").trim().toUpperCase();
@@ -145,7 +171,8 @@ export async function GET(request: NextRequest) {
       NextResponse.json(
         { error: "Invalid code or poll secret." },
         { status: 400, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlOpts
     );
   }
 
@@ -156,7 +183,8 @@ export async function GET(request: NextRequest) {
       NextResponse.json(
         { error: "Invalid code or poll secret." },
         { status: 403, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlOpts
     );
   }
 
@@ -167,14 +195,16 @@ export async function GET(request: NextRequest) {
       NextResponse.json(
         { error: "Invalid code or poll secret." },
         { status: 403, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlOpts
     );
   }
 
   if (record.status === "pending") {
     return applyCorsHeaders(
       request,
-      NextResponse.json({ status: "pending" }, { status: 200, headers: SECURITY_HEADERS })
+      NextResponse.json({ status: "pending" }, { status: 200, headers: SECURITY_HEADERS }),
+      rlOpts
     );
   }
 
@@ -189,7 +219,8 @@ export async function GET(request: NextRequest) {
     ) {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ status: "expired" }, { status: 404, headers: SECURITY_HEADERS })
+        NextResponse.json({ status: "expired" }, { status: 404, headers: SECURITY_HEADERS }),
+        rlOpts
       );
     }
     if (!safeHashEqual(secretHash, consumed.pollSecretHash)) {
@@ -198,7 +229,8 @@ export async function GET(request: NextRequest) {
         NextResponse.json(
           { error: "Invalid poll secret." },
           { status: 403, headers: SECURITY_HEADERS }
-        )
+        ),
+        rlOpts
       );
     }
     return applyCorsHeaders(
@@ -211,12 +243,14 @@ export async function GET(request: NextRequest) {
           bridge_token: consumed.bridge_token,
         },
         { status: 200, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlOpts
     );
   }
 
   return applyCorsHeaders(
     request,
-    NextResponse.json({ status: "expired" }, { status: 404, headers: SECURITY_HEADERS })
+    NextResponse.json({ status: "expired" }, { status: 404, headers: SECURITY_HEADERS }),
+    rlOpts
   );
 }

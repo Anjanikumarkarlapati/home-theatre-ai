@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
     rpmLimit: 20,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const timedHeaders = (tier?: string): Record<string, string> => ({
     ...NO_STORE_HEADERS,
     "Server-Timing": `total;dur=${Math.max(0.1, Number((performance.now() - startedAt).toFixed(2)))}`,
@@ -53,7 +54,8 @@ export async function POST(req: NextRequest) {
             reason: "Invalid JSON payload.",
           },
           { status: 400, headers: NO_STORE_HEADERS }
-        )
+        ),
+        rlOpts
       );
     }
     const body = parsedBody as {
@@ -84,7 +86,8 @@ export async function POST(req: NextRequest) {
               reason: "Please record a short 4–8 second audio snippet from the playing Reel or clip.",
             },
             { status: 400, headers: NO_STORE_HEADERS }
-          )
+          ),
+          rlOpts
         );
       }
 
@@ -103,7 +106,8 @@ export async function POST(req: NextRequest) {
         NextResponse.json(result, {
           status: result.ok ? 200 : 400,
           headers: timedHeaders(result.cached ? "cache" : result.missingGeminiKey ? "deterministic" : "gemini"),
-        })
+        }),
+        rlOpts
       );
     }
 
@@ -132,7 +136,8 @@ export async function POST(req: NextRequest) {
               reason: "Please attach a short movie clip or screenshot with at least 1 readable frame.",
             },
             { status: 400, headers: NO_STORE_HEADERS }
-          )
+          ),
+          rlOpts
         );
       }
 
@@ -149,7 +154,11 @@ export async function POST(req: NextRequest) {
 
       return applyCorsHeaders(
         req,
-        NextResponse.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE_HEADERS })
+        NextResponse.json(result, {
+          status: result.ok ? 200 : 400,
+          headers: timedHeaders(result.cached ? "cache" : result.missingGeminiKey ? "deterministic" : "gemini"),
+        }),
+        rlOpts
       );
     }
 
@@ -167,7 +176,8 @@ export async function POST(req: NextRequest) {
               reason: "Please attach or paste a screenshot image.",
             },
             { status: 400, headers: NO_STORE_HEADERS }
-          )
+          ),
+          rlOpts
         );
       }
 
@@ -183,7 +193,11 @@ export async function POST(req: NextRequest) {
 
       return applyCorsHeaders(
         req,
-        NextResponse.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE_HEADERS })
+        NextResponse.json(result, {
+          status: result.ok ? 200 : 400,
+          headers: timedHeaders(result.cached ? "cache" : result.missingGeminiKey ? "deterministic" : "gemini"),
+        }),
+        rlOpts
       );
     }
 
@@ -208,7 +222,8 @@ export async function POST(req: NextRequest) {
               "Only https:// links from Instagram, Threads, Facebook, X/Twitter, YouTube, TikTok, Reddit, Bluesky, Letterboxd, IMDb, TMDB, and Pinterest are supported.",
           },
           { status: 400, headers: NO_STORE_HEADERS }
-        )
+        ),
+        rlOpts
       );
     }
 
@@ -224,7 +239,11 @@ export async function POST(req: NextRequest) {
       : result.missingGeminiKey || result.source === "no_public_signals" || result.source === "direct_movie_id"
         ? "deterministic"
         : "gemini";
-    return applyCorsHeaders(req, NextResponse.json(result, { status: 200, headers: timedHeaders(tier) }));
+    return applyCorsHeaders(
+      req,
+      NextResponse.json(result, { status: 200, headers: timedHeaders(tier) }),
+      rlOpts
+    );
   } catch {
     return applyCorsHeaders(
       req,
@@ -237,8 +256,9 @@ export async function POST(req: NextRequest) {
           reason:
             "Could not read this link right now. Saved to Pending Share Inbox — tap Listen while the Reel plays or Speak a hint.",
         },
-        { status: 200, headers: NO_STORE_HEADERS }
-      )
+        { status: 200, headers: timedHeaders("deterministic") }
+      ),
+      rlOpts
     );
   }
 }

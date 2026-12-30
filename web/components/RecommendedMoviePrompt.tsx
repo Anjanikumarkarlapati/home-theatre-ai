@@ -1,9 +1,15 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import { formatAccessType, isSafeHttpsUrl } from "@/lib/ottPlatforms";
 import type { SharedMovieRecommendation } from "@/lib/movieShareLink";
+import {
+  isTvBackKeyEvent,
+  moveSpatialFocus,
+  trapFocusInContainer,
+} from "@/lib/spatialNav";
+import { normalizeTvKey } from "@/lib/tvBridge";
 import type { Movie } from "@/lib/types";
 
 interface RecommendedMoviePromptProps {
@@ -11,6 +17,7 @@ interface RecommendedMoviePromptProps {
   movie: Movie | null;
   isExternal: boolean;
   isWatchlisted: boolean;
+  isTv?: boolean;
   onAddToWatchlist: (movie: Movie, isExternal: boolean) => void;
   onViewDetails: (movie: Movie, isExternal: boolean) => void;
   onDismiss: () => void;
@@ -21,27 +28,68 @@ export function RecommendedMoviePrompt({
   movie,
   isExternal,
   isWatchlisted,
+  isTv = false,
   onAddToWatchlist,
   onViewDetails,
   onDismiss,
 }: RecommendedMoviePromptProps) {
   const [addedPulse, setAddedPulse] = useState(false);
+  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const dismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    dismissRef.current = onDismiss;
+  }, [onDismiss]);
 
   useEffect(() => {
     setAddedPulse(false);
+    setBackdropFailed(false);
+    setPosterFailed(false);
   }, [movie?.id, recommendation?.from]);
 
   useEffect(() => {
     if (!recommendation) return;
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const cleanupTrap = trapFocusInContainer(panelRef.current);
+    const frame = window.requestAnimationFrame(() => {
+      const first =
+        panelRef.current?.querySelector<HTMLElement>("#ht-rec-add-watchlist-btn") ||
+        panelRef.current?.querySelector<HTMLElement>("#ht-rec-view-details-btn");
+      first?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || isTvBackKeyEvent(e)) {
         e.preventDefault();
-        onDismiss();
+        dismissRef.current();
+        return;
+      }
+      const action = normalizeTvKey(e.key, e.keyCode);
+      if (
+        (action.type === "up" ||
+          action.type === "down" ||
+          action.type === "left" ||
+          action.type === "right") &&
+        (isTv || document.documentElement.dataset.inputMode === "dpad")
+      ) {
+        const moved = moveSpatialFocus(action.type, {
+          container: panelRef.current || undefined,
+          strictAxis: false,
+        });
+        if (moved) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [recommendation, onDismiss]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cleanupTrap();
+      window.removeEventListener("keydown", onKey);
+      restoreFocusRef.current?.focus();
+    };
+  }, [recommendation, isTv]);
 
   if (!recommendation || !movie) return null;
 
@@ -67,7 +115,10 @@ export function RecommendedMoviePrompt({
       }}
       className="fixed inset-0 z-[55] flex items-end justify-center bg-black/88 p-0 sm:items-center sm:p-6"
     >
-      <div className="ht-modal-in relative max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-[24px] border border-white/15 bg-[#181818] text-white shadow-[0_32px_90px_rgba(0,0,0,0.88)] sm:rounded-[24px]">
+      <div
+        ref={panelRef}
+        className="ht-modal-in relative max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-[24px] border border-white/15 bg-[#181818] text-white shadow-[0_32px_90px_rgba(0,0,0,0.88)] sm:rounded-[24px]"
+      >
         <button
           type="button"
           id="ht-rec-close-btn"
@@ -80,11 +131,16 @@ export function RecommendedMoviePrompt({
 
         {/* Banner header with CineQ attribution */}
         <div className="relative h-44 w-full overflow-hidden bg-[#0D0D0D] sm:h-56">
-          {backdropSrc && (
+          {backdropSrc && !backdropFailed && (
             <img
               src={backdropSrc}
               alt={movie.title}
+              width={672}
+              height={224}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
+              onError={() => setBackdropFailed(true)}
               className="h-full w-full object-cover object-[center_25%] opacity-65"
             />
           )}
@@ -93,16 +149,21 @@ export function RecommendedMoviePrompt({
             <span className="ht-brand-wordmark rounded-lg bg-black/65 px-2.5 py-1 text-[17px] text-white ring-1 ring-white/15">
               Cine<span className="text-[#E50914]">Q</span>
             </span>
-            <span className="rounded-full bg-[#E50914]/90 px-3 py-1 text-[11px] font-semibold text-white">
+            <span className="rounded-full bg-[#E50914]/90 px-3 py-1 text-xs font-semibold text-white">
               Shared {kindLabel}
             </span>
           </div>
           <div className="absolute bottom-4 left-5 right-5 flex items-end gap-4">
-            {posterSrc && (
+            {posterSrc && !posterFailed && (
               <img
                 src={posterSrc}
                 alt={movie.title}
+                width={76}
+                height={112}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onError={() => setPosterFailed(true)}
                 className="h-24 w-16 shrink-0 rounded-lg border border-white/20 bg-[#232323] object-cover shadow-xl sm:h-28 sm:w-[76px]"
               />
             )}
@@ -175,7 +236,7 @@ export function RecommendedMoviePrompt({
               {movie.genres.map((g) => (
                 <span
                   key={`g-${g}`}
-                  className="rounded-full border border-white/12 bg-[#141414] px-2.5 py-1 text-[11px] font-medium text-white/90"
+                  className="rounded-full border border-white/12 bg-[#141414] px-2.5 py-1 text-xs font-medium text-white/90"
                 >
                   {g}
                 </span>
@@ -183,7 +244,7 @@ export function RecommendedMoviePrompt({
               {movie.moods.map((md) => (
                 <span
                   key={`m-${md}`}
-                  className="rounded-full border border-[#E50914]/35 bg-[#E50914]/12 px-2.5 py-1 text-[11px] font-medium text-[#FFD0D3]"
+                  className="rounded-full border border-[#E50914]/35 bg-[#E50914]/12 px-2.5 py-1 text-xs font-medium text-[#FFD0D3]"
                 >
                   {md}
                 </span>

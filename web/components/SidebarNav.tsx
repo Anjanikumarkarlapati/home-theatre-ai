@@ -192,6 +192,9 @@ export function SidebarNav({
             <img
               src={withBasePath("/logo.svg")}
               alt="CineQ"
+              width={36}
+              height={36}
+              decoding="async"
               className="h-9 w-9 shrink-0 rounded-[10px]"
             />
             {isExpanded && (

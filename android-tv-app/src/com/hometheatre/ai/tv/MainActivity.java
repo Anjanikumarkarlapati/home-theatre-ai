@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private static final String PREF_LAST_VERSION = "last_version_name";
     private static final String START_URL = "https://anjanikumarkarlapati.github.io/home-theatre-ai/";
     private static final String PAGES_HOST = "anjanikumarkarlapati.github.io";
+    private static final String PAGES_PATH_PREFIX = "/home-theatre-ai";
     private static final Set<String> ALLOWED_TV_APPS = new HashSet<String>(Arrays.asList(
             "com.netflix.ninja",
             "com.amazon.amazonvideo.livingroom",
@@ -52,11 +53,32 @@ public class MainActivity extends Activity {
             "com.suntv.sunnxt",
             "com.etvwin.mobile",
             "com.etvwin.tv",
+            "com.apple.atve.androidtv.appletv",
+            "com.lionsgateplay.videoapp",
+            "com.lionsgateplay.tv",
+            "com.mubi",
+            "com.vodafone.vodafoneplay",
+            "com.mmtv.manoramamax",
+            "com.mxtech.videoplayer.ad",
+            "com.google.android.videos",
             "com.google.android.youtube.tv",
             "com.mediatek.wwtv.tvcenter",
             "com.android.tv.settings",
             "com.tvlauncher"
     ));
+
+    private static boolean isTrustedHubUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        String path = uri.getPath();
+        return "https".equalsIgnoreCase(scheme)
+                && PAGES_HOST.equalsIgnoreCase(host)
+                && path != null
+                && (PAGES_PATH_PREFIX.equals(path) || path.startsWith(PAGES_PATH_PREFIX + "/"));
+    }
     private WebView webView;
     private long lastChannelRepeatAtMs = 0L;
     /** Computed once in onCreate: binder calls are not allowed on the JS-bridge
@@ -118,7 +140,7 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.3");
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeTheatreTV/3.3.4");
         // Defense in depth: this app only ever loads the GitHub Pages hub.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -154,14 +176,12 @@ public class MainActivity extends Activity {
     }
 
     private final class OttBridge {
-        /** Trusted-origin gate: every bridge method must only fire while the
-         * WebView is showing the official GitHub Pages hub. */
+        /** Trusted-origin + hub-path gate: every bridge method must only fire while
+         * the WebView is showing the official GitHub Pages `/home-theatre-ai/` hub. */
         private boolean trusted() {
             String currentUrl = webView != null ? webView.getUrl() : null;
             Uri curUri = currentUrl == null ? null : Uri.parse(currentUrl);
-            return curUri != null
-                    && "https".equalsIgnoreCase(curUri.getScheme())
-                    && PAGES_HOST.equalsIgnoreCase(curUri.getHost());
+            return isTrustedHubUri(curUri);
         }
 
         @JavascriptInterface
@@ -235,7 +255,7 @@ public class MainActivity extends Activity {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.US);
 
-        if ("https".equals(scheme) && PAGES_HOST.equals(host)) {
+        if (isTrustedHubUri(uri)) {
             return false;
         }
         // Never load cleartext or unknown-scheme content inside the WebView.
@@ -258,15 +278,10 @@ public class MainActivity extends Activity {
             launchExternalUri(uri, targetPackage);
             return true;
         }
-        // v3.3 hardening: the shell only ever renders the trusted hub. Any other
-        // https URL (from a stray link in remote data) must not navigate the
-        // WebView to a lookalike phishing page — OTT apps launch via their
-        // allowlisted deep links only.
-        if ("https".equals(scheme)) {
-            Toast.makeText(this, "Blocked external link", Toast.LENGTH_SHORT).show();
-            return true;
-        }
-        return false;
+        // Fail closed: block all non-hub HTTPS links AND all unrecognized URI schemes
+        // so stray data/javascript/file/intent links can never navigate the WebView.
+        Toast.makeText(this, "Blocked external link", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private void launchInstalledApp(String packageName) {
@@ -317,7 +332,31 @@ public class MainActivity extends Activity {
         if ("etvwin".equals(scheme) || "www.etvwin.com".equals(host) || "etvwin.com".equals(host)) {
             return "com.etvwin.mobile";
         }
-        if ("www.youtube.com".equals(host) || "youtube.com".equals(host) || "youtu.be".equals(host)) {
+        if ("appletv".equals(scheme) || "tv.apple.com".equals(host) || "apple.com".equals(host)
+                || "www.apple.com".equals(host)) {
+            return "com.apple.atve.androidtv.appletv";
+        }
+        if ("lionsgateplay".equals(scheme) || "lionsgateplay.com".equals(host)
+                || "www.lionsgateplay.com".equals(host)) {
+            return "com.lionsgateplay.videoapp";
+        }
+        if ("mubi".equals(scheme) || "mubi.com".equals(host) || "www.mubi.com".equals(host)) {
+            return "com.mubi";
+        }
+        if ("moviesandtv.myvi.in".equals(host) || "myvi.in".equals(host) || "www.myvi.in".equals(host)) {
+            return "com.vodafone.vodafoneplay";
+        }
+        if ("www.manoramamax.com".equals(host) || "manoramamax.com".equals(host)) {
+            return "com.mmtv.manoramamax";
+        }
+        if ("www.mxplayer.in".equals(host) || "mxplayer.in".equals(host)) {
+            return "com.mxtech.videoplayer.ad";
+        }
+        if ("play.google.com".equals(host)) {
+            return "com.google.android.videos";
+        }
+        if ("vnd.youtube".equals(scheme) || "www.youtube.com".equals(host)
+                || "youtube.com".equals(host) || "youtu.be".equals(host)) {
             return "com.google.android.youtube.tv";
         }
         return null;
@@ -342,6 +381,12 @@ public class MainActivity extends Activity {
         }
         if (pkgs.contains("com.etvwin.mobile")) {
             pkgs.add("com.etvwin.tv");
+        }
+        if (pkgs.contains("com.lionsgateplay.videoapp")) {
+            pkgs.add("com.lionsgateplay.tv");
+        }
+        if (pkgs.contains("com.lionsgateplay.tv")) {
+            pkgs.add("com.lionsgateplay.videoapp");
         }
         return new ArrayList<String>(pkgs);
     }

@@ -23,6 +23,8 @@ except Exception:  # pragma: no cover - optional dependency
 
 from recsys_eval import stage1_gate_ready
 
+from ._features import parse_ts
+
 __all__ = [
     "FEATURE_NAMES",
     "STAGE0_WEIGHTS",

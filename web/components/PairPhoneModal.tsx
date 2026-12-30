@@ -10,7 +10,7 @@ import {
   type NeonAuthUser,
 } from "@/lib/neonAuth";
 import { generateQrMatrix, qrMatrixToSvgPath } from "@/lib/qrSvg";
-import { isTvBackKeyEvent, trapFocusInContainer } from "@/lib/spatialNav";
+import { isTvBackKeyEvent, moveSpatialFocus, trapFocusInContainer } from "@/lib/spatialNav";
 import {
   hasNativeVoiceSearch,
   newPairCode,
@@ -80,7 +80,8 @@ export function PairPhoneModal({
         closeRef.current();
         return;
       }
-      if (normalizeTvKey(event.key, event.keyCode).type === "back") {
+      const action = normalizeTvKey(event.key, event.keyCode);
+      if (action.type === "back") {
         const target = event.target as HTMLElement | null;
         const isEditable =
           Boolean(target) &&
@@ -91,6 +92,20 @@ export function PairPhoneModal({
         if (event.key === "Backspace" && isEditable) return;
         event.preventDefault();
         closeRef.current();
+        return;
+      }
+      if (
+        (action.type === "up" ||
+          action.type === "down" ||
+          action.type === "left" ||
+          action.type === "right") &&
+        (isTv || document.documentElement.dataset.inputMode === "dpad")
+      ) {
+        const moved = moveSpatialFocus(action.type, {
+          container: panelRef.current || undefined,
+          strictAxis: false,
+        });
+        if (moved) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -99,7 +114,7 @@ export function PairPhoneModal({
       window.removeEventListener("keydown", onKeyDown);
       restoreFocusRef.current?.focus();
     };
-  }, [open, mode]);
+  }, [open, mode, isTv]);
 
   useEffect(() => {
     if (!open || !isTv || mode !== "google-login") return;
@@ -276,18 +291,23 @@ export function PairPhoneModal({
     >
       <div
         ref={panelRef}
-        className={`max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl border bg-[#121216] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:p-6 ${
-          isTv ? "max-w-lg border-[#F5C518]/40 shadow-[0_28px_80px_rgba(0,0,0,0.88)] sm:px-7 sm:py-5" : "max-w-md border-[#FFFFFF]/15 bg-[#181818]"
+        className={`max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl border bg-[#0E0E14] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:p-6 ${
+          isTv
+            ? "max-w-3xl border-[#F5C518]/50 bg-[#08080C] shadow-[0_28px_80px_rgba(0,0,0,0.92)] sm:px-8 sm:py-7"
+            : "max-w-md border-[#FFFFFF]/15 bg-[#181818]"
         }`}
       >
         <div className="mb-2 flex justify-center sm:hidden">
           <span className="h-1 w-10 rounded-full bg-[#FFFFFF]/25" aria-hidden="true" />
         </div>
 
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-lg font-bold">
-            {isGoogleLogin ? "Sign in with Google" : "Phone Mic Remote"}
-          </h2>
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5 text-left">
+            {isTv && <span className="ht-tv-badge">TV Companion</span>}
+            <h2 className={isTv ? "text-2xl font-extrabold tracking-tight" : "text-lg font-bold"}>
+              {isGoogleLogin ? "Sign in with Google" : "Phone Mic Remote"}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -298,119 +318,142 @@ export function PairPhoneModal({
           </button>
         </div>
 
-        <p className="text-xs leading-relaxed text-[#B3B3B3]">
-          {isGoogleLogin
-            ? "Scan with your phone camera, sign in with Google, and confirm this code to auto-sync your ratings & watchlist."
-            : isTv
-              ? "Scan the QR code with your phone or enter this pairing code to approve remote voice searches and share links to your TV."
+        {!isTv && (
+          <p className="text-xs leading-relaxed text-[#B3B3B3]">
+            {isGoogleLogin
+              ? "Scan with your phone camera, sign in with Google, and confirm this code to auto-sync your ratings & watchlist."
               : "Scan the QR code or open the Phone Remote on your mobile device and approve this pairing code to relay voice searches and links to your TV."}
-        </p>
+          </p>
+        )}
 
         {isGoogleLogin ? (
-          <>
-            {qrSvgData && qrState === "waiting" && (
-              <div className="mt-4 flex justify-center">
-                <div className="rounded-2xl bg-white p-2.5 shadow-lg">
-                  <svg
-                    id="ht-pair-qr"
-                    viewBox={qrSvgData.viewBox}
-                    role="img"
-                    aria-label={`QR code to sign in with Google on TV code ${code}`}
-                    className={isTv ? "h-52 w-52" : "h-44 w-44"}
-                    shapeRendering="crispEdges"
-                  >
-                    <rect width="100%" height="100%" fill="#FFFFFF" />
-                    <path d={qrSvgData.path} fill="#141414" />
-                  </svg>
+          <div className={isTv ? "mt-4 grid grid-cols-1 items-center gap-7 text-left md:grid-cols-[auto_1fr]" : ""}>
+            <div className="flex flex-col items-center">
+              {qrSvgData && qrState === "waiting" && (
+                <div className="mt-2 flex justify-center">
+                  <div className="rounded-2xl bg-white p-3 shadow-lg">
+                    <svg
+                      id="ht-pair-qr"
+                      viewBox={qrSvgData.viewBox}
+                      role="img"
+                      aria-label={`QR code to sign in with Google on TV code ${code}`}
+                      className={isTv ? "h-56 w-56" : "h-44 w-44"}
+                      shapeRendering="crispEdges"
+                    >
+                      <rect width="100%" height="100%" fill="#FFFFFF" />
+                      <path d={qrSvgData.path} fill="#141414" />
+                    </svg>
+                  </div>
                 </div>
-              </div>
-            )}
-
-            <div
-              id="ht-pair-code"
-              className={`my-4 rounded-2xl border bg-[#141414] py-3.5 text-4xl font-bold tracking-[0.35em] ${
-                qrState === "expired" || qrState === "error"
-                  ? "border-[#FFFFFF]/15 text-[#8C8C8C]"
-                  : "border-[#F5C518]/40 text-[#F5C518]"
-              }`}
-            >
-              {code || "------"}
-            </div>
-
-            <p
-              id="ht-pair-status"
-              aria-live="polite"
-              className={`mb-4 min-h-[20px] text-xs font-medium ${
-                qrState === "error"
-                  ? "text-[#F40612]"
-                  : qrState === "expired" || qrError
-                    ? "text-[#F5C518]"
-                    : "text-[#B3B3B3]"
-              }`}
-            >
-              {qrState === "loading"
-                ? "Generating secure QR code…"
-                : qrState === "expired"
-                  ? "This QR code expired. Request a new code to sign in."
-                  : qrState === "error"
-                    ? qrError || "Could not start Google QR sign-in."
-                    : qrError || `Expires in ${formatCountdown(remainingSec)}`}
-            </p>
-
-            <div className="flex flex-col gap-2.5">
-              {(qrState === "expired" || qrState === "error") && (
-                <button
-                  ref={retryBtnRef}
-                  type="button"
-                  onClick={() => setStartNonce((n) => n + 1)}
-                  className="min-h-[48px] w-full rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
-                >
-                  Get New QR Code
-                </button>
               )}
 
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#FFFFFF] hover:border-[#FFFFFF]/40"
+              <div
+                id="ht-pair-code"
+                className={`ht-tabular my-4 w-full rounded-2xl border bg-[#141414] px-5 py-3.5 text-center text-4xl font-bold tracking-[0.35em] ${
+                  qrState === "expired" || qrState === "error"
+                    ? "border-[#FFFFFF]/15 text-[#9CA3AF]"
+                    : "border-[#F5C518]/50 text-[#F5C518]"
+                }`}
               >
-                Cancel
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            {qrSvgData && (
-              <div className={isTv ? "mt-2.5 flex justify-center" : "mt-4 flex justify-center"}>
-                <div className="rounded-2xl bg-white p-2 shadow-lg">
-                  <svg
-                    id="ht-pair-qr"
-                    viewBox={qrSvgData.viewBox}
-                    role="img"
-                    aria-label={`QR code to pair phone with TV code ${code}`}
-                    className="h-36 w-36"
-                    shapeRendering="crispEdges"
-                  >
-                    <rect width="100%" height="100%" fill="#FFFFFF" />
-                    <path d={qrSvgData.path} fill="#141414" />
-                  </svg>
-                </div>
+                {code || "------"}
               </div>
-            )}
+            </div>
 
-            <div
-              id="ht-pair-code"
-              className={`rounded-2xl border border-[#F5C518]/40 bg-[#141414] font-bold tracking-[0.35em] text-[#F5C518] ${
-                isTv ? "my-2.5 py-2 text-3xl" : "my-4 py-3.5 text-4xl"
-              }`}
-            >
-              {code}
+            <div className="flex flex-col justify-between gap-4">
+              {isTv && (
+                <ol className="space-y-3 rounded-2xl border border-white/12 bg-[#12121A] p-4 text-[17px] leading-snug text-[#E4E4EC]">
+                  <li className="flex items-start gap-3">
+                    <span className="ht-tv-keycap shrink-0">1</span>
+                    <span>Point your phone camera at the QR code on the left.</span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="ht-tv-keycap shrink-0">2</span>
+                    <span>Sign in with your Google account on your phone.</span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="ht-tv-keycap shrink-0">3</span>
+                    <span>Confirm the gold code to auto-sync ratings, Watchlist &amp; Continue Watching.</span>
+                  </li>
+                </ol>
+              )}
+
+              <p
+                id="ht-pair-status"
+                aria-live="polite"
+                className={`min-h-[22px] font-medium ${isTv ? "text-base" : "mb-4 text-xs"} ${
+                  qrState === "error"
+                    ? "text-[#FF6B6B]"
+                    : qrState === "expired" || qrError
+                      ? "text-[#F5C518]"
+                      : "text-[#B3B3B3]"
+                }`}
+              >
+                {qrState === "loading"
+                  ? "Generating secure QR code…"
+                  : qrState === "expired"
+                    ? "This QR code expired. Request a new code to sign in."
+                    : qrState === "error"
+                      ? qrError || "Could not start Google QR sign-in."
+                      : qrError || `Expires in ${formatCountdown(remainingSec)}`}
+              </p>
+
+              <div className="flex flex-col gap-2.5">
+                {(qrState === "expired" || qrState === "error") && (
+                  <button
+                    ref={retryBtnRef}
+                    type="button"
+                    onClick={() => setStartNonce((n) => n + 1)}
+                    className="min-h-[52px] w-full rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
+                  >
+                    Get New QR Code
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[48px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-4 text-sm font-semibold text-[#FFFFFF] hover:border-[#FFFFFF]/40"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className={isTv ? "mt-4 grid grid-cols-1 items-start gap-7 text-left md:grid-cols-[auto_1fr]" : ""}>
+            <div className="flex flex-col items-center">
+              {qrSvgData && (
+                <div className={isTv ? "mt-1 flex justify-center" : "mt-4 flex justify-center"}>
+                  <div className="rounded-2xl bg-white p-2.5 shadow-lg">
+                    <svg
+                      id="ht-pair-qr"
+                      viewBox={qrSvgData.viewBox}
+                      role="img"
+                      aria-label={`QR code to pair phone with TV code ${code}`}
+                      className={isTv ? "h-52 w-52" : "h-36 w-36"}
+                      shapeRendering="crispEdges"
+                    >
+                      <rect width="100%" height="100%" fill="#FFFFFF" />
+                      <path d={qrSvgData.path} fill="#141414" />
+                    </svg>
+                  </div>
+                </div>
+              )}
+
+              <div
+                id="ht-pair-code"
+                className={`ht-tabular w-full rounded-2xl border border-[#F5C518]/50 bg-[#141414] px-4 text-center font-bold tracking-[0.35em] text-[#F5C518] ${
+                  isTv ? "mt-3 py-2.5 text-3xl" : "my-4 py-3.5 text-4xl"
+                }`}
+              >
+                {code}
+              </div>
             </div>
 
             <div className="flex flex-col gap-2.5">
               <a
                 href={remoteHref}
-                className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
+                className="inline-flex min-h-[50px] w-full items-center justify-center rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
               >
                 Open Phone Remote
               </a>
@@ -418,7 +461,7 @@ export function PairPhoneModal({
               <button
                 type="button"
                 onClick={() => void handleCopy()}
-                className="min-h-[44px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#FFFFFF] hover:border-[#F5C518]"
+                className="min-h-[48px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-4 text-sm font-semibold text-[#FFFFFF] hover:border-[#F5C518]"
               >
                 {copied ? "Copied Remote Link ✓" : "Copy Remote Link"}
               </button>
@@ -430,13 +473,13 @@ export function PairPhoneModal({
                     onClose();
                     startNativeVoiceSearch();
                   }}
-                  className="min-h-[44px] w-full rounded-xl border border-[#46D369]/40 bg-[#0D0D0D] px-4 text-xs font-semibold text-[#46D369]"
+                  className="min-h-[48px] w-full rounded-xl border border-[#46D369]/40 bg-[#0D0D0D] px-4 text-sm font-semibold text-[#46D369]"
                 >
                   Use Built-in TV Mic
                 </button>
               )}
 
-              <div className="mt-3 rounded-xl border border-white/10 bg-[#141414] p-3 text-left text-[11px] leading-relaxed text-[#B3B3B3]">
+              <div className="mt-2 rounded-xl border border-white/12 bg-[#141414] p-3.5 text-left text-xs leading-relaxed text-[#CCCCCC]">
                 <p className="font-semibold text-white">
                   Recommended Phone Mic App: <span className="text-[#F5C518]">Google TV</span> (or CineQ QR Mic above)
                 </p>
@@ -447,7 +490,7 @@ export function PairPhoneModal({
                 </ol>
               </div>
             </div>
-          </>
+          </div>
         )}
       </div>
     </div>

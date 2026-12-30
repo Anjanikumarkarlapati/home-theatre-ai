@@ -68,10 +68,6 @@ jobs:
           test -s android-tv-app/HomeTheatreAI.apk
           unzip -l android-tv-app/HomeTheatreAI.apk | grep -q classes.dex
 
-      - name: Clean up decoded signing keystore
-        if: always()
-        run: rm -f android-tv-app/tv-release.keystore
-
       - name: Upload APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

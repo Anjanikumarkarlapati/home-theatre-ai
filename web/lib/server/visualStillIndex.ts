@@ -335,6 +335,7 @@ export async function searchNeonVisualStills(params: {
     FROM best_per_movie b
     JOIN public.catalog_movies m ON m.tmdb_id = b.tmdb_id
     WHERE m.year >= $4
+      AND COALESCE(lower(m.metadata->>'is_released') NOT IN ('false', '0', 'no'), true)
     ORDER BY b.cos_sim DESC, m.vote_average DESC
     LIMIT $5
     `,

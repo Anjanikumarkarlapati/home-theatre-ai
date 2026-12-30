@@ -1,3 +1,9 @@
+# CineQ Ephemeral Redis Cache (password-authenticated, non-root, read-only rootfs)
+# Production TLS note: backend/cache.py refuses non-TLS redis:// URLs outside local/test.
+# For production clusters, either point cineq-ms-secrets.REDIS_URL to a managed TLS Redis
+# (rediss://:<password>@<host>:6379/0, e.g. Upstash/Memorystore) or mount a cert-manager
+# TLS secret at /tls and pass --tls-port 6379 --port 0 --tls-cert-file /tls/tls.crt
+# --tls-key-file /tls/tls.key --tls-ca-cert-file /tls/ca.crt.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,6 +15,7 @@ metadata:
     app.kubernetes.io/part-of: cineq-microservices
 spec:
   replicas: 1
+  revisionHistoryLimit: 3
   selector:
     matchLabels:
       app.kubernetes.io/name: cineq-redis
@@ -22,25 +29,35 @@ spec:
       serviceAccountName: cineq-redis
       automountServiceAccountToken: false
       enableServiceLinks: false
+      terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
-        runAsUser: 999
-        runAsGroup: 999
-        fsGroup: 999
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: redis
           image: redis:7.4-alpine
-          args:
-            - --save
-            - ""
-            - --appendonly
-            - "no"
-            - --maxmemory
-            - 192mb
-            - --maxmemory-policy
-            - allkeys-lru
+          command:
+            - sh
+            - -c
+            - >-
+              exec redis-server
+              --dir /tmp
+              --save ""
+              --appendonly no
+              --maxmemory 192mb
+              --maxmemory-policy allkeys-lru
+              --protected-mode yes
+              --requirepass "$REDIS_PASSWORD"
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: REDIS_PASSWORD
           ports:
             - name: redis
               containerPort: 6379
@@ -49,8 +66,8 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             runAsNonRoot: true
-            runAsUser: 999
-            runAsGroup: 999
+            runAsUser: 10001
+            runAsGroup: 10001
             capabilities:
               drop:
                 - ALL
@@ -65,16 +82,20 @@ spec:
               ephemeral-storage: 64Mi
           readinessProbe:
             exec:
-              command: ["redis-cli", "ping"]
+              command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
           livenessProbe:
             exec:
-              command: ["redis-cli", "ping"]
+              command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
             initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           volumeMounts:
             - name: data
               mountPath: /data
@@ -105,3 +126,18 @@ spec:
       port: 6379
       targetPort: redis
       protocol: TCP
+---
+# Single-replica ephemeral cache PDB (raise to replicas>=2 + minAvailable: 1 when using Sentinel/Cluster HA)
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cineq-redis
+  namespace: cineq-ms
+  labels:
+    app.kubernetes.io/name: cineq-redis
+    app.kubernetes.io/part-of: cineq-microservices
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cineq-redis

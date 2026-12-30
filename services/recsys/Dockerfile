@@ -53,4 +53,4 @@ HEALTHCHECK --interval=20s --timeout=4s --start-period=20s --retries=3 \
   CMD python -c "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8002/healthz',timeout=3); sys.exit(0 if r.status==200 else 1)"
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["sh", "-c", "exec uvicorn backend.microservices:get_recsys_app --factory --host 0.0.0.0 --port ${PORT:-8002} --workers ${UVICORN_WORKERS:-2} --limit-concurrency 128 --timeout-keep-alive 15 --proxy-headers --no-server-header"]
+CMD ["sh", "-c", "exec uvicorn backend.microservices:get_recsys_app --factory --host 0.0.0.0 --port ${PORT:-8002} --workers ${UVICORN_WORKERS:-2} --limit-concurrency 128 --timeout-keep-alive 15 --proxy-headers --forwarded-allow-ips=\"${HT_FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}\" --no-server-header"]

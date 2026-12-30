@@ -24,6 +24,7 @@ import {
   isTamilTeluguDub,
   matchesLanguageSelection,
 } from "./artworkSegregation";
+import { getCatalogFastIndex, type PrecomputedMovieEntry } from "./catalogIndex";
 import { buildInteractiveCategoryCopy } from "./nlg";
 import { matchPlatformFilter } from "./ottPlatforms";
 import { RECSYS_CONTRACT } from "./recsysContract";
@@ -197,9 +198,14 @@ export function isPlotThriller(movie: Movie): boolean {
   }
 
   const hasPlotKeywords = textMatches(movie, PLOT_THRILLER_DEPTH_RE);
+  const synopsisBlob = `${movie.title || ""} ${movie.overview || ""} ${movie.why || ""}`;
 
-  // Exclude mindless slasher/supernatural gore horror unless backed by mystery/plot depth
-  if (hasAnyGenre(movie, ["horror"]) && textMatches(movie, SLASHER_GORE_RE) && !hasPlotKeywords) {
+  // Exclude mindless slasher/supernatural gore horror unless backed by mystery/plot depth in its synopsis
+  if (
+    hasAnyGenre(movie, ["horror"]) &&
+    SLASHER_GORE_RE.test(synopsisBlob) &&
+    !PLOT_THRILLER_DEPTH_RE.test(synopsisBlob)
+  ) {
     return false;
   }
 
@@ -669,27 +675,36 @@ export function buildLanguageCategoryRails(
   const specs = LANGUAGE_CATEGORY_SPECS[lang];
   if (!specs || catalog.length === 0) return [];
 
-  // Stage 1 + 2: Language scoping + quality/release/negative filter
-  const scopedPool = catalog.filter((mv) => {
-    const yr = Number(mv.year);
-    if (!Number.isFinite(yr) || yr < RECSYS_CONTRACT.min_release_year || !mv.is_released) return false;
-    if (model.negativeIds.has(mv.id) || model.excludedIds.has(mv.id)) return false;
-    if (!matchesLanguageSelection(mv, lang)) return false;
-    if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) return false;
-    return true;
-  });
+  // Stage 1 + 2: Language scoping + quality/release/negative filter + precompute Taste DNA score ONCE per movie
+  const fastIdx = getCatalogFastIndex(catalog);
+  const stats = fastIdx.qualityStats;
+  const scopedEntries: Array<{ movie: Movie; entry: PrecomputedMovieEntry; baseScore: number }> = [];
+  for (let i = 0; i < fastIdx.entries.length; i += 1) {
+    const entry = fastIdx.entries[i];
+    const mv = entry.movie;
+    if (entry.yearNum < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
+    if (model.negativeIds.has(mv.id) || model.excludedIds.has(mv.id)) continue;
+    if (!matchesLanguageSelection(mv, lang)) continue;
+    if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) continue;
+    const baseScore = tasteHomeScore(mv, model, dailyKey, {
+      stats,
+      preferredPlatform: activePlatform,
+      entry,
+    });
+    scopedEntries.push({ movie: mv, entry, baseScore });
+  }
 
   const railsWithPriority: Array<{ rail: ComputedCategoryRail; rowPriority: number; idx: number }> = [];
   const usedTopSlots = new Set<number>();
 
   specs.forEach((spec, idx) => {
     const scored: Array<{ movie: Movie; score: number }> = [];
-    for (const mv of scopedPool) {
+    for (let i = 0; i < scopedEntries.length; i += 1) {
+      const { movie: mv, baseScore } = scopedEntries[i];
       if (!spec.predicate(mv)) continue;
-      const base = tasteHomeScore(mv, model, dailyKey, { preferredPlatform: activePlatform });
       const rel = spec.categoryRelevance ? spec.categoryRelevance(mv) : 0;
       const dupPenalty = usedTopSlots.has(mv.id) ? -0.09 : 0;
-      scored.push({ movie: mv, score: base + rel + dupPenalty });
+      scored.push({ movie: mv, score: baseScore + rel + dupPenalty });
     }
     const minItems = spec.minItems ?? 3;
     if (scored.length < minItems) return;
@@ -760,10 +775,13 @@ export function selectTeluguDubbedMovies(
   const limit = opts.limit ?? 24;
   const dailyKey = opts.dailyKey ?? tasteDailyKey();
 
+  const fastIdx = getCatalogFastIndex(catalog);
+  const stats = fastIdx.qualityStats;
   const scored: Array<{ movie: Movie; score: number }> = [];
-  for (const mv of catalog) {
-    const yr = Number(mv.year);
-    if (!Number.isFinite(yr) || yr < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
+  for (let i = 0; i < fastIdx.entries.length; i += 1) {
+    const entry = fastIdx.entries[i];
+    const mv = entry.movie;
+    if (entry.yearNum < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
     if (model.negativeIds.has(mv.id) || model.excludedIds.has(mv.id)) continue;
     if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) continue;
 
@@ -779,7 +797,11 @@ export function selectTeluguDubbedMovies(
     if (!match) continue;
     scored.push({
       movie: mv,
-      score: tasteHomeScore(mv, model, dailyKey, { preferredPlatform: activePlatform }),
+      score: tasteHomeScore(mv, model, dailyKey, {
+        stats,
+        preferredPlatform: activePlatform,
+        entry,
+      }),
     });
   }
 
@@ -802,16 +824,24 @@ export function rankDubbedMoviesForTaste(
   const dailyKey = opts.dailyKey ?? tasteDailyKey();
   const hasSignals = model.signalCount > 0 || model.ratedCount > 0;
 
+  const fastIdx = getCatalogFastIndex(dubs);
+  const stats = fastIdx.qualityStats;
   const scored: Array<{ movie: Movie; score: number }> = [];
-  for (const mv of dubs) {
+  for (let i = 0; i < fastIdx.entries.length; i += 1) {
+    const entry = fastIdx.entries[i];
+    const mv = entry.movie;
     if (model.negativeIds.has(mv.id) || model.excludedIds.has(mv.id)) continue;
     if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) continue;
-    let score = tasteHomeScore(mv, model, dailyKey, { preferredPlatform: activePlatform });
+    let score = tasteHomeScore(mv, model, dailyKey, {
+      stats,
+      preferredPlatform: activePlatform,
+      entry,
+    });
     if (hasSignals) {
-      const genreAffinity = (mv.genres || []).reduce(
-        (acc, g) => acc + (model.genreWeights[g.toLowerCase()] || 0),
-        0
-      );
+      let genreAffinity = 0;
+      for (let g = 0; g < entry.genresLower.length; g += 1) {
+        genreAffinity += model.genreWeights[entry.genresLower[g]] || 0;
+      }
       score += genreAffinity * 0.35;
     }
     scored.push({ movie: mv, score });

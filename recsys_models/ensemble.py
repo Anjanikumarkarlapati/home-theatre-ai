@@ -35,6 +35,7 @@ from ._features import (
     parse_ts,
     seed_everything,
 )
+from .action_heads import MultiActionValueModel
 from .agentic_rag import AgenticRAGRecommender
 from .candidate_retrieval import DEFAULT_CANDIDATE_POOL_SIZE, retrieve_candidates
 from .gan_hard_negatives import AdversarialHardNegativeSampler
@@ -88,6 +89,7 @@ class PersonalRecSysPipeline:
         self.gan = AdversarialHardNegativeSampler(emb_dim=emb_dim)
         self.linucb = LinUCBScorer()
         self.gbdt = GBDTMetaRanker(min_events=min_gbdt_events)
+        self.action_heads = MultiActionValueModel()
         self.rag = AgenticRAGRecommender()
         self._last_fit: dict[str, Any] | None = None
         self._hydrated_model_version: str | None = None
@@ -174,23 +176,41 @@ class PersonalRecSysPipeline:
             "ott_match": ott_match,
             "runtime_fit": runtime_fit,
         }
-        scores = np.clip(
-            0.34 * dense_sim
-            + 0.28 * static["bayesian_quality"]
-            + 0.14 * static["freshness"]
-            + 0.10 * dir_cast_aff
-            + 0.08 * ott_match
-            + 0.06 * static["social_buzz"],
-            0.0,
-            1.0,
-        ).astype(np.float32)
+        if cached_linucb is not None:
+            scores = np.clip(
+                0.28 * dense_sim
+                + 0.14 * cached_linucb
+                + 0.24 * static["bayesian_quality"]
+                + 0.12 * static["freshness"]
+                + 0.10 * dir_cast_aff
+                + 0.06 * ott_match
+                + 0.06 * static["social_buzz"],
+                0.0,
+                1.0,
+            ).astype(np.float32)
+            stage0_active = ["stage0_fast", "dense_sim", "linucb", "bayesian_quality", "mmr"]
+            stage0_trained = ["dense_sim", "linucb", "bayesian_quality"]
+        else:
+            scores = np.clip(
+                0.34 * dense_sim
+                + 0.28 * static["bayesian_quality"]
+                + 0.14 * static["freshness"]
+                + 0.10 * dir_cast_aff
+                + 0.08 * ott_match
+                + 0.06 * static["social_buzz"],
+                0.0,
+                1.0,
+            ).astype(np.float32)
+            stage0_active = ["stage0_fast", "dense_sim", "bayesian_quality", "mmr"]
+            stage0_trained = ["dense_sim", "bayesian_quality"]
         return {
             "stage": f"stage0_fallback:{fallback_reason}",
-            "active_models": ["stage0_fast", "dense_sim", "bayesian_quality", "mmr"],
+            "active_models": stage0_active,
+            "trained_models": stage0_trained,
             "signals": signals,
             "feature_matrix": build_feature_matrix(signals),
             "scores": scores,
-            "fit_summary": {"stage": "stage0_fallback", "reason": fallback_reason},
+            "fit_summary": {"stage": "stage0_fallback", "reason": fallback_reason, "linucb_cached": cached_linucb is not None},
         }
 
     def _compute_all_signals(
@@ -333,24 +353,109 @@ class PersonalRecSysPipeline:
             "freshness",
             "mmr",
         ]
+        trained_models = ["dense_sim", "bayesian_quality", "freshness", "mmr"]
+        if train_models or getattr(self.ncf, "trained", False):
+            trained_models.append("two_tower_ncf")
+        if train_models or getattr(self.lstm, "trained", False):
+            trained_models.append("lstm_seq")
+        if train_models or getattr(self.sasrec, "trained", False):
+            trained_models.append("sasrec_transformer")
+        if train_models or getattr(self.gan, "trained", False):
+            trained_models.append("gan_hard_neg")
+        if train_models or cached_linucb is not None:
+            trained_models.append("linucb")
+
         if self.gbdt.active and labeled_count >= self.min_gbdt_events:
             stage = "multi_model_gbdt"
-            active_models.append(f"gbdt_meta_ranker:{self.gbdt.backend_name}")
+            gbdt_tag = f"gbdt_meta_ranker:{self.gbdt.backend_name}"
+            active_models.append(gbdt_tag)
+            trained_models.append(gbdt_tag)
             scores = self.gbdt.predict(feat_mat)
         else:
             stage = "stage0_hybrid"
             scores = stage0_blend(feat_mat)
 
+        if self.action_heads.active:
+            action_val = self.action_heads.predict_value(feat_mat)
+            scores = np.clip(0.85 * scores + 0.15 * action_val, 0.0, 1.0).astype(np.float32)
+            active_models.append("calibrated_action_heads")
+            trained_models.append("calibrated_action_heads")
+
         fit_details["stage"] = stage
         fit_details["active_models"] = active_models
+        fit_details["trained_models"] = trained_models
         return {
             "stage": stage,
             "active_models": active_models,
+            "trained_models": trained_models,
             "signals": signals,
             "feature_matrix": feat_mat,
             "scores": scores,
             "fit_summary": fit_details,
         }
+
+    def fit_action_heads(
+        self,
+        events: list[dict[str, Any]],
+        impressions: list[dict[str, Any]],
+        catalog: list[dict[str, Any]],
+        embeddings: dict[int, Any] | np.ndarray | None = None,
+        *,
+        candidate_metrics: dict[str, float] | None = None,
+        baseline_metrics: dict[str, float] | None = None,
+        seed: int = 42,
+        today: date | str | None = None,
+    ) -> dict[str, Any]:
+        """Fit gated calibrated multi-action value heads (finish/save/dismiss) on impression logs."""
+        state = build_user_state(events)
+        ids, id_to_idx, item_matrix = build_catalog_embeddings(catalog, embeddings, dim=self.emb_dim)
+        res = self._compute_all_signals(
+            state,
+            catalog,
+            ids,
+            id_to_idx,
+            item_matrix,
+            today=today,
+            train_models=False,
+            seed=seed,
+        )
+        feat_mat = res["feature_matrix"]
+        events_by_item: dict[int, list[tuple[float, str]]] = {}
+        for ev in events:
+            mid = int(ev.get("tmdb_id") or ev.get("itemId") or 0)
+            etype = str(ev.get("event_type") or ev.get("type") or "").strip().lower()
+            ets = parse_ts(ev.get("occurred_at") or ev.get("ts") or ev.get("created_at"))
+            if mid > 0 and etype:
+                events_by_item.setdefault(mid, []).append((ets, etype))
+        x_rows: list[np.ndarray] = []
+        y_finish: list[int] = []
+        y_save: list[int] = []
+        y_dismiss: list[int] = []
+        for imp in impressions:
+            mid = int(imp.get("tmdb_id") or imp.get("itemId") or 0)
+            idx = id_to_idx.get(mid)
+            if idx is None:
+                continue
+            imp_ts = parse_ts(imp.get("shown_at") or imp.get("ts") or imp.get("timestamp"))
+            acts = {et for ets, et in events_by_item.get(mid, ()) if imp_ts <= 0.0 or ets >= imp_ts}
+            x_rows.append(feat_mat[idx])
+            y_finish.append(1 if (acts & {"watch", "like"}) else 0)
+            y_save.append(1 if (acts & {"watchlist_add"}) else 0)
+            y_dismiss.append(1 if (acts & {"dismiss", "ignore", "dislike", "skip"}) else 0)
+        x_mat = np.stack(x_rows, axis=0).astype(np.float32) if x_rows else np.zeros((0, feat_mat.shape[1]), dtype=np.float32)
+        return self.action_heads.fit_gated(
+            x_mat,
+            {
+                "finish": np.asarray(y_finish, dtype=np.int32),
+                "save": np.asarray(y_save, dtype=np.int32),
+                "dismiss": np.asarray(y_dismiss, dtype=np.int32),
+            },
+            events=events,
+            impressions=impressions,
+            candidate_metrics=candidate_metrics,
+            baseline_metrics=baseline_metrics,
+            seed=seed,
+        )
 
     def fit_profile(
         self,
@@ -672,6 +777,7 @@ class PersonalRecSysPipeline:
             "model_version": active_version,
             "cold_start_stage": res["stage"],
             "active_models": active_models,
+            "trained_models": list(res.get("trained_models") or []),
             "latency_ms": round(elapsed_ms, 2),
             "fallback_used": fallback_used,
             "candidate_count": retrieved_candidate_count,

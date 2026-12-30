@@ -1,5 +1,5 @@
 # CineQ Auth, Profile & Events Microservice
-# Least-privilege secret boundary: mounts ONLY DATABASE_URL & HT_JWT_SECRET (never Gemini/TMDB keys).
+# Least-privilege secret boundary: mounts identity/DB/Redis secrets ONLY (never Gemini/TMDB/NIM keys).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -69,6 +69,34 @@ spec:
                 secretKeyRef:
                   name: cineq-ms-secrets
                   key: HT_JWT_SECRET
+            - name: NEON_AUTH_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: NEON_AUTH_URL
+            - name: NEON_AUTH_JWKS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: NEON_AUTH_JWKS_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: REDIS_URL
+                  optional: true
+            - name: UPSTASH_REDIS_REST_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: UPSTASH_REDIS_REST_URL
+                  optional: true
+            - name: UPSTASH_REDIS_REST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: UPSTASH_REDIS_REST_TOKEN
+                  optional: true
             - name: TMPDIR
               value: /tmp
           securityContext:
@@ -109,6 +137,10 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 3
             failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           volumeMounts:
             - name: tmp
               mountPath: /tmp

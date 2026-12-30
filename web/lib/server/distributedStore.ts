@@ -13,6 +13,12 @@
  */
 
 import { neon } from "@neondatabase/serverless";
+import {
+  clearEphemeralRateLimitBlocks,
+  getClientIp,
+  getEphemeralRateLimitBlock,
+  setEphemeralRateLimitBlock,
+} from "./rateLimit";
 
 export type DistributedTier = "redis" | "neon" | "memory";
 
@@ -73,6 +79,7 @@ export function clearDistributedMemoryStore(): void {
   memWindows.clear();
   memCooldowns.clear();
   memJson.clear();
+  clearEphemeralRateLimitBlocks();
 }
 
 function cleanKey(raw: string): string {
@@ -99,6 +106,7 @@ export async function distributedIncrementWindow(
     try {
       const res = await fetchFn(`${upstash.url}/pipeline`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${upstash.token}`,
           "Content-Type": "application/json",
@@ -193,6 +201,7 @@ export async function distributedGetCooldown(
     try {
       const res = await fetchFn(`${upstash.url}/get/${encodeURIComponent(key)}`, {
         method: "GET",
+        redirect: "manual",
         headers: { Authorization: `Bearer ${upstash.token}` },
         signal: AbortSignal.timeout(1500),
       });
@@ -258,6 +267,7 @@ export async function distributedSetCooldown(
     try {
       await fetchFn(`${upstash.url}/pipeline`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${upstash.token}`,
           "Content-Type": "application/json",
@@ -349,6 +359,7 @@ export async function distributedPutJson<T>(
     try {
       const res = await fetchFn(`${upstash.url}/pipeline`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${upstash.token}`,
           "Content-Type": "application/json",
@@ -420,6 +431,7 @@ export async function distributedCasJson<T>(
     try {
       const res = await fetchFn(`${upstash.url}/pipeline`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${upstash.token}`,
           "Content-Type": "application/json",
@@ -514,6 +526,7 @@ export async function distributedGetJson<T>(
     try {
       const res = await fetchFn(`${upstash.url}/get/${encodeURIComponent(key)}`, {
         method: "GET",
+        redirect: "manual",
         headers: { Authorization: `Bearer ${upstash.token}` },
         signal: AbortSignal.timeout(1500),
       });
@@ -576,6 +589,7 @@ export async function distributedConsumeJson<T>(
     try {
       const res = await fetchFn(`${upstash.url}/pipeline`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${upstash.token}`,
           "Content-Type": "application/json",
@@ -590,6 +604,7 @@ export async function distributedConsumeJson<T>(
           if (first.error) {
             const fbRes = await fetchFn(`${upstash.url}/pipeline`, {
               method: "POST",
+              redirect: "manual",
               headers: {
                 Authorization: `Bearer ${upstash.token}`,
                 "Content-Type": "application/json",
@@ -652,24 +667,6 @@ export function getConfiguredCacheDiagnostics(): {
   };
 }
 
-function extractClientIpFromHeaders(headers: Pick<Headers, "get">): string {
-  const vercelFwd = headers.get("x-vercel-forwarded-for");
-  if (vercelFwd) {
-    const first = vercelFwd.split(",")[0]?.trim();
-    if (first) return first.slice(0, 128);
-  }
-  const realIp = headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 128);
-  if (!process.env.VERCEL) {
-    const fwd = headers.get("x-forwarded-for");
-    if (fwd) {
-      const first = fwd.split(",")[0]?.trim();
-      if (first) return first.slice(0, 128);
-    }
-  }
-  return "local";
-}
-
 export async function enforceDistributedRateLimit(
   headers: Pick<Headers, "get">,
   scope: string,
@@ -679,18 +676,37 @@ export async function enforceDistributedRateLimit(
 ): Promise<{
   allowed: boolean;
   count: number;
+  limit: number;
+  remaining: number;
   retryAfterSec: number;
   tier: DistributedTier;
 }> {
-  const ip = extractClientIpFromHeaders(headers);
-  const res = await distributedIncrementWindow(`rl:${scope}:${ip}`, windowMs, deps);
+  const ip = getClientIp(headers);
+  const blockKey = `rl:${scope}:${ip}`;
+  const blockedUntil = getEphemeralRateLimitBlock(blockKey);
+  if (blockedUntil !== null) {
+    return {
+      allowed: false,
+      count: maxRequests + 1,
+      limit: maxRequests,
+      remaining: 0,
+      retryAfterSec: Math.max(1, Math.ceil((blockedUntil - Date.now()) / 1000)),
+      tier: "memory",
+    };
+  }
+  const res = await distributedIncrementWindow(blockKey, windowMs, deps);
   const allowed = res.count <= maxRequests;
+  if (!allowed) {
+    setEphemeralRateLimitBlock(blockKey, res.resetAtMs);
+  }
   const retryAfterSec = allowed
     ? 0
     : Math.max(1, Math.ceil((res.resetAtMs - Date.now()) / 1000));
   return {
     allowed,
     count: res.count,
+    limit: maxRequests,
+    remaining: Math.max(0, maxRequests - res.count),
     retryAfterSec,
     tier: res.tier,
   };

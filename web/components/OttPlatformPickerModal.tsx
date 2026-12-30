@@ -1,14 +1,21 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { OttLogo } from "@/components/OttLogo";
 import type { RecommendedOttPlatform } from "@/lib/outlierDetector";
+import {
+  isTvBackKeyEvent,
+  moveSpatialFocus,
+  trapFocusInContainer,
+} from "@/lib/spatialNav";
+import { normalizeTvKey } from "@/lib/tvBridge";
 
 interface OttPlatformPickerModalProps {
   open: boolean;
   activePlatform: string;
   availablePlatforms: Array<{ name: string; count: number }>;
   recommendedOtts: RecommendedOttPlatform[];
+  isTv?: boolean;
   onSelect: (platform: string) => void;
   onClose: () => void;
 }
@@ -18,20 +25,55 @@ export function OttPlatformPickerModal({
   activePlatform,
   availablePlatforms,
   recommendedOtts,
+  isTv = false,
   onSelect,
   onClose,
 }: OttPlatformPickerModalProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const cleanupTrap = trapFocusInContainer(panelRef.current);
+    const frame = window.requestAnimationFrame(() => {
+      panelRef.current?.querySelector<HTMLElement>("button")?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || isTvBackKeyEvent(e)) {
         e.preventDefault();
-        onClose();
+        closeRef.current();
+        return;
+      }
+      const action = normalizeTvKey(e.key, e.keyCode);
+      if (
+        (action.type === "up" ||
+          action.type === "down" ||
+          action.type === "left" ||
+          action.type === "right") &&
+        (isTv || document.documentElement.dataset.inputMode === "dpad")
+      ) {
+        const moved = moveSpatialFocus(action.type, {
+          container: panelRef.current || undefined,
+          strictAxis: false,
+        });
+        if (moved) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cleanupTrap();
+      window.removeEventListener("keydown", onKey);
+      restoreFocusRef.current?.focus();
+    };
+  }, [open, isTv]);
 
   if (!open) return null;
 
@@ -48,12 +90,15 @@ export function OttPlatformPickerModal({
       }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 sm:items-center sm:p-6"
     >
-      <div className="ht-modal-in max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] border border-white/15 bg-[#151518] p-5 pb-[calc(24px+env(safe-area-inset-bottom))] text-white shadow-2xl sm:rounded-[24px] sm:p-6">
+      <div
+        ref={panelRef}
+        className="ht-modal-in max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] border border-white/15 bg-[#151518] p-5 pb-[calc(24px+env(safe-area-inset-bottom))] text-white shadow-2xl sm:rounded-[24px] sm:p-6"
+      >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20 sm:hidden" aria-hidden="true" />
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold tracking-[-0.02em] text-white">OTT Platforms</h2>
-            <p className="text-xs text-[#8C8C8C]">Filter movies verified on your streaming apps in India</p>
+            <p className="text-xs text-[#9CA3AF]">Filter movies verified on your streaming apps in India</p>
           </div>
           <button
             type="button"
@@ -83,7 +128,7 @@ export function OttPlatformPickerModal({
 
         {recommendedOtts.length > 0 && (
           <div className="mb-5">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#F5C518]">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#F5C518]">
               Recommended For Your Taste
             </p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -107,7 +152,7 @@ export function OttPlatformPickerModal({
                     <OttLogo platform={ott.platform} size={22} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold">{ott.shortLabel}</p>
-                      <p className="truncate text-[11px] text-[#B3B3B3]">{ott.movieCount} tailored picks</p>
+                      <p className="truncate text-xs text-[#B3B3B3]">{ott.movieCount} tailored picks</p>
                     </div>
                   </button>
                 );
@@ -117,7 +162,7 @@ export function OttPlatformPickerModal({
         )}
 
         <div>
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8C8C8C]">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#9CA3AF]">
             All Available Platforms
           </p>
           <div className="grid grid-cols-2 gap-2">
@@ -143,7 +188,7 @@ export function OttPlatformPickerModal({
                     <OttLogo platform={p.name} size={18} />
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold">{p.name}</p>
-                      <p className="text-[10px] text-[#8C8C8C]">{p.count} titles</p>
+                      <p className="ht-tabular text-xs text-[#9CA3AF]">{p.count} titles</p>
                     </div>
                   </button>
                 );

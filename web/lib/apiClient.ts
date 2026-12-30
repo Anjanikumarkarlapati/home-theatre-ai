@@ -416,12 +416,13 @@ export interface AssistantChatApiResponse {
 
 export async function smartSearchCatalog(
   query: string,
-  opts: { lang?: string; limit?: number; useLlm?: boolean; useInternet?: boolean } = {}
+  opts: { lang?: string; limit?: number; useLlm?: boolean; useInternet?: boolean; signal?: AbortSignal } = {}
 ): Promise<SmartSearchApiResponse> {
   const safeLimit = Math.max(1, Math.min(50, Math.round(opts.limit ?? 24)));
   const res = await authFetch(`${getApiBase()}/api/v1/catalog/smart-search`, {
     method: "POST",
     headers: buildJsonHeaders(),
+    signal: opts.signal,
     body: JSON.stringify({
       query: query.trim().slice(0, 300),
       lang: opts.lang && opts.lang !== "all" ? opts.lang : undefined,

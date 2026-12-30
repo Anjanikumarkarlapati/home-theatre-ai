@@ -18,8 +18,10 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth_deps import Principal, assistant_rate_limiter, extract_client_ip, require_principal
+from backend.cache import app_cache
 from backend.db import get_conn
 from backend.schemas import _validate_jsonb_size
+from backend.services.llm_router import LlmRouter, resolve_gemini_keys, resolve_nim_keys
 
 router = APIRouter(prefix="/nlp", tags=["conversational search"])
 MAX_TEXT = 400
@@ -97,29 +99,99 @@ def _pcm_to_wav(raw: bytes, sample_rate: int = 24000, channels: int = 1, bits_pe
 
 def _limit(conn: psycopg.Connection[dict[str, Any]], request: Request, principal: Principal) -> None:
     _guard_llm_principal(principal)
-    assistant_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id)
+    assistant_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id, request=request)
+
+
+def _strip_json_fences(raw: str) -> str:
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw, re.IGNORECASE)
+    inner = m.group(1) if m else raw
+    start = inner.find("{")
+    end = inner.rfind("}")
+    if start >= 0 and end > start:
+        return inner[start : end + 1]
+    return inner.strip()
 
 
 def _model_call(model: str, contents: list[dict[str, Any]], *, config: dict[str, Any] | None = None) -> dict[str, Any]:
-    key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not key:
-        raise HTTPException(503, "Conversational search is unavailable until the service is configured.")
     safe_model = model.strip()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", safe_model):
         raise HTTPException(503, "Conversational search model is not configured.")
-    try:
-        with httpx.Client(timeout=20, follow_redirects=False) as client:
-            response = client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent",
-                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                json={"contents": contents, "generationConfig": config or {"temperature": 0.2}},
-            )
-            response.raise_for_status()
-            if len(response.content) > 8 * 1024 * 1024:
-                raise HTTPException(502, "The language service returned an oversized response.")
-            return response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "The language service could not complete this request.") from exc
+
+    cfg = config or {"temperature": 0.2}
+    is_audio_out = "AUDIO" in (cfg.get("responseModalities") or [])
+    has_inline_media = any(
+        isinstance(part, dict) and ("inline_data" in part or "inlineData" in part)
+        for item in contents
+        for part in (item.get("parts") or [])
+    )
+
+    if not is_audio_out and not has_inline_media:
+        gem_keys = resolve_gemini_keys("interactive")
+        nim_keys = resolve_nim_keys()
+        if not gem_keys and not nim_keys:
+            raise HTTPException(503, "Conversational search is unavailable until the service is configured.")
+        prompt_text = "\n".join(
+            str(part.get("text") or "")
+            for item in contents
+            for part in (item.get("parts") or [])
+            if isinstance(part, dict) and part.get("text")
+        ).strip()
+        system_hint = (
+            "Return strictly valid JSON only with no markdown fences."
+            if cfg.get("responseMimeType") == "application/json"
+            else "You are Home Theatre AI's concise Indian OTT movie concierge."
+        )
+        max_tokens = int(cfg.get("maxOutputTokens") or 512)
+        routed = LlmRouter(cache=app_cache).generate_text(
+            system=system_hint,
+            prompt=prompt_text,
+            role="interactive",
+            gemini_model=safe_model,
+            max_tokens=max_tokens,
+            timeout=20.0,
+        )
+        if not routed.get("ok"):
+            raise HTTPException(502, "The language service could not complete this request.")
+        text = str(routed.get("text") or "")
+        if cfg.get("responseMimeType") == "application/json":
+            text = _strip_json_fences(text)
+        return {
+            "candidates": [{"content": {"parts": [{"text": text}]}}],
+            "_provider": str(routed.get("provider") or "gemini"),
+            "_model": str(routed.get("model") or safe_model),
+        }
+
+    gem_keys = resolve_gemini_keys("interactive")
+    if not gem_keys:
+        raise HTTPException(503, "Conversational search is unavailable until the service is configured.")
+
+    last_exc: Exception | None = None
+    with httpx.Client(timeout=20, follow_redirects=False) as client:
+        for key in gem_keys:
+            try:
+                response = client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent",
+                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                    json={"contents": contents, "generationConfig": cfg},
+                )
+                if response.status_code in (429, 503):
+                    last_exc = httpx.HTTPStatusError(
+                        "Retryable upstream status", request=response.request, response=response
+                    )
+                    continue
+                response.raise_for_status()
+                if len(response.content) > 8 * 1024 * 1024:
+                    raise HTTPException(502, "The language service returned an oversized response.")
+                payload = response.json()
+                if isinstance(payload, dict):
+                    payload.setdefault("_provider", "gemini")
+                return payload
+            except HTTPException:
+                raise
+            except (httpx.HTTPError, ValueError) as exc:
+                last_exc = exc
+                continue
+    raise HTTPException(502, "The language service could not complete this request.") from last_exc
 
 
 def _text(result: dict[str, Any]) -> str:
@@ -165,6 +237,7 @@ def nlu(body: NluRequest, request: Request, response: Response, principal: Princ
         }],
         config={"responseMimeType": "application/json", "temperature": 0.1, "maxOutputTokens": 512},
     )
+    response.headers["X-CineQ-LLM-Tier"] = str(result.get("_provider") or "gemini")
     try:
         parsed = json.loads(_text(result))
     except json.JSONDecodeError as exc:
@@ -211,7 +284,8 @@ def nlg(body: NlgRequest, request: Request, principal: Principal = Depends(requi
             yield "data: " + json.dumps({"text": answer[i:i + 24]}, ensure_ascii=False) + "\n\n"
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-CineQ-LLM-Tier": "gemini"})
+    provider_tier = str(result.get("_provider") or "gemini")
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-CineQ-LLM-Tier": provider_tier})
 
 
 @router.post("/transcribe")

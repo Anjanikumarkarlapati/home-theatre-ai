@@ -178,8 +178,10 @@ spec:
           port: 443
         - protocol: TCP
           port: 5432
+        - protocol: TCP
+          port: 6379
 ---
-# RecSys Microservice: ingress from ingress-nginx & web-gateway; egress to Redis + Neon Postgres/HTTPS
+# RecSys Microservice: ingress from ingress-nginx & web-gateway; egress to Redis + Neon Postgres/HTTPS/TLS-Redis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -228,8 +230,10 @@ spec:
           port: 443
         - protocol: TCP
           port: 5432
+        - protocol: TCP
+          port: 6379
 ---
-# AI Social Microservice: ingress from ingress-nginx & web-gateway; egress to Redis + public HTTPS/Neon
+# AI Social Microservice: ingress from ingress-nginx & web-gateway; egress to Redis + public HTTPS/Neon/TLS-Redis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -278,6 +282,8 @@ spec:
           port: 443
         - protocol: TCP
           port: 5432
+        - protocol: TCP
+          port: 6379
 ---
 # Catalog Sync Worker: zero ingress; egress ONLY to public HTTPS (TMDB/Gemini) and Neon Postgres
 apiVersion: networking.k8s.io/v1

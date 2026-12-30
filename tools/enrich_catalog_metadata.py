@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -21,6 +22,69 @@ from pathlib import Path
 from typing import Any
 
 import requests
+
+_KW_TOKEN_RE = re.compile(r"[a-z][a-z'-]{3,28}")
+_KW_STOPWORDS = frozenset({
+    "about", "after", "again", "against", "along", "also", "another", "around", "back",
+    "because", "becomes", "before", "begins", "being", "between", "both", "comes", "could",
+    "daughter", "days", "discovers", "down", "during", "each", "even", "ever", "every",
+    "film", "finds", "first", "from", "gets", "goes", "good", "have", "having", "herself",
+    "himself", "home", "into", "just", "know", "later", "life", "like", "little", "lives",
+    "long", "love", "made", "make", "makes", "many", "more", "most", "mother", "movie",
+    "much", "must", "name", "named", "never", "next", "only", "other", "over", "own",
+    "people", "place", "sets", "should", "since", "some", "soon", "story", "such", "take",
+    "takes", "than", "that", "their", "them", "then", "there", "these", "they", "thing",
+    "things", "this", "those", "three", "through", "time", "together", "told", "turns",
+    "under", "until", "upon", "very", "want", "wants", "well", "were", "what", "when",
+    "where", "which", "while", "whole", "whose", "will", "with", "within", "without",
+    "woman", "world", "would", "year", "years", "young", "father", "brother", "sister",
+})
+_THEMATIC_PHRASE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:serial killer|murder|homicide|killer)\b", re.I), "murder mystery"),
+    (re.compile(r"\b(?:detective|investigat\w*|whodunit|forensic|clues?)\b", re.I), "investigation"),
+    (re.compile(r"\b(?:heist|robbery|bank vault|con artist|scam)\b", re.I), "heist"),
+    (re.compile(r"\b(?:revenge|vengeance|aveng\w*)\b", re.I), "revenge"),
+    (re.compile(r"\b(?:time travel|time loop|multiverse|parallel universe)\b", re.I), "time travel"),
+    (re.compile(r"\b(?:courtroom|lawyer|attorney|verdict|trial)\b", re.I), "courtroom drama"),
+    (re.compile(r"\b(?:gangster|mafia|underworld|cartel|syndicate)\b", re.I), "underworld"),
+    (re.compile(r"\b(?:undercover|espionage|spy|secret agent|mission)\b", re.I), "espionage"),
+    (re.compile(r"\b(?:ghost|haunted|supernatural|exorcis\w*|curse|demon|occult)\b", re.I), "supernatural"),
+    (re.compile(r"\b(?:mytholog\w*|kingdom|empire|warrior|ancient|dynasty)\b", re.I), "historical epic"),
+    (re.compile(r"\b(?:village|rural|small town|countryside)\b", re.I), "rural drama"),
+    (re.compile(r"\b(?:college|campus|students?|university)\b", re.I), "campus life"),
+    (re.compile(r"\b(?:wedding|marriage|arranged marriage|bride|groom)\b", re.I), "wedding"),
+    (re.compile(r"\b(?:friendship|best friends?|childhood friends?|buddies)\b", re.I), "friendship"),
+    (re.compile(r"\b(?:survival|stranded|wilderness|outbreak|apocalyp\w*)\b", re.I), "survival"),
+    (re.compile(r"\b(?:sports?|cricket|boxing|football|wrestl\w*|coach|tournament)\b", re.I), "sports drama"),
+    (re.compile(r"\b(?:corrupt\w*|politician|political|election|conspiracy)\b", re.I), "political thriller"),
+    (re.compile(r"\b(?:kidnap\w*|abduct\w*|missing|hostage|ransom)\b", re.I), "kidnapping"),
+)
+
+
+def extract_fallback_keywords(movie: dict[str, Any], *, max_keywords: int = 8) -> list[str]:
+    """Deterministically extract clean thematic keywords from overview/tagline when TMDB keywords are empty."""
+    blob = " ".join(
+        str(movie.get(k) or "") for k in ("tagline", "overview", "why")
+    ).strip()
+    if not blob:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for pat, label in _THEMATIC_PHRASE_PATTERNS:
+        if pat.search(blob) and label not in seen:
+            seen.add(label)
+            found.append(label)
+            if len(found) >= max_keywords:
+                return found
+    for tok in _KW_TOKEN_RE.findall(blob.lower()):
+        clean = tok.strip("'-")
+        if len(clean) < 4 or clean in _KW_STOPWORDS or clean in seen:
+            continue
+        seen.add(clean)
+        found.append(clean)
+        if len(found) >= max_keywords:
+            break
+    return found
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA_DIR = ROOT / "web" / "public" / "data"
@@ -175,6 +239,11 @@ def apply_enrichment(movie: dict[str, Any], meta: dict[str, Any]) -> bool:
     if not movie.get("keywords") and meta.get("keywords"):
         movie["keywords"] = list(meta["keywords"])
         changed = True
+    elif not movie.get("keywords"):
+        fallback_kws = extract_fallback_keywords(movie)
+        if fallback_kws:
+            movie["keywords"] = fallback_kws
+            changed = True
     if "collection_id" in meta and (not movie.get("collection_id") and meta.get("collection_id") is not None):
         movie["collection_id"] = meta["collection_id"]
         movie["collection_name"] = meta.get("collection_name")

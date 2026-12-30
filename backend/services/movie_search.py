@@ -15,8 +15,11 @@ import logging
 import math
 import os
 import re
+import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import httpx
@@ -263,6 +266,28 @@ def _cast_list(movie: dict[str, Any]) -> list[str]:
     return []
 
 
+def _parse_movie_year(movie: dict[str, Any]) -> int | None:
+    raw = movie.get("year")
+    if isinstance(raw, bool):
+        raw = None
+    if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
+        yr = int(raw)
+        if 1800 < yr <= 2100:
+            return yr
+    if isinstance(raw, str):
+        digits = raw.strip()[:4]
+        if len(digits) == 4 and digits.isdigit():
+            yr = int(digits)
+            if 1800 < yr <= 2100:
+                return yr
+    rel = str(movie.get("release_date") or "").strip()[:4]
+    if len(rel) == 4 and rel.isdigit():
+        yr = int(rel)
+        if 1800 < yr <= 2100:
+            return yr
+    return None
+
+
 def _item_to_search_dict(
     movie: dict[str, Any],
     *,
@@ -271,8 +296,7 @@ def _item_to_search_dict(
     reason: str,
 ) -> dict[str, Any]:
     tmdb_id = int(movie.get("tmdb_id") or movie.get("id") or 0)
-    year_raw = movie.get("year")
-    year = int(year_raw) if isinstance(year_raw, (int, float)) and int(year_raw) > 1800 else None
+    year = _parse_movie_year(movie)
     return {
         "tmdb_id": tmdb_id,
         "title": str(movie.get("title") or "Untitled")[:240],
@@ -636,24 +660,59 @@ class _CatalogSearchIndex:
         return [idx for idx, _ in top]
 
 
+_SEARCH_INDEX_LOCK = threading.Lock()
 _SEARCH_INDEX_CACHE: dict[tuple[int, str], _CatalogSearchIndex] = {}
 _SEARCH_INDEX_CACHE_MAX = 4
+_SEARCH_INDEX_FAST_PTR: tuple[int, int, tuple[Any, ...], _CatalogSearchIndex] | None = None
+
+
+def _catalog_sample_fingerprint(catalog: list[dict[str, Any]]) -> tuple[Any, ...]:
+    n = len(catalog)
+    if n == 0:
+        return ()
+    if n <= 24:
+        idxs = range(n)
+    else:
+        step = max(1, n // 16)
+        idxs = tuple(dict.fromkeys([0, *range(0, n, step), n - 1]))
+    return tuple(
+        (
+            catalog[i].get("tmdb_id") or catalog[i].get("id"),
+            str(catalog[i].get("title") or "")[:16],
+            catalog[i].get("year"),
+        )
+        for i in idxs
+    )
 
 
 def _get_catalog_search_index(catalog: list[dict[str, Any]]) -> _CatalogSearchIndex:
+    global _SEARCH_INDEX_FAST_PTR
     n = len(catalog)
+    sample_fp = _catalog_sample_fingerprint(catalog)
+    with _SEARCH_INDEX_LOCK:
+        fast = _SEARCH_INDEX_FAST_PTR
+        if fast is not None and fast[0] == id(catalog) and fast[1] == n and fast[2] == sample_fp:
+            return fast[3]
     sig_parts = [
         f"{mv.get('tmdb_id') or mv.get('id') or 0}:{str(mv.get('title') or '')[:12]}:{mv.get('year') or ''}"
         for mv in catalog
     ]
     key = (n, hashlib.blake2b("|".join(sig_parts).encode("utf-8"), digest_size=12).hexdigest())
-    cached = _SEARCH_INDEX_CACHE.get(key)
-    if cached is not None:
-        return cached
+    with _SEARCH_INDEX_LOCK:
+        cached = _SEARCH_INDEX_CACHE.get(key)
+        if cached is not None:
+            _SEARCH_INDEX_FAST_PTR = (id(catalog), n, sample_fp, cached)
+            return cached
     built = _CatalogSearchIndex(catalog)
-    if len(_SEARCH_INDEX_CACHE) >= _SEARCH_INDEX_CACHE_MAX:
-        _SEARCH_INDEX_CACHE.pop(next(iter(_SEARCH_INDEX_CACHE)))
-    _SEARCH_INDEX_CACHE[key] = built
+    with _SEARCH_INDEX_LOCK:
+        existing = _SEARCH_INDEX_CACHE.get(key)
+        if existing is not None:
+            _SEARCH_INDEX_FAST_PTR = (id(catalog), n, sample_fp, existing)
+            return existing
+        if len(_SEARCH_INDEX_CACHE) >= _SEARCH_INDEX_CACHE_MAX:
+            _SEARCH_INDEX_CACHE.pop(next(iter(_SEARCH_INDEX_CACHE)))
+        _SEARCH_INDEX_CACHE[key] = built
+        _SEARCH_INDEX_FAST_PTR = (id(catalog), n, sample_fp, built)
     return built
 
 
@@ -872,16 +931,16 @@ def gemini_locate_movie(
     model: str | None = None,
     timeout_s: float = 8.0,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Use Gemini to resolve misspelled/partial/transliterated movie queries into real titles.
+    """Use LlmRouter (Gemini multi-key pool + NIM failover) to resolve misspelled/partial movie queries.
 
     Returns ``(identified_list, llm_used)`` where each item has ``{"title": str, "year": int | None}``.
     Never invents movies — returns an empty list if no real movie matches.
     """
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
+    from backend.services.llm_router import LlmRouter, resolve_gemini_keys, resolve_nim_keys
+
+    if not resolve_gemini_keys("interactive") and not resolve_nim_keys():
         return [], False
     model_name = validate_gemini_model(model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL)
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     safe_timeout = max(0.5, min(15.0, float(timeout_s)))
     safe_query = strip_control_chars(str(query or "")).strip()[:200]
     system_instruction = (
@@ -894,29 +953,20 @@ def gemini_locate_movie(
         'Return strict JSON: {"titles": [{"title": "Official Title", "year": 2023}]}'
     )
     try:
-        with httpx.Client(timeout=safe_timeout, follow_redirects=False) as client:
-            resp = client.post(
-                url,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json={
-                    "system_instruction": {"parts": [{"text": system_instruction}]},
-                    "contents": [{"parts": [{"text": json.dumps({"user_query": safe_query}, ensure_ascii=False)}]}],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "temperature": 0.1,
-                    },
-                },
-            )
-            resp.raise_for_status()
-            if len(resp.content) > _MAX_HTTP_RESPONSE_BYTES:
-                return [], False
-            data = resp.json()
-        text = (
-            data.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
+        router = LlmRouter(cache=app_cache)
+        res = router.generate_text(
+            system=system_instruction,
+            prompt=json.dumps({"user_query": safe_query}, ensure_ascii=False),
+            role="interactive",
+            gemini_model=model_name,
+            max_tokens=256,
+            timeout=safe_timeout,
         )
+        if not res.get("ok"):
+            return [], False
+        text = str(res.get("text") or "").strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.S).strip()
         parsed = json.loads(text) if text else {}
         raw_titles = parsed.get("titles") if isinstance(parsed, dict) else []
         out: list[dict[str, Any]] = []
@@ -933,13 +983,13 @@ def gemini_locate_movie(
                     if isinstance(yr_raw, (int, float))
                     and not isinstance(yr_raw, bool)
                     and math.isfinite(float(yr_raw))
-                    and 1888 <= int(yr_raw) <= 2035
+                    and _MIN_RELEASE_YEAR <= int(yr_raw) <= 2035
                     else None
                 )
                 out.append({"title": t[:160], "year": yr})
         return out, True
     except Exception as exc:
-        logger.warning("Gemini locate_movie failed (%s).", type(exc).__name__)
+        logger.warning("LLM locate_movie failed (%s).", type(exc).__name__)
         return [], False
 
 
@@ -995,34 +1045,53 @@ def search_tmdb_internet(
 
     auth_headers, auth_params = _tmdb_auth(api_key)
     safe_timeout = max(0.5, min(15.0, float(timeout_s)))
+    today_iso = date.today().isoformat()
     results: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
     try:
         with httpx.Client(timeout=safe_timeout, follow_redirects=False) as client:
-            for q in unique_queries[:4]:
-                resp = client.get(
-                    f"{_TMDB_BASE}/search/movie",
-                    headers=auth_headers,
-                    params={
-                        **auth_params,
-                        "query": q,
-                        "include_adult": "false",
-                        "page": 1,
-                    },
-                )
-                if resp.status_code != 200 or len(resp.content) > _MAX_HTTP_RESPONSE_BYTES:
-                    continue
-                for row in resp.json().get("results", [])[:6]:
+            def _fetch_query(q: str) -> list[dict[str, Any]]:
+                try:
+                    resp = client.get(
+                        f"{_TMDB_BASE}/search/movie",
+                        headers=auth_headers,
+                        params={
+                            **auth_params,
+                            "query": q,
+                            "include_adult": "false",
+                            "page": 1,
+                        },
+                    )
+                    if resp.status_code != 200 or len(resp.content) > _MAX_HTTP_RESPONSE_BYTES:
+                        return []
+                    rows = resp.json().get("results", [])
+                    return rows[:6] if isinstance(rows, list) else []
+                except Exception:
+                    return []
+
+            batch_queries = unique_queries[:4]
+            if len(batch_queries) > 1:
+                with ThreadPoolExecutor(max_workers=min(4, len(batch_queries))) as pool:
+                    query_batches = list(pool.map(_fetch_query, batch_queries))
+            else:
+                query_batches = [_fetch_query(batch_queries[0])]
+
+            for rows in query_batches:
+                for row in rows:
                     try:
                         tid = int(row.get("id") or 0)
                     except (TypeError, ValueError):
                         continue
                     if tid <= 0 or tid in seen_ids:
                         continue
-                    seen_ids.add(tid)
-                    release_date = str(row.get("release_date") or "")
+                    release_date = str(row.get("release_date") or "").strip()
                     parsed_year = int(release_date[:4]) if len(release_date) >= 4 and release_date[:4].isdigit() else None
-                    year = parsed_year if (parsed_year is not None and 1880 <= parsed_year <= 2100) else None
+                    # Enforce modern-release (>=2000) and released-only invariants
+                    if parsed_year is None or parsed_year < _MIN_RELEASE_YEAR or parsed_year > 2100:
+                        continue
+                    if len(release_date) >= 10 and release_date[:10] > today_iso:
+                        continue
+                    seen_ids.add(tid)
                     poster_raw = str(row.get("poster_path") or "").strip()
                     poster_url = (
                         f"https://image.tmdb.org/t/p/w500{poster_raw}"
@@ -1033,7 +1102,7 @@ def search_tmdb_internet(
                         {
                             "tmdb_id": tid,
                             "title": strip_control_chars(str(row.get("title") or row.get("original_title") or "Untitled"))[:240],
-                            "year": year,
+                            "year": parsed_year,
                             "original_language": str(row.get("original_language") or "")[:24],
                             "lang_code": str(row.get("original_language") or "").lower()[:12],
                             "genres": [],
@@ -1052,9 +1121,17 @@ def search_tmdb_internet(
                     )
             results.sort(key=lambda r: (r["vote_count"] > 10, r["match_score"]), reverse=True)
             results = results[: max(1, min(int(limit), 12))]
-            # Enrich top 3 internet hits with Indian OTT flatrate providers
-            for item in results[:3]:
-                item["platforms"] = _fetch_tmdb_in_providers(client, item["tmdb_id"], api_key)
+            # Enrich top 3 internet hits with Indian OTT flatrate providers in parallel
+            top_enrich = results[:3]
+            if len(top_enrich) > 1:
+                with ThreadPoolExecutor(max_workers=len(top_enrich)) as pool:
+                    plats_list = list(
+                        pool.map(lambda it: _fetch_tmdb_in_providers(client, it["tmdb_id"], api_key), top_enrich)
+                    )
+                for item, plats in zip(top_enrich, plats_list):
+                    item["platforms"] = plats
+            elif top_enrich:
+                top_enrich[0]["platforms"] = _fetch_tmdb_in_providers(client, top_enrich[0]["tmdb_id"], api_key)
         return results, True
     except Exception as exc:
         logger.warning("TMDB internet search failed (%s).", type(exc).__name__)
@@ -1195,7 +1272,8 @@ def run_smart_movie_search(
 
     lang_key = re.sub(r"[^a-z0-9-]", "", (lang or "all").strip().lower())[:12] or "all"
     cache_key = f"smart_search:{lang_key}:{int(use_llm)}:{int(use_internet)}:{norm_q}"
-    if not bypass_cache and conn is None:
+    cacheable = conn is None and not profile_id
+    if not bypass_cache and cacheable:
         cached = app_cache.get_json(cache_key)
         if isinstance(cached, dict) and "found" in cached:
             cached["cache_hit"] = True
@@ -1306,5 +1384,6 @@ def run_smart_movie_search(
         "external_items": external_items,
         "cache_hit": False,
     }
-    app_cache.set_json(cache_key, payload, ttl_seconds=_SEARCH_CACHE_TTL_SEC)
+    if cacheable:
+        app_cache.set_json(cache_key, payload, ttl_seconds=_SEARCH_CACHE_TTL_SEC)
     return payload

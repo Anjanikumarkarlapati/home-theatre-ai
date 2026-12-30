@@ -2878,7 +2878,7 @@ def _serialize_movie_for_modal(m: dict[str, Any]) -> dict[str, Any]:
         "is_gem": bool(m.get("is_gem")),
         "personas": list(m.get("personas") or []),
         "real_buzz_mentions": int(social.get("real_buzz_mentions") or 0),
-        "buzz_source": str(social.get("buzz_source") or "none"),
+        "buzz_source": str(social.get("buzz_source") or "unavailable"),
         "trailer_url": f"https://www.youtube.com/results?search_query={yt_query}",
         "social": social,
         "fan_consensus": dict(m.get("fan_consensus") or {}),

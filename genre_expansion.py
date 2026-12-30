@@ -47,6 +47,9 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, Callable, Iterable
 
@@ -591,6 +594,11 @@ def collect_signals(items: list[dict[str, Any]], channel: str) -> dict[str, dict
     return signals
 
 
+_AGENT_SIGNALS_CACHE_LOCK = threading.Lock()
+_AGENT_SIGNALS_CACHE: dict[tuple[str, str, int], tuple[float, dict[str, dict[str, Any]], list[str]]] = {}
+_AGENT_SIGNALS_TTL_SEC = 1800.0
+
+
 def fetch_agent_signals(
     genre: str,
     lang: str,
@@ -599,18 +607,43 @@ def fetch_agent_signals(
     timeout: float = 30.0,
     max_queries: int = 4,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    """Best-effort Agent Reach fan signals for one genre+language. Never raises."""
+    """Best-effort concurrent Agent Reach fan signals for one genre+language. Never raises."""
+    use_cache = runner is run_channel
+    cache_key = (genre.lower(), lang.lower(), int(max_queries))
+    if use_cache:
+        with _AGENT_SIGNALS_CACHE_LOCK:
+            hit = _AGENT_SIGNALS_CACHE.get(cache_key)
+            if hit is not None and hit[0] > time.time():
+                cloned = {
+                    k: {**v, "sources": set(v.get("sources") or set())}
+                    for k, v in hit[1].items()
+                }
+                return cloned, list(hit[2])
+
+    specs = build_queries(genre, lang)[:max_queries]
+
+    def _run_spec(spec: dict[str, Any]) -> tuple[dict[str, Any], Any, str | None]:
+        try:
+            res = runner(spec["channel"], spec["action"], spec["query"], timeout=timeout)
+            return spec, res, None
+        except Exception as exc:  # runner contract is never-raise; belt and braces
+            return spec, None, f"{spec['channel']}:{spec['template']}: {exc}"
+
+    if len(specs) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(specs))) as pool:
+            outcomes = list(pool.map(_run_spec, specs))
+    else:
+        outcomes = [_run_spec(s) for s in specs]
+
     merged: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
-    for spec in build_queries(genre, lang)[:max_queries]:
-        try:
-            result = runner(spec["channel"], spec["action"], spec["query"], timeout=timeout)
-        except Exception as exc:  # runner contract is never-raise; belt and braces
-            errors.append(f"{spec['channel']}:{spec['template']}: {exc}")
+    for spec, result, err in outcomes:
+        if err:
+            errors.append(err)
             continue
         if not getattr(result, "ok", False):
             errors.append(
-                f"{spec['channel']}:{spec['template']}: {result.error_code or 'failed'}"
+                f"{spec['channel']}:{spec['template']}: {getattr(result, 'error_code', None) or 'failed'}"
             )
             continue
         for key, sig in collect_signals(result.items or [], spec["channel"]).items():
@@ -629,6 +662,14 @@ def fetch_agent_signals(
                     merged[key]["imdb_votes"] = sig.get("imdb_votes") or ""
                 if sig.get("mentions"):
                     merged[key]["mentions"] = merged[key].get("mentions", 0) + int(sig["mentions"])
+
+    if use_cache:
+        with _AGENT_SIGNALS_CACHE_LOCK:
+            _AGENT_SIGNALS_CACHE[cache_key] = (
+                time.time() + _AGENT_SIGNALS_TTL_SEC,
+                {k: {**v, "sources": set(v.get("sources") or set())} for k, v in merged.items()},
+                list(errors),
+            )
     return merged, errors
 
 

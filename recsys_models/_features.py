@@ -485,6 +485,22 @@ def _deterministic_project(mat: np.ndarray, target_dim: int) -> np.ndarray:
     return l2_normalize_rows(mat @ proj)
 
 
+def _debias_cold_start_embeddings(mat: np.ndarray) -> np.ndarray:
+    """Clip outlier embedding norms before L2 normalization so sparse cold-start items don't distort cosine."""
+    arr = np.asarray(mat, dtype=np.float32)
+    if arr.ndim != 2 or arr.shape[0] == 0:
+        return arr
+    # Center weak mean-shift bias across catalog vectors when enough items exist, then L2 normalize
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    pos_norms = norms[norms > 1e-6]
+    if pos_norms.size >= 8:
+        rms = float(np.sqrt(np.mean(pos_norms * pos_norms)))
+        cap = max(rms * 2.5, 1e-4)
+        scale = np.where(norms > cap, cap / np.maximum(norms, 1e-8), 1.0).astype(np.float32)
+        arr = arr * scale
+    return l2_normalize_rows(arr)
+
+
 def build_catalog_embeddings(
     catalog: list[dict[str, Any]],
     embeddings: dict[int, Any] | np.ndarray | None = None,
@@ -520,10 +536,7 @@ def build_catalog_embeddings(
 
     if isinstance(embeddings, np.ndarray) and embeddings.shape[0] == n:
         mat = _deterministic_project(np.asarray(embeddings, dtype=np.float32), dim)
-        return ids, id_to_idx, mat
-
-    texts = [item_text(m) for m in catalog]
-    fallback_mat = _deterministic_text_embeddings(texts, dim)
+        return ids, id_to_idx, _debias_cold_start_embeddings(mat)
 
     if isinstance(embeddings, Mapping) and embeddings:
         sample_vec = next(iter(embeddings.values()))
@@ -536,21 +549,32 @@ def build_catalog_embeddings(
                 vec = embeddings.get(str(mid))
             if vec is not None:
                 arr = np.asarray(vec, dtype=np.float32)
-                if arr.shape == (src_dim,):
+                if arr.shape == (src_dim,) and np.all(np.isfinite(arr)):
                     ext_rows.append(arr)
                     ext_indices.append(idx)
         if ext_rows:
             proj = _deterministic_project(np.stack(ext_rows, axis=0), dim)
-            mat = fallback_mat.copy()
+            if len(ext_indices) == n:
+                # 100% external embedding coverage: skip expensive TF-IDF fallback completely
+                mat = np.zeros((n, dim), dtype=np.float32)
+                for idx, pv in zip(ext_indices, proj):
+                    mat[idx] = pv
+                return ids, id_to_idx, _debias_cold_start_embeddings(mat)
+            texts = [item_text(m) for m in catalog]
+            mat = _deterministic_text_embeddings(texts, dim).copy()
             for idx, pv in zip(ext_indices, proj):
                 mat[idx] = pv
-            return ids, id_to_idx, l2_normalize_rows(mat)
+            return ids, id_to_idx, _debias_cold_start_embeddings(mat)
 
+    texts = [item_text(m) for m in catalog]
+    fallback_mat = _debias_cold_start_embeddings(_deterministic_text_embeddings(texts, dim))
     result = (ids, id_to_idx, fallback_mat)
     if embeddings is None:
-        _EMB_CACHE[cache_key] = result
-        if len(_EMB_CACHE) > _EMB_CACHE_MAX:
-            _EMB_CACHE.popitem(last=False)
+        with _EMB_CACHE_LOCK:
+            _EMB_CACHE[cache_key] = result
+            _EMB_CACHE.move_to_end(cache_key)
+            while len(_EMB_CACHE) > _EMB_CACHE_MAX:
+                _EMB_CACHE.popitem(last=False)
     return result
 
 

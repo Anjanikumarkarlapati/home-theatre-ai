@@ -156,11 +156,27 @@ function canonicalTitleKey(title: string): string {
     .trim();
 }
 
+function extractSequelNumbers(key: string): string {
+  const matches = key.match(/(?:part|chapter|vol|volume|episode)?(\d+)/g);
+  return matches ? matches.map((m) => m.replace(/^\D+/, "")).join("|") : "";
+}
+
 function keysCompatible(a: string, b: string): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
-  if (a.length >= 5 && b.length >= 5 && (a.includes(b) || b.includes(a))) return true;
-  return false;
+  if (a.length < 5 || b.length < 5) return false;
+  if (!(a.includes(b) || b.includes(a))) return false;
+  // Never conflate original vs sequel or distinct parts (e.g. "pushpa" vs "pushpa2therule",
+  // "kgfchapter1" vs "kgfchapter2", "baahubali" vs "baahubali2")
+  if (extractSequelNumbers(a) !== extractSequelNumbers(b)) return false;
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  if (longer.startsWith(shorter)) {
+    const rem = longer.slice(shorter.length);
+    if (rem === "ii" || rem === "iii" || rem === "iv" || /^(?:part|chapter|vol)\d*/.test(rem)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -548,12 +564,23 @@ export function runAgenticSocialPredictor(
   let decision: AgenticDecisionTier = "pending";
   let recommendedNextAction: AgenticNextAction = "trigger_audio_listen";
 
+  const hasCleanVisualOrAudioOverride =
+    input.evidenceType === "literal_title_ocr" ||
+    Boolean(
+      top &&
+        (top.supportingModalities.includes("audio_listen") ||
+          (top.supportingModalities.includes("vision_primary") &&
+            top.supportingModalities.includes("vision_verifier")))
+    );
+
   const strongSingleton =
     Boolean(top) &&
     conformalSet.length === 1 &&
     !conflictDetected &&
     !reflexionFlags.includes("single_actor_trap_guard") &&
     !reflexionFlags.includes("dual_vision_disagreement") &&
+    !reflexionFlags.includes("pre_2000_catalog_guard") &&
+    !(reflexionFlags.includes("spam_or_promotional_caption") && !hasCleanVisualOrAudioOverride) &&
     (top!.calibratedScore >= 0.72 ||
       (top!.supportingModalities.length >= 2 && top!.calibratedScore >= 0.62));
 

@@ -75,11 +75,47 @@ spec:
                   name: cineq-ms-secrets
                   key: GEMINI_API_KEY
                   optional: true
+            - name: GEMINI_API_KEY_1
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: GEMINI_API_KEY_1
+                  optional: true
+            - name: GEMINI_API_KEY_2
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: GEMINI_API_KEY_2
+                  optional: true
+            - name: NVIDIA_NIM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: NVIDIA_NIM_API_KEY
+                  optional: true
             - name: TMDB_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: cineq-ms-secrets
                   key: TMDB_API_KEY
+                  optional: true
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: REDIS_URL
+                  optional: true
+            - name: UPSTASH_REDIS_REST_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: UPSTASH_REDIS_REST_URL
+                  optional: true
+            - name: UPSTASH_REDIS_REST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-ms-secrets
+                  key: UPSTASH_REDIS_REST_TOKEN
                   optional: true
             - name: TMPDIR
               value: /tmp
@@ -121,6 +157,10 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 4
             failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           volumeMounts:
             - name: tmp
               mountPath: /tmp

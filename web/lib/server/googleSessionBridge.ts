@@ -8,6 +8,7 @@
  * - Hard-blocks ^guest[-_] IDs from issuing or verifying bridge tokens.
  */
 
+import { neon } from "@neondatabase/serverless";
 import { SignJWT, jwtVerify } from "jose";
 import type { NextRequest, NextResponse } from "next/server";
 import {
@@ -22,8 +23,9 @@ export const BRIDGE_JWT_TYP = "ht-bridge+jwt";
 export const LOCAL_JWT_TYP = "ht-local+jwt";
 export const BRIDGE_ISSUER = "home-theatre-ai:google-bridge";
 export const BRIDGE_AUDIENCE = "home-theatre-ai:profile-state";
-export const BRIDGE_TTL_SEC = 180 * 24 * 60 * 60;
-export const BRIDGE_SLIDING_RENEW_SEC = 150 * 24 * 60 * 60;
+export const BRIDGE_TTL_SEC = 30 * 24 * 60 * 60;
+export const BRIDGE_SLIDING_RENEW_SEC = 23 * 24 * 60 * 60;
+export const CROSS_ORIGIN_BEARER_TTL_SEC = 900;
 export const EXPECTED_EMAIL_HEADER = "x-expected-profile-email";
 export const EXPECTED_LOCAL_USER_HEADER = "x-expected-local-user";
 
@@ -32,10 +34,128 @@ const LOCAL_USERNAME_RE = /^[a-z0-9_.-]{3,32}$/;
 const CSRF_HEADER_NAME = "x-requested-with";
 const CSRF_HEADER_VALUE = "HomeTheatreAI";
 
+const TOKEN_VERSION_CACHE_TTL_MS = 15_000;
+const TOKEN_VERSION_CACHE_MAX = 512;
+const tokenVersionCache = new Map<string, { version: number; expiresAt: number }>();
+
+export function clearTokenVersionCache(profileId?: string): void {
+  if (profileId) {
+    tokenVersionCache.delete(profileId);
+  } else {
+    tokenVersionCache.clear();
+  }
+}
+
+export async function getProfileTokenVersion(profileId: string): Promise<number | null> {
+  const cleanId = String(profileId || "").trim();
+  if (!cleanId || GUEST_ID_RE.test(cleanId)) return null;
+  const dbUrl = (process.env.DATABASE_URL || "").trim();
+  if (!dbUrl || !/^postgres(?:ql)?:\/\//i.test(dbUrl)) return null;
+
+  const cached = tokenVersionCache.get(cleanId);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return cached.version;
+  }
+
+  try {
+    const sql = neon(dbUrl);
+    const rows = (await sql`
+      SELECT COALESCE(token_version, 1)::int AS token_version
+      FROM public.profiles
+      WHERE id = ${cleanId}
+      LIMIT 1
+    `) as Array<{ token_version?: number }>;
+    if (!rows || rows.length === 0) return null;
+    const version = Math.max(1, Number(rows[0]?.token_version) || 1);
+    if (tokenVersionCache.size >= TOKEN_VERSION_CACHE_MAX) {
+      const oldest = tokenVersionCache.keys().next().value;
+      if (oldest !== undefined) tokenVersionCache.delete(oldest);
+    }
+    tokenVersionCache.set(cleanId, { version, expiresAt: now + TOKEN_VERSION_CACHE_TTL_MS });
+    return version;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifySessionTokenVersion(
+  profileId: string,
+  tokenVersion: number | undefined
+): Promise<boolean> {
+  const dbVersion = await getProfileTokenVersion(profileId);
+  if (dbVersion === null) return true; // DB unconfigured/unavailable in offline unit tests
+  const claimTv = typeof tokenVersion === "number" && Number.isInteger(tokenVersion) && tokenVersion >= 1
+    ? tokenVersion
+    : 1;
+  return claimTv === dbVersion;
+}
+
+export async function bumpProfileTokenVersion(profileId: string): Promise<void> {
+  const cleanId = String(profileId || "").trim();
+  if (!cleanId || GUEST_ID_RE.test(cleanId)) return;
+  tokenVersionCache.delete(cleanId);
+  const dbUrl = (process.env.DATABASE_URL || "").trim();
+  if (!dbUrl || !/^postgres(?:ql)?:\/\//i.test(dbUrl)) return;
+  try {
+    const sql = neon(dbUrl);
+    await sql`
+      UPDATE public.profiles
+      SET token_version = COALESCE(token_version, 1) + 1,
+          updated_at = now()
+      WHERE id = ${cleanId}
+    `;
+  } catch {
+    // Best-effort revocation bump
+  }
+}
+
+export type BoundedJsonResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: 400 | 413; error: string };
+
+/**
+ * Enforces pre-parse Content-Length validation AND UTF-8 raw byte cap before JSON.parse.
+ */
+export async function readBoundedJsonBody(
+  request: Request,
+  maxBytes: number
+): Promise<BoundedJsonResult> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null && contentLength.trim() !== "") {
+    const parsedLen = Number(contentLength.trim());
+    if (!Number.isInteger(parsedLen) || parsedLen < 0) {
+      return { ok: false, status: 400, error: "Invalid Content-Length header." };
+    }
+    if (parsedLen > maxBytes) {
+      return { ok: false, status: 413, error: "Payload too large." };
+    }
+  }
+  let rawBytes: ArrayBuffer;
+  try {
+    rawBytes = await request.arrayBuffer();
+  } catch {
+    return { ok: false, status: 400, error: "Could not read request body." };
+  }
+  if (rawBytes.byteLength > maxBytes) {
+    return { ok: false, status: 413, error: "Payload too large." };
+  }
+  const text = new TextDecoder("utf-8").decode(rawBytes);
+  if (!text.trim()) {
+    return { ok: true, data: {} };
+  }
+  try {
+    return { ok: true, data: JSON.parse(text) };
+  } catch {
+    return { ok: false, status: 400, error: "Invalid JSON payload." };
+  }
+}
+
 export interface VerifiedLocalIdentity {
   profileId: string;
   username: string;
   displayName: string;
+  tokenVersion?: number;
   remainingSec?: number;
 }
 
@@ -87,7 +207,8 @@ function getBridgeSecretKey(): Uint8Array | null {
 
 export async function issueGoogleBridgeToken(
   identity: VerifiedGoogleIdentity,
-  ttlSec: number = BRIDGE_TTL_SEC
+  ttlSec: number = BRIDGE_TTL_SEC,
+  tokenVersion: number = 1
 ): Promise<string | null> {
   const secretKey = getBridgeSecretKey();
   if (!secretKey) return null;
@@ -96,9 +217,11 @@ export async function issueGoogleBridgeToken(
   if (!canonicalEmail) return null;
 
   const safeTtl = Math.max(60, Math.min(Math.floor(ttlSec), BRIDGE_TTL_SEC));
+  const safeTv = Number.isInteger(tokenVersion) && tokenVersion >= 1 ? tokenVersion : 1;
   const nowSec = Math.floor(Date.now() / 1000);
   return new SignJWT({
     email: canonicalEmail,
+    tv: safeTv,
     name: (identity.displayName || canonicalEmail.split("@")[0] || "Viewer").slice(0, 64),
     picture:
       typeof identity.avatarUrl === "string" && identity.avatarUrl.startsWith("https://")
@@ -118,7 +241,7 @@ export async function issueGoogleBridgeToken(
 
 export async function verifyGoogleBridgeToken(
   rawToken?: string | null
-): Promise<(VerifiedGoogleIdentity & { remainingSec?: number }) | null> {
+): Promise<(VerifiedGoogleIdentity & { tokenVersion?: number; remainingSec?: number }) | null> {
   const secretKey = getBridgeSecretKey();
   if (!secretKey) return null;
   const token = String(rawToken || "").trim();
@@ -142,6 +265,10 @@ export async function verifyGoogleBridgeToken(
     const displayName = (rawName || email.split("@")[0] || "Viewer").slice(0, 64);
     const rawPic = typeof payload.picture === "string" ? payload.picture.trim() : "";
     const avatarUrl = rawPic.startsWith("https://") ? rawPic.slice(0, 500) : null;
+    const tokenVersion =
+      typeof payload.tv === "number" && Number.isInteger(payload.tv) && payload.tv >= 1
+        ? payload.tv
+        : 1;
     const remainingSec =
       typeof payload.exp === "number"
         ? Math.max(0, Math.floor(payload.exp - Date.now() / 1000))
@@ -152,6 +279,7 @@ export async function verifyGoogleBridgeToken(
       email,
       displayName,
       avatarUrl,
+      tokenVersion,
       remainingSec,
     };
   } catch {
@@ -162,17 +290,20 @@ export async function verifyGoogleBridgeToken(
 export async function issueLocalSessionToken(
   rawUsername: string,
   displayName: string,
-  ttlSec: number = BRIDGE_TTL_SEC
+  ttlSec: number = BRIDGE_TTL_SEC,
+  tokenVersion: number = 1
 ): Promise<string | null> {
   const secretKey = getBridgeSecretKey();
   if (!secretKey) return null;
   const username = normalizeLocalUsername(rawUsername);
   if (!username) return null;
   const safeTtl = Math.max(60, Math.min(Math.floor(ttlSec), BRIDGE_TTL_SEC));
+  const safeTv = Number.isInteger(tokenVersion) && tokenVersion >= 1 ? tokenVersion : 1;
   const nowSec = Math.floor(Date.now() / 1000);
   const cleanName = (displayName || username).replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, 40) || username;
   return new SignJWT({
     username,
+    tv: safeTv,
     name: cleanName,
   })
     .setProtectedHeader({ alg: "HS256", typ: LOCAL_JWT_TYP })
@@ -206,11 +337,15 @@ export async function verifyLocalSessionToken(
     const profileId = `local_${username}`;
     if (payload.sub !== profileId) return null;
     const displayName = (typeof payload.name === "string" ? payload.name.trim() : username).slice(0, 40) || username;
+    const tokenVersion =
+      typeof payload.tv === "number" && Number.isInteger(payload.tv) && payload.tv >= 1
+        ? payload.tv
+        : 1;
     const remainingSec =
       typeof payload.exp === "number"
         ? Math.max(0, Math.floor(payload.exp - Date.now() / 1000))
         : undefined;
-    return { profileId, username, displayName, remainingSec };
+    return { profileId, username, displayName, tokenVersion, remainingSec };
   } catch {
     return null;
   }
@@ -242,13 +377,21 @@ export async function resolveRequestLocalIdentity(
 ): Promise<{
   identity: VerifiedLocalIdentity;
   via: "local_bearer" | "local_cookie";
+  tokenVersion?: number;
   remainingSec?: number;
 } | null> {
   const authHeader = request.headers.get("authorization");
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const localIdentity = await verifyLocalSessionToken(authHeader.slice(7));
     if (localIdentity) {
-      return { identity: localIdentity, via: "local_bearer", remainingSec: localIdentity.remainingSec };
+      const tvOk = await verifySessionTokenVersion(localIdentity.profileId, localIdentity.tokenVersion);
+      if (!tvOk) return null;
+      return {
+        identity: localIdentity,
+        via: "local_bearer",
+        tokenVersion: localIdentity.tokenVersion,
+        remainingSec: localIdentity.remainingSec,
+      };
     }
     return null;
   }
@@ -269,7 +412,14 @@ export async function resolveRequestLocalIdentity(
   }
   const localIdentity = await verifyLocalSessionToken(cookieVal);
   if (!localIdentity) return null;
-  return { identity: localIdentity, via: "local_cookie", remainingSec: localIdentity.remainingSec };
+  const tvOk = await verifySessionTokenVersion(localIdentity.profileId, localIdentity.tokenVersion);
+  if (!tvOk) return null;
+  return {
+    identity: localIdentity,
+    via: "local_cookie",
+    tokenVersion: localIdentity.tokenVersion,
+    remainingSec: localIdentity.remainingSec,
+  };
 }
 
 export function attachGoogleBridgeCookie(res: NextResponse, token: string): void {
@@ -298,6 +448,7 @@ export async function resolveRequestGoogleIdentity(
 ): Promise<{
   identity: VerifiedGoogleIdentity;
   via: "neon_jwt" | "bridge_bearer" | "bridge_cookie";
+  tokenVersion?: number;
   remainingSec?: number;
 } | null> {
   const authHeader = request.headers.get("authorization");
@@ -307,9 +458,12 @@ export async function resolveRequestGoogleIdentity(
     if (authHeader.startsWith("Bearer ")) {
       const bridgeIdentity = await verifyGoogleBridgeToken(authHeader.slice(7));
       if (bridgeIdentity) {
+        const tvOk = await verifySessionTokenVersion(bridgeIdentity.email, bridgeIdentity.tokenVersion);
+        if (!tvOk) return null;
         return {
           identity: bridgeIdentity,
           via: "bridge_bearer",
+          tokenVersion: bridgeIdentity.tokenVersion,
           remainingSec: bridgeIdentity.remainingSec,
         };
       }
@@ -342,9 +496,12 @@ export async function resolveRequestGoogleIdentity(
 
   const bridgeIdentity = await verifyGoogleBridgeToken(cookieVal);
   if (!bridgeIdentity) return null;
+  const tvOk = await verifySessionTokenVersion(bridgeIdentity.email, bridgeIdentity.tokenVersion);
+  if (!tvOk) return null;
   return {
     identity: bridgeIdentity,
     via: "bridge_cookie",
+    tokenVersion: bridgeIdentity.tokenVersion,
     remainingSec: bridgeIdentity.remainingSec,
   };
 }

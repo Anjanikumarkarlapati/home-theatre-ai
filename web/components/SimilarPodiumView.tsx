@@ -12,7 +12,7 @@ import {
   type SimilarPersonaHint,
 } from "@/lib/similarMovies";
 import { getWebApiUrl, isCrossOriginWebApi } from "@/lib/apiClient";
-import { isDubbedIntoTelugu } from "@/lib/artworkSegregation";
+import { isDubbedIntoTelugu, selectTmdbImageWidth } from "@/lib/artworkSegregation";
 import { resolveMovieFranchise } from "@/lib/franchiseGraph";
 import { pickPrimaryOttAction } from "@/lib/ottPlatforms";
 import { tasteDailyKey, tasteHomeScore } from "@/lib/tasteEngine";
@@ -94,6 +94,8 @@ interface SimilarPodiumViewProps {
   tasteModel?: TasteModel | null;
   persona?: SimilarPersonaHint | null;
   activeLang?: "all" | "te" | "hi" | "en";
+  isTv?: boolean;
+  isCompactViewport?: boolean;
   onSelectAnchor: (movie: Movie) => void;
   onOpenMovie: (movie: Movie) => void;
   onToggleWatchlist: (movie: Movie) => void;
@@ -149,6 +151,8 @@ export function SimilarPodiumView({
   tasteModel,
   persona,
   activeLang = "all",
+  isTv = false,
+  isCompactViewport = false,
   onSelectAnchor,
   onOpenMovie,
   onToggleWatchlist,
@@ -157,6 +161,9 @@ export function SimilarPodiumView({
   const [languageScope, setLanguageScope] = useState<SimilarLanguageScope>("all");
   const [availabilityScope, setAvailabilityScope] = useState<AvailabilityScope>("all");
   const [sortMode, setSortMode] = useState<SimilarSortMode>("best_match");
+  const pageBatchSize = isTv ? 12 : 24;
+  const [visibleCount, setVisibleCount] = useState<number>(pageBatchSize);
+  const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const [globalPickerResults, setGlobalPickerResults] = useState<Movie[]>([]);
@@ -177,6 +184,7 @@ export function SimilarPodiumView({
   const heroCardRef = useRef<HTMLDivElement>(null);
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const floatingInputRef = useRef<HTMLInputElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (pickerOpen) {
@@ -457,9 +465,32 @@ export function SimilarPodiumView({
   }, [anchorMovie, globalAnchorMeta]);
 
   const anchorFranchise = useMemo(() => {
-    if (!anchorMovie) return null;
-    return resolveMovieFranchise(anchorMovie, catalog);
-  }, [anchorMovie, catalog]);
+    if (!enrichedAnchor) return null;
+    return resolveMovieFranchise(enrichedAnchor, catalog);
+  }, [enrichedAnchor, catalog]);
+
+  const franchiseSiblings = useMemo(() => {
+    if (!enrichedAnchor) return [];
+    const negativeIds = tasteModel?.negativeIds || new Set<number>();
+    const out: Movie[] = [];
+    const seen = new Set<number>([enrichedAnchor.id]);
+    for (const m of anchorFranchise?.movies || []) {
+      if (seen.has(m.id) || negativeIds.has(m.id)) continue;
+      seen.add(m.id);
+      out.push(m);
+    }
+    for (const gm of globalMatches) {
+      if (
+        gm.matchBreakdown?.sameFranchise &&
+        !seen.has(gm.movie.id) &&
+        !negativeIds.has(gm.movie.id)
+      ) {
+        seen.add(gm.movie.id);
+        out.push(gm.movie);
+      }
+    }
+    return out.sort((a, b) => (Number(a.year) || 9999) - (Number(b.year) || 9999));
+  }, [enrichedAnchor, anchorFranchise, globalMatches, tasteModel]);
 
   const effectiveFranchiseName =
     anchorFranchise?.franchiseLabel ||
@@ -488,23 +519,29 @@ export function SimilarPodiumView({
     }
   }, [anchorMovie?.id, effectiveFranchiseName, matchMode]);
 
-  // Local catalog matches (instant, single-digit ms, personalized with tasteModel + active persona!)
+  // Local catalog matches (uses enrichedAnchor so live TMDB credits/genres/keywords improve local ranking too!)
   const localMatches = useMemo(() => {
-    if (!anchorMovie) return [];
-    const effectiveExcluded = new Set<number>(excludedIds ? Array.from(excludedIds) : []);
-    return rankSimilarMovies(anchorMovie, catalog, matchMode, effectiveExcluded, 28, {
+    if (!enrichedAnchor) return [];
+    const effectiveExcluded =
+      matchMode === "franchise"
+        ? new Set<number>(tasteModel?.negativeIds ? Array.from(tasteModel.negativeIds) : [])
+        : new Set<number>(excludedIds ? Array.from(excludedIds) : []);
+    return rankSimilarMovies(enrichedAnchor, catalog, matchMode, effectiveExcluded, 28, {
       languageScope,
       activeLang,
       tasteModel,
       persona,
       includeWatchedInFranchise: true,
     });
-  }, [anchorMovie, catalog, matchMode, excludedIds, languageScope, activeLang, tasteModel, persona]);
+  }, [enrichedAnchor, catalog, matchMode, excludedIds, languageScope, activeLang, tasteModel, persona]);
 
   // Blend local + global TMDB matches seamlessly, deduplicating by movie ID and preserving non-India-OTT titles!
   const allBlendedMatches = useMemo(() => {
-    if (!anchorMovie) return [];
-    const excluded = excludedIds || new Set<number>();
+    if (!enrichedAnchor) return [];
+    const excluded =
+      matchMode === "franchise"
+        ? new Set<number>()
+        : excludedIds || new Set<number>();
     const negativeIds = tasteModel?.negativeIds || new Set<number>();
     const byId = new Map<number, SimilarMovieMatch>();
 
@@ -516,7 +553,7 @@ export function SimilarPodiumView({
 
     for (const lm of localMatches) {
       if (
-        lm.movie.id === anchorMovie.id ||
+        lm.movie.id === enrichedAnchor.id ||
         excluded.has(lm.movie.id) ||
         negativeIds.has(lm.movie.id) ||
         !isEligibleYearAndRelease(lm.movie)
@@ -528,16 +565,16 @@ export function SimilarPodiumView({
 
     for (const gm of globalMatches) {
       if (
-        gm.movie.id === anchorMovie.id ||
+        gm.movie.id === enrichedAnchor.id ||
         excluded.has(gm.movie.id) ||
         negativeIds.has(gm.movie.id) ||
         !isEligibleYearAndRelease(gm.movie)
       ) {
         continue;
       }
-      if (languageScope === "same" && anchorMovie.lang_code) {
+      if (languageScope === "same" && enrichedAnchor.lang_code) {
         const gLang = (gm.movie.original_language || gm.movie.lang_code || "").toLowerCase();
-        const aLang = (anchorMovie.original_language || anchorMovie.lang_code || "").toLowerCase();
+        const aLang = (enrichedAnchor.original_language || enrichedAnchor.lang_code || "").toLowerCase();
         if (gLang && aLang && gLang !== aLang && !gm.reason.toLowerCase().includes("franchise")) {
           continue;
         }
@@ -615,7 +652,7 @@ export function SimilarPodiumView({
     }
 
     return list;
-  }, [anchorMovie, localMatches, globalMatches, excludedIds, tasteModel, languageScope, matchMode]);
+  }, [enrichedAnchor, localMatches, globalMatches, excludedIds, tasteModel, languageScope, matchMode]);
 
   const indiaCount = useMemo(
     () => allBlendedMatches.filter((m) => m.indiaAvailable ?? (m.movie.platforms || []).length > 0).length,
@@ -674,7 +711,41 @@ export function SimilarPodiumView({
     return scoped;
   }, [allBlendedMatches, availabilityScope, sortMode, tasteModel]);
 
-  const backdropSrc = enrichedAnchor?.backdrop_url || enrichedAnchor?.poster_url || "";
+  useEffect(() => {
+    setVisibleCount(pageBatchSize);
+  }, [anchorMovie?.id, matchMode, languageScope, availabilityScope, sortMode, pageBatchSize]);
+
+  useEffect(() => {
+    if (visibleCount >= matches.length) return;
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(matches.length, prev + pageBatchSize));
+        }
+      },
+      { rootMargin: "260px 0px" }
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, [visibleCount, matches.length, pageBatchSize]);
+
+  const visibleMatches = useMemo(() => matches.slice(0, visibleCount), [matches, visibleCount]);
+  const remainingMatches = Math.max(0, matches.length - visibleMatches.length);
+
+  const backdropSrc =
+    selectTmdbImageWidth(
+      enrichedAnchor?.backdrop_url || enrichedAnchor?.poster_url,
+      "hero_backdrop",
+      isCompactViewport
+    ) || "";
+  const anchorPosterSrc =
+    selectTmdbImageWidth(
+      enrichedAnchor?.poster_url,
+      "theatrical_poster",
+      isCompactViewport
+    ) || "";
   const anchorScore = enrichedAnchor ? formatMovieScore(enrichedAnchor) : null;
   const anchorVotes = enrichedAnchor ? formatVotes(enrichedAnchor.vote_count) : null;
   const anchorRuntime = enrichedAnchor ? formatRuntime(enrichedAnchor.runtime) : null;
@@ -699,6 +770,10 @@ export function SimilarPodiumView({
             <img
               src={backdropSrc}
               alt=""
+              width={1280}
+              height={720}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="ht-tv-no-blur h-full w-full object-cover opacity-30 blur-[2px] scale-105"
             />
@@ -744,8 +819,8 @@ export function SimilarPodiumView({
 
           {/* Quick Anchor Switcher Strip (User's Top-Rated & Favorites) */}
           {quickAnchors.length > 1 && (
-            <div className="mt-3.5 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-              <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8C8C8C]">
+            <div data-rail-id="similar-quick-anchors" className="mt-3.5 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+              <span className="shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-[#9CA3AF]">
                 Quick Anchor:
               </span>
               {quickAnchors.slice(0, 7).map((qa) => {
@@ -755,8 +830,9 @@ export function SimilarPodiumView({
                   <button
                     key={qa.id}
                     type="button"
+                    data-rail-item="true"
                     onClick={() => onSelectAnchor(qa)}
-                    className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] shrink-0 rounded-lg border px-3 text-xs font-semibold transition-colors ${
                       isSelected
                         ? "border-[#E50914] bg-[#E50914]/20 text-white"
                         : "border-white/[0.1] bg-white/[0.05] text-[#CCCCCC] hover:border-white/30 hover:text-white"
@@ -810,18 +886,23 @@ export function SimilarPodiumView({
                     >
                       {m.poster_url ? (
                         <img
-                          src={m.poster_url}
+                          src={selectTmdbImageWidth(m.poster_url, "theatrical_poster", true) || m.poster_url}
                           alt=""
+                          width={32}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
                           className="h-12 w-8 shrink-0 rounded object-cover"
                         />
                       ) : (
-                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded bg-white/[0.08] text-[10px] font-bold text-[#8C8C8C]">
+                        <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded bg-white/[0.08] text-xs font-bold text-[#9CA3AF]">
                           {m.year || "Film"}
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-bold text-white">{m.title}</p>
-                        <p className="truncate text-[11px] text-[#A3A3A3]">
+                        <p className="truncate text-xs text-[#B3B3B3]">
                           {m.year || "—"} · {formatLangLabel(m.lang_code)}
                           {mScore ? ` · ★ ${mScore}` : ""}
                           {plats ? ` · ${plats}` : " · Global"}
@@ -834,18 +915,24 @@ export function SimilarPodiumView({
             </div>
           )}
 
-          {/* Selected Anchor Spotlight — Comprehensive Movie Data */}
-          {enrichedAnchor && (
-            <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-start">
-              {enrichedAnchor.poster_url ? (
+          {/* Selected Anchor Spotlight — Comprehensive Movie Data (reserved min-height prevents CLS) */}
+          {enrichedAnchor ? (
+            <div className="mt-5 flex min-h-[196px] flex-col gap-5 sm:flex-row sm:items-start">
+              {anchorPosterSrc && !failedImages[enrichedAnchor.id] ? (
                 <img
-                  src={enrichedAnchor.poster_url}
+                  src={anchorPosterSrc}
                   alt={enrichedAnchor.title}
+                  width={144}
+                  height={224}
+                  loading="eager"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedImages((prev) => ({ ...prev, [enrichedAnchor.id]: true }))}
                   className="h-48 w-32 shrink-0 rounded-xl border border-white/[0.12] object-cover shadow-2xl sm:h-56 sm:w-36"
                 />
               ) : (
-                <div className="flex h-48 w-32 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-[#1E1E1E] text-sm font-bold text-[#8C8C8C] sm:h-56 sm:w-36">
-                  {enrichedAnchor.year}
+                <div className="flex h-48 w-32 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-[#1E1E1E] text-sm font-bold text-[#9CA3AF] sm:h-56 sm:w-36">
+                  {enrichedAnchor.year || "Film"}
                 </div>
               )}
 
@@ -984,9 +1071,88 @@ export function SimilarPodiumView({
                 </div>
               </div>
             </div>
+          ) : (
+            <div className="mt-5 rounded-xl border border-dashed border-white/15 bg-[#101010] p-6 text-center">
+              <p className="text-sm font-semibold text-white">Pick a movie to explore similar titles</p>
+              <p className="mt-1 text-xs text-[#B3B3B3]">
+                Search any Telugu, Hindi, English, or global film to unlock 6-dimension similarity matching.
+              </p>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-bold text-white hover:bg-[#F40612]"
+              >
+                Choose Anchor Movie
+              </button>
+            </div>
           )}
         </div>
       </div>
+
+      {/* Dedicated Franchise / Universe Strip (separated from Similar Discovery grid, preserves watched sequels) */}
+      {effectiveFranchiseName && franchiseSiblings.length > 0 && matchMode !== "franchise" && (
+        <div
+          id="ht-similar-franchise-strip"
+          data-rail-id="similar-franchise-strip"
+          className="rounded-2xl border border-[#F5C518]/30 bg-[#121216] p-4 sm:p-5"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#F5C518]">
+                Franchise &amp; Universe
+              </p>
+              <h2 className="mt-0.5 text-base font-bold text-white sm:text-lg">
+                {effectiveFranchiseName} ({franchiseSiblings.length + 1} films)
+              </h2>
+            </div>
+            <button
+              type="button"
+              data-rail-item="true"
+              onClick={() => setMatchMode("franchise")}
+              className="min-h-[44px] rounded-xl border border-[#F5C518]/45 bg-[#F5C518]/12 px-4 text-xs font-bold text-[#F5C518] hover:bg-[#F5C518]/22"
+            >
+              View Franchise Only
+            </button>
+          </div>
+          <div className="ht-rail-scroll flex gap-3 overflow-x-auto pb-1">
+            {franchiseSiblings.map((sib) => {
+              const sibPoster = selectTmdbImageWidth(sib.poster_url, "theatrical_poster", true);
+              return (
+                <button
+                  key={`fran-${sib.id}`}
+                  type="button"
+                  data-rail-item="true"
+                  onClick={() => onOpenMovie(sib)}
+                  className="flex min-h-[72px] w-[240px] shrink-0 items-center gap-3 rounded-xl border border-white/[0.1] bg-[#18181F] p-2.5 text-left transition-colors hover:border-[#F5C518]/60 hover:bg-[#22222B]"
+                >
+                  {sibPoster ? (
+                    <img
+                      src={sibPoster}
+                      alt={sib.title}
+                      width={40}
+                      height={60}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="h-[60px] w-10 shrink-0 rounded-md object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-[60px] w-10 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs font-bold text-[#9CA3AF]">
+                      {sib.year || "—"}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-white">{sib.title}</p>
+                    <p className="ht-tabular mt-0.5 truncate text-xs text-[#B3B3B3]">
+                      {sib.year || "—"} · {formatLangLabel(sib.original_language || sib.lang_code)}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Dimension + Availability + Language + Sort Controls */}
       <div className="space-y-3">
@@ -1063,8 +1229,13 @@ export function SimilarPodiumView({
           {/* Language Scope + Sort Selector + Live Global Status */}
           <div className="flex flex-wrap items-center gap-2.5">
             {globalLoading && (
-              <span className="text-xs text-[#A3A3A3]">
-                Loading global matches…
+              <span
+                role="status"
+                aria-busy="true"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#181818] px-3 py-1.5 text-xs text-[#D4D4D8]"
+              >
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-[#F5C518]/30 border-t-[#F5C518]" aria-hidden="true" />
+                <span>Expanding worldwide matches…</span>
               </span>
             )}
             {!globalLoading && globalError && (
@@ -1105,34 +1276,90 @@ export function SimilarPodiumView({
               </button>
             </div>
 
-            <label className="inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-1.5 text-xs text-[#A3A3A3]">
-              <span className="font-semibold">Sort</span>
-              <select
+            {isTv ? (
+              <div
+                data-rail-id="similar-tv-sort"
+                role="radiogroup"
                 aria-label="Sort similar movies"
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SimilarSortMode)}
-                className="bg-transparent text-xs font-bold text-white focus:outline-none"
+                className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-[#F5C518]/30 bg-[#0E0E14] p-1"
               >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.key} value={opt.key} className="bg-[#141414] text-white">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                {SORT_OPTIONS.map((opt) => {
+                  const active = sortMode === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-rail-item="true"
+                      onClick={() => setSortMode(opt.key)}
+                      className={`min-h-[48px] rounded-lg px-4 text-sm font-bold transition-colors ${
+                        active
+                          ? "bg-[#F5C518] text-[#08080C]"
+                          : "bg-transparent text-[#D4D4DC] hover:bg-white/[0.1] hover:text-white"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <label className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-1.5 text-xs text-[#A3A3A3]">
+                <span className="font-semibold">Sort</span>
+                <select
+                  aria-label="Sort similar movies"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SimilarSortMode)}
+                  className="bg-transparent text-xs font-bold text-white focus:outline-none"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.key} value={opt.key} className="bg-[#141414] text-white">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Ranked Recommendations Grid with Complete Rich Movie Data */}
-      {matches.length === 0 ? (
+      {/* Ranked Recommendations Grid with Complete Rich Movie Data + Skeleton While Loading */}
+      {matches.length === 0 && globalLoading ? (
+        <div
+          id="ht-similar-skeleton-grid"
+          role="status"
+          aria-busy="true"
+          aria-label="Loading similar movie matches"
+          className={
+            isTv
+              ? "grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
+              : "grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+          }
+        >
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div
+              key={i}
+              className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#161616]"
+            >
+              <div className="aspect-[16/10] w-full bg-gradient-to-r from-[#1D1D1D] via-[#262626] to-[#1D1D1D]" />
+              <div className="space-y-2.5 p-3.5">
+                <div className="h-4 w-3/4 rounded bg-[#262626]" />
+                <div className="h-3 w-1/2 rounded bg-[#1E1E1E]" />
+                <div className="h-10 w-full rounded-lg bg-[#1E1E1E]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : matches.length === 0 ? (
         <div className="rounded-2xl border border-white/[0.08] bg-[#141414] p-8 text-center">
           <p className="text-sm font-semibold text-white">
             {availabilityScope === "global_only" && !globalEnabled
               ? "Global TMDB expansion is offline in this environment."
               : "No movies match this exact filter combination."}
           </p>
-          <p className="mt-1 text-xs text-[#8C8C8C]">
+          <p className="mt-1 text-xs text-[#9CA3AF]">
             Switch to &ldquo;All Worldwide&rdquo; or reset sort/filters to see full predictions.
           </p>
           <button
@@ -1149,11 +1376,16 @@ export function SimilarPodiumView({
           </button>
         </div>
       ) : (
-        <div
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
-          data-rail-id="similar-matches-grid"
-        >
-          {matches.map((match, idx) => {
+        <div className="space-y-6">
+          <div
+            className={
+              isTv
+                ? "grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
+                : "grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+            }
+            data-rail-id="similar-matches-grid"
+          >
+            {visibleMatches.map((match, idx) => {
             const { movie, reason, matchPct, indiaAvailable, matchBreakdown } = match;
             const inIndia = indiaAvailable ?? (movie.platforms || []).length > 0;
             const platformLabel = getPlatformSummary(movie);
@@ -1202,15 +1434,26 @@ export function SimilarPodiumView({
                   onClick={() => onOpenMovie(movie)}
                   className="relative aspect-[16/10] w-full overflow-hidden bg-[#1E1E1E] text-left focus-visible:outline-2 focus-visible:outline-[#E50914]"
                 >
-                  {movie.backdrop_url || movie.poster_url ? (
+                  {selectTmdbImageWidth(movie.backdrop_url || movie.poster_url, "still_frame", isCompactViewport) && !failedImages[movie.id] ? (
                     <img
-                      src={movie.backdrop_url || movie.poster_url}
+                      src={
+                        selectTmdbImageWidth(
+                          movie.backdrop_url || movie.poster_url,
+                          "still_frame",
+                          isCompactViewport
+                        ) || ""
+                      }
                       alt={movie.title}
+                      width={480}
+                      height={300}
                       loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={() => setFailedImages((prev) => ({ ...prev, [movie.id]: true }))}
                       className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs font-bold text-[#8C8C8C]">
+                    <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs font-bold text-[#9CA3AF]">
                       {movie.title}
                     </div>
                   )}
@@ -1218,7 +1461,7 @@ export function SimilarPodiumView({
 
                   {/* Top-Left Calibrated Match % */}
                   {matchPct ? (
-                    <span className="absolute left-2.5 top-2.5 rounded-md bg-black/80 px-2 py-0.5 text-[11px] font-bold text-[#46D369] backdrop-blur-sm ht-tabular">
+                    <span className="absolute left-2.5 top-2.5 rounded-md bg-black/85 px-2 py-0.5 text-xs font-bold text-[#46D369] backdrop-blur-sm ht-tabular">
                       {matchPct}% Match
                     </span>
                   ) : null}
@@ -1226,12 +1469,12 @@ export function SimilarPodiumView({
                   {/* Top-Right Rating / Dub indicator */}
                   <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
                     {isDub && (
-                      <span className="rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-bold text-[#60A5FA] backdrop-blur-sm">
+                      <span className="rounded-md bg-black/85 px-2 py-0.5 text-xs font-bold text-[#60A5FA] backdrop-blur-sm">
                         Telugu Dub
                       </span>
                     )}
                     {scoreFormatted && (
-                      <span className="rounded-md bg-black/80 px-2 py-0.5 text-[11px] font-bold text-[#F5C518] backdrop-blur-sm ht-tabular">
+                      <span className="rounded-md bg-black/85 px-2 py-0.5 text-xs font-bold text-[#F5C518] backdrop-blur-sm ht-tabular">
                         ★ {scoreFormatted}
                       </span>
                     )}
@@ -1239,10 +1482,10 @@ export function SimilarPodiumView({
 
                   {/* Bottom Poster Metadata */}
                   <div className="absolute inset-x-3 bottom-2.5">
-                    <p className="line-clamp-1 text-sm font-bold text-white drop-shadow">
+                    <p className="ht-tv-similar-title line-clamp-1 text-sm font-bold text-white drop-shadow">
                       {movie.title}
                     </p>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#D4D4D4] ht-tabular">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#D4D4D4] ht-tabular">
                       <span>{movie.year || "—"}</span>
                       <span>·</span>
                       <span>{formatLangLabel(movie.original_language || movie.lang_code)}</span>
@@ -1280,7 +1523,7 @@ export function SimilarPodiumView({
                     {eraLabel && (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] ${
+                          className={`rounded-md px-2 py-0.5 text-xs font-bold uppercase tracking-[0.06em] ${
                             matchBreakdown?.sameFranchise
                               ? "border border-[#F5C518]/50 bg-[#F5C518]/15 text-[#F5C518]"
                               : "bg-white/[0.08] text-[#D4D4D8]"
@@ -1289,7 +1532,7 @@ export function SimilarPodiumView({
                           {eraLabel}
                         </span>
                         {runtimeLabel && (
-                          <span className="ht-tabular rounded-md bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-[#D4D4D8]">
+                          <span className="ht-tabular rounded-md bg-white/[0.08] px-2 py-0.5 text-xs font-semibold text-[#D4D4D8]">
                             {runtimeLabel}
                           </span>
                         )}
@@ -1297,10 +1540,10 @@ export function SimilarPodiumView({
                     )}
                     {axisChips.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
-                        {axisChips.slice(0, 4).map((chip) => (
+                        {axisChips.slice(0, isTv ? 3 : 4).map((chip) => (
                           <span
                             key={chip}
-                            className="rounded-md bg-[#F5C518]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#FDE68A]"
+                            className="rounded-md bg-[#F5C518]/10 px-2 py-0.5 text-xs font-medium text-[#FDE68A]"
                           >
                             {chip}
                           </span>
@@ -1308,14 +1551,14 @@ export function SimilarPodiumView({
                       </div>
                     ) : (
                       signalSummary.length > 0 && (
-                        <p className="line-clamp-2 text-[11px] leading-snug text-[#F5C518]/90">
+                        <p className="line-clamp-2 text-xs leading-snug text-[#F5C518]/90">
                           {signalSummary.join(" · ")}
                         </p>
                       )
                     )}
 
                     {/* Director, Cast & Genres */}
-                    <div className="space-y-0.5 text-[11px] text-[#B3B3B3]">
+                    <div className="space-y-0.5 text-xs text-[#B3B3B3]">
                       {(movie.director || castList.length > 0) && (
                         <p className="line-clamp-1">
                           {movie.director ? `Dir. ${movie.director}` : ""}
@@ -1324,7 +1567,7 @@ export function SimilarPodiumView({
                         </p>
                       )}
                       {movie.genres && movie.genres.length > 0 && (
-                        <p className="line-clamp-1 text-[#9E9E9E]">
+                        <p className="line-clamp-1 text-[#A1A1AA]">
                           {movie.genres.slice(0, 3).join(" · ")}
                           {movie.moods && movie.moods.length > 0
                             ? ` · ${movie.moods[0]}`
@@ -1335,14 +1578,14 @@ export function SimilarPodiumView({
 
                     {/* Synopsis Preview */}
                     {movie.overview && (
-                      <p className="line-clamp-2 text-[11px] leading-relaxed text-[#CCCCCC]">
+                      <p className="line-clamp-2 text-xs leading-relaxed text-[#CCCCCC]">
                         {movie.overview}
                       </p>
                     )}
 
                     {/* Honest Indian OTT / Global Availability */}
                     <p
-                      className={`line-clamp-1 text-[11px] font-semibold ${
+                      className={`line-clamp-1 text-xs font-semibold ${
                         inIndia ? "text-[#46D369]" : "text-[#A3A3A3]"
                       }`}
                     >
@@ -1408,11 +1651,25 @@ export function SimilarPodiumView({
               </article>
             );
           })}
+          </div>
+          {remainingMatches > 0 && (
+            <div ref={loadMoreRef} className="flex justify-center pt-2">
+              <button
+                type="button"
+                data-rail-item="true"
+                onClick={() => setVisibleCount((prev) => Math.min(matches.length, prev + pageBatchSize))}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-white/18 bg-[#181818] px-6 text-sm font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-[#232323]"
+              >
+                <span>Load more matches</span>
+                <span className="ht-tabular text-xs text-[#B3B3B3]">({remainingMatches} left)</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Floating Circular Chatbot-Style Anchor Movie Bubble (appears smoothly while scrolling) */}
-      {enrichedAnchor && (
+      {/* Floating Circular Chatbot-Style Anchor Movie Bubble (hidden in Smart TV mode to prevent D-pad clutter) */}
+      {!isTv && enrichedAnchor && (
         <div
           className={`fixed bottom-24 right-4 z-40 flex flex-col items-end gap-3 transition-[opacity,transform] duration-200 sm:bottom-6 sm:right-6 ${
             showFloatingCircle
@@ -1431,20 +1688,24 @@ export function SimilarPodiumView({
             >
               {/* Anchor Movie Summary Header */}
               <div className="flex items-start gap-3 border-b border-white/[0.08] p-3.5">
-                {enrichedAnchor.poster_url ? (
+                {anchorPosterSrc ? (
                   <img
-                    src={enrichedAnchor.poster_url}
+                    src={anchorPosterSrc}
                     alt={enrichedAnchor.title}
+                    width={44}
+                    height={64}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="h-16 w-11 shrink-0 rounded-lg border border-white/[0.12] object-cover"
                   />
                 ) : (
-                  <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg border border-white/[0.12] bg-[#1E1E1E] text-[10px] font-bold text-[#8C8C8C]">
+                  <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg border border-white/[0.12] bg-[#1E1E1E] text-xs font-bold text-[#9CA3AF]">
                     {enrichedAnchor.year || "Film"}
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold text-[#F5C518]">
+                  <p className="text-xs font-semibold text-[#F5C518]">
                     Matching Similar To
                   </p>
                   <p className="truncate text-sm font-bold text-white">
@@ -1457,7 +1718,7 @@ export function SimilarPodiumView({
                     {anchorScore ? ` · ★ ${anchorScore}` : ""}
                     {anchorRuntime ? ` · ${anchorRuntime}` : ""}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-[#8C8C8C]">
+                  <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
                     {matches.length} matches shown
                     {anchorPlatforms ? ` · ${anchorPlatforms}` : " · Global title"}
                   </p>
@@ -1484,10 +1745,10 @@ export function SimilarPodiumView({
                     onChange={(e) => setPickerQuery(e.target.value)}
                     placeholder="Type any movie to switch matches…"
                     aria-label="Type a movie name to switch similar matches"
-                    className="min-h-[42px] w-full rounded-xl border border-white/[0.15] bg-[#1C1C1C] px-3 text-xs text-white placeholder:text-[#8C8C8C] focus:border-white/50 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-white/[0.15] bg-[#1C1C1C] px-3 text-xs text-white placeholder:text-[#9CA3AF] focus:border-white/50 focus:outline-none"
                   />
                   {globalPickerLoading && (
-                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-[#A3A3A3]">
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#A3A3A3]">
                       Searching…
                     </span>
                   )}
@@ -1509,19 +1770,23 @@ export function SimilarPodiumView({
                       >
                         {m.poster_url ? (
                           <img
-                            src={m.poster_url}
+                            src={selectTmdbImageWidth(m.poster_url, "theatrical_poster", true) || m.poster_url}
                             alt=""
+                            width={24}
+                            height={36}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="h-9 w-6 shrink-0 rounded object-cover"
                           />
                         ) : (
-                          <div className="flex h-9 w-6 shrink-0 items-center justify-center rounded bg-white/[0.08] text-[9px] font-bold text-[#8C8C8C]">
+                          <div className="flex h-9 w-6 shrink-0 items-center justify-center rounded bg-white/[0.08] text-xs font-bold text-[#9CA3AF]">
                             {m.year || "—"}
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-semibold text-white">{m.title}</p>
-                          <p className="truncate text-[11px] text-[#A3A3A3] tabular-nums">
+                          <p className="truncate text-xs text-[#B3B3B3] tabular-nums">
                             {m.year || "—"} · {formatLangLabel(m.original_language || m.lang_code)}
                           </p>
                         </div>
@@ -1539,7 +1804,7 @@ export function SimilarPodiumView({
                         key={opt.key}
                         type="button"
                         onClick={() => setMatchMode(opt.key)}
-                        className={`min-h-[34px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                        className={`min-h-[44px] whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
                           active
                             ? "bg-white text-black"
                             : "border border-white/[0.1] bg-[#1B1B1B] text-[#CCCCCC] hover:border-white/30 hover:text-white"
@@ -1559,7 +1824,7 @@ export function SimilarPodiumView({
                       setFloatingOpen(false);
                       onOpenMovie(enrichedAnchor);
                     }}
-                    className="min-h-[40px] flex-1 whitespace-nowrap rounded-xl bg-[#E50914] px-3 text-xs font-bold text-white transition-colors hover:bg-[#f40612]"
+                    className="min-h-[44px] flex-1 whitespace-nowrap rounded-xl bg-[#E50914] px-3 text-xs font-bold text-white transition-colors hover:bg-[#f40612]"
                   >
                     Watch / Details
                   </button>
@@ -1569,7 +1834,7 @@ export function SimilarPodiumView({
                       setFloatingOpen(false);
                       window.scrollTo({ top: 0, behavior: "smooth" });
                     }}
-                    className="min-h-[40px] whitespace-nowrap rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.14]"
+                    className="min-h-[44px] whitespace-nowrap rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.14]"
                   >
                     Top
                   </button>
@@ -1593,19 +1858,23 @@ export function SimilarPodiumView({
               onClick={() => setFloatingOpen((v) => !v)}
               className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#E50914] bg-[#161616] shadow-[0_8px_28px_rgba(0,0,0,0.65)] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-[60px] sm:w-[60px]"
             >
-              {enrichedAnchor.poster_url ? (
+              {anchorPosterSrc ? (
                 <img
-                  src={enrichedAnchor.poster_url}
+                  src={anchorPosterSrc}
                   alt={enrichedAnchor.title}
+                  width={60}
+                  height={60}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <span className="px-1 text-center text-[10px] font-bold leading-tight text-white">
+                <span className="px-1 text-center text-xs font-bold leading-tight text-white">
                   {enrichedAnchor.title.slice(0, 12)}
                 </span>
               )}
-              <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent py-0.5 text-center text-[9px] font-bold text-white">
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent py-0.5 text-center text-xs font-bold text-white">
                 {floatingOpen ? "Close" : "Anchor"}
               </span>
             </button>

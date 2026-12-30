@@ -81,51 +81,130 @@ except ImportError:
 DEFAULT_INDEX_HTML = ROOT / "index.html"
 DEFAULT_CACHE_PATH = ROOT / ".catalog_cache.json"
 DEFAULT_TMDB_ENRICH_CACHE = ROOT / "data" / "tmdb_metadata_cache.json"
+DEFAULT_EMBEDDING_CACHE = ROOT / ".embedding_cache.json"
 DEFAULT_OUT_DIR = ROOT / "web" / "public" / "data"
 
 
-def _apply_tmdb_enrich_cache(movies: list[dict[str, Any]], enrich_cache_path: Path = DEFAULT_TMDB_ENRICH_CACHE) -> int:
-    if not enrich_cache_path.exists():
-        return 0
+def export_quantized_embeddings(
+    movies: list[dict[str, Any]],
+    out_dir: Path,
+    emb_cache_path: Path = DEFAULT_EMBEDDING_CACHE,
+    raw_by_id: dict[int, dict[str, Any]] | None = None,
+) -> dict[str, int]:
+    """Export int8-quantized unit-L2 catalog embeddings (`embeddings.bin` + `embeddings-index.json`) if available."""
+    if not emb_cache_path.exists() or not movies:
+        return {}
     try:
-        cache = json.loads(enrich_cache_path.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
-        return 0
-    if not isinstance(cache, dict):
-        return 0
+        raw_cache = json.loads(emb_cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw_cache, dict) or not raw_cache:
+        return {}
+    try:
+        import numpy as np
+        from embeddings import DEFAULT_DIMS, DEFAULT_PROVIDER, _l2_normalize, _text_hash, build_item_text
+    except Exception:
+        return {}
+
+    matched_ids: list[int] = []
+    vectors: list[Any] = []
+    for mv in movies:
+        mid = int(mv.get("id") or 0)
+        if mid <= 0:
+            continue
+        vec = raw_cache.get(str(mid))
+        if not isinstance(vec, list):
+            for candidate in (mv, (raw_by_id or {}).get(mid)):
+                if not isinstance(candidate, dict):
+                    continue
+                text = build_item_text(candidate)
+                if text:
+                    h = _text_hash(DEFAULT_PROVIDER, DEFAULT_DIMS, text)
+                    vec = raw_cache.get(h)
+                    if isinstance(vec, list):
+                        break
+        if not isinstance(vec, list) or len(vec) != DEFAULT_DIMS:
+            continue
+        arr = np.asarray(vec, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            continue
+        normed = _l2_normalize(arr)
+        q = np.clip(np.round(normed * 127.0), -127, 127).astype(np.int8)
+        matched_ids.append(mid)
+        vectors.append(q)
+
+    if not matched_ids:
+        return {}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bin_path = out_dir / "embeddings.bin"
+    raw_bytes = np.stack(vectors, axis=0).tobytes()
+    bin_path.write_bytes(raw_bytes)
+    idx_meta = {
+        "dims": DEFAULT_DIMS,
+        "count": len(matched_ids),
+        "quantization": "int8",
+        "scale": round(1.0 / 127.0, 8),
+        "ids": matched_ids,
+    }
+    idx_size = _write_json(out_dir / "embeddings-index.json", idx_meta)
+    return {
+        "embeddings.bin": len(raw_bytes),
+        "embeddings-index.json": idx_size,
+    }
+
+
+def _apply_tmdb_enrich_cache(movies: list[dict[str, Any]], enrich_cache_path: Path = DEFAULT_TMDB_ENRICH_CACHE) -> int:
+    try:
+        from tools.enrich_catalog_metadata import extract_fallback_keywords
+    except Exception:
+        extract_fallback_keywords = None
+
+    cache: dict[str, Any] = {}
+    if enrich_cache_path.exists():
+        try:
+            loaded = json.loads(enrich_cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
+        except (ValueError, OSError):
+            cache = {}
+
     updated = 0
     for mv in movies:
         meta = cache.get(str(int(mv.get("id") or 0)))
-        if not isinstance(meta, dict) or meta.get("not_found"):
-            continue
         changed = False
-        if not mv.get("runtime") and meta.get("runtime"):
-            mv["runtime"] = int(meta["runtime"])
-            changed = True
-        if not mv.get("keywords") and meta.get("keywords"):
-            mv["keywords"] = list(meta["keywords"])
-            changed = True
-        if not mv.get("collection_id") and meta.get("collection_id") is not None:
-            mv["collection_id"] = int(meta["collection_id"])
-            if meta.get("collection_name"):
-                mv["collection_name"] = str(meta["collection_name"])[:120]
-            changed = True
-        elif "collection_id" not in mv and "collection_id" in meta:
-            mv["collection_id"] = meta["collection_id"]
-            mv["collection_name"] = meta.get("collection_name")
-        if not mv.get("director") and meta.get("director"):
-            mv["director"] = str(meta["director"])[:120]
-            changed = True
-        if not mv.get("cast") and meta.get("cast"):
-            raw_cast = meta["cast"]
-            mv["cast"] = ", ".join(str(x).strip() for x in raw_cast if str(x).strip())[:240] if isinstance(raw_cast, list) else str(raw_cast).strip()[:240]
-            changed = True
-        if not mv.get("poster_url") and meta.get("poster_url"):
-            mv["poster_url"] = str(meta["poster_url"])
-            changed = True
-        if not mv.get("backdrop_url") and meta.get("backdrop_url"):
-            mv["backdrop_url"] = str(meta["backdrop_url"])
-            changed = True
+        if isinstance(meta, dict) and not meta.get("not_found"):
+            if not mv.get("runtime") and meta.get("runtime"):
+                mv["runtime"] = int(meta["runtime"])
+                changed = True
+            if not mv.get("keywords") and meta.get("keywords"):
+                mv["keywords"] = list(meta["keywords"])
+                changed = True
+            if not mv.get("collection_id") and meta.get("collection_id") is not None:
+                mv["collection_id"] = int(meta["collection_id"])
+                if meta.get("collection_name"):
+                    mv["collection_name"] = str(meta["collection_name"])[:120]
+                changed = True
+            elif "collection_id" not in mv and "collection_id" in meta:
+                mv["collection_id"] = meta["collection_id"]
+                mv["collection_name"] = meta.get("collection_name")
+            if not mv.get("director") and meta.get("director"):
+                mv["director"] = str(meta["director"])[:120]
+                changed = True
+            if not mv.get("cast") and meta.get("cast"):
+                raw_cast = meta["cast"]
+                mv["cast"] = ", ".join(str(x).strip() for x in raw_cast if str(x).strip())[:240] if isinstance(raw_cast, list) else str(raw_cast).strip()[:240]
+                changed = True
+            if not mv.get("poster_url") and meta.get("poster_url"):
+                mv["poster_url"] = str(meta["poster_url"])
+                changed = True
+            if not mv.get("backdrop_url") and meta.get("backdrop_url"):
+                mv["backdrop_url"] = str(meta["backdrop_url"])
+                changed = True
+        if not mv.get("keywords") and extract_fallback_keywords is not None:
+            fb_kws = extract_fallback_keywords(mv)
+            if fb_kws:
+                mv["keywords"] = fb_kws
+                changed = True
         if changed:
             updated += 1
     return updated
@@ -710,6 +789,18 @@ def export_web_catalog(
         "catalog-en.json": _write_json(out_dir / "catalog-en.json", by_lang["en"]),
         "catalog-dubs.json": _write_json(out_dir / "catalog-dubs.json", dubbed_and_south),
     }
+    raw_emb_lookup: dict[int, dict[str, Any]] = {}
+    if cache_path and cache_path.exists():
+        try:
+            from backend.seed_catalog import collect_movies as _collect_raw_movies
+
+            raw_emb_lookup = _collect_raw_movies(
+                json.loads(cache_path.read_text(encoding="utf-8")),
+                min_year=MIN_RELEASE_YEAR,
+            )
+        except Exception:
+            raw_emb_lookup = {}
+    sizes.update(export_quantized_embeddings(enriched, out_dir, raw_by_id=raw_emb_lookup))
     return {
         "build_day": build_day.isoformat(),
         "total_movies": len(enriched),

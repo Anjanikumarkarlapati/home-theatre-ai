@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
+import { isTvBackKeyEvent, trapFocusInContainer } from "@/lib/spatialNav";
 
 export type ShareDrawerStage = "fetching" | "matching" | "verifying" | "confirm";
 
@@ -41,11 +42,38 @@ export function ShareResolutionDrawer({
   onSavePending,
   onClose,
 }: ShareResolutionDrawerProps) {
+  const drawerRef = useRef<HTMLElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const cleanup = trapFocusInContainer(drawerRef.current);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || isTvBackKeyEvent(e)) {
+        e.preventDefault();
+        closeRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      cleanup();
+      window.removeEventListener("keydown", onKey);
+      restoreFocusRef.current?.focus();
+    };
+  }, []);
+
   const activeStepIdx =
     stage === "confirm" ? STEPS.length : STEPS.findIndex((s) => s.key === stage);
 
   return (
     <section
+      ref={drawerRef}
       role="dialog"
       aria-modal="true"
       aria-label="Confirm shared movie match"

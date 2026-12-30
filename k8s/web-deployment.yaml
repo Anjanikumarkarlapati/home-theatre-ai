@@ -75,7 +75,21 @@ spec:
                 secretKeyRef:
                   name: cineq-secrets
                   key: DATABASE_URL
-                  optional: true
+            - name: HT_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-secrets
+                  key: HT_JWT_SECRET
+            - name: NEON_AUTH_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-secrets
+                  key: NEON_AUTH_URL
+            - name: NEON_AUTH_JWKS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cineq-secrets
+                  key: NEON_AUTH_JWKS_URL
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:

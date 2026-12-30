@@ -452,11 +452,57 @@ export function resolveGoogleCallbackUrl(explicitUrl?: string): string {
   return "/";
 }
 
+export const OAUTH_REDIRECT_ATTEMPTS_KEY = "ht_oauth_redirect_attempts";
+const OAUTH_LOOP_WINDOW_MS = 60_000;
+const OAUTH_MAX_ATTEMPTS = 1;
+
+export function resetGoogleRedirectLoopGuard(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(OAUTH_REDIRECT_ATTEMPTS_KEY);
+  } catch {
+    // sessionStorage optional
+  }
+}
+
+function recordAndCheckOAuthRedirectLoop(): void {
+  if (typeof window === "undefined") return;
+  if (!isCrossOriginBridge() && !isStaticExportBuild()) return;
+  try {
+    const raw = window.sessionStorage.getItem(OAUTH_REDIRECT_ATTEMPTS_KEY);
+    const now = Date.now();
+    let count = 0;
+    if (raw) {
+      const parsed = JSON.parse(raw) as { count?: unknown; ts?: unknown };
+      const ts = typeof parsed.ts === "number" ? parsed.ts : 0;
+      const prevCount = typeof parsed.count === "number" ? parsed.count : 0;
+      if (now - ts < OAUTH_LOOP_WINDOW_MS) {
+        count = prevCount;
+      }
+    }
+    if (count >= OAUTH_MAX_ATTEMPTS) {
+      throw new Error(
+        "Google sign-in cookie was blocked by browser privacy shields. Use TV QR sign-in or allow sign-in cookies for this site."
+      );
+    }
+    window.sessionStorage.setItem(
+      OAUTH_REDIRECT_ATTEMPTS_KEY,
+      JSON.stringify({ count: count + 1, ts: now })
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("privacy shields")) {
+      throw err;
+    }
+    // Ignore storage quota / disabled sessionStorage errors
+  }
+}
+
 export async function signInWithGoogle(callbackURL?: string): Promise<void> {
   const client = getNeonAuthClient();
   if (!client) {
     throw new Error("Google sign-in is not configured for this build.");
   }
+  recordAndCheckOAuthRedirectLoop();
   const target = resolveGoogleCallbackUrl(callbackURL);
   const res = await client.signIn.social({
     provider: "google",
@@ -484,6 +530,7 @@ export async function getNeonAuthSession(): Promise<NeonAuthSessionInfo | null> 
       } | null)?.data;
       const user = data?.user;
       if (user && typeof user.id === "string" && typeof user.email === "string") {
+        resetGoogleRedirectLoopGuard();
         const sessionJwt = data?.session?.token;
         if (typeof sessionJwt === "string" && shouldSyncBridgeForJwt(sessionJwt)) {
           void exchangeOrRestoreGoogleBridge(sessionJwt);
@@ -505,6 +552,7 @@ export async function getNeonAuthSession(): Promise<NeonAuthSessionInfo | null> 
   if (!isCrossOriginBridge() && !isStaticExportBuild()) {
     const restored = await exchangeOrRestoreGoogleBridge(null);
     if (restored?.user) {
+      resetGoogleRedirectLoopGuard();
       return { user: restored.user };
     }
   }

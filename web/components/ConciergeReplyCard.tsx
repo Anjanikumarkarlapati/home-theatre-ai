@@ -179,7 +179,7 @@ export function ConciergeReplyCard({
 
           <div className="mt-2.5 max-w-[68ch] text-[15px] leading-relaxed text-[#FFFFFF]">
             {error ? (
-              <p className="text-sm text-[#F40612]">{error}</p>
+              <p className="text-sm text-[#FF6B6B]">{error}</p>
             ) : displayReply ? (
               <p>{displayReply}</p>
             ) : nluLoading ? (
@@ -189,12 +189,12 @@ export function ConciergeReplyCard({
             ) : null}
           </div>
           {tasteNote && (
-            <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-[#8C8C8C]">
+            <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-[#9CA3AF]">
               {tasteNote}
             </p>
           )}
 
-          {ttsError && <p className="mt-2 text-xs text-[#F40612]">{ttsError}</p>}
+          {ttsError && <p className="mt-2 text-xs text-[#FF6B6B]">{ttsError}</p>}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -259,7 +259,7 @@ export function ConciergeReplyCard({
               key={prompt}
               type="button"
               onClick={() => onFollowUp(prompt)}
-              className="min-h-[40px] rounded-xl border border-[#FFFFFF]/14 bg-[#0D0D0D] px-3 text-xs font-medium text-[#FFFFFF] whitespace-nowrap transition-colors hover:border-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+              className="min-h-[44px] rounded-xl border border-[#FFFFFF]/14 bg-[#0D0D0D] px-3 text-xs font-medium text-[#FFFFFF] whitespace-nowrap transition-colors hover:border-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
             >
               {prompt}
             </button>

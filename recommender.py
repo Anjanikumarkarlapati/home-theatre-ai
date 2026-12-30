@@ -1326,7 +1326,7 @@ def build_feature_vector(
 
 
 class FewShotLinearBandit:
-    """Cholesky-LinUCB contextual bandit over compact d<=36 feature space."""
+    """Cholesky-LinUCB contextual bandit over compact d<=36 feature space with cached Cholesky factor."""
 
     def __init__(self, d: int = FEATURE_DIM, lam: float = 10.0, alpha: float = 0.35) -> None:
         import numpy as np
@@ -1337,6 +1337,23 @@ class FewShotLinearBandit:
         self.A = np.eye(self.d, dtype=np.float64) * self.lam
         self.b = np.zeros(self.d, dtype=np.float64)
         self.n_updates = 0
+        self._cached_L: Any = None
+        self._cached_theta: Any = None
+
+    def _invalidate_cache(self) -> None:
+        self._cached_L = None
+        self._cached_theta = None
+
+    def _ensure_cholesky(self) -> tuple[Any, Any]:
+        import numpy as np
+
+        if self._cached_L is None or self._cached_theta is None:
+            L = np.linalg.cholesky(self.A)
+            y = np.linalg.solve(L, self.b)
+            theta = np.linalg.solve(L.T, y)
+            self._cached_L = L
+            self._cached_theta = theta
+        return self._cached_L, self._cached_theta
 
     def update(self, x: Any, reward: float) -> None:
         import numpy as np
@@ -1345,19 +1362,32 @@ class FewShotLinearBandit:
         self.A += np.outer(xv, xv)
         self.b += float(reward) * xv
         self.n_updates += 1
+        self._invalidate_cache()
 
     def predict(self, x: Any) -> tuple[float, float]:
         import numpy as np
 
         xv = np.asarray(x, dtype=np.float64).reshape(self.d)
-        L = np.linalg.cholesky(self.A)
-        y = np.linalg.solve(L, self.b)
-        theta = np.linalg.solve(L.T, y)
+        L, theta = self._ensure_cholesky()
         mean = float(np.dot(theta, xv))
         v = np.linalg.solve(L, xv)
         var = float(max(0.0, np.dot(v, v)))
         ucb = mean + self.alpha * math.sqrt(var)
         return mean, ucb
+
+    def predict_batch(self, X: Any) -> tuple[Any, Any]:
+        """Vectorized batch LinUCB scoring over an (N, d) matrix using the cached Cholesky factor."""
+        import numpy as np
+
+        xm = np.asarray(X, dtype=np.float64)
+        if xm.ndim == 1:
+            xm = xm.reshape(1, self.d)
+        L, theta = self._ensure_cholesky()
+        means = xm @ theta
+        V = np.linalg.solve(L, xm.T)
+        vars_ = np.maximum(0.0, np.sum(V * V, axis=0))
+        ucbs = means + self.alpha * np.sqrt(vars_)
+        return means, ucbs
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -1377,6 +1407,7 @@ class FewShotLinearBandit:
         obj.A = np.asarray(payload["A"], dtype=np.float64)
         obj.b = np.asarray(payload["b"], dtype=np.float64)
         obj.n_updates = int(payload.get("n_updates") or 0)
+        obj._invalidate_cache()
         return obj
 
 
@@ -1451,57 +1482,78 @@ def calibrated_mmr_select(
     lo, hi = min(vals), max(vals)
     span = max(1e-6, hi - lo)
 
-    while remaining and len(picked) < exploit_k:
+    # Precompute static per-candidate metadata & maintain incremental max_sim in O(K*N) instead of O(K^2*N)
+    target_lower_map = {tk.lower(): tk for tk in target_mix} if target_mix else {}
+    rem_meta = [
+        {
+            "movie": m,
+            "id": int(m["id"]),
+            "rel": (float(scores.get(int(m["id"]), 0.0)) - lo) / span,
+            "lw": lead_word(m),
+            "dirs": _split_people(m.get("director"), 2),
+            "target_genres": [target_lower_map[g] for g in _item_genre_set(m) if g in target_lower_map] if target_lower_map else [],
+            "pop_pen": pop_penalty * min(1.0, math.log1p(max(0.0, float(m.get("popularity") or 0.0))) / 6.0),
+            "max_sim": 0.0,
+        }
+        for m in remaining
+    ]
+
+    while rem_meta and len(picked) < exploit_k:
         best_idx = 0
         best_obj = -1e9
-        for i, m in enumerate(remaining):
-            mid = int(m["id"])
-            rel = (float(scores.get(mid, 0.0)) - lo) / span
-            lw = lead_word(m)
+        total_p = max(1, len(picked_items))
+        for i, entry in enumerate(rem_meta):
+            lw = entry["lw"]
             lead_pen = 0.45 if (lw and lead_counts.get(lw, 0) >= 1) else 0.0
-            dirs = _split_people(m.get("director"), 2)
-            dir_pen = 0.22 if any(dir_counts.get(d, 0) >= DEFAULT_DIRECTOR_CAP for d in dirs) else 0.0
-            max_sim = max((_metadata_similarity(m, p) for p in picked_items), default=0.0)
+            dir_pen = 0.22 if any(dir_counts.get(d, 0) >= DEFAULT_DIRECTOR_CAP for d in entry["dirs"]) else 0.0
             cal_bonus = 0.0
-            if target_mix:
-                total_p = max(1, len(picked_items))
-                for g in _item_genre_set(m):
-                    g_key = next((tk for tk in target_mix if tk.lower() == g), None)
-                    if g_key:
-                        deficit = target_mix[g_key] - (genre_counts.get(g_key, 0) / total_p)
-                        cal_bonus += max(-0.3, min(0.6, deficit))
-            pop_pen = pop_penalty * min(1.0, math.log1p(max(0.0, float(m.get("popularity") or 0.0))) / 6.0)
-            obj = lambda_rel * rel - (1.0 - lambda_rel) * max_sim + cal_weight * cal_bonus - pop_pen - lead_pen - dir_pen
+            if target_mix and entry["target_genres"]:
+                for g_key in entry["target_genres"]:
+                    deficit = target_mix[g_key] - (genre_counts.get(g_key, 0) / total_p)
+                    cal_bonus += max(-0.3, min(0.6, deficit))
+            obj = (
+                lambda_rel * entry["rel"]
+                - (1.0 - lambda_rel) * entry["max_sim"]
+                + cal_weight * cal_bonus
+                - entry["pop_pen"]
+                - lead_pen
+                - dir_pen
+            )
             if obj > best_obj:
                 best_obj = obj
                 best_idx = i
-        chosen = remaining.pop(best_idx)
-        picked.append(int(chosen["id"]))
+        chosen_entry = rem_meta.pop(best_idx)
+        chosen = chosen_entry["movie"]
+        picked.append(chosen_entry["id"])
         picked_items.append(chosen)
-        lw = lead_word(chosen)
+        lw = chosen_entry["lw"]
         if lw:
             lead_counts[lw] = lead_counts.get(lw, 0) + 1
-        for d in _split_people(chosen.get("director"), 2):
+        for d in chosen_entry["dirs"]:
             dir_counts[d] = dir_counts.get(d, 0) + 1
-        if target_mix:
-            for g in _item_genre_set(chosen):
-                g_key = next((tk for tk in target_mix if tk.lower() == g), None)
-                if g_key:
-                    genre_counts[g_key] = genre_counts.get(g_key, 0) + 1
+        if target_mix and chosen_entry["target_genres"]:
+            for g_key in chosen_entry["target_genres"]:
+                genre_counts[g_key] = genre_counts.get(g_key, 0) + 1
+        # Incrementally update max_sim against ONLY the newly picked movie
+        if len(picked) < exploit_k:
+            for entry in rem_meta:
+                sim = _metadata_similarity(entry["movie"], chosen)
+                if sim > entry["max_sim"]:
+                    entry["max_sim"] = sim
 
     # Reserve exploration slots for lower-popularity / cold regional / underrepresented items
-    if remaining and len(picked) < k:
-        remaining.sort(
-            key=lambda m: (
-                -math.log1p(max(0.0, float(m.get("popularity") or 0.0))),
-                float(scores.get(int(m["id"]), 0.0)),
+    if rem_meta and len(picked) < k:
+        rem_meta.sort(
+            key=lambda e: (
+                -math.log1p(max(0.0, float(e["movie"].get("popularity") or 0.0))),
+                float(scores.get(e["id"], 0.0)),
             ),
             reverse=True,
         )
-        for m in remaining:
+        for entry in rem_meta:
             if len(picked) >= k:
                 break
-            picked.append(int(m["id"]))
+            picked.append(entry["id"])
     return picked
 
 
@@ -1631,6 +1683,29 @@ def _extract_runtime_minutes(movie: Mapping[str, Any]) -> int | None:
     return None
 
 
+def _norm_bayesian_quality(movie: Mapping[str, Any]) -> float:
+    """Normalize bayesian_quality into [0, 1] whether caller supplies [0, 1] or [0, 10] ratings."""
+    raw = movie.get("bayesian_quality")
+    if raw is not None:
+        try:
+            val = float(raw)
+            if math.isfinite(val) and val > 0.0:
+                return min(1.0, max(0.0, val / 10.0 if val > 1.0 else val))
+        except (TypeError, ValueError):
+            pass
+    soc = movie.get("social") if isinstance(movie.get("social"), Mapping) else {}
+    sb = soc.get("bayesian")
+    if sb is not None:
+        try:
+            val = float(sb)
+            if math.isfinite(val) and val > 0.0:
+                return min(1.0, max(0.0, val / 10.0 if val > 1.0 else val))
+        except (TypeError, ValueError):
+            pass
+    bq = bayesian_quality(movie.get("vote_average"), movie.get("vote_count"))
+    return min(1.0, max(0.0, bq / 10.0))
+
+
 def rank_surface(
     surface: str,
     catalog: Sequence[dict[str, Any]],
@@ -1710,7 +1785,7 @@ def rank_surface(
         ]
         sub2h.sort(
             key=lambda m: (
-                w_q * float(m.get("bayesian_quality") or 0.0)
+                w_q * _norm_bayesian_quality(m)
                 + w_a * float(affinity_map.get(int(m.get("id") or m.get("tmdb_id") or 0), 0.5))
                 + w_f * freshness_score(m.get("release_date"), today),
                 -int(_extract_runtime_minutes(m) or max_rt),
@@ -1737,7 +1812,7 @@ def rank_surface(
             soc = m.get("social") if isinstance(m.get("social"), Mapping) else {}
             vel = max(0.0, float(soc.get("velocity_score") or 0.0))
             delta = int(soc.get("rank_delta") or 0)
-            bq = float(m.get("bayesian_quality") or 0.0)
+            bq = _norm_bayesian_quality(m)
             fresh = freshness_score(m.get("release_date"), today)
             blended = w_v * (vel / vel_denom) + w_q * bq + w_f * fresh
             return (blended, delta, bq)
@@ -1766,7 +1841,7 @@ def rank_surface(
         candidates.sort(
             key=lambda m: (
                 w_sim * _metadata_similarity(m, anchor_movie)
-                + w_q * float(m.get("bayesian_quality") or 0.0)
+                + w_q * _norm_bayesian_quality(m)
                 + w_a * float(affinity_map.get(int(m.get("id") or m.get("tmdb_id") or 0), 0.5))
             ),
             reverse=True,
@@ -1788,7 +1863,7 @@ def rank_surface(
         pool = cross_lang if cross_lang else eligible
         pool.sort(
             key=lambda m: (
-                w_q * float(m.get("bayesian_quality") or 0.0)
+                w_q * _norm_bayesian_quality(m)
                 + w_b * (_metadata_similarity(m, anchor_movie) if anchor_movie is not None else 0.5)
                 + w_n * (1.0 - min(1.0, math.log1p(max(0.0, float(m.get("popularity") or 0.0))) / 6.0)),
                 freshness_score(m.get("release_date"), today),
@@ -1809,7 +1884,7 @@ def rank_surface(
         int(m.get("id") or m.get("tmdb_id") or 0): float(
             scores_map.get(
                 int(m.get("id") or m.get("tmdb_id") or 0),
-                w_q * float(m.get("bayesian_quality") or 0.0)
+                w_q * _norm_bayesian_quality(m)
                 + w_a * float(affinity_map.get(int(m.get("id") or m.get("tmdb_id") or 0), 0.5))
                 + w_f * freshness_score(m.get("release_date"), today)
                 + w_v * min(1.0, max(0.0, float((m.get("social") or {}).get("velocity_score") or 0.0))),

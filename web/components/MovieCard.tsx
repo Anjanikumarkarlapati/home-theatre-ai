@@ -33,6 +33,7 @@ interface MovieCardProps {
   badge?: string;
   showProgress?: boolean;
   fluidWidth?: boolean;
+  isCompactViewport?: boolean;
   onOpen: (movie: Movie) => void;
   onQuickToggleWatchlist?: (movie: Movie) => void;
   onQuickRate?: (movie: Movie, stars: number) => void;
@@ -60,6 +61,7 @@ function MovieCardInner({
   badge,
   showProgress = false,
   fluidWidth = false,
+  isCompactViewport = false,
   onOpen,
   onQuickToggleWatchlist,
   onDismiss,
@@ -67,11 +69,12 @@ function MovieCardInner({
   onFocusEnd,
 }: MovieCardProps) {
   const [posterFailed, setPosterFailed] = useState(false);
+  const [watchlistPop, setWatchlistPop] = useState(false);
   const parallax = useCardParallax<HTMLButtonElement>(variant === "landscape" ? 3.5 : 4.5);
 
   const isLandscape = variant === "landscape";
   const tier = isLandscape ? "still_frame" : rankNumber ? "chart_poster" : "theatrical_poster";
-  const artwork = resolveMovieArtwork(movie, tier, false);
+  const artwork = resolveMovieArtwork(movie, tier, isCompactViewport);
 
   const ott = derived && !preferredPlatform
     ? {
@@ -153,6 +156,8 @@ function MovieCardInner({
                   <img
                     src={artwork.src}
                     alt={movie.title}
+                    width={isLandscape ? 320 : 200}
+                    height={isLandscape ? 180 : 300}
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
@@ -164,6 +169,8 @@ function MovieCardInner({
                 <img
                   src={artwork.src}
                   alt={movie.title}
+                  width={isLandscape ? 320 : 200}
+                  height={isLandscape ? 180 : 300}
                   loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"
@@ -328,9 +335,13 @@ function MovieCardInner({
             title={inWatchlist ? "Saved in Watchlist" : "Add to Watchlist"}
             onClick={(e) => {
               e.stopPropagation();
+              setWatchlistPop(true);
+              window.setTimeout(() => setWatchlistPop(false), 280);
               onQuickToggleWatchlist(movie);
             }}
             className={`ht-card-quick-action absolute left-2 top-2 z-20 flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md ring-1 transition-[transform,background-color,color,opacity] duration-200 active:scale-90 sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 ${
+              watchlistPop ? "ht-pop-active " : ""
+            }${
               inWatchlist
                 ? "bg-[#34D399]/92 text-[#07150F] ring-[#A7F3D0]/70 shadow-[0_6px_18px_rgba(52,211,153,0.35)]"
                 : "bg-black/72 text-white/95 ring-white/28 hover:bg-[#F5C518] hover:text-black hover:ring-[#FDE68A] pointer-fine:opacity-0 pointer-fine:group-hover/card:opacity-100 pointer-fine:focus:opacity-100"

@@ -98,7 +98,7 @@ const TIMELINE_LABEL_BY_KEY = new Map<string, string>(
 
 const ANCHOR_TYPO_ALIASES: Array<[RegExp, string]> = [
   [/\bbahuabli\b|\bbahubali\b/gi, "baahubali"],
-  [/\bdrishiyam\b|\bdrushyam\b/gi, "drishyam"],
+  [/\bdrishiyam\b/gi, "drishyam"],
   [/\bprabas\b/gi, "prabhas"],
   [/\brajamoli\b/gi, "rajamouli"],
   [/\bsalar\b/gi, "salaar"],
@@ -379,6 +379,32 @@ export function rankSimilarMovies(
   limit = 24,
   options?: SimilarRankOptions
 ): SimilarMovieMatch[] {
+  const languageScope: SimilarLanguageScope = options?.languageScope ?? "all";
+  const maxPerDirector = options?.maxPerDirector ?? 2;
+  const tasteModel = options?.tasteModel ?? null;
+  const persona = options?.persona ?? null;
+  const semanticBoostById = options?.semanticBoostById ?? null;
+
+  // Ultra-fast <0.01ms memo fast-path checked BEFORE index/franchise lookups
+  const canMemo =
+    mode !== "franchise" &&
+    !tasteModel &&
+    !persona &&
+    !semanticBoostById &&
+    (!excludedIds || excludedIds.size <= 48);
+  let memoKey = "";
+  let catalogMemo: Map<string, SimilarMovieMatch[]> | undefined;
+  if (canMemo) {
+    catalogMemo = RANK_MEMO.get(catalog);
+    if (!catalogMemo) {
+      catalogMemo = new Map();
+      RANK_MEMO.set(catalog, catalogMemo);
+    }
+    memoKey = `${anchor.id}|${mode}|${languageScope}|${options?.activeLang || ""}|${limit}|${maxPerDirector}|${buildExcludedSignature(excludedIds)}`;
+    const cached = catalogMemo.get(memoKey);
+    if (cached) return cached;
+  }
+
   const fastIdx = getCatalogFastIndex(catalog);
   const franchise: FranchiseResolution | null = resolveMovieFranchiseCached(anchor, catalog);
 
@@ -448,12 +474,6 @@ export function rankSimilarMovies(
       });
   }
 
-  const languageScope: SimilarLanguageScope = options?.languageScope ?? "all";
-  const maxPerDirector = options?.maxPerDirector ?? 2;
-  const tasteModel = options?.tasteModel ?? null;
-  const persona = options?.persona ?? null;
-  const semanticBoostById = options?.semanticBoostById ?? null;
-
   const personaGenreSet =
     persona?.preferredGenres && persona.preferredGenres.length > 0
       ? new Set(persona.preferredGenres.map(norm).filter(Boolean))
@@ -466,21 +486,6 @@ export function rankSimilarMovies(
     typeof persona?.maxRuntimeMin === "number" && persona.maxRuntimeMin > 0
       ? persona.maxRuntimeMin
       : null;
-
-  // Sub-0.05ms memo fast-path when no mutable custom taste/persona/semantic overrides are supplied (or small excluded set)
-  const canMemo = !tasteModel && !persona && !semanticBoostById && (!excludedIds || excludedIds.size <= 48);
-  let memoKey = "";
-  let catalogMemo: Map<string, SimilarMovieMatch[]> | undefined;
-  if (canMemo) {
-    catalogMemo = RANK_MEMO.get(catalog);
-    if (!catalogMemo) {
-      catalogMemo = new Map();
-      RANK_MEMO.set(catalog, catalogMemo);
-    }
-    memoKey = `${anchor.id}|${mode}|${languageScope}|${options?.activeLang || ""}|${limit}|${maxPerDirector}|${buildExcludedSignature(excludedIds)}`;
-    const cached = catalogMemo.get(memoKey);
-    if (cached) return cached;
-  }
 
   const anchorEntry = fastIdx.entryById.get(anchor.id);
   const anchorGenresArr = anchorEntry
@@ -603,6 +608,37 @@ export function rankSimilarMovies(
   const hasExcluded = Boolean(excludedIds && excludedIds.size > 0);
   const hasTaste = Boolean(tasteModel && tasteModel.signalCount > 0);
 
+  // Populate O(1) typed-array scratch buffers from anchorEntry (always cleaned up in try/finally)
+  const plotScratch = fastIdx.plotScratch;
+  const keywordScratch = fastIdx.keywordScratch;
+  const castRankScratch = fastIdx.castRankScratch;
+  const directorScratch = fastIdx.directorScratch;
+  const useFastPlot = Boolean(anchorEntry && anchorEntry.plotTermIds.length > 0);
+  const useFastKw = Boolean(anchorEntry && anchorEntry.keywordIds.length > 0);
+  const useFastCast = Boolean(anchorEntry && anchorEntry.castIds.length > 0);
+  const useFastDir = Boolean(anchorEntry && anchorEntry.directorIds.length > 0);
+
+  if (useFastPlot && anchorEntry) {
+    const ids = anchorEntry.plotTermIds;
+    const wts = anchorEntry.plotTermWeights;
+    for (let i = 0; i < ids.length; i++) plotScratch[ids[i]] = wts[i];
+  }
+  if (useFastKw && anchorEntry) {
+    const ids = anchorEntry.keywordIds;
+    for (let i = 0; i < ids.length; i++) keywordScratch[ids[i]] = 1;
+  }
+  if (useFastCast && anchorEntry) {
+    const ids = anchorEntry.castIds;
+    for (let i = 0; i < ids.length; i++) {
+      if (castRankScratch[ids[i]] === -1) castRankScratch[ids[i]] = i;
+    }
+  }
+  if (useFastDir && anchorEntry) {
+    const ids = anchorEntry.directorIds;
+    for (let i = 0; i < ids.length; i++) directorScratch[ids[i]] = 1;
+  }
+
+  try {
   for (let cIdx = 0; cIdx < candidateEntries.length; cIdx++) {
     const entry = candidateEntries[cIdx];
     const movie = entry.movie;
@@ -643,12 +679,24 @@ export function rankSimilarMovies(
       }
     }
 
-    // Zero-allocation shared cast count & lead overlap
+    // O(1) typed-array shared cast count & lead overlap
     let sharedCastCount = 0;
     let sc0 = "";
     let sc1 = "";
     let leadCastOverlap = false;
-    if (hasAnchorCast) {
+    if (useFastCast) {
+      const mCastIds = entry.castIds;
+      const mCastList = entry.castList;
+      for (let i = 0; i < mCastIds.length; i++) {
+        const rank = castRankScratch[mCastIds[i]];
+        if (rank >= 0) {
+          if (sharedCastCount === 0) sc0 = mCastList[i];
+          else if (sharedCastCount === 1) sc1 = mCastList[i];
+          sharedCastCount++;
+          if (rank <= 1) leadCastOverlap = true;
+        }
+      }
+    } else if (hasAnchorCast) {
       const mCastLower = entry.castListLower;
       const mCastList = entry.castList;
       for (let i = 0; i < mCastLower.length; i++) {
@@ -663,10 +711,19 @@ export function rankSimilarMovies(
     }
     if (mode === "cast" && sharedCastCount === 0) continue;
 
-    // Zero-allocation shared director count
+    // O(1) typed-array shared director count
     let sharedDirCount = 0;
     let sd0 = "";
-    if (hasAnchorDirs) {
+    if (useFastDir) {
+      const mDirIds = entry.directorIds;
+      const mDirList = entry.directorList;
+      for (let i = 0; i < mDirIds.length; i++) {
+        if (directorScratch[mDirIds[i]] === 1) {
+          if (sharedDirCount === 0) sd0 = mDirList[i];
+          sharedDirCount++;
+        }
+      }
+    } else if (hasAnchorDirs) {
       const mDirLower = entry.directorListLower;
       const mDirList = entry.directorList;
       for (let i = 0; i < mDirLower.length; i++) {
@@ -690,7 +747,7 @@ export function rankSimilarMovies(
       continue;
     }
 
-    const mPolarity = getEffectivePolarity(entry);
+    const mPolarity = entry.effectivePolarity;
     const mTimeline = entry.timelineTags;
 
     let sharedTimelineCount = 0;
@@ -705,9 +762,18 @@ export function rankSimilarMovies(
     }
     if (mode === "timeline" && yearGap > 3 && sharedTimelineCount === 0) continue;
 
-    // Zero-allocation flat-array TF-IDF cosine dot product
+    // O(1) typed-array TF-IDF cosine dot product (eliminates Map.get string hashing in hot loop)
     let plotSim = 0;
-    if (anchorPlotVec) {
+    if (useFastPlot) {
+      const mIds = entry.plotTermIds;
+      const mWeights = entry.plotTermWeights;
+      let dot = 0;
+      for (let k = 0; k < mIds.length; k++) {
+        const aw = plotScratch[mIds[k]];
+        if (aw !== 0) dot += aw * mWeights[k];
+      }
+      plotSim = dot > 1 ? 1 : dot < 0 ? 0 : dot;
+    } else if (anchorPlotVec) {
       const mKeys = entry.plotTermKeys;
       const mWeights = entry.plotTermWeights;
       let dot = 0;
@@ -718,9 +784,14 @@ export function rankSimilarMovies(
       plotSim = dot > 1 ? 1 : dot < 0 ? 0 : dot;
     }
 
-    // Exact keyword overlap precision signal (zero array allocation)
+    // O(1) typed-array exact keyword overlap precision signal
     let sharedKeywordCount = 0;
-    if (hasAnchorKeywords && entry.keywordSet.size > 0) {
+    if (useFastKw) {
+      const mKwIds = entry.keywordIds;
+      for (let k = 0; k < mKwIds.length; k++) {
+        if (keywordScratch[mKwIds[k]] === 1) sharedKeywordCount++;
+      }
+    } else if (hasAnchorKeywords && entry.keywordSet.size > 0) {
       if (anchorKeywords.size <= entry.keywordSet.size) {
         for (const kw of anchorKeywords) {
           if (entry.keywordSet.has(kw)) sharedKeywordCount++;
@@ -736,9 +807,9 @@ export function rankSimilarMovies(
     const genreUnion = anchorGenres.size + mGenreSet.size - sharedGenreCount;
     const genreJaccard = genreUnion > 0 ? sharedGenreCount / genreUnion : 0;
     const primaryGenreMatch = Boolean(anchorPrimaryGenre) && mGenreSet.has(anchorPrimaryGenre);
-    const mIsAnimated = mGenreSet.has("animation");
-    const mIsDocumentary = mGenreSet.has("documentary");
-    const mIsFamily = mGenreSet.has("family");
+    const mIsAnimated = entry.isAnimated;
+    const mIsDocumentary = entry.isDocumentary;
+    const mIsFamily = entry.isFamily;
     const inSameFranchise = hasFranchisePeers && franchisePeerIds.has(movie.id);
     const quality = Number(movie.bayesian_quality) || 0;
 
@@ -793,13 +864,7 @@ export function rankSimilarMovies(
           : 0;
 
     // Genre-contradiction guard: prevent pure comedy/romance titles from intruding on serious thrillers/sci-fi
-    const mIsPureLightRomCom =
-      (mGenreSet.has("comedy") || mGenreSet.has("romance")) &&
-      !mGenreSet.has("crime") &&
-      !mGenreSet.has("thriller") &&
-      !mGenreSet.has("mystery") &&
-      !mGenreSet.has("horror") &&
-      !mGenreSet.has("sci-fi");
+    const mIsPureLightRomCom = entry.isPureLightRomCom;
     const genreContradictionPenalty =
       anchorIsSeriousSpeculative &&
       mIsPureLightRomCom &&
@@ -1013,6 +1078,24 @@ export function rankSimilarMovies(
       crossLangBucket.push(item);
     }
   }
+  } finally {
+    if (useFastPlot && anchorEntry) {
+      const ids = anchorEntry.plotTermIds;
+      for (let i = 0; i < ids.length; i++) plotScratch[ids[i]] = 0;
+    }
+    if (useFastKw && anchorEntry) {
+      const ids = anchorEntry.keywordIds;
+      for (let i = 0; i < ids.length; i++) keywordScratch[ids[i]] = 0;
+    }
+    if (useFastCast && anchorEntry) {
+      const ids = anchorEntry.castIds;
+      for (let i = 0; i < ids.length; i++) castRankScratch[ids[i]] = -1;
+    }
+    if (useFastDir && anchorEntry) {
+      const ids = anchorEntry.directorIds;
+      for (let i = 0; i < ids.length; i++) directorScratch[ids[i]] = 0;
+    }
+  }
 
   let merged: SimilarMovieMatch[];
   if (languageScope === "same") {
@@ -1033,21 +1116,40 @@ export function rankSimilarMovies(
     merged = sameLangBucket;
   }
 
-  // Enforce director fatigue cap in "all" mode so one filmmaker never floods the grid
-  // (never cap franchise peers or explicit "director" mode!)
+  // Enforce director fatigue cap AND non-anchor same-collection cap (<=1) in "all" mode
+  // so one filmmaker or unrelated trilogy never floods the Similar grid
+  // (never cap anchor's own franchise peers or explicit "director" mode!)
   let finalList: SimilarMovieMatch[];
   if (mode === "all" && maxPerDirector > 0) {
     const picked: SimilarMovieMatch[] = [];
     const dirCounts: Record<string, number> = {};
+    const foreignColCounts: Record<number, number> = {};
+    const anchorColId =
+      typeof anchor.collection_id === "number" && anchor.collection_id > 0
+        ? anchor.collection_id
+        : null;
     for (let i = 0; i < merged.length; i++) {
       if (picked.length >= limit) break;
       const item = merged[i];
       const isFranchise = franchisePeerIds.has(item.movie.id);
-      const dir = fastIdx.entryById.get(item.movie.id)?.directorListLower[0] || "";
-      if (!isFranchise && dir && (dirCounts[dir] || 0) >= maxPerDirector) {
+      const itemEntry = fastIdx.entryById.get(item.movie.id);
+      const dirs = itemEntry ? itemEntry.directorListLower : [];
+      if (!isFranchise && dirs.length > 0 && dirs.some((d) => (dirCounts[d] || 0) >= maxPerDirector)) {
         continue;
       }
-      if (dir) dirCounts[dir] = (dirCounts[dir] || 0) + 1;
+      const mColId =
+        typeof item.movie.collection_id === "number" && item.movie.collection_id > 0
+          ? item.movie.collection_id
+          : null;
+      if (!isFranchise && mColId !== null && mColId !== anchorColId && (foreignColCounts[mColId] || 0) >= 1) {
+        continue;
+      }
+      for (let d = 0; d < dirs.length; d++) {
+        dirCounts[dirs[d]] = (dirCounts[dirs[d]] || 0) + 1;
+      }
+      if (mColId !== null && mColId !== anchorColId) {
+        foreignColCounts[mColId] = (foreignColCounts[mColId] || 0) + 1;
+      }
       picked.push(item);
     }
     finalList = picked;

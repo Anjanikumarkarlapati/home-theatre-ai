@@ -159,6 +159,7 @@ interface AppleSearchViewProps {
   remoteSearch?: SmartSearchApiResponse | null;
   remoteLoading?: boolean;
   isTv: boolean;
+  isCompactViewport?: boolean;
   isGuest: boolean;
   voiceListening: boolean;
   voiceTranscript?: string;
@@ -198,6 +199,7 @@ export function AppleSearchView({
   remoteSearch,
   remoteLoading = false,
   isTv,
+  isCompactViewport = false,
   isGuest,
   voiceListening,
   voiceTranscript,
@@ -221,10 +223,15 @@ export function AppleSearchView({
 }: AppleSearchViewProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [topHitImgFailed, setTopHitImgFailed] = useState(false);
 
   useEffect(() => {
     setRecentSearches(loadRecentSearches());
   }, []);
+
+  useEffect(() => {
+    setTopHitImgFailed(false);
+  }, [result.directMatches[0]?.movie.id]);
 
   useEffect(() => {
     if (!isTv && inputRef.current) {
@@ -345,7 +352,7 @@ export function AppleSearchView({
               onQueryChange("");
               inputRef.current?.focus();
             }}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-base font-semibold text-[#B3B3B3] hover:bg-white/[0.16] hover:text-white"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-base font-semibold text-[#B3B3B3] hover:bg-white/[0.16] hover:text-white"
           >
             ×
           </button>
@@ -420,7 +427,7 @@ export function AppleSearchView({
                     type="button"
                     data-rail-item="true"
                     onClick={() => applyQuery(item)}
-                    className="min-h-[40px] rounded-xl border border-white/[0.1] bg-[#181818] px-4 text-sm font-medium text-white transition-colors hover:bg-[#232323] active:scale-[0.97]"
+                    className="min-h-[44px] rounded-xl border border-white/[0.1] bg-[#181818] px-4 text-sm font-medium text-white transition-colors hover:bg-[#232323] active:scale-[0.97]"
                   >
                     {item}
                   </button>
@@ -441,7 +448,7 @@ export function AppleSearchView({
                   type="button"
                   data-rail-item="true"
                   onClick={() => applyQuery(prompt)}
-                  className="min-h-[42px] rounded-xl border border-white/[0.08] bg-[#181818] px-4 text-sm font-medium text-[#E5E5E5] transition-colors hover:border-white/25 hover:bg-[#232323] hover:text-white active:scale-[0.97]"
+                  className="min-h-[44px] rounded-xl border border-white/[0.08] bg-[#181818] px-4 text-sm font-medium text-[#E5E5E5] transition-colors hover:border-white/25 hover:bg-[#232323] hover:text-white active:scale-[0.97]"
                 >
                   &ldquo;{prompt}&rdquo;
                 </button>
@@ -514,17 +521,22 @@ export function AppleSearchView({
                   data-rail-item="true"
                   onClick={() => onRemoveConstraintChip?.(chip)}
                   aria-label={`Remove filter ${chip.label}`}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#181818] px-3 text-xs font-medium text-white transition-colors hover:border-white/40 hover:bg-[#232323]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#181818] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/40 hover:bg-[#232323] sm:pointer-fine:min-h-[36px]"
                 >
                   <span>{chip.label}</span>
-                  <span aria-hidden="true" className="text-[#8C8C8C]">
+                  <span aria-hidden="true" className="text-[#9CA3AF]">
                     ×
                   </span>
                 </button>
               ))}
               {nluLoading && (
-                <span className="text-xs text-[#8C8C8C]" role="status">
-                  Refining filters…
+                <span
+                  aria-busy="true"
+                  role="status"
+                  className="inline-flex min-h-[36px] items-center gap-2 rounded-xl border border-white/[0.08] bg-[#181818] px-3 text-xs text-[#B3B3B3]"
+                >
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#F5C518]" aria-hidden="true" />
+                  <span>Refining filters…</span>
                 </span>
               )}
             </div>
@@ -535,11 +547,17 @@ export function AppleSearchView({
             <div
               id="ht-search-nlg-summary"
               aria-live="polite"
+              aria-busy={nlgStreaming}
               className="rounded-2xl border border-white/[0.08] bg-[#181818] px-4 py-3.5"
             >
-              <p className="text-sm leading-relaxed text-[#E5E5E5]">
-                {resolvedNlgSummary || "Matching your vibe and Indian OTT availability…"}
-              </p>
+              {resolvedNlgSummary ? (
+                <p className="text-sm leading-relaxed text-[#E5E5E5]">{resolvedNlgSummary}</p>
+              ) : (
+                <div className="space-y-2 py-0.5" aria-label="Generating recommendation summary">
+                  <div className="h-3.5 w-5/6 animate-pulse rounded bg-[#232323]" />
+                  <div className="h-3.5 w-2/3 animate-pulse rounded bg-[#232323]" />
+                </div>
+              )}
               {followUpSuggestions.length > 0 && onApplyFollowUp && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   {followUpSuggestions.map((item) => (
@@ -547,7 +565,7 @@ export function AppleSearchView({
                       key={item}
                       type="button"
                       onClick={() => onApplyFollowUp(item)}
-                      className="min-h-[32px] rounded-lg border border-white/[0.08] bg-[#0D0D0D] px-2.5 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white"
+                      className="min-h-[44px] rounded-lg border border-white/[0.08] bg-[#0D0D0D] px-3 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-white/25 hover:text-white sm:pointer-fine:min-h-[34px]"
                     >
                       + {item}
                     </button>
@@ -592,10 +610,16 @@ export function AppleSearchView({
                   onClick={() => onOpenMovie(topHit.movie, "search_direct", 0)}
                   className="relative aspect-video w-full overflow-hidden bg-[#101012] text-left md:aspect-auto md:min-h-[220px]"
                 >
-                  {topHitArt.src ? (
+                  {topHitArt.src && !topHitImgFailed ? (
                     <img
                       src={topHitArt.src}
                       alt={topHit.movie.title}
+                      width={640}
+                      height={360}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={() => setTopHitImgFailed(true)}
                       className={`h-full w-full ${
                         topHitArt.needsPillarbox ? "object-contain" : `object-cover ${topHitArt.objectPosition}`
                       }`}
@@ -608,7 +632,7 @@ export function AppleSearchView({
                 </button>
 
                 <div className="flex flex-col justify-center p-5 sm:p-6">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#E50914]">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#FF4D57]">
                     Top Result · {topHit.matchReason}
                   </p>
                   <h3 className="mt-1 text-2xl font-bold tracking-[-0.02em] text-white sm:text-3xl">
@@ -680,6 +704,7 @@ export function AppleSearchView({
                     key={mv.id}
                     movie={mv}
                     fluidWidth
+                    isCompactViewport={isCompactViewport}
                     derived={derivedIndex.get(mv.id)}
                     inWatchlist={watchlistIds.has(mv.id)}
                     preferredPlatform={preferredPlatform}
@@ -703,6 +728,8 @@ export function AppleSearchView({
               title={topHit ? `More Like ${topHit.movie.title}` : "Similar & Nearby Movies"}
               subtitle="Matched by director, cast, mood, era, and Indian OTT availability"
               movies={nearbyMovies}
+              isCompactViewport={isCompactViewport}
+              isTv={isTv}
               derivedIndex={derivedIndex}
               watchlistIds={watchlistIds}
               subtitlesById={nearbySubtitles}
@@ -716,11 +743,31 @@ export function AppleSearchView({
             />
           )}
 
-          {/* Remote / Online Search Fallback */}
+          {/* Remote / Online Search Fallback Skeleton */}
           {remoteLoading && (
-            <p className="text-xs font-medium text-[#F5C518]" role="status">
-              Checking extended online catalog…
-            </p>
+            <div
+              id="ht-search-remote-skeleton"
+              role="status"
+              aria-busy="true"
+              aria-label="Checking extended online catalog"
+              className="space-y-3"
+            >
+              <div className="h-4 w-44 animate-pulse rounded bg-[#232323]" />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#181818] p-3"
+                  >
+                    <div className="h-16 w-11 shrink-0 animate-pulse rounded-lg bg-[#232323]" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="h-4 w-3/4 animate-pulse rounded bg-[#232323]" />
+                      <div className="h-3 w-1/2 animate-pulse rounded bg-[#232323]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
 
           {!remoteLoading && remoteSearch && remoteSearch.external_items && remoteSearch.external_items.length > 0 && (
@@ -742,12 +789,17 @@ export function AppleSearchView({
                       key={`ext-${item.tmdb_id}`}
                       type="button"
                       onClick={() => launchOttDeepLink(primaryPlat, undefined, undefined, ottUrl)}
-                      className="flex items-center gap-3 rounded-2xl border border-white/[0.1] bg-[#181818] p-3 text-left transition-colors hover:border-[#F5C518]/60 hover:bg-[#232323]"
+                      className="flex min-h-[88px] items-center gap-3 rounded-2xl border border-white/[0.1] bg-[#181818] p-3 text-left transition-colors hover:border-[#F5C518]/60 hover:bg-[#232323]"
                     >
                       {posterUrl ? (
                         <img
                           src={posterUrl}
                           alt={item.title}
+                          width={44}
+                          height={64}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
                           className="h-16 w-11 shrink-0 rounded-lg object-cover"
                         />
                       ) : (

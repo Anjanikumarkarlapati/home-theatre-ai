@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { PWAInstallButton } from "@/components/PWAInstallButton";
+import { SyncStatusPill } from "@/components/SyncStatusPill";
 import { withBasePath } from "@/lib/apiClient";
 import type { NavLayoutMode } from "@/lib/uiPreferences";
 import { useMagneticHover } from "@/lib/useApplePhysics";
@@ -28,6 +30,15 @@ interface TopNavBarProps {
   onOpenVoice: () => void;
   onOpenAccount: () => void;
   onLockSwitch: () => void;
+  syncStatus?: {
+    mode: "device_local" | "neon_central";
+    pendingCount: number;
+    syncing?: boolean;
+    needsReconnect: boolean;
+    error?: string | null;
+    onReconnect?: () => void;
+    onRetry?: () => void;
+  };
 }
 
 const DESTINATIONS: Array<{ key: AppDestination; label: string }> = [
@@ -63,12 +74,18 @@ export function TopNavBar({
   onOpenVoice,
   onOpenAccount,
   onLockSwitch,
+  syncStatus,
 }: TopNavBarProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [compactScroll, setCompactScroll] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const lastScrollYRef = useRef(0);
   const voiceMag = useMagneticHover<HTMLButtonElement>(2.5);
   const accountMag = useMagneticHover<HTMLButtonElement>(2.5);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [profileAvatarUrl]);
 
   const showDrawerTrigger = navLayout === "drawer";
 
@@ -164,6 +181,9 @@ export function TopNavBar({
                 src={withBasePath("/logo.svg")}
                 alt=""
                 aria-hidden="true"
+                width={isTv ? 36 : 28}
+                height={isTv ? 36 : 28}
+                decoding="async"
                 className={isTv ? "h-9 w-9 shrink-0 rounded-lg" : "h-7 w-7 shrink-0 rounded-lg"}
               />
               <span
@@ -223,8 +243,20 @@ export function TopNavBar({
             })}
           </nav>
 
-          {/* Right Zone: Voice Mic + Account Avatar */}
+          {/* Right Zone: Sync Health + PWA Install + Voice Mic + Account Avatar */}
           <div className="flex shrink-0 items-center gap-2.5">
+            {syncStatus &&
+              (syncStatus.mode === "neon_central" ||
+                syncStatus.needsReconnect ||
+                Boolean(syncStatus.error) ||
+                syncStatus.pendingCount > 0) && (
+                <div className="hidden lg:block">
+                  <SyncStatusPill {...syncStatus} />
+                </div>
+              )}
+
+            {!isTv && <PWAInstallButton compact className="hidden xl:inline-flex" />}
+
             <button
               type="button"
               id="ht-top-voice-btn"
@@ -263,11 +295,16 @@ export function TopNavBar({
                 isTv ? "min-h-[48px]" : "min-h-[44px]"
               }`}
             >
-              {profileAvatarUrl ? (
+              {profileAvatarUrl && !avatarFailed ? (
                 <img
                   src={profileAvatarUrl}
                   alt=""
+                  width={28}
+                  height={28}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
                   className="h-7 w-7 rounded-full object-cover"
                 />
               ) : (
@@ -287,7 +324,7 @@ export function TopNavBar({
                 {profileName}
               </span>
               {isGuest && (
-                <span className="text-[11px] font-medium text-[#8C8C8C]">Guest</span>
+                <span className="text-xs font-medium text-[#9CA3AF]">Guest</span>
               )}
             </button>
 
@@ -333,13 +370,25 @@ export function TopNavBar({
           onClick={() => onSelectDestination("home")}
           className="flex min-h-[44px] items-center gap-2 text-left"
         >
-          <img src={withBasePath("/logo.svg")} alt="" aria-hidden="true" className="h-6 w-6 rounded-md" />
+          <img
+            src={withBasePath("/logo.svg")}
+            alt=""
+            aria-hidden="true"
+            width={24}
+            height={24}
+            decoding="async"
+            className="h-6 w-6 rounded-md"
+          />
           <span className="whitespace-nowrap text-[15px] font-bold tracking-[-0.02em] text-white">
             Cine<span className="text-[#E50914]">Q</span>
           </span>
         </button>
 
         <div className="flex items-center gap-2">
+          {syncStatus && (syncStatus.needsReconnect || Boolean(syncStatus.error)) && (
+            <SyncStatusPill {...syncStatus} />
+          )}
+          <PWAInstallButton compact />
           <button
             type="button"
             aria-label={voiceLabel}
@@ -367,11 +416,16 @@ export function TopNavBar({
             onClick={onOpenAccount}
             className="flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] active:scale-[0.94]"
           >
-            {profileAvatarUrl ? (
+            {profileAvatarUrl && !avatarFailed ? (
               <img
                 src={profileAvatarUrl}
                 alt={profileName}
+                width={32}
+                height={32}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
                 className="h-8 w-8 rounded-full object-cover"
               />
             ) : (
@@ -409,7 +463,15 @@ export function TopNavBar({
         >
           <div className="mb-6 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <img src={withBasePath("/logo.svg")} alt="" className="h-7 w-7 rounded-lg" />
+              <img
+                src={withBasePath("/logo.svg")}
+                alt=""
+                width={28}
+                height={28}
+                loading="lazy"
+                decoding="async"
+                className="h-7 w-7 rounded-lg"
+              />
               <span className="text-base font-bold text-white">Cine<span className="text-[#E50914]">Q</span></span>
             </div>
             <button

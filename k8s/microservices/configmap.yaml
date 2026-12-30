@@ -9,9 +9,13 @@ data:
   HT_ENV: "production"
   HT_COOKIE_SECURE: "true"
   HT_DISABLE_DOTENV: "1"
+  HT_TRUST_PROXY: "true"
+  HT_TRUSTED_PROXY_HOPS: "1"
   HT_CORS_ORIGINS: "https://cineq.example.com"
   HT_TRUSTED_HOSTS: "cineq.example.com,api.cineq.example.com,cineq-auth-profile,cineq-recsys,cineq-ai-social,cineq-auth-profile.cineq-ms.svc.cluster.local,cineq-recsys.cineq-ms.svc.cluster.local,cineq-ai-social.cineq-ms.svc.cluster.local"
-  REDIS_URL: "redis://cineq-redis.cineq-ms.svc.cluster.local:6379/0"
+  # REDIS_URL is mounted from cineq-ms-secrets (not plaintext ConfigMap): backend/cache.py enforces TLS
+  # (rediss://:<password>@<host>:6379/0) when HT_ENV=production. Use managed TLS Redis (Upstash/Memorystore)
+  # or enable TLS certificates on cineq-redis (see k8s/microservices/redis.yaml & secret.example.yaml).
   AUTH_SERVICE_URL: "http://cineq-auth-profile.cineq-ms.svc.cluster.local:8001"
   RECSYS_SERVICE_URL: "http://cineq-recsys.cineq-ms.svc.cluster.local:8002"
   AI_SOCIAL_SERVICE_URL: "http://cineq-ai-social.cineq-ms.svc.cluster.local:8003"

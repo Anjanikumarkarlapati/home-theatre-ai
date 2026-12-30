@@ -17,8 +17,9 @@
  */
 
 import { matchesLanguageSelection } from "./artworkSegregation";
+import { getCatalogFastIndex, type PrecomputedMovieEntry } from "./catalogIndex";
 import { assessIndianOttAvailability } from "./outlierDetector";
-import { matchPlatformFilter } from "./ottPlatforms";
+import { matchPlatformFilter, normalizeOttKey } from "./ottPlatforms";
 import { RECSYS_CONTRACT } from "./recsysContract";
 import {
   buildTasteModel,
@@ -214,6 +215,8 @@ function extractDeviceMicroSignals(
     for (const p of mv.platforms || []) {
       const k = p.trim().toLowerCase();
       if (k) recentPlatforms.set(k, (recentPlatforms.get(k) || 0) + weight * 0.6);
+      const nk = normalizeOttKey(p);
+      if (nk && nk !== k) recentPlatforms.set(nk, (recentPlatforms.get(nk) || 0) + weight * 0.6);
     }
   };
 
@@ -233,6 +236,8 @@ function extractDeviceMicroSignals(
       if (ip.platform) {
         const pk = ip.platform.trim().toLowerCase();
         if (pk) recentPlatforms.set(pk, (recentPlatforms.get(pk) || 0) + 1.2);
+        const nk = normalizeOttKey(ip.platform);
+        if (nk && nk !== pk) recentPlatforms.set(nk, (recentPlatforms.get(nk) || 0) + 1.2);
       }
     }
 
@@ -368,12 +373,10 @@ export function pickPersonalizedSurpriseMovie(
   const activeMood = opts.activeMood ?? "ALL";
   const rng = opts.rng ?? Math.random;
 
-  const byId = new Map<number, Movie>();
-  for (const m of catalog) {
-    if (m && Number.isFinite(m.id) && m.id > 0 && !byId.has(m.id)) {
-      byId.set(m.id, m);
-    }
-  }
+  const fastIdx = getCatalogFastIndex(catalog);
+  const byId = fastIdx.byId;
+  const stats = fastIdx.qualityStats;
+  const defaultPlat = activePlatform === "ALL";
   const fallbackProfile: ProfileData = {
     ratings: {},
     ratingTs: {},
@@ -426,37 +429,43 @@ export function pickPersonalizedSurpriseMovie(
     wasRecent: boolean;
   }
 
-  const scoreCandidate = (mv: Movie): ScoredSurprise => {
+  const scoreCandidate = (mv: Movie, entry?: PrecomputedMovieEntry): ScoredSurprise => {
     const base = tasteHomeScore(mv, model, dailyKey, {
+      stats,
       preferredPlatform: activePlatform,
+      entry,
     });
-    const ott = assessIndianOttAvailability(
-      mv,
-      activePlatform !== "ALL" ? activePlatform : undefined
-    );
+    const ott =
+      entry && defaultPlat
+        ? entry.ott
+        : assessIndianOttAvailability(mv, defaultPlat ? undefined : activePlatform);
 
     let deviceBoost = 0;
 
     // 1. Recent device genre / director / actor affinity from opens, OTT launches, shares
-    for (const g of mv.genres || []) {
-      const w = micro.recentGenres.get(g.toLowerCase()) || 0;
+    const genresLower = entry ? entry.genresLower : (mv.genres || []).map((g) => g.toLowerCase());
+    for (let i = 0; i < genresLower.length; i++) {
+      const w = micro.recentGenres.get(genresLower[i]) || 0;
       if (w > 0) deviceBoost += Math.min(0.14, w * 0.045);
     }
-    if (mv.director) {
-      for (const d of mv.director.split(",")) {
-        const w = micro.recentDirectors.get(d.trim().toLowerCase()) || 0;
-        if (w > 0) deviceBoost += Math.min(0.2, w * 0.09);
-      }
+    const dirsLower = entry ? entry.directorListLower : (mv.director || "").split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
+    for (let i = 0; i < dirsLower.length; i++) {
+      const w = micro.recentDirectors.get(dirsLower[i]) || 0;
+      if (w > 0) deviceBoost += Math.min(0.2, w * 0.09);
     }
-    if (mv.cast) {
-      for (const a of mv.cast.split(",").slice(0, 4)) {
-        const w = micro.recentActors.get(a.trim().toLowerCase()) || 0;
-        if (w > 0) deviceBoost += Math.min(0.16, w * 0.07);
-      }
+    const castLower = entry ? entry.castListLower : (mv.cast || "").split(",").slice(0, 4).map((a) => a.trim().toLowerCase()).filter(Boolean);
+    const maxCast = Math.min(4, castLower.length);
+    for (let i = 0; i < maxCast; i++) {
+      const w = micro.recentActors.get(castLower[i]) || 0;
+      if (w > 0) deviceBoost += Math.min(0.16, w * 0.07);
     }
 
-    // 2. Favorite OTT app nudge from device launches
+    // 2. Favorite OTT app nudge from device launches (matches both raw and normalized Indian OTT keys)
     let bestPlatSignal = 0;
+    for (let i = 0; i < ott.indianKeys.length; i++) {
+      const w = micro.recentPlatforms.get(ott.indianKeys[i]) || 0;
+      if (w > bestPlatSignal) bestPlatSignal = w;
+    }
     for (const p of mv.platforms || []) {
       const w = micro.recentPlatforms.get(p.trim().toLowerCase()) || 0;
       if (w > bestPlatSignal) bestPlatSignal = w;
@@ -468,7 +477,9 @@ export function pickPersonalizedSurpriseMovie(
     // 3. Recent device search-intent boost
     let matchedSearchToken: string | null = null;
     if (micro.searchTokens.size > 0) {
-      const hay = `${mv.title} ${(mv.genres || []).join(" ")} ${(mv.keywords || []).join(" ")} ${mv.director || ""} ${mv.cast || ""} ${mv.overview || ""}`.toLowerCase();
+      const hay = entry
+        ? `${entry.titleNorm} ${entry.overviewNorm} ${entry.directorNorm} ${genresLower.join(" ")}`
+        : `${mv.title} ${(mv.genres || []).join(" ")} ${(mv.keywords || []).join(" ")} ${mv.director || ""} ${mv.cast || ""} ${mv.overview || ""}`.toLowerCase();
       for (const token of micro.searchTokens) {
         if (hay.includes(token)) {
           matchedSearchToken = token;
@@ -491,8 +502,8 @@ export function pickPersonalizedSurpriseMovie(
 
     // 6. Strong negative-taste genre suppression if user clearly dislikes a genre
     if (model.signalCount >= 2) {
-      for (const g of mv.genres || []) {
-        const gw = model.genreWeights[g.toLowerCase()] || 0;
+      for (let i = 0; i < genresLower.length; i++) {
+        const gw = model.genreWeights[genresLower[i]] || 0;
         if (gw < -0.5) deviceBoost += Math.max(-0.28, gw * 0.18);
       }
     }
@@ -509,23 +520,22 @@ export function pickPersonalizedSurpriseMovie(
 
   const collectPool = (relaxMoodAndPlatform: boolean): ScoredSurprise[] => {
     const out: ScoredSurprise[] = [];
-    for (const mv of byId.values()) {
-      const yr = Number(mv.year);
-      if (!Number.isFinite(yr) || yr < minYear || !mv.is_released) continue;
+    const activeMoodLower = activeMood.toLowerCase();
+    for (let i = 0; i < fastIdx.entries.length; i++) {
+      const entry = fastIdx.entries[i];
+      const mv = entry.movie;
+      if (entry.yearNum < minYear || !mv.is_released) continue;
       if (blockedIds.has(mv.id) || seenOrRatedIds.has(mv.id)) continue;
       if (activeLang !== "all" && !matchesLanguageSelection(mv, activeLang)) continue;
       if (!relaxMoodAndPlatform) {
-        if (
-          activeMood !== "ALL" &&
-          !mv.moods.some((m) => m.toLowerCase() === activeMood.toLowerCase())
-        ) {
+        if (activeMood !== "ALL" && !entry.moodSet.has(activeMoodLower)) {
           continue;
         }
-        if (activePlatform !== "ALL" && !matchPlatformFilter(mv.platforms, activePlatform)) {
+        if (!defaultPlat && !matchPlatformFilter(mv.platforms, activePlatform)) {
           continue;
         }
       }
-      out.push(scoreCandidate(mv));
+      out.push(scoreCandidate(mv, entry));
     }
     return out;
   };

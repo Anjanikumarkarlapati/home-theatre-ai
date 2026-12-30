@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { MovieDerivedEntry } from "@/lib/artworkSegregation";
 import { useMagneticHover } from "@/lib/useApplePhysics";
 import type { Movie } from "@/lib/types";
@@ -26,6 +26,8 @@ interface MovieRailProps {
   badgesById?: Record<number, string>;
   emptyMessage?: string;
   showProgress?: boolean;
+  isCompactViewport?: boolean;
+  isTv?: boolean;
   ratings: Record<string, number>;
   onOpenMovie: (movie: Movie, position?: number) => void;
   onQuickToggleWatchlist?: (movie: Movie) => void;
@@ -54,6 +56,8 @@ function MovieRailInner({
   badgesById,
   emptyMessage,
   showProgress = false,
+  isCompactViewport = false,
+  isTv = false,
   ratings,
   onOpenMovie,
   onQuickToggleWatchlist,
@@ -62,9 +66,32 @@ function MovieRailInner({
   onFocusEnd,
 }: MovieRailProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const batchSize = isTv ? 12 : 24;
+  const [expandedLimit, setExpandedLimit] = useState(batchSize);
   const leftMag = useMagneticHover<HTMLButtonElement>(2.5);
   const rightMag = useMagneticHover<HTMLButtonElement>(2.5);
+
+  useEffect(() => {
+    setExpandedLimit(batchSize);
+  }, [batchSize, expanded, movies.length]);
+
+  useEffect(() => {
+    if (!expanded || expandedLimit >= movies.length) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setExpandedLimit((prev) => Math.min(movies.length, prev + batchSize));
+        }
+      },
+      { rootMargin: "240px 0px" }
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, [expanded, expandedLimit, movies.length, batchSize]);
 
   if (movies.length === 0 && !emptyMessage) return null;
 
@@ -76,7 +103,10 @@ function MovieRailInner({
     el.scrollBy({ left: dir * Math.max(400, el.clientWidth * 0.8), behavior: "smooth" });
   };
 
-  const visibleMovies = expanded ? movies : movies.slice(0, initialVisibleCount);
+  const visibleMovies = expanded
+    ? movies.slice(0, expandedLimit)
+    : movies.slice(0, initialVisibleCount);
+  const remainingExpanded = expanded ? Math.max(0, movies.length - visibleMovies.length) : 0;
   const canViewAll = movies.length > initialVisibleCount || Boolean(onViewAll && movies.length > 0);
 
   return (
@@ -155,36 +185,52 @@ function MovieRailInner({
           {emptyMessage}
         </div>
       ) : expanded ? (
-        <div
-          id={railId}
-          data-rail-id={railId}
-          className={
-            isLandscape
-              ? "grid grid-cols-1 gap-x-5 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-              : "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
-          }
-        >
-          {visibleMovies.map((mv, idx) => (
-            <MovieCard
-              key={mv.id}
-              movie={mv}
-              variant={variant}
-              rankNumber={numbered ? idx + 1 : undefined}
-              derived={derivedIndex?.get(mv.id)}
-              inWatchlist={watchlistIds?.has(mv.id)}
-              fluidWidth
-              preferredPlatform={preferredPlatform}
-              userRating={ratings[String(mv.id)]}
-              badge={badgesById?.[mv.id] ?? badge}
-              showProgress={showProgress}
-              subtitle={subtitlesById?.[mv.id]}
-              onOpen={(m) => onOpenMovie(m, idx)}
-              onQuickToggleWatchlist={onQuickToggleWatchlist}
-              onDismiss={onDismissMovie}
-              onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
-              onFocusEnd={onFocusEnd}
-            />
-          ))}
+        <div className="space-y-5">
+          <div
+            id={railId}
+            data-rail-id={railId}
+            className={
+              isLandscape
+                ? "grid grid-cols-1 gap-x-5 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                : "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+            }
+          >
+            {visibleMovies.map((mv, idx) => (
+              <MovieCard
+                key={mv.id}
+                movie={mv}
+                variant={variant}
+                rankNumber={numbered ? idx + 1 : undefined}
+                derived={derivedIndex?.get(mv.id)}
+                inWatchlist={watchlistIds?.has(mv.id)}
+                fluidWidth
+                isCompactViewport={isCompactViewport}
+                preferredPlatform={preferredPlatform}
+                userRating={ratings[String(mv.id)]}
+                badge={badgesById?.[mv.id] ?? badge}
+                showProgress={showProgress}
+                subtitle={subtitlesById?.[mv.id]}
+                onOpen={(m) => onOpenMovie(m, idx)}
+                onQuickToggleWatchlist={onQuickToggleWatchlist}
+                onDismiss={onDismissMovie}
+                onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
+                onFocusEnd={onFocusEnd}
+              />
+            ))}
+          </div>
+          {remainingExpanded > 0 && (
+            <div ref={loadMoreSentinelRef} className="flex justify-center pt-1">
+              <button
+                type="button"
+                data-rail-item="true"
+                onClick={() => setExpandedLimit((prev) => Math.min(movies.length, prev + batchSize))}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/18 bg-[#181818] px-6 text-sm font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-[#232323]"
+              >
+                <span>Load more</span>
+                <span className="ht-tabular text-xs text-[#B3B3B3]">({remainingExpanded} left)</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div
@@ -201,6 +247,7 @@ function MovieRailInner({
               rankNumber={numbered ? idx + 1 : undefined}
               derived={derivedIndex?.get(mv.id)}
               inWatchlist={watchlistIds?.has(mv.id)}
+              isCompactViewport={isCompactViewport}
               preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
               badge={badgesById?.[mv.id] ?? badge}

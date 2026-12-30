@@ -10,9 +10,11 @@
  */
 
 import { getOriginalLanguage, matchesLanguageSelection } from "./artworkSegregation";
+import { getCatalogFastIndex, splitPeopleFast, type PrecomputedMovieEntry } from "./catalogIndex";
 import { isOriginalTeluguOrDub, isVerifiedTeluguDub } from "./newThisWeek";
 import { matchPlatformFilter } from "./ottPlatforms";
 import { assessIndianOttAvailability } from "./outlierDetector";
+import { RECSYS_CONTRACT } from "./recsysContract";
 import type { CatalogMeta, Movie, TasteModel } from "./types";
 
 export type UnderratedLanguage = "all" | "te" | "hi" | "en";
@@ -80,44 +82,43 @@ function computeUnderDiscoveryScore(movie: Movie, isCuratedGem: boolean): number
   return isCuratedGem ? Math.max(0.45, 0.7 - excess * 0.25) : Math.max(0.08, 0.4 - excess * 0.32);
 }
 
-function computeTasteAffinity(movie: Movie, tasteModel?: TasteModel | null): number {
+function computeTasteAffinity(
+  movie: Movie,
+  tasteModel?: TasteModel | null,
+  entry?: PrecomputedMovieEntry,
+  ottIndianKeys?: string[]
+): number {
   if (!tasteModel || tasteModel.signalCount <= 0) return 0;
   let score = 0;
 
-  const genres = Array.isArray(movie.genres) ? movie.genres : [];
-  for (const g of genres) {
-    const key = String(g || "").trim().toLowerCase();
+  const genres = entry ? entry.genresLower : (Array.isArray(movie.genres) ? movie.genres.map((g) => String(g || "").trim().toLowerCase()) : []);
+  for (const key of genres) {
     if (!key) continue;
     const w = tasteModel.genreWeights?.[key] ?? 0;
     if (w > 0) score += Math.min(0.22, w * 0.16);
     else if (w < 0) score += Math.max(-0.26, w * 0.18);
   }
 
-  const rawDir = String(movie.director || "").trim();
-  if (rawDir) {
-    for (const part of rawDir.split(",")) {
-      const key = part.trim().toLowerCase();
-      if (!key) continue;
-      const w = tasteModel.directorWeights?.[key] ?? 0;
-      if (w > 0) score += Math.min(0.26, w * 0.2);
-      else if (w < 0) score += Math.max(-0.24, w * 0.18);
-    }
+  const dirs = entry ? entry.directorListLower : splitPeopleFast(movie.director).map((d) => d.toLowerCase());
+  for (const key of dirs) {
+    if (!key) continue;
+    const w = tasteModel.directorWeights?.[key] ?? 0;
+    if (w > 0) score += Math.min(0.26, w * 0.2);
+    else if (w < 0) score += Math.max(-0.24, w * 0.18);
   }
 
-  const moods = Array.isArray(movie.moods) ? movie.moods : [];
-  for (const mood of moods) {
-    const key = String(mood || "").trim().toLowerCase();
+  const moods = entry ? entry.moodsLower : (Array.isArray(movie.moods) ? movie.moods.map((m) => String(m || "").trim().toLowerCase()) : []);
+  for (const key of moods) {
     if (!key) continue;
     const w = tasteModel.moodWeights?.[key] ?? 0;
     if (w > 0) score += Math.min(0.16, w * 0.14);
     else if (w < 0) score += Math.max(-0.18, w * 0.15);
   }
 
-  const rawCast = String(movie.cast || "").trim();
-  if (rawCast && tasteModel.actorWeights) {
+  if (tasteModel.actorWeights) {
+    const actors = entry ? entry.castListLower.slice(0, 5) : splitPeopleFast(movie.cast).slice(0, 5).map((c) => c.toLowerCase());
     let actorBoost = 0;
-    for (const part of rawCast.split(",").slice(0, 5)) {
-      const key = part.trim().toLowerCase();
+    for (const key of actors) {
       if (!key) continue;
       const w = tasteModel.actorWeights[key] ?? 0;
       if (w > 0) actorBoost += Math.min(0.14, w * 0.12);
@@ -139,9 +140,15 @@ function computeTasteAffinity(movie: Movie, tasteModel?: TasteModel | null): num
     score += Math.max(-0.14, Math.min(0.16, kwBoost));
   }
 
-  const platforms = Array.isArray(movie.platforms) ? movie.platforms : [];
-  if (platforms.length > 0 && tasteModel.platformWeights) {
+  // Match normalized Indian OTT keys stored by tasteEngine.buildTasteModel (e.g., "prime", "netflix", "hotstar")
+  if (tasteModel.platformWeights) {
     let platBest = 0;
+    const keysToCheck = ottIndianKeys && ottIndianKeys.length > 0 ? ottIndianKeys : [];
+    for (const key of keysToCheck) {
+      const w = tasteModel.platformWeights[key] ?? 0;
+      if (w > platBest) platBest = w;
+    }
+    const platforms = Array.isArray(movie.platforms) ? movie.platforms : [];
     for (const plat of platforms) {
       const key = String(plat || "").trim().toLowerCase();
       if (!key) continue;
@@ -243,11 +250,9 @@ export function buildUnderratedGemsRail(
 
   const curatedGemIds = new Set<number>(meta?.underrated_gems || []);
 
-  const dedupedById = new Map<number, Movie>();
-  for (const m of catalog) {
-    if (!m || !Number.isFinite(m.id) || m.id <= 0) continue;
-    if (!dedupedById.has(m.id)) dedupedById.set(m.id, m);
-  }
+  const fastIdx = getCatalogFastIndex(catalog);
+  const defaultPlat = activePlatform === "ALL";
+  const dedupedById = fastIdx.byId;
 
   const scored: Array<{
     movie: Movie;
@@ -255,15 +260,17 @@ export function buildUnderratedGemsRail(
     isCurated: boolean;
     rankScore: number;
     reason: string;
+    dirs: string[];
   }> = [];
 
   for (const movie of dedupedById.values()) {
     if (excluded.has(movie.id)) continue;
     if (movie.is_released === false) continue;
-    const year = parseYear(movie);
+    const entry = fastIdx.entryById.get(movie.id);
+    const year = entry && entry.yearNum > 0 ? entry.yearNum : parseYear(movie);
     if (year < 2000) continue;
     if (!matchesUnderratedLang(movie, activeLang)) continue;
-    if (activePlatform !== "ALL" && !matchPlatformFilter(movie.platforms, activePlatform)) {
+    if (!defaultPlat && !matchPlatformFilter(movie.platforms, activePlatform)) {
       continue;
     }
 
@@ -278,12 +285,12 @@ export function buildUnderratedGemsRail(
     // Avoid over-exposed blockbusters unless curated
     if (!isCurated && underDiscovery < 0.34) continue;
 
-    const ott = assessIndianOttAvailability(
-      movie,
-      activePlatform !== "ALL" ? activePlatform : undefined
-    );
+    const ott =
+      entry && defaultPlat
+        ? entry.ott
+        : assessIndianOttAvailability(movie, defaultPlat ? undefined : activePlatform);
     const qualityNorm = Math.min(1, Math.max(0, (scoreNum > 0 ? scoreNum / 10 : bayes)));
-    const tasteBoost = computeTasteAffinity(movie, tasteModel);
+    const tasteBoost = computeTasteAffinity(movie, tasteModel, entry, ott.indianKeys);
     const jitter = deterministicHash(`${dailyKey}:${activeLang}:${movie.id}`) * 0.04;
     const isDub = isVerifiedTeluguDub(movie);
 
@@ -301,13 +308,24 @@ export function buildUnderratedGemsRail(
       isCurated,
       rankScore,
       reason: gemReasonLabel(movie, isCurated, isDub),
+      dirs: entry ? entry.directorListLower : splitPeopleFast(movie.director).map((d) => d.toLowerCase()),
     });
   }
 
   scored.sort((a, b) => b.rankScore - a.rankScore || a.movie.id - b.movie.id);
 
-  // Balanced representation on Telugu ("te") so both Telugu originals & Telugu-dubbed gems shine
-  let baseItems = scored.slice(0, limit);
+  // Enforce director fatigue cap (maxPerDirector <= 2) while balancing Telugu originals & Telugu-dubbed gems
+  const maxPerDirector = RECSYS_CONTRACT.director_fatigue_cap_per_rail || 2;
+  const dirCounts: Record<string, number> = {};
+  const canTakeDir = (dirs: string[]): boolean =>
+    dirs.length === 0 || !dirs.some((d) => (dirCounts[d] || 0) >= maxPerDirector);
+  const recordDir = (dirs: string[]): void => {
+    for (let i = 0; i < dirs.length; i += 1) {
+      dirCounts[dirs[i]] = (dirCounts[dirs[i]] || 0) + 1;
+    }
+  };
+
+  let baseItems: typeof scored = [];
   if (activeLang === "te" && scored.length > 4) {
     const teOriginals = scored.filter((item) => !item.isDub);
     const teDubs = scored.filter((item) => item.isDub);
@@ -318,22 +336,35 @@ export function buildUnderratedGemsRail(
       let di = 0;
       // Interleave 2 Telugu originals : 1 Telugu-dubbed gem so both are immediately visible
       while (merged.length < limit && (oi < teOriginals.length || di < teDubs.length)) {
-        for (let k = 0; k < 2 && oi < teOriginals.length && merged.length < limit; k += 1) {
+        let takenOrig = 0;
+        while (takenOrig < 2 && oi < teOriginals.length && merged.length < limit) {
           const item = teOriginals[oi++];
-          if (!seen.has(item.movie.id)) {
+          if (!seen.has(item.movie.id) && canTakeDir(item.dirs)) {
             seen.add(item.movie.id);
+            recordDir(item.dirs);
             merged.push(item);
+            takenOrig += 1;
           }
         }
-        if (di < teDubs.length && merged.length < limit) {
+        while (di < teDubs.length && merged.length < limit) {
           const item = teDubs[di++];
-          if (!seen.has(item.movie.id)) {
+          if (!seen.has(item.movie.id) && canTakeDir(item.dirs)) {
             seen.add(item.movie.id);
+            recordDir(item.dirs);
             merged.push(item);
+            break;
           }
         }
       }
       baseItems = merged;
+    }
+  }
+  if (baseItems.length === 0) {
+    for (const item of scored) {
+      if (baseItems.length >= limit) break;
+      if (!canTakeDir(item.dirs)) continue;
+      recordDir(item.dirs);
+      baseItems.push(item);
     }
   }
 

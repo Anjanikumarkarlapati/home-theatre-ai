@@ -143,7 +143,7 @@ export function PendingShareInbox({
   }, [stopActiveListening]);
 
   // Fetch global TMDB matches when a user speaks or types a clue so movies outside India also match
-  const fetchGlobalMatches = useCallback(async (itemId: string, q: string) => {
+  const fetchGlobalMatches = useCallback(async (itemId: string, q: string, signal?: AbortSignal) => {
     const trimmed = q.trim();
     if (trimmed.length < 2) {
       setGlobalHitsById((prev) => ({ ...prev, [itemId]: [] }));
@@ -157,29 +157,36 @@ export function PendingShareInbox({
           method: "GET",
           mode: isCrossOriginWebApi() ? "cors" : undefined,
           credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
+          signal,
         }
       );
-      if (!res.ok) return;
+      if (signal?.aborted || !res.ok) return;
       const data = (await res.json()) as { movies?: Movie[] };
-      if (Array.isArray(data.movies)) {
+      if (!signal?.aborted && Array.isArray(data.movies)) {
         setGlobalHitsById((prev) => ({ ...prev, [itemId]: data.movies!.slice(0, 4) }));
       }
     } catch {
       // silent fallback to local catalog hits
     } finally {
-      setGlobalSearchingId((prev) => (prev === itemId ? null : prev));
+      if (!signal?.aborted) {
+        setGlobalSearchingId((prev) => (prev === itemId ? null : prev));
+      }
     }
   }, []);
 
-  // Debounced global search when query changes on expanded item
+  // Debounced abortable global search when query changes on expanded item
   useEffect(() => {
     if (!expandedId) return;
     const q = (queryById[expandedId] || "").trim();
     if (q.length < 2) return;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      void fetchGlobalMatches(expandedId, q);
+      void fetchGlobalMatches(expandedId, q, controller.signal);
     }, 320);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [expandedId, queryById, fetchGlobalMatches]);
 
   // One-tap Shazam-style "Listen to Reel" using existing server /api/resolve-shared-link audio_listen endpoint
@@ -586,7 +593,7 @@ export function PendingShareInbox({
                       href={safeOpenUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.05] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12]"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.05] px-3 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12]"
                     >
                       Open Reel ↗
                     </a>
@@ -595,7 +602,7 @@ export function PendingShareInbox({
                     type="button"
                     onClick={() => onRemoveItem(item.id)}
                     aria-label="Remove unmatched link"
-                    className="min-h-[40px] rounded-lg px-2.5 text-xs font-medium text-[#8C8C8C] transition-colors hover:bg-white/[0.06] hover:text-white"
+                    className="min-h-[44px] rounded-lg px-2.5 text-xs font-medium text-[#9CA3AF] transition-colors hover:bg-white/[0.06] hover:text-white"
                   >
                     Dismiss
                   </button>
@@ -676,7 +683,7 @@ export function PendingShareInbox({
               {showSuggestions.length > 0 && (
                 <div className="mt-3 border-t border-white/[0.08] pt-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#A3A3A3]">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#A3A3A3]">
                       {currentQuery.trim().length >= 2
                         ? `Tap to add match${globalSearchingId === item.id ? " · searching global TMDB…" : ""}`
                         : "Trending Reel movies · 1-tap add"}
@@ -696,10 +703,15 @@ export function PendingShareInbox({
                             <img
                               src={movie.poster_url}
                               alt=""
+                              width={32}
+                              height={48}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
                               className="h-12 w-8 shrink-0 rounded object-cover"
                             />
                           ) : (
-                            <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded bg-white/[0.08] text-[10px] font-bold text-[#8C8C8C]">
+                            <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded bg-white/[0.08] text-xs font-bold text-[#9CA3AF]">
                               {movie.year || "Film"}
                             </div>
                           )}
@@ -707,7 +719,7 @@ export function PendingShareInbox({
                             <p className="truncate text-xs font-bold text-white">
                               {movie.title}
                             </p>
-                            <p className="truncate text-[11px] text-[#9E9E9E]">
+                            <p className="truncate text-xs text-[#9E9E9E]">
                               {movie.year || "—"}
                               {movie.lang_code ? ` · ${movie.lang_code.toUpperCase()}` : ""}
                               {hasIndianOtt

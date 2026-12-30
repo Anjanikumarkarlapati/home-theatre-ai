@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -19,13 +20,19 @@ if str(ROOT) not in sys.path:
 from backend.config import get_settings
 from embeddings import DEFAULT_DIMS, DEFAULT_PROVIDER, _l2_normalize, _text_hash, build_item_text
 
+_STR_LIST_SPLIT_RE = re.compile(r"[,•|;]+")
+
 
 def _clean_str_list(raw: Any, *, limit: int = 30, item_max: int = 80) -> list[str]:
-    if not isinstance(raw, (list, tuple, set)):
+    if isinstance(raw, str):
+        items: Any = [part.strip() for part in _STR_LIST_SPLIT_RE.split(raw) if part.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        items = raw
+    else:
         return []
     out: list[str] = []
     seen: set[str] = set()
-    for entry in raw:
+    for entry in items:
         if isinstance(entry, dict):
             text = str(entry.get("name") or entry.get("title") or "").strip()
         else:
@@ -238,36 +245,43 @@ def seed_embeddings_from_cache(
     if not isinstance(raw_cache, dict) or not raw_cache:
         return 0
 
-    upserted = 0
+    rows_to_upsert: list[tuple[Any, ...]] = []
+    for mid, movie in movies.items():
+        text = build_item_text(movie)
+        if not text:
+            continue
+        content_hash = _text_hash(provider, dims, text)
+        cached = raw_cache.get(content_hash)
+        if not isinstance(cached, list) or len(cached) != dims:
+            continue
+        arr = np.asarray(cached, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            continue
+        normed = _l2_normalize(arr)
+        rows_to_upsert.append((mid, provider, dims, content_hash, _format_pgvector(normed)))
+
+    if not rows_to_upsert:
+        return 0
+
     try:
         cur.execute("SAVEPOINT sp_seed_embeddings")
-        for mid, movie in movies.items():
-            text = build_item_text(movie)
-            if not text:
-                continue
-            content_hash = _text_hash(provider, dims, text)
-            cached = raw_cache.get(content_hash)
-            if not isinstance(cached, list) or len(cached) != dims:
-                continue
-            arr = np.asarray(cached, dtype=np.float32)
-            if not np.all(np.isfinite(arr)):
-                continue
-            normed = _l2_normalize(arr)
-            cur.execute(
-                """
-                INSERT INTO public.catalog_embeddings (tmdb_id, provider, dims, content_hash, embedding)
-                VALUES (%s, %s, %s, %s, %s::halfvec)
-                ON CONFLICT (tmdb_id) DO UPDATE
-                SET provider = EXCLUDED.provider,
-                    dims = EXCLUDED.dims,
-                    content_hash = EXCLUDED.content_hash,
-                    embedding = EXCLUDED.embedding,
-                    updated_at = now()
-                """,
-                (mid, provider, dims, content_hash, _format_pgvector(normed)),
-            )
-            upserted += 1
+        emb_sql = """
+            INSERT INTO public.catalog_embeddings (tmdb_id, provider, dims, content_hash, embedding)
+            VALUES (%s, %s, %s, %s, %s::halfvec)
+            ON CONFLICT (tmdb_id) DO UPDATE
+            SET provider = EXCLUDED.provider,
+                dims = EXCLUDED.dims,
+                content_hash = EXCLUDED.content_hash,
+                embedding = EXCLUDED.embedding,
+                updated_at = now()
+            """
+        if hasattr(cur, "executemany"):
+            cur.executemany(emb_sql, rows_to_upsert)
+        else:
+            for row in rows_to_upsert:
+                cur.execute(emb_sql, row)
         cur.execute("RELEASE SAVEPOINT sp_seed_embeddings")
+        return len(rows_to_upsert)
     except psycopg.Error:
         try:
             cur.execute("ROLLBACK TO SAVEPOINT sp_seed_embeddings")
@@ -275,7 +289,44 @@ def seed_embeddings_from_cache(
         except psycopg.Error:
             pass
         return 0
-    return upserted
+
+
+def _merge_tmdb_enrich_cache(movies: dict[int, dict[str, Any]], enrich_path: Path) -> int:
+    """Merge cached TMDB enrichment (runtime, keywords, cast, director, collection) before DB seed."""
+    if not enrich_path.exists():
+        return 0
+    try:
+        raw = json.loads(enrich_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(raw, dict):
+        return 0
+    merged = 0
+    for mid, m in movies.items():
+        meta = raw.get(str(mid))
+        if not isinstance(meta, dict) or meta.get("not_found"):
+            continue
+        changed = False
+        if not m.get("runtime") and meta.get("runtime"):
+            m["runtime"] = int(meta["runtime"])
+            changed = True
+        if not m.get("keywords") and meta.get("keywords"):
+            m["keywords"] = list(meta["keywords"])
+            changed = True
+        if not m.get("director") and meta.get("director"):
+            m["director"] = str(meta["director"])
+            changed = True
+        if not m.get("cast") and meta.get("cast"):
+            m["cast"] = meta["cast"]
+            changed = True
+        if not m.get("collection_id") and meta.get("collection_id") is not None:
+            m["collection_id"] = int(meta["collection_id"])
+            if meta.get("collection_name"):
+                m["collection_name"] = str(meta["collection_name"])
+            changed = True
+        if changed:
+            merged += 1
+    return merged
 
 
 def main() -> None:
@@ -287,39 +338,69 @@ def main() -> None:
     if not dsn:
         raise SystemExit("DATABASE_URL is not set.")
     movies = collect_movies(json.loads(cache_path.read_text(encoding="utf-8")), min_year=MIN_RELEASE_YEAR)
+    _merge_tmdb_enrich_cache(movies, ROOT / "data" / "tmdb_metadata_cache.json")
     emb_cache_path = ROOT / ".embedding_cache.json"
+    movie_rows: list[tuple[Any, ...]] = []
+    for mid, m in movies.items():
+        year = extract_release_year(m)
+        if year is None or year < MIN_RELEASE_YEAR:
+            continue
+        is_dubbed, audio_langs = resolve_dubbed_flags(m)
+        vote_count = max(0, int(m.get("vote_count") or 0))
+        director = str(m.get("director") or "").strip()[:160]
+        vote_avg_raw = m.get("vote_average")
+        vote_avg: float | None = None
+        if vote_avg_raw is not None:
+            try:
+                cand_avg = float(vote_avg_raw)
+                if math.isfinite(cand_avg):
+                    vote_avg = max(0.0, min(10.0, round(cand_avg, 2)))
+            except (TypeError, ValueError):
+                vote_avg = None
+        platforms = _clean_str_list(m.get("platforms"), limit=20, item_max=60)
+        is_ott_available = len(platforms) > 0
+        raw_col_id = m.get("collection_id")
+        if raw_col_id is None and isinstance(m.get("belongs_to_collection"), dict):
+            raw_col_id = m["belongs_to_collection"].get("id")
+        collection_id = (
+            int(raw_col_id)
+            if isinstance(raw_col_id, int) and not isinstance(raw_col_id, bool) and raw_col_id > 0
+            else None
+        )
+        raw_col_name = m.get("collection_name")
+        if not raw_col_name and isinstance(m.get("belongs_to_collection"), dict):
+            raw_col_name = m["belongs_to_collection"].get("name")
+        collection_name = str(raw_col_name).strip()[:160] if raw_col_name else None
+        raw_first_seen = str(m.get("ott_first_seen_at") or "").strip()[:32]
+        ott_first_seen = raw_first_seen if (is_ott_available and raw_first_seen) else None
+        movie_rows.append(
+            (
+                mid,
+                str(m.get("title") or "Untitled")[:200],
+                year,
+                str(m.get("original_language") or "")[:12],
+                str(m.get("lang_code") or m.get("original_language") or "").lower()[:12],
+                _clean_str_list(m.get("genres"), limit=15, item_max=48),
+                _clean_str_list(m.get("moods"), limit=15, item_max=48),
+                platforms,
+                director,
+                vote_avg,
+                vote_count,
+                str(m.get("poster_path") or "")[:200],
+                bool(is_dubbed),
+                audio_langs,
+                Jsonb(build_metadata(m)),
+                collection_id,
+                collection_name,
+                ott_first_seen,
+                is_ott_available,
+            )
+        )
+
     with psycopg.connect(dsn, prepare_threshold=None) as conn:
         with conn.cursor() as cur:
-            for mid, m in movies.items():
-                year = extract_release_year(m)
-                if year is None or year < MIN_RELEASE_YEAR:
-                    continue
-                is_dubbed, audio_langs = resolve_dubbed_flags(m)
-                vote_count = max(0, int(m.get("vote_count") or 0))
-                director = str(m.get("director") or "").strip()[:160]
-                vote_avg_raw = m.get("vote_average")
-                vote_avg: float | None = None
-                if vote_avg_raw is not None:
-                    try:
-                        cand_avg = float(vote_avg_raw)
-                        if math.isfinite(cand_avg):
-                            vote_avg = max(0.0, min(10.0, round(cand_avg, 2)))
-                    except (TypeError, ValueError):
-                        vote_avg = None
-                platforms = _clean_str_list(m.get("platforms"), limit=20, item_max=60)
-                is_ott_available = len(platforms) > 0
-                raw_col_id = m.get("collection_id")
-                if raw_col_id is None and isinstance(m.get("belongs_to_collection"), dict):
-                    raw_col_id = m["belongs_to_collection"].get("id")
-                collection_id = int(raw_col_id) if isinstance(raw_col_id, int) and raw_col_id > 0 else None
-                raw_col_name = m.get("collection_name")
-                if not raw_col_name and isinstance(m.get("belongs_to_collection"), dict):
-                    raw_col_name = m["belongs_to_collection"].get("name")
-                collection_name = str(raw_col_name).strip()[:160] if raw_col_name else None
-                raw_first_seen = str(m.get("ott_first_seen_at") or "").strip()[:32]
-                ott_first_seen = raw_first_seen if (is_ott_available and raw_first_seen) else None
-                cur.execute(
-                    """
+            if movie_rows:
+                movie_sql = """
                     INSERT INTO public.catalog_movies (
                       tmdb_id, title, year, original_language, lang_code,
                       genres, moods, platforms, director, vote_average, vote_count,
@@ -347,32 +428,15 @@ def main() -> None:
                         ott_first_seen_at = COALESCE(public.catalog_movies.ott_first_seen_at, EXCLUDED.ott_first_seen_at),
                         is_ott_available = EXCLUDED.is_ott_available,
                         updated_at = now()
-                    """,
-                    (
-                        mid,
-                        str(m.get("title") or "Untitled")[:200],
-                        year,
-                        str(m.get("original_language") or "")[:12],
-                        str(m.get("lang_code") or m.get("original_language") or "").lower()[:12],
-                        _clean_str_list(m.get("genres"), limit=15, item_max=48),
-                        _clean_str_list(m.get("moods"), limit=15, item_max=48),
-                        platforms,
-                        director,
-                        vote_avg,
-                        vote_count,
-                        str(m.get("poster_path") or "")[:200],
-                        bool(is_dubbed),
-                        audio_langs,
-                        Jsonb(build_metadata(m)),
-                        collection_id,
-                        collection_name,
-                        ott_first_seen,
-                        is_ott_available,
-                    ),
-                )
+                    """
+                if hasattr(cur, "executemany"):
+                    cur.executemany(movie_sql, movie_rows)
+                else:
+                    for row in movie_rows:
+                        cur.execute(movie_sql, row)
             emb_count = seed_embeddings_from_cache(cur, movies, emb_cache_path)
         conn.commit()
-    print(f"Seeded {len(movies)} catalog movies and {emb_count} embeddings into Neon.")
+    print(f"Seeded {len(movie_rows)} catalog movies and {emb_count} embeddings into Neon.")
 
 
 if __name__ == "__main__":

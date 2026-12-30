@@ -1,0 +1,630 @@
+{
+  "info": {
+    "_postman_id": "cineq-home-theatre-ai-2026-12",
+    "name": "CineQ / Home Theatre AI API (FastAPI + Next.js)",
+    "description": "Complete contract & security regression collection for CineQ / Home Theatre AI covering all 15 Next.js API routes and all FastAPI monolith/microservice endpoints (auth-profile, recsys, ai-social).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "nextBaseUrl", "value": "https://home-theatre-ai.vercel.app" },
+    { "key": "apiBaseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "origin", "value": "https://home-theatre-ai.vercel.app" },
+    { "key": "bearerToken", "value": "" },
+    { "key": "profileId", "value": "primary" },
+    { "key": "movieId", "value": "579974" },
+    { "key": "tvPairCode", "value": "ABCDEF" },
+    { "key": "tvPollSecret", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('No CORS-breaking 307/308 redirect', function () {",
+          "  pm.expect(pm.response.code).to.not.be.oneOf([307, 308]);",
+          "});",
+          "pm.test('Response includes X-Request-Id and X-API-Version 2026-12', function () {",
+          "  pm.response.to.have.header('X-Request-Id');",
+          "  pm.expect(pm.response.headers.get('X-API-Version')).to.eql('2026-12');",
+          "});",
+          "pm.test('X-Content-Type-Options is nosniff', function () {",
+          "  pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff');",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Probes",
+      "item": [
+        {
+          "name": "Next.js GET /api/healthz/",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{nextBaseUrl}}/api/healthz/"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Cache-Control no-store', () => pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store'));",
+                  "pm.test('Body ok=true', () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Next.js GET /api/health/cache/",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "{{origin}}" }],
+            "url": "{{nextBaseUrl}}/api/health/cache/"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Booleans only, no key counts', () => {",
+                  "  pm.expect(j.ok).to.eql(true);",
+                  "  pm.expect(typeof j.geminiConfigured).to.eql('boolean');",
+                  "  pm.expect(typeof j.nimConfigured).to.eql('boolean');",
+                  "  pm.expect(j.geminiKeyCount).to.be.undefined;",
+                  "  pm.expect(j.nimKeyCount).to.be.undefined;",
+                  "});",
+                  "pm.test('Vary Origin + RateLimit headers', () => {",
+                  "  pm.expect(pm.response.headers.get('Vary')).to.include('Origin');",
+                  "  pm.response.to.have.header('X-RateLimit-Limit');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "FastAPI GET /healthz",
+          "request": { "method": "GET", "url": "{{apiBaseUrl}}/healthz" },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "FastAPI GET /readyz",
+          "request": { "method": "GET", "url": "{{apiBaseUrl}}/readyz" },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 or 503', () => pm.expect(pm.response.code).to.be.oneOf([200, 503]));"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Next.js Auth & Profile",
+      "item": [
+        {
+          "name": "CORS OPTIONS /api/auth/google-session/",
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Access-Control-Request-Method", "value": "POST" },
+              { "key": "Access-Control-Request-Headers", "value": "Authorization, Content-Type, X-Requested-With" }
+            ],
+            "url": "{{nextBaseUrl}}/api/auth/google-session/"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', () => pm.response.to.have.status(204));",
+                  "pm.test('Exact origin echoed with credentials', () => {",
+                  "  pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.eql(pm.collectionVariables.get('origin'));",
+                  "  pm.expect(pm.response.headers.get('Access-Control-Allow-Credentials')).to.eql('true');",
+                  "  pm.expect(pm.response.headers.get('Vary')).to.include('Origin');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/auth/google-session/",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "url": "{{nextBaseUrl}}/api/auth/google-session/"
+          }
+        },
+        {
+          "name": "POST /api/auth/google-session/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "url": "{{nextBaseUrl}}/api/auth/google-session/"
+          }
+        },
+        {
+          "name": "DELETE /api/auth/google-session/",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "url": "{{nextBaseUrl}}/api/auth/google-session/"
+          }
+        },
+        {
+          "name": "POST /api/auth/local-account/ (login)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\":\"login\",\"username\":\"demo_user\",\"password\":\"replace-me-strong\"}"
+            },
+            "url": "{{nextBaseUrl}}/api/auth/local-account/"
+          }
+        },
+        {
+          "name": "POST /api/auth/tv-pair/",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Origin", "value": "{{origin}}" }],
+            "url": "{{nextBaseUrl}}/api/auth/tv-pair/"
+          }
+        },
+        {
+          "name": "GET /api/auth/tv-pair/?code={{tvPairCode}}",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "X-TV-Poll-Secret", "value": "{{tvPollSecret}}" }
+            ],
+            "url": "{{nextBaseUrl}}/api/auth/tv-pair/?code={{tvPairCode}}"
+          }
+        },
+        {
+          "name": "POST /api/auth/tv-pair/approve/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"code\":\"{{tvPairCode}}\"}" },
+            "url": "{{nextBaseUrl}}/api/auth/tv-pair/approve/"
+          }
+        },
+        {
+          "name": "GET /api/profile/state/",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+            ],
+            "url": "{{nextBaseUrl}}/api/profile/state/"
+          }
+        },
+        {
+          "name": "PUT /api/profile/state/",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"syncMode\":\"merge\",\"ratings\":{},\"likes\":[],\"dislikes\":[],\"ignored\":[],\"watched\":[],\"watchlist\":[]}"
+            },
+            "url": "{{nextBaseUrl}}/api/profile/state/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Next.js AI, NLP & Share",
+      "item": [
+        {
+          "name": "POST /api/nlp/nlu/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"query\":\"telugu twist thrillers on netflix under 2 hours\"}" },
+            "url": "{{nextBaseUrl}}/api/nlp/nlu/"
+          }
+        },
+        {
+          "name": "POST /api/nlp/nlg/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"query\":\"telugu thrillers\",\"stream\":false,\"matches\":[]}" },
+            "url": "{{nextBaseUrl}}/api/nlp/nlg/"
+          }
+        },
+        {
+          "name": "POST /api/nlp/transcribe/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"audioBase64\":\"\",\"mimeType\":\"audio/webm\",\"languageHint\":\"auto\"}" },
+            "url": "{{nextBaseUrl}}/api/nlp/transcribe/"
+          }
+        },
+        {
+          "name": "POST /api/nlp/tts/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"text\":\"RRR is streaming on Netflix in India.\",\"voice\":\"Kore\"}" },
+            "url": "{{nextBaseUrl}}/api/nlp/tts/"
+          }
+        },
+        {
+          "name": "POST /api/recs/decision-rerank/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"personaSummary\":\"Loves Telugu thrillers\",\"activeLang\":\"te\",\"candidates\":[{\"id\":579974,\"title\":\"RRR\",\"year\":\"2022\",\"baseScore\":0.6}]}"
+            },
+            "url": "{{nextBaseUrl}}/api/recs/decision-rerank/"
+          }
+        },
+        {
+          "name": "POST /api/resolve-shared-link/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"mode\":\"link\",\"url\":\"https://www.imdb.com/title/tt8178634/\",\"text\":\"RRR movie\"}"
+            },
+            "url": "{{nextBaseUrl}}/api/resolve-shared-link/"
+          }
+        },
+        {
+          "name": "POST /api/share/match/",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"url\":\"https://www.instagram.com/reel/demo/\",\"text\":\"Must watch RRR 2022\",\"candidates\":[{\"id\":579974,\"title\":\"RRR\",\"year\":\"2022\"}]}"
+            },
+            "url": "{{nextBaseUrl}}/api/share/match/"
+          }
+        },
+        {
+          "name": "GET /api/similar/?tmdbId={{movieId}}",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "{{origin}}" }],
+            "url": "{{nextBaseUrl}}/api/similar/?tmdbId={{movieId}}&limit=12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. FastAPI Auth, Profile & Events (auth-profile)",
+      "item": [
+        {
+          "name": "POST /api/v1/auth/login",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"profile_id\":\"{{profileId}}\",\"password\":\"replace-me\"}" },
+            "url": "{{apiBaseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "POST /api/v1/auth/google",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"neonToken\":\"replace-with-neon-jwt\"}" },
+            "url": "{{apiBaseUrl}}/api/v1/auth/google"
+          }
+        },
+        {
+          "name": "POST /api/v1/auth/refresh",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "url": "{{apiBaseUrl}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "POST /api/v1/auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "X-Requested-With", "value": "HomeTheatreAI" }
+            ],
+            "url": "{{apiBaseUrl}}/api/v1/auth/logout"
+          }
+        },
+        {
+          "name": "GET /api/v1/profiles",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/profiles"
+          }
+        },
+        {
+          "name": "GET /api/v1/profiles/{{profileId}}/state",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "X-Expected-Profile-Id", "value": "{{profileId}}" }
+            ],
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/state"
+          }
+        },
+        {
+          "name": "PUT /api/v1/profiles/{{profileId}}/state",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Expected-Profile-Id", "value": "{{profileId}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"sync_mode\":\"merge\",\"ratings\":{},\"watchlist\":[]}" },
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/state"
+          }
+        },
+        {
+          "name": "GET /api/v1/profiles/{{profileId}}/ratings?limit=50&offset=0",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/ratings?limit=50&offset=0"
+          }
+        },
+        {
+          "name": "GET /api/v1/profiles/{{profileId}}/lists/watchlist?limit=50&offset=0",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/lists/watchlist?limit=50&offset=0"
+          }
+        },
+        {
+          "name": "POST /api/v1/events/batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"events\":[{\"event_type\":\"watchlist_add\",\"tmdb_id\":579974,\"client_event_id\":\"pm-ev-1\"}]}"
+            },
+            "url": "{{apiBaseUrl}}/api/v1/events/batch"
+          }
+        },
+        {
+          "name": "GET /api/v1/events?limit=50&offset=0",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/events?limit=50&offset=0"
+          }
+        },
+        {
+          "name": "POST /api/v1/impressions/batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"impressions\":[{\"surface\":\"home\",\"position\":1,\"tmdb_id\":579974,\"score\":0.91,\"dwell_ms\":2500,\"client_impression_id\":\"pm-imp-1\"}]}"
+            },
+            "url": "{{apiBaseUrl}}/api/v1/impressions/batch"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. FastAPI RecSys & Catalog (recsys)",
+      "item": [
+        {
+          "name": "GET /api/v1/profiles/{{profileId}}/recommendations/precomputed",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/recommendations/precomputed"
+          }
+        },
+        {
+          "name": "POST /api/v1/profiles/{{profileId}}/recommendations/generate",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"topK\":12}" },
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/recommendations/generate"
+          }
+        },
+        {
+          "name": "POST /api/v1/profiles/{{profileId}}/concierge",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"query\":\"telugu thrillers on netflix\",\"useLlm\":false}" },
+            "url": "{{apiBaseUrl}}/api/v1/profiles/{{profileId}}/concierge"
+          }
+        },
+        {
+          "name": "GET /api/v1/catalog/search?q=RRR",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/catalog/search?q=RRR&limit=12"
+          }
+        },
+        {
+          "name": "GET /api/v1/catalog/hybrid-search?q=twist+thriller",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/catalog/hybrid-search?q=twist+thriller&limit=12"
+          }
+        },
+        {
+          "name": "GET /api/v1/catalog/similar/{{movieId}}",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{bearerToken}}" }],
+            "url": "{{apiBaseUrl}}/api/v1/catalog/similar/{{movieId}}?limit=12"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. FastAPI AI, Assistant & Social (ai-social)",
+      "item": [
+        {
+          "name": "GET /api/v1/social/model-info",
+          "request": { "method": "GET", "url": "{{apiBaseUrl}}/api/v1/social/model-info" }
+        },
+        {
+          "name": "POST /api/v1/social/predict",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"tmdb_id\":579974,\"title\":\"RRR\",\"year\":2022,\"lang\":\"te\"}" },
+            "url": "{{apiBaseUrl}}/api/v1/social/predict"
+          }
+        },
+        {
+          "name": "POST /api/v1/assistant/chat",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"message\":\"suggest a telugu thriller\",\"use_llm\":false}" },
+            "url": "{{apiBaseUrl}}/api/v1/assistant/chat"
+          }
+        },
+        {
+          "name": "POST /api/v1/nlp/nlu",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"query\":\"telugu thrillers on netflix\"}" },
+            "url": "{{apiBaseUrl}}/api/v1/nlp/nlu"
+          }
+        },
+        {
+          "name": "POST /api/v1/nlp/nlg",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"query\":\"telugu thrillers\",\"constraints\":{},\"results\":[{\"title\":\"RRR\",\"platforms\":[\"Netflix\"]}]}"
+            },
+            "url": "{{apiBaseUrl}}/api/v1/nlp/nlg"
+          }
+        }
+      ]
+    }
+  ]
+}

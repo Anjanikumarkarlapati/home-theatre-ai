@@ -142,6 +142,32 @@ function computeTimelineTags(plotBlob: string): Set<string> {
   return out;
 }
 
+const DARK_MOOD_KEYS = new Set(["dark", "gritty", "noir", "edge_of_seat", "edge-of-seat", "intense", "suspense", "tense"]);
+const LIGHT_MOOD_KEYS = new Set(["feel-good", "feel_good", "light", "lighthearted", "wholesome", "breezy", "fun", "heartwarming"]);
+
+const GENRE_BIT_BY_NAME = new Map<string, number>([
+  ["action", 1 << 0],
+  ["adventure", 1 << 1],
+  ["animation", 1 << 2],
+  ["comedy", 1 << 3],
+  ["crime", 1 << 4],
+  ["documentary", 1 << 5],
+  ["drama", 1 << 6],
+  ["family", 1 << 7],
+  ["fantasy", 1 << 8],
+  ["history", 1 << 9],
+  ["horror", 1 << 10],
+  ["music", 1 << 11],
+  ["mystery", 1 << 12],
+  ["romance", 1 << 13],
+  ["science fiction", 1 << 14],
+  ["sci-fi", 1 << 15],
+  ["thriller", 1 << 16],
+  ["war", 1 << 17],
+  ["western", 1 << 18],
+  ["tv movie", 1 << 19],
+]);
+
 export interface PrecomputedMovieEntry {
   movie: Movie;
   idx: number;
@@ -163,12 +189,21 @@ export interface PrecomputedMovieEntry {
   castNorms: Array<{ raw: string; norm: string; words: string[] }>;
   genresLower: string[];
   genreSet: Set<string>;
+  genreMask: number;
+  isAnimated: boolean;
+  isDocumentary: boolean;
+  isFamily: boolean;
+  isPureLightRomCom: boolean;
   moodsLower: string[];
   moodSet: Set<string>;
   keywordSet: Set<string>;
+  keywordIds: Int32Array;
+  castIds: Int32Array;
+  directorIds: Int32Array;
   overviewNorm: string;
   plotBlob: string;
   polarity: TonePolarity;
+  effectivePolarity: TonePolarity;
   timelineTags: Set<string>;
   origLang: string;
   isTeluguDub: boolean;
@@ -181,7 +216,8 @@ export interface PrecomputedMovieEntry {
   plotVector: Map<string, number>;
   /** Flat parallel arrays for zero-allocation hot-loop cosine dot products */
   plotTermKeys: string[];
-  plotTermWeights: number[];
+  plotTermIds: Int32Array;
+  plotTermWeights: Float32Array;
 }
 
 export interface CatalogFastIndex {
@@ -191,6 +227,19 @@ export interface CatalogFastIndex {
   entryById: Map<number, PrecomputedMovieEntry>;
   qualityStats: CatalogQualityStats;
   derivedById: Map<number, MovieDerivedEntry>;
+  /** Integer vocabulary sizes for O(1) typed-array hot loops in rankSimilarMovies */
+  plotVocabSize: number;
+  keywordVocabSize: number;
+  castVocabSize: number;
+  directorVocabSize: number;
+  keywordIdByNorm: Map<string, number>;
+  castIdByLower: Map<string, number>;
+  directorIdByLower: Map<string, number>;
+  /** Reusable typed-array scratch buffers scoped to this catalog index (safe on single-threaded JS) */
+  plotScratch: Float32Array;
+  keywordScratch: Uint8Array;
+  castRankScratch: Int16Array;
+  directorScratch: Uint8Array;
   /** Inverted trigram index (3-char substrings of title/director/cast/phonetic) -> movie array indices */
   trigramPostings: Map<string, number[]>;
   /** Inverted token prefix index (2-char & full tokens) -> movie array indices */
@@ -233,36 +282,37 @@ function indexTrigrams(map: Map<string, number[]>, text: string, idx: number): v
   }
 }
 
-function extractPlotTerms(mv: Movie): string[] {
-  const rawParts = [
-    mv.overview || "",
-    mv.why || "",
+function extractPlotTerms(
+  overviewNorm: string,
+  mv: Movie
+): string[] {
+  const extraParts = [
     ...(mv.keywords || []),
     ...(mv.moods || []),
     ...(mv.genres || []),
   ];
+  const combined =
+    extraParts.length > 0
+      ? `${overviewNorm} ${fastNormalize(extraParts.join(" "))}`
+      : overviewNorm;
+  if (!combined) return [];
+  const words = combined.split(/[\s-]+/);
   const tokens: string[] = [];
-  for (let p = 0; p < rawParts.length; p++) {
-    const part = rawParts[p];
-    if (!part) continue;
-    const cleaned = fastNormalize(part);
-    const words = cleaned.split(/[\s-]+/);
-    for (let j = 0; j < words.length; j++) {
-      const tok = words[j];
-      if (tok.length < 4 || PLOT_STOP_WORDS.has(tok) || /^\d+$/.test(tok)) continue;
-      // Light stemmer for common English inflectional suffixes
-      const stem =
-        tok.length > 6 && tok.endsWith("ing")
-          ? tok.slice(0, -3)
-          : tok.length > 5 && tok.endsWith("ies")
-            ? `${tok.slice(0, -3)}y`
-            : tok.length > 5 && tok.endsWith("ed")
-              ? tok.slice(0, -2)
-              : tok.length > 4 && tok.endsWith("s") && !tok.endsWith("ss")
-                ? tok.slice(0, -1)
-                : tok;
-      tokens.push(stem);
-    }
+  for (let j = 0; j < words.length; j++) {
+    const tok = words[j];
+    const len = tok.length;
+    if (len < 4 || PLOT_STOP_WORDS.has(tok) || (tok.charCodeAt(0) <= 57 && /^\d+$/.test(tok))) continue;
+    const stem =
+      len > 6 && tok.endsWith("ing")
+        ? tok.slice(0, -3)
+        : len > 5 && tok.endsWith("ies")
+          ? `${tok.slice(0, -3)}y`
+          : len > 5 && tok.endsWith("ed")
+            ? tok.slice(0, -2)
+            : len > 4 && tok.endsWith("s") && !tok.endsWith("ss")
+              ? tok.slice(0, -1)
+              : tok;
+    tokens.push(stem);
   }
   return tokens;
 }
@@ -278,10 +328,23 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
   const tokenPostings = new Map<string, number[]>();
   const directorPostings = new Map<string, number[]>();
   const castPostings = new Map<string, number[]>();
+  const keywordIdByNorm = new Map<string, number>();
+  const castIdByLower = new Map<string, number>();
+  const directorIdByLower = new Map<string, number>();
+  const plotTermIdByStr = new Map<string, number>();
   const docFreq = new Map<string, number>();
   const rawTermCounts: Array<Map<string, number>> = new Array(catalog.length);
   const entries: PrecomputedMovieEntry[] = new Array(catalog.length);
   const entryById = new Map<number, PrecomputedMovieEntry>();
+
+  const internId = (map: Map<string, number>, key: string): number => {
+    let id = map.get(key);
+    if (id === undefined) {
+      id = map.size;
+      map.set(key, id);
+    }
+    return id;
+  };
 
   // Single Pass 1: Precompute normalized text, OTT, quality, derived metadata, tone, timeline, inverted postings & TF counts
   for (let i = 0; i < catalog.length; i++) {
@@ -313,14 +376,44 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
 
     const genresLower = (movie.genres || []).map((g) => g.trim().toLowerCase()).filter(Boolean);
     const genreSet = new Set(genresLower);
+    let genreMask = 0;
+    for (let g = 0; g < genresLower.length; g++) {
+      const bit = GENRE_BIT_BY_NAME.get(genresLower[g]);
+      if (bit !== undefined) genreMask |= bit;
+    }
+    const isAnimated = genreSet.has("animation");
+    const isDocumentary = genreSet.has("documentary");
+    const isFamily = genreSet.has("family");
+    const isPureLightRomCom =
+      (genreSet.has("comedy") || genreSet.has("romance")) &&
+      !genreSet.has("crime") &&
+      !genreSet.has("thriller") &&
+      !genreSet.has("mystery") &&
+      !genreSet.has("horror") &&
+      !genreSet.has("sci-fi") &&
+      !genreSet.has("science fiction");
+
     const moodsLower = (movie.moods || []).map((m) => m.trim().toLowerCase()).filter(Boolean);
     const moodSet = new Set(moodsLower);
     const keywordSet = new Set<string>();
+    const kwIdList: number[] = [];
     if (Array.isArray(movie.keywords)) {
       for (let k = 0; k < movie.keywords.length; k++) {
         const kw = fastNormalize(movie.keywords[k]);
-        if (kw.length >= 3) keywordSet.add(kw);
+        if (kw.length >= 3 && !keywordSet.has(kw)) {
+          keywordSet.add(kw);
+          kwIdList.push(internId(keywordIdByNorm, kw));
+        }
       }
+    }
+    const keywordIds = Int32Array.from(kwIdList);
+    const directorIds = new Int32Array(directorListLower.length);
+    for (let d = 0; d < directorListLower.length; d++) {
+      directorIds[d] = internId(directorIdByLower, directorListLower[d]);
+    }
+    const castIds = new Int32Array(castListLower.length);
+    for (let c = 0; c < castListLower.length; c++) {
+      castIds[c] = internId(castIdByLower, castListLower[c]);
     }
 
     const overviewNorm = fastNormalize(`${movie.overview || ""} ${movie.why || ""}`);
@@ -336,6 +429,17 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       .join(" ");
 
     const polarity = computeTonePolarity(genreSet, moodSet, plotBlob);
+    let effectivePolarity: TonePolarity = polarity;
+    if (effectivePolarity === "neutral") {
+      let hasDark = false;
+      let hasLight = false;
+      for (let m = 0; m < moodsLower.length; m++) {
+        if (DARK_MOOD_KEYS.has(moodsLower[m])) hasDark = true;
+        else if (LIGHT_MOOD_KEYS.has(moodsLower[m])) hasLight = true;
+      }
+      if (hasDark && !hasLight) effectivePolarity = "dark";
+      else if (hasLight && !hasDark) effectivePolarity = "light";
+    }
     const timelineTags = computeTimelineTags(plotBlob);
 
     const origLang = getOriginalLanguage(movie) || (movie.lang_code || "").trim().toLowerCase();
@@ -400,7 +504,7 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
 
     // Collect plot TF counts
     const tf = new Map<string, number>();
-    const plotTerms = extractPlotTerms(movie);
+    const plotTerms = extractPlotTerms(overviewNorm, movie);
     for (let tIdx = 0; tIdx < plotTerms.length; tIdx++) {
       const term = plotTerms[tIdx];
       tf.set(term, (tf.get(term) || 0) + 1);
@@ -431,12 +535,21 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       castNorms,
       genresLower,
       genreSet,
+      genreMask,
+      isAnimated,
+      isDocumentary,
+      isFamily,
+      isPureLightRomCom,
       moodsLower,
       moodSet,
       keywordSet,
+      keywordIds,
+      castIds,
+      directorIds,
       overviewNorm,
       plotBlob,
       polarity,
+      effectivePolarity,
       timelineTags,
       origLang,
       isTeluguDub,
@@ -447,7 +560,8 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       derived,
       plotVector: new Map<string, number>(),
       plotTermKeys: [],
-      plotTermWeights: [],
+      plotTermIds: new Int32Array(0),
+      plotTermWeights: new Float32Array(0),
     };
     entries[i] = entry;
     entryById.set(movie.id, entry);
@@ -474,16 +588,30 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
     const entry = entries[i];
     const vec = entry.plotVector;
     const keys = new Array<string>(top.length);
-    const weights = new Array<number>(top.length);
+    const termIds = new Int32Array(top.length);
+    const weights = new Float32Array(top.length);
     for (let t = 0; t < top.length; t++) {
       const w = top[t][1] * invNorm;
-      vec.set(top[t][0], w);
-      keys[t] = top[t][0];
+      const term = top[t][0];
+      vec.set(term, w);
+      keys[t] = term;
+      termIds[t] = internId(plotTermIdByStr, term);
       weights[t] = w;
     }
     entry.plotTermKeys = keys;
+    entry.plotTermIds = termIds;
     entry.plotTermWeights = weights;
   }
+
+  const plotVocabSize = plotTermIdByStr.size;
+  const keywordVocabSize = keywordIdByNorm.size;
+  const castVocabSize = castIdByLower.size;
+  const directorVocabSize = directorIdByLower.size;
+  const plotScratch = new Float32Array(plotVocabSize);
+  const keywordScratch = new Uint8Array(keywordVocabSize);
+  const castRankScratch = new Int16Array(castVocabSize);
+  castRankScratch.fill(-1);
+  const directorScratch = new Uint8Array(directorVocabSize);
 
   const dedupedCache = new Map<string, Movie[]>();
   const dedupedEntriesCache = new Map<string, PrecomputedMovieEntry[]>();
@@ -518,6 +646,17 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
     entryById,
     qualityStats,
     derivedById,
+    plotVocabSize,
+    keywordVocabSize,
+    castVocabSize,
+    directorVocabSize,
+    keywordIdByNorm,
+    castIdByLower,
+    directorIdByLower,
+    plotScratch,
+    keywordScratch,
+    castRankScratch,
+    directorScratch,
     trigramPostings,
     tokenPostings,
     directorPostings,

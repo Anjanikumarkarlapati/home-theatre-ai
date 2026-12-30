@@ -150,7 +150,11 @@ class SlidingWindowRateLimiter:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many attempts. Please wait and try again.",
-            headers={"Retry-After": str(max(1, retry_after))},
+            headers={
+                "Retry-After": str(max(1, retry_after)),
+                "X-RateLimit-Limit": str(self.max_attempts),
+                "X-RateLimit-Remaining": "0",
+            },
         )
 
     def check(self, client_ip: str, scope_key: str, now: float | None = None) -> None:
@@ -165,7 +169,7 @@ class SlidingWindowRateLimiter:
                 retry_after = max(1, int(self.window_seconds - (ts - bucket[0])))
                 self._raise_429(retry_after)
 
-    def record_failure(self, client_ip: str, scope_key: str, now: float | None = None) -> None:
+    def record_failure(self, client_ip: str, scope_key: str, now: float | None = None) -> int:
         ts = time.monotonic() if now is None else now
         key = (client_ip or "unknown", scope_key)
         with self._lock:
@@ -173,17 +177,34 @@ class SlidingWindowRateLimiter:
             bucket = self._attempts.setdefault(key, deque())
             self._prune(bucket, ts)
             bucket.append(ts)
+            return len(bucket)
 
-    def hit(self, client_ip: str, scope_key: str, now: float | None = None) -> None:
-        """Check and immediately count a request (Redis atomic window first, then memory fallback)."""
+    def hit(
+        self,
+        client_ip: str,
+        scope_key: str,
+        now: float | None = None,
+        *,
+        request: Request | None = None,
+    ) -> bool:
+        """Check and count a request (Redis atomic window first, then memory fallback).
+
+        Returns True when Redis enforced the distributed counter, False on local fallback.
+        """
         redis_key = self._db_bucket_key(client_ip, scope_key)
         count = app_cache.incr_window(redis_key, self.window_seconds)
         if count is not None:
+            remaining = max(0, self.max_attempts - count)
+            if request is not None:
+                request.state.rate_limit = (self.max_attempts, remaining)
             if count > self.max_attempts:
                 self._raise_429(self.window_seconds)
-            return
+            return True
         self.check(client_ip, scope_key, now=now)
-        self.record_failure(client_ip, scope_key, now=now)
+        mem_count = self.record_failure(client_ip, scope_key, now=now)
+        if request is not None:
+            request.state.rate_limit = (self.max_attempts, max(0, self.max_attempts - mem_count))
+        return False
 
     def check_db(
         self,
@@ -266,10 +287,12 @@ class SlidingWindowRateLimiter:
         conn: psycopg.Connection[dict[str, Any]] | None,
         client_ip: str,
         scope_key: str,
+        *,
+        request: Request | None = None,
     ) -> None:
-        """Atomically check and increment in-memory + DB-backed bucket (multi-worker safe)."""
-        self.hit(client_ip, scope_key)
-        if conn is None:
+        """Atomically check and increment Redis (skipping DB write when active) or Postgres bucket."""
+        used_redis = self.hit(client_ip, scope_key, request=request)
+        if used_redis or conn is None:
             return
         db_key = self._db_bucket_key(client_ip, scope_key)
         sp = "sp_auth_rl_hit"
@@ -304,9 +327,13 @@ class SlidingWindowRateLimiter:
             logger.debug("Rate-limit DB hit fallback (%s): %s", self.namespace, type(exc).__name__)
             _safe_rollback(conn, savepoint=sp)
             return
-        if row and row.get("window_start") and int(row.get("attempt_count") or 0) > self.max_attempts:
-            elapsed = (datetime.now(timezone.utc) - _ensure_utc(row["window_start"])).total_seconds()
-            self._raise_429(int(self.window_seconds - elapsed))
+        if row:
+            attempt_count = int(row.get("attempt_count") or 0)
+            if request is not None:
+                request.state.rate_limit = (self.max_attempts, max(0, self.max_attempts - attempt_count))
+            if row.get("window_start") and attempt_count > self.max_attempts:
+                elapsed = (datetime.now(timezone.utc) - _ensure_utc(row["window_start"])).total_seconds()
+                self._raise_429(int(self.window_seconds - elapsed))
 
     def reset(self, client_ip: str, scope_key: str) -> None:
         key = (client_ip or "unknown", scope_key)
@@ -356,6 +383,10 @@ concierge_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_second
 smart_search_rate_limiter = SlidingWindowRateLimiter(max_attempts=30, window_seconds=60, namespace="smart_search")
 assistant_rate_limiter = SlidingWindowRateLimiter(max_attempts=20, window_seconds=60, namespace="assistant")
 social_rate_limiter = SlidingWindowRateLimiter(max_attempts=60, window_seconds=60, namespace="social")
+events_rate_limiter = SlidingWindowRateLimiter(max_attempts=120, window_seconds=60, namespace="events")
+profile_read_rate_limiter = SlidingWindowRateLimiter(max_attempts=180, window_seconds=60, namespace="profile_read")
+profile_write_rate_limiter = SlidingWindowRateLimiter(max_attempts=120, window_seconds=60, namespace="profile_write")
+catalog_read_rate_limiter = SlidingWindowRateLimiter(max_attempts=120, window_seconds=60, namespace="catalog_read")
 
 
 def check_expected_identity_headers(request: Request, profile_id: str) -> None:

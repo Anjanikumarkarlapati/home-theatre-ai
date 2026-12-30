@@ -74,7 +74,7 @@ loadRootServerFallbackEnv();
 const isStandalone = !isStaticExport && process.env.NEXT_OUTPUT_STANDALONE === "1";
 
 const BASE_PAGE_CSP =
-  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'";
+  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://home-theatre-ai.vercel.app https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'";
 const PAGE_CSP =
   process.env.VERCEL === "1" || process.env.HT_ENFORCE_HTTPS_CSP === "1"
     ? `${BASE_PAGE_CSP}; upgrade-insecure-requests`
@@ -112,7 +112,12 @@ const nextConfig: NextConfig = {
   trailingSlash: true,
   skipTrailingSlashRedirect: true,
   images: {
-    unoptimized: true,
+    formats: ["image/avif", "image/webp"],
+    unoptimized: isStaticExport,
+    remotePatterns: [
+      { protocol: "https", hostname: "image.tmdb.org" },
+      { protocol: "https", hostname: "lh3.googleusercontent.com" },
+    ],
   },
   basePath,
   assetPrefix: basePath ? `${basePath}/` : undefined,

@@ -22,6 +22,8 @@ interface HeroSpotlightProps {
   preferredPlatform?: string;
   autoPlayHero?: boolean;
   isCompactViewport?: boolean;
+  isTv?: boolean;
+  tvPreviewMovie?: Movie | null;
   onOpenDetails: (movie: Movie) => void;
   onOttLaunch?: (movie: Movie, platform: string) => void;
 }
@@ -52,6 +54,8 @@ export function HeroSpotlight({
   preferredPlatform,
   autoPlayHero = false,
   isCompactViewport = false,
+  isTv = false,
+  tvPreviewMovie = null,
   onOpenDetails,
   onOttLaunch,
 }: HeroSpotlightProps) {
@@ -105,7 +109,8 @@ export function HeroSpotlight({
 
   if (pool.length === 0) return null;
 
-  const activeMovie = pool[resolvedIndex];
+  const isLiveTvPreview = Boolean(isTv && tvPreviewMovie);
+  const activeMovie = isLiveTvPreview && tvPreviewMovie ? tvPreviewMovie : pool[resolvedIndex];
   const ott = assessIndianOttAvailability(activeMovie, preferredPlatform);
   const primaryAction = ott.availableInIndia
     ? pickPrimaryOttAction(activeMovie, ott.primaryPlatform || preferredPlatform)
@@ -125,6 +130,143 @@ export function HeroSpotlight({
   }
   if (activeMovie.genres?.length) metaParts.push(activeMovie.genres.slice(0, 2).join(" / "));
   if (dubLabel) metaParts.push(dubLabel);
+
+  if (isTv) {
+    const castSnippet = activeMovie.cast
+      ? activeMovie.cast.split(",").slice(0, 3).map((s) => s.trim()).filter(Boolean).join(", ")
+      : "";
+    return (
+      <div
+        id="ht-tv-cinema-stage"
+        data-tv-preview={isLiveTvPreview ? "live" : "featured"}
+        className="relative overflow-hidden rounded-[24px] border border-[#F5C518]/32 bg-[#08080C]"
+      >
+        <section
+          id="ht-hero"
+          aria-label={isLiveTvPreview ? `Live preview: ${activeMovie.title}` : "Featured title"}
+          className="ht-hero-container ht-hero relative z-10 isolate overflow-hidden"
+        >
+          <div key={activeMovie.id} className="ht-hero-crossfade absolute inset-0">
+            {artwork.src ? (
+              <img
+                src={artwork.src}
+                alt=""
+                aria-hidden="true"
+                width={1280}
+                height={720}
+                loading="eager"
+                fetchPriority="high"
+                decoding="sync"
+                referrerPolicy="no-referrer"
+                className={`ht-hero-art h-full w-full object-cover opacity-85 ${artwork.objectPosition}`}
+              />
+            ) : (
+              <div className="h-full w-full bg-gradient-to-br from-[#161620] via-[#0E0E14] to-[#000000]" />
+            )}
+          </div>
+
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#000000] via-[#08080C]/86 to-[#08080C]/15" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#000000] via-[#000000]/20 to-transparent" />
+
+          <div
+            className="ht-hero-content relative z-10 flex max-w-3xl flex-col justify-end p-8 lg:p-10"
+            style={{ minHeight: "var(--hero-min-height)" }}
+          >
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[18px] font-medium text-[#D4D4DC]">
+              <span className="inline-flex items-center gap-2 rounded-md border border-[#F5C518]/60 bg-[#F5C518]/15 px-2.5 py-0.5 text-[13px] font-extrabold uppercase tracking-[0.14em] text-[#F5C518]">
+                {isLiveTvPreview ? "Live Focus Preview" : "Cinema Spotlight"}
+              </span>
+              {metaParts.map((part) => (
+                <React.Fragment key={part}>
+                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span className="text-white">{part}</span>
+                </React.Fragment>
+              ))}
+              {activeMovie.score && (
+                <>
+                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span className="ht-tabular font-bold text-[#46D369]" aria-label={`Rating ${activeMovie.score}`}>
+                    {activeMovie.score}
+                  </span>
+                </>
+              )}
+              {ott.availableInIndia && ott.primaryPlatform && (
+                <>
+                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span className="inline-flex items-center gap-2 font-semibold text-white">
+                    <OttLogo platform={ott.primaryPlatform} size={20} />
+                    <span>{ott.primaryShortLabel}</span>
+                  </span>
+                </>
+              )}
+            </div>
+
+            <h1 key={`tv-title-${activeMovie.id}`} className="ht-hero-title ht-hero-crossfade font-extrabold text-white">
+              {activeMovie.title}
+            </h1>
+
+            <p className="ht-tv-stage-synopsis mt-3 line-clamp-2 max-w-[60ch]">
+              {activeMovie.why || activeMovie.overview}
+            </p>
+
+            {(activeMovie.director || castSnippet) && (
+              <p className="mt-2 line-clamp-1 text-[18px] text-[#C8C8CE]">
+                {activeMovie.director ? `Dir. ${activeMovie.director}` : ""}
+                {activeMovie.director && castSnippet ? " · " : ""}
+                {castSnippet}
+              </p>
+            )}
+
+            {!ott.availableInIndia && (
+              <p className="mt-2 text-[17px] font-semibold text-[#F5C518]" data-ott-unavailable="true">
+                {INDIAN_OTT_UNAVAILABLE_MSG}
+              </p>
+            )}
+
+            {/* Strictly 2 Hero CTAs inside #ht-hero */}
+            <div data-rail-id="hero-actions" className="mt-6 flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                id="ht-hero-play-btn"
+                data-rail-item="true"
+                onClick={() => {
+                  launchOttDeepLink(
+                    playPlatform,
+                    primaryAction?.package,
+                    primaryAction?.tv_url,
+                    playUrl
+                  );
+                  if (primaryAction?.is_direct) {
+                    onOttLaunch?.(activeMovie, primaryAction.platform);
+                  }
+                }}
+                className="inline-flex min-h-[56px] items-center gap-2.5 whitespace-nowrap rounded-xl bg-[#E50914] px-7 text-[18px] font-bold text-white transition-colors hover:bg-[#F40612]"
+              >
+                <OttLogo platform={playPlatform} size={20} />
+                <span>{playLabel}</span>
+              </button>
+              <button
+                type="button"
+                id="ht-hero-details-btn"
+                data-rail-item="true"
+                onClick={() => onOpenDetails(activeMovie)}
+                className="inline-flex min-h-[56px] items-center justify-center whitespace-nowrap rounded-xl border border-[#F5C518]/45 bg-[#161620] px-7 text-[18px] font-bold text-white transition-colors hover:bg-[#232332]"
+              >
+                Details &amp; Cast
+              </button>
+              <div className="ml-auto hidden items-center gap-2.5 text-[15px] font-medium text-[#D4D4DC] xl:flex">
+                <span className="ht-tv-keycap">OK</span>
+                <span>Details &amp; Play</span>
+                <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                <span className="ht-tv-keycap">1–9</span>
+                <span>Moods</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -149,6 +291,8 @@ export function HeroSpotlight({
               src={artwork.src}
               alt=""
               aria-hidden="true"
+              width={1280}
+              height={720}
               loading="eager"
               fetchPriority="high"
               decoding="sync"
@@ -170,7 +314,7 @@ export function HeroSpotlight({
         >
           {/* Clean unboxed Apple TV editorial metadata line */}
           <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#B3B3B3]">
-            <span className="font-semibold text-[#E50914]">Featured</span>
+            <span className="font-semibold text-[#FF4D57]">Featured</span>
             {metaParts.map((part) => (
               <React.Fragment key={part}>
                 <span aria-hidden="true" className="text-[#8C8C8C]">·</span>

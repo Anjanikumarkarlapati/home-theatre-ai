@@ -164,10 +164,10 @@ export default function RemotePage() {
   };
 
   const handleApproveTvLogin = async () => {
-    if (!isCodeValid || !tvLoginSession.token) return;
+    if (!isCodeValid || !tvLoginSession.sessionUser) return;
     setTvLoginSession((prev) => ({ ...prev, approving: true, error: null }));
     try {
-      await approveTvGooglePair(code, tvLoginSession.token);
+      await approveTvGooglePair(code, tvLoginSession.token ?? undefined);
       setTvLoginSession((prev) => ({ ...prev, approving: false, approved: true, error: null }));
     } catch (err) {
       setTvLoginSession((prev) => ({
@@ -446,7 +446,7 @@ export default function RemotePage() {
             </p>
           ) : tvLoginSession.loading ? (
             <p className="text-sm text-[#B3B3B3]">Checking Google sign-in...</p>
-          ) : !tvLoginSession.sessionUser || !tvLoginSession.token ? (
+          ) : !tvLoginSession.sessionUser ? (
             <div className="flex w-full flex-col gap-3">
               <p className="text-xs text-[#B3B3B3]">
                 Sign in with your Google account to approve TV #{code || "------"}.

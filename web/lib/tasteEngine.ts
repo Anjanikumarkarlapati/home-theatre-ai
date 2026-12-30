@@ -392,8 +392,17 @@ export function tasteHomeScore(
     affinity += (model.langWeights[langKey] || model.langWeights[movie.lang_code.toLowerCase()] || 0) * 0.45;
   }
   if (movie.director) {
-    const dirKey = entry && entry.directorListLower.length === 1 ? entry.directorListLower[0] : movie.director.toLowerCase();
-    affinity += (model.directorWeights[dirKey] || 0) * 1.25;
+    const dirs = entry ? entry.directorListLower : splitPeopleFast(movie.director).map((d) => d.toLowerCase());
+    if (dirs.length > 0) {
+      let dirBest = 0;
+      for (let i = 0; i < dirs.length; i++) {
+        const dw = model.directorWeights[dirs[i]] || 0;
+        if (Math.abs(dw) > Math.abs(dirBest)) dirBest = dw;
+      }
+      affinity += dirBest * 1.25;
+    } else {
+      affinity += (model.directorWeights[movie.director.toLowerCase()] || 0) * 1.25;
+    }
   }
   if (model.actorWeights && movie.cast) {
     let actorAff = 0;
@@ -456,12 +465,12 @@ export function calibratedMmr(
   if (n === 0 || limit <= 0) return [];
 
   const sorted = [...candidates].sort((a, b) => b.score - a.score || a.movie.id - b.movie.id);
-  const dirs = new Array<string>(n);
+  const dirsList = new Array<string[]>(n);
   const pgs = new Array<string>(n);
   const lgs = new Array<string>(n);
   for (let i = 0; i < n; i++) {
     const m = sorted[i].movie;
-    dirs[i] = (m.director || "").trim().toLowerCase();
+    dirsList[i] = m.director ? splitPeopleFast(m.director).map((d) => d.toLowerCase()) : [];
     pgs[i] = (m.genres[0] || "").toLowerCase();
     lgs[i] = (m.lang_code || "").toLowerCase();
   }
@@ -481,12 +490,12 @@ export function calibratedMmr(
     let bestScore = -Infinity;
     let scanned = 0;
 
-    // Pass 1: inspect top 48 unpicked candidates respecting director fatigue cap
+    // Pass 1: inspect top 48 unpicked candidates respecting director fatigue cap across all co-directors
     for (let i = firstUnpicked; i < n && scanned < 48; i++) {
       if (used[i]) continue;
       scanned += 1;
-      const dir = dirs[i];
-      if (dir && maxPerDirector > 0 && (directorCounts[dir] || 0) >= maxPerDirector) {
+      const dirs = dirsList[i];
+      if (dirs.length > 0 && maxPerDirector > 0 && dirs.some((d) => (directorCounts[d] || 0) >= maxPerDirector)) {
         continue;
       }
       const pg = pgs[i];
@@ -505,8 +514,8 @@ export function calibratedMmr(
     if (bestIdx === -1 && maxPerDirector > 0) {
       for (let i = firstUnpicked; i < n; i++) {
         if (used[i]) continue;
-        const dir = dirs[i];
-        if (!dir || (directorCounts[dir] || 0) < maxPerDirector) {
+        const dirs = dirsList[i];
+        if (dirs.length === 0 || !dirs.some((d) => (directorCounts[d] || 0) >= maxPerDirector)) {
           bestIdx = i;
           break;
         }
@@ -519,10 +528,12 @@ export function calibratedMmr(
     selected.push(sorted[bestIdx].movie);
     const pg = pgs[bestIdx];
     const lg = lgs[bestIdx];
-    const dir = dirs[bestIdx];
+    const dirs = dirsList[bestIdx];
     if (pg) genreCounts[pg] = (genreCounts[pg] || 0) + 1;
     if (lg) langCounts[lg] = (langCounts[lg] || 0) + 1;
-    if (dir) directorCounts[dir] = (directorCounts[dir] || 0) + 1;
+    for (let d = 0; d < dirs.length; d++) {
+      directorCounts[dirs[d]] = (directorCounts[dirs[d]] || 0) + 1;
+    }
   }
 
   return selected;
@@ -997,7 +1008,9 @@ export function rankSurface(
     const anchorEntry = fastIdx.entryById.get(anchor.id);
     const anchorGenres = anchorEntry ? anchorEntry.genreSet : new Set(anchor.genres.map((g) => g.toLowerCase()));
     const anchorMoods = anchorEntry ? anchorEntry.moodSet : new Set(anchor.moods.map((m) => m.toLowerCase()));
-    const anchorDir = (anchor.director || "").trim().toLowerCase();
+    const anchorDirs = anchorEntry
+      ? new Set(anchorEntry.directorListLower)
+      : new Set(splitPeopleFast(anchor.director).map((d) => d.toLowerCase()));
     const anchorActors = new Set(
       String(anchor.cast || "")
         .split(",")
@@ -1027,7 +1040,7 @@ export function rankSurface(
       for (let m = 0; m < entry.moodsLower.length; m++) {
         if (anchorMoods.has(entry.moodsLower[m])) sim += 0.32;
       }
-      if (anchorDir && entry.directorListLower.includes(anchorDir)) {
+      if (anchorDirs.size > 0 && entry.directorListLower.some((d) => anchorDirs.has(d))) {
         sim += 0.45;
       }
       if (anchorActors.size > 0 && entry.castListLower.length > 0) {

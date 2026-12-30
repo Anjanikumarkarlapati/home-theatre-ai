@@ -9,8 +9,10 @@
  * - Rejects unexpected cross-origin `Origin` headers (and `Origin: null`) with HTTP 403.
  */
 
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 
+export const API_VERSION = "2026-12";
 export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
   "https://home-theatre-ai.vercel.app",
   "https://anjanikumarkarlapati.github.io",
@@ -18,9 +20,16 @@ export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
   "http://127.0.0.1:3000",
 ];
 
+const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const CORS_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
 const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret, X-Expected-Profile-Email, X-Expected-Local-User, X-Expected-Profile-Id, X-Request-Id";
-const CORS_EXPOSE_HEADERS = "Retry-After, X-CineQ-LLM-Tier, X-Request-Id, Server-Timing, X-Response-Time-Ms, X-Cache";
+const CORS_EXPOSE_HEADERS = "Retry-After, X-CineQ-LLM-Tier, X-Request-Id, X-API-Version, X-RateLimit-Limit, X-RateLimit-Remaining, Server-Timing, X-Response-Time-Ms, X-Cache";
+
+export function resolveRequestId(req?: Request): string {
+  const raw = (req?.headers.get("x-request-id") || "").trim();
+  if (raw && REQUEST_ID_RE.test(raw)) return raw;
+  return randomUUID().replace(/-/g, "");
+}
 
 function parseCanonicalOrigin(rawOrigin: string): string | null {
   const trimmed = rawOrigin.trim();
@@ -103,19 +112,33 @@ export function isAllowedOrigin(
 }
 
 /**
- * Attaches dynamic CORS headers (never wildcard `*`) and `Vary: Origin`.
+ * Attaches dynamic CORS headers (never wildcard `*`), standardized API metadata
+ * (`X-Request-Id`, `X-API-Version`, optional `X-RateLimit-*`), and `Vary: Origin`.
  * Credentials header is emitted ONLY when `opts.credentials === true`.
  */
 export function applyCorsHeaders<T extends Response>(
   req: Request,
   res: T,
-  opts?: { credentials?: boolean }
+  opts?: {
+    credentials?: boolean;
+    rateLimit?: { limit: number; remaining: number };
+  }
 ): T {
   if (!res.headers.has("X-Content-Type-Options")) {
     res.headers.set("X-Content-Type-Options", "nosniff");
   }
   if (!res.headers.has("Cache-Control")) {
     res.headers.set("Cache-Control", "no-store");
+  }
+  if (!res.headers.has("X-Request-Id")) {
+    res.headers.set("X-Request-Id", resolveRequestId(req));
+  }
+  if (!res.headers.has("X-API-Version")) {
+    res.headers.set("X-API-Version", API_VERSION);
+  }
+  if (opts?.rateLimit) {
+    res.headers.set("X-RateLimit-Limit", String(Math.max(1, Math.floor(opts.rateLimit.limit))));
+    res.headers.set("X-RateLimit-Remaining", String(Math.max(0, Math.floor(opts.rateLimit.remaining))));
   }
 
   const existingVary = res.headers.get("Vary");
@@ -146,7 +169,7 @@ export function applyCorsHeaders<T extends Response>(
 /**
  * Returns HTTP 403 for unexpected cross-origin or disallowed origin-less requests.
  */
-export function rejectDisallowedOrigin(_req: Request): NextResponse {
+export function rejectDisallowedOrigin(req: Request): NextResponse {
   return NextResponse.json(
     { error: "Cross-origin request forbidden." },
     {
@@ -154,6 +177,8 @@ export function rejectDisallowedOrigin(_req: Request): NextResponse {
       headers: {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        "X-Request-Id": resolveRequestId(req),
+        "X-API-Version": API_VERSION,
         Vary: "Origin",
       },
     }

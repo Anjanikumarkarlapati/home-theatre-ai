@@ -10,6 +10,8 @@ data:
   HT_ENV: "production"
   HT_COOKIE_SECURE: "true"
   HT_DISABLE_DOTENV: "1"
+  HT_TRUST_PROXY: "true"
+  HT_TRUSTED_PROXY_HOPS: "1"
   UVICORN_WORKERS: "2"
   HT_TRUSTED_HOSTS: "cineq.example.com,api.cineq.example.com,cineq-backend,cineq-backend.cineq.svc.cluster.local"
   HT_CORS_ORIGINS: "https://cineq.example.com"

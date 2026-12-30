@@ -78,7 +78,12 @@ describe("Task 1.3: Unified Redis Rate Limiting & /api/health/cache/", () => {
     const json = JSON.parse(text);
     expect(json.ok).toBe(true);
     expect(["redis", "neon", "memory"]).toContain(json.activeTier);
-    expect(typeof json.geminiKeyCount).toBe("number");
-    expect(typeof json.nimKeyCount).toBe("number");
+    expect(typeof json.geminiConfigured).toBe("boolean");
+    expect(typeof json.nimConfigured).toBe("boolean");
+    expect(json.geminiKeyCount).toBeUndefined();
+    expect(json.nimKeyCount).toBeUndefined();
+    expect(res.headers.get("x-api-version")).toBe("2026-12");
+    expect(res.headers.get("x-request-id")).toBeTruthy();
+    expect(res.headers.get("x-ratelimit-limit")).toBe("30");
   });
 });

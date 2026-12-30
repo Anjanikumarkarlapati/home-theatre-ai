@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
     rpmLimit: 15,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const startedAt = Date.now();
   try {
     const contentType = request.headers.get("content-type") || "";
@@ -62,7 +63,8 @@ export async function POST(request: NextRequest) {
       if (!(file instanceof File)) {
         return applyCorsHeaders(
           request,
-          NextResponse.json({ error: "Missing audio file." }, { status: 400 })
+          NextResponse.json({ error: "Missing audio file." }, { status: 400 }),
+          rlOpts
         );
       }
       if (file.size <= 0 || file.size > MAX_AUDIO_BYTES) {
@@ -71,14 +73,16 @@ export async function POST(request: NextRequest) {
           NextResponse.json(
             { error: "Audio clip must be between 1 byte and 5 MB." },
             { status: 413 }
-          )
+          ),
+          rlOpts
         );
       }
       normalizedMime = normalizeAudioMime(file.type || "audio/webm");
       if (!normalizedMime) {
         return applyCorsHeaders(
           request,
-          NextResponse.json({ error: "Unsupported audio format." }, { status: 415 })
+          NextResponse.json({ error: "Unsupported audio format." }, { status: 415 }),
+          rlOpts
         );
       }
       const bytes = Buffer.from(await file.arrayBuffer());
@@ -88,7 +92,8 @@ export async function POST(request: NextRequest) {
       if (!body || typeof body.audioBase64 !== "string" || !body.audioBase64.trim()) {
         return applyCorsHeaders(
           request,
-          NextResponse.json({ error: "Missing audioBase64 payload." }, { status: 400 })
+          NextResponse.json({ error: "Missing audioBase64 payload." }, { status: 400 }),
+          rlOpts
         );
       }
       const cleanB64 = body.audioBase64.replace(/^data:[^;]+;base64,/, "").trim();
@@ -99,7 +104,8 @@ export async function POST(request: NextRequest) {
           NextResponse.json(
             { error: "Audio clip exceeds the 5 MB limit." },
             { status: 413 }
-          )
+          ),
+          rlOpts
         );
       }
       normalizedMime = normalizeAudioMime(
@@ -108,7 +114,8 @@ export async function POST(request: NextRequest) {
       if (!normalizedMime) {
         return applyCorsHeaders(
           request,
-          NextResponse.json({ error: "Unsupported audio format." }, { status: 415 })
+          NextResponse.json({ error: "Unsupported audio format." }, { status: 415 }),
+          rlOpts
         );
       }
       if (typeof body.languageHint === "string" && body.languageHint.trim()) {
@@ -194,13 +201,15 @@ export async function POST(request: NextRequest) {
           model: usedModel,
         },
         { headers: { "X-CineQ-LLM-Tier": "gemini", "Server-Timing": `total;dur=${dur}` } }
-      )
+      ),
+      rlOpts
     );
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(
       request,
-      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+      NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+      rlOpts
     );
   }
 }

@@ -156,18 +156,37 @@ export function toNormalizedHalfvecLiteral(vec: number[]): string | null {
   return `[${parts.join(",")}]`;
 }
 
+const EMBED_CACHE_MAX = 128;
+const EMBED_CACHE_TTL_MS = 15 * 60 * 1000;
+const EMBED_TIMEOUT_MS = 3500;
+const embedCache = new Map<string, { vec: number[]; expiresAt: number }>();
+let embedConsecutiveFailures = 0;
+let embedCircuitOpenUntil = 0;
+
 /**
  * Computes a 768-d embedding matching `public.catalog_embeddings` (`halfvec(768)`).
- * Uses `gemini-embedding-001` (matching catalog index space) with fallback to `gemini-embedding-2`.
+ * Uses bounded LRU semantic query cache + timeout/circuit-breaker degrading cleanly to FTS.
  */
 export async function embedClueForHybridRag(queryText: string): Promise<number[] | null> {
   const clean = String(queryText || "").trim().slice(0, 600);
   if (clean.length < 4 || !hasAnyGeminiKey()) return null;
 
+  const cacheKey = clean.toLowerCase();
+  const now = Date.now();
+  const cached = embedCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    embedCache.delete(cacheKey);
+    embedCache.set(cacheKey, cached);
+    return cached.vec;
+  }
+  if (embedCircuitOpenUntil > now) {
+    return null;
+  }
+
   const models = ["gemini-embedding-001", "gemini-embedding-2"];
   for (const model of models) {
     try {
-      const vec = await withGeminiKeyFailover("ranking", async (ai) => {
+      const work = withGeminiKeyFailover("ranking", async (ai) => {
         const res = await ai.models.embedContent({
           model,
           contents: clean,
@@ -176,10 +195,30 @@ export async function embedClueForHybridRag(queryText: string): Promise<number[]
         const values = res.embeddings?.[0]?.values;
         return Array.isArray(values) && values.length === HYBRID_RAG_EMBED_DIM ? values : null;
       });
-      if (vec) return vec;
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<null>((resolve) => {
+        timeoutId = setTimeout(() => resolve(null), EMBED_TIMEOUT_MS);
+      });
+      const vec = await Promise.race([work, timeoutPromise]).finally(() => {
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
+      });
+      if (vec) {
+        embedConsecutiveFailures = 0;
+        embedCircuitOpenUntil = 0;
+        if (embedCache.size >= EMBED_CACHE_MAX) {
+          const oldest = embedCache.keys().next().value;
+          if (oldest !== undefined) embedCache.delete(oldest);
+        }
+        embedCache.set(cacheKey, { vec, expiresAt: now + EMBED_CACHE_TTL_MS });
+        return vec;
+      }
     } catch {
       // Try next embedding model or degrade cleanly to lexical FTS
     }
+  }
+  embedConsecutiveFailures += 1;
+  if (embedConsecutiveFailures >= 3) {
+    embedCircuitOpenUntil = Date.now() + 45_000;
   }
   return null;
 }
@@ -293,7 +332,16 @@ export async function retrieveMoviesViaHybridRag(
     }
   }
 
-  const fused = reciprocalRankFusion(denseIds, lexicalIds).slice(0, topK * 2);
+  // Adaptive query-length RRF weighting (mirrors backend/services/hybrid_rag.py)
+  const tokenCount = orTsquery ? orTsquery.split("|").filter((t) => t.trim().length > 0).length : 0;
+  const rrfWeights =
+    tokenCount >= 5
+      ? { denseWeight: 1.25, lexicalWeight: 0.75 }
+      : tokenCount >= 1 && tokenCount <= 3
+        ? { denseWeight: 1.0, lexicalWeight: 1.05 }
+        : { denseWeight: 1.15, lexicalWeight: 0.85 };
+
+  const fused = reciprocalRankFusion(denseIds, lexicalIds, rrfWeights).slice(0, topK * 2);
   if (fused.length === 0) return [];
 
   const candidateIds = fused.map((f) => f.tmdbId);
@@ -301,7 +349,7 @@ export async function retrieveMoviesViaHybridRag(
     `
     SELECT m.tmdb_id, m.title, m.year, m.original_language, m.lang_code,
            COALESCE(m.metadata->>'cast', '') AS cast_text,
-           COALESCE(m.metadata->>'director', '') AS director_text
+           COALESCE(NULLIF(m.director, ''), m.metadata->>'director', '') AS director_text
     FROM public.catalog_movies m
     WHERE m.tmdb_id = ANY($1::int[])
     `,

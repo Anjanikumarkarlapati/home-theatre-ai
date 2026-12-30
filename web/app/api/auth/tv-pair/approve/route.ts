@@ -11,6 +11,7 @@ import {
   distributedIncrementWindow,
 } from "@/lib/server/distributedStore";
 import {
+  getProfileTokenVersion,
   issueGoogleBridgeToken,
   resolveRequestGoogleIdentity,
 } from "@/lib/server/googleSessionBridge";
@@ -18,7 +19,11 @@ import {
   ensureGoogleProfileRow,
   type VerifiedGoogleIdentity,
 } from "@/lib/server/profileStateService";
-import { getClientIp } from "@/lib/server/rateLimit";
+import {
+  getClientIp,
+  getEphemeralRateLimitBlock,
+  setEphemeralRateLimitBlock,
+} from "@/lib/server/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,8 +57,12 @@ interface TvPairRecord {
   bridge_token?: string;
 }
 
-function withAuthCors(request: NextRequest, res: NextResponse): NextResponse {
-  return applyCorsHeaders(request, res, { credentials: true });
+function withAuthCors(
+  request: NextRequest,
+  res: NextResponse,
+  rateLimit?: { limit: number; remaining: number }
+): NextResponse {
+  return applyCorsHeaders(request, res, { credentials: true, rateLimit });
 }
 
 export function OPTIONS(request: NextRequest) {
@@ -65,11 +74,28 @@ export async function POST(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
 
-  const rl = await distributedIncrementWindow(
-    `tvpair:approve:${getClientIp(request.headers)}`,
-    60_000
-  );
+  const rlKey = `tvpair:approve:${getClientIp(request.headers)}`;
+  const blockedUntil = getEphemeralRateLimitBlock(rlKey);
+  if (blockedUntil !== null) {
+    const retryAfterSec = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 1000));
+    return withAuthCors(
+      request,
+      NextResponse.json(
+        { error: "Rate limit reached. Please retry shortly." },
+        {
+          status: 429,
+          headers: {
+            ...SECURITY_HEADERS,
+            "Retry-After": String(retryAfterSec),
+          },
+        }
+      ),
+      { limit: APPROVE_LIMIT_PER_MIN, remaining: 0 }
+    );
+  }
+  const rl = await distributedIncrementWindow(rlKey, 60_000);
   if (rl.count > APPROVE_LIMIT_PER_MIN) {
+    setEphemeralRateLimitBlock(rlKey, rl.resetAtMs);
     const retryAfterSec = Math.max(1, Math.ceil((rl.resetAtMs - Date.now()) / 1000));
     return withAuthCors(
       request,
@@ -82,9 +108,14 @@ export async function POST(request: NextRequest) {
             "Retry-After": String(retryAfterSec),
           },
         }
-      )
+      ),
+      { limit: APPROVE_LIMIT_PER_MIN, remaining: 0 }
     );
   }
+  const rlMeta = {
+    limit: APPROVE_LIMIT_PER_MIN,
+    remaining: Math.max(0, APPROVE_LIMIT_PER_MIN - rl.count),
+  };
 
   const contentLengthHeader = request.headers.get("content-length");
   if (contentLengthHeader) {
@@ -95,7 +126,8 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { error: "Invalid Content-Length header." },
           { status: 400, headers: SECURITY_HEADERS }
-        )
+        ),
+        rlMeta
       );
     }
     if (declaredLen > APPROVE_MAX_BYTES) {
@@ -104,7 +136,8 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { error: "Request body too large." },
           { status: 413, headers: SECURITY_HEADERS }
-        )
+        ),
+        rlMeta
       );
     }
   }
@@ -116,7 +149,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "Request body too large." },
         { status: 413, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -129,7 +163,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "Valid Google sign-in required to approve TV." },
         { status: 401, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -148,7 +183,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "Invalid JSON body." },
         { status: 400, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -159,7 +195,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "Invalid TV pairing code." },
         { status: 400, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -170,7 +207,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "TV pairing code expired or not found." },
         { status: 404, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -180,7 +218,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "TV pairing code already approved." },
         { status: 409, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -201,7 +240,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: status === 403 ? "Forbidden." : "Could not verify profile." },
         { status, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -209,14 +249,20 @@ export async function POST(request: NextRequest) {
     ...resolved.identity,
     email: profileId.includes("@") ? profileId : resolved.identity.email,
   };
-  const bridgeToken = await issueGoogleBridgeToken(enrichedIdentity, TV_BRIDGE_TTL_SEC);
+  const tokenVersion = (await getProfileTokenVersion(profileId)) ?? 1;
+  const bridgeToken = await issueGoogleBridgeToken(
+    enrichedIdentity,
+    TV_BRIDGE_TTL_SEC,
+    tokenVersion
+  );
   if (!bridgeToken) {
     return withAuthCors(
       request,
       NextResponse.json(
         { error: "Session bridge secret not configured." },
         { status: 500, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -246,7 +292,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "TV pairing code expired or not found." },
         { status: 404, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
   if (casResult === "conflict") {
@@ -255,7 +302,8 @@ export async function POST(request: NextRequest) {
       NextResponse.json(
         { error: "TV pairing code already approved." },
         { status: 409, headers: SECURITY_HEADERS }
-      )
+      ),
+      rlMeta
     );
   }
 
@@ -271,6 +319,7 @@ export async function POST(request: NextRequest) {
         },
       },
       { status: 200, headers: SECURITY_HEADERS }
-    )
+    ),
+    rlMeta
   );
 }

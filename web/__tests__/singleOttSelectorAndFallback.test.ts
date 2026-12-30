@@ -46,34 +46,50 @@ describe("Task 3.3: Laptop/Phone-Only EN/HI External Fallback (yuppow.app)", () 
     }
   });
 
-  it("returns yuppow.app redirect for unavailable or no-OTT-access EN and HI movies on phone/laptop", () => {
-    const enFallback = resolveExternalFallbackAction({
-      movie: mv("en", "The Batman", "2022"),
-      availableInIndia: false,
-      isTv: false,
-    });
-    expect(enFallback).not.toBeNull();
-    expect(enFallback!.url).toContain("https://yuppow.app/");
-    expect(enFallback!.url).toContain("The%20Batman");
-    expect(enFallback!.url).toContain("lang=en");
+  it("disables yuppow.app fallback by default and enables it only with explicit NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK=1", () => {
+    const prevFlag = process.env.NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK;
+    delete process.env.NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK;
+    try {
+      expect(
+        resolveExternalFallbackAction({
+          movie: mv("en", "The Batman", "2022"),
+          availableInIndia: false,
+          isTv: false,
+        })
+      ).toBeNull();
 
-    const hiNoSub = resolveExternalFallbackAction({
-      movie: mv("hi", "Kill", "2024"),
-      availableInIndia: true,
-      isTv: false,
-      userLacksOttAccess: true,
-    });
-    expect(hiNoSub).not.toBeNull();
-    expect(hiNoSub!.url).toContain("https://yuppow.app/");
-    expect(hiNoSub!.url).toContain("lang=hi");
+      process.env.NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK = "1";
+      const enFallback = resolveExternalFallbackAction({
+        movie: mv("en", "The Batman", "2022"),
+        availableInIndia: false,
+        isTv: false,
+      });
+      expect(enFallback).not.toBeNull();
+      expect(enFallback!.url).toContain("https://yuppow.app/");
+      expect(enFallback!.url).toContain("The%20Batman");
+      expect(enFallback!.url).toContain("lang=en");
 
-    expect(
-      resolveExternalFallbackAction({
+      const hiNoSub = resolveExternalFallbackAction({
         movie: mv("hi", "Kill", "2024"),
         availableInIndia: true,
         isTv: false,
-        userLacksOttAccess: false,
-      })
-    ).toBeNull();
+        userLacksOttAccess: true,
+      });
+      expect(hiNoSub).not.toBeNull();
+      expect(hiNoSub!.url).toContain("https://yuppow.app/");
+      expect(hiNoSub!.url).toContain("lang=hi");
+
+      expect(
+        resolveExternalFallbackAction({
+          movie: mv("hi", "Kill", "2024"),
+          availableInIndia: true,
+          isTv: false,
+          userLacksOttAccess: false,
+        })
+      ).toBeNull();
+    } finally {
+      if (prevFlag === undefined) delete process.env.NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK;
+      else process.env.NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK = prevFlag;
+    }
   });
 });

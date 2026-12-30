@@ -125,6 +125,7 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
     from psycopg.rows import dict_row
 
     updated_profiles = 0
+    by_id = {int(m["id"]): m for m in catalog if m.get("id")}
     with psycopg.connect(db_url, row_factory=dict_row, prepare_threshold=None, connect_timeout=10) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM public.profiles")
@@ -144,7 +145,6 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
                 excluded = {int(r["tmdb_id"]) for r in ratings} | list_excluded
                 liked_genres: dict[str, float] = {}
                 liked_moods: dict[str, float] = {}
-                by_id = {int(m["id"]): m for m in catalog if m.get("id")}
                 for r in ratings:
                     stars = int(r["stars"])
                     mv = by_id.get(int(r["tmdb_id"]))
@@ -169,31 +169,14 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
                     "DELETE FROM public.profile_recommendations WHERE profile_id = %s AND surface = 'home'",
                     (pid,),
                 )
+                rec_rows = []
                 for rank_idx, mid in enumerate(picks, start=1):
                     mv = by_id.get(int(mid)) or {}
                     title = str(mv.get("title") or f"Movie {mid}")[:200]
                     media_type = "tv" if str(mv.get("media_type") or "movie").lower() == "tv" else "movie"
                     score_val = round(max(0.0, 1.0 - rank_idx * 0.01), 4)
                     match_pct = max(50, min(99, int(round(score_val * 100))))
-                    cur.execute(
-                        """
-                        INSERT INTO public.profile_recommendations (
-                          profile_id, surface, tmdb_id, media_type, title,
-                          score, match_pct, reason, model_version, rank, is_stale, generated_at
-                        )
-                        VALUES (%s, 'home', %s, %s, %s, %s, %s, %s, %s, %s, false, now())
-                        ON CONFLICT (profile_id, surface, tmdb_id)
-                        DO UPDATE SET
-                          media_type = EXCLUDED.media_type,
-                          title = EXCLUDED.title,
-                          score = EXCLUDED.score,
-                          match_pct = EXCLUDED.match_pct,
-                          reason = EXCLUDED.reason,
-                          model_version = EXCLUDED.model_version,
-                          rank = EXCLUDED.rank,
-                          is_stale = false,
-                          generated_at = now()
-                        """,
+                    rec_rows.append(
                         (
                             pid,
                             mid,
@@ -204,8 +187,29 @@ def sync_daily_picks_to_neon(catalog: list[dict[str, Any]], today: date) -> int:
                             "Daily taste pick (new OTT releases boosted)",
                             "daily-cicd-v4",
                             rank_idx,
-                        ),
+                        )
                     )
+                cur.executemany(
+                    """
+                    INSERT INTO public.profile_recommendations (
+                      profile_id, surface, tmdb_id, media_type, title,
+                      score, match_pct, reason, model_version, rank, is_stale, generated_at
+                    )
+                    VALUES (%s, 'home', %s, %s, %s, %s, %s, %s, %s, %s, false, now())
+                    ON CONFLICT (profile_id, surface, tmdb_id)
+                    DO UPDATE SET
+                      media_type = EXCLUDED.media_type,
+                      title = EXCLUDED.title,
+                      score = EXCLUDED.score,
+                      match_pct = EXCLUDED.match_pct,
+                      reason = EXCLUDED.reason,
+                      model_version = EXCLUDED.model_version,
+                      rank = EXCLUDED.rank,
+                      is_stale = false,
+                      generated_at = now()
+                    """,
+                    rec_rows,
+                )
                 updated_profiles += 1
             cur.execute(
                 """

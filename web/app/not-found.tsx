@@ -5,7 +5,7 @@ export default function NotFound() {
   return (
     <main className="ht-gate-canvas flex min-h-screen flex-col items-center justify-center px-6 text-center text-white">
       <div className="max-w-md rounded-2xl border border-white/12 bg-[#181818] p-8 shadow-2xl">
-        <p className="ht-tabular text-xs font-semibold uppercase tracking-[0.18em] text-[#E50914]">
+        <p className="ht-tabular text-xs font-semibold uppercase tracking-[0.18em] text-[#FF4D57]">
           404
         </p>
         <h1 className="mt-2 text-2xl font-bold tracking-[-0.02em] text-white">

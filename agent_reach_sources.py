@@ -390,16 +390,21 @@ def _norm(text: str) -> str:
 
 def extract_mentions(items: list[dict[str, Any]], titles: Iterable[str]) -> dict[str, int]:
     """Count how many items mention each title. Deterministic, offline, capped at 1/item."""
-    normalized_titles = {title: _norm(title) for title in titles if _norm(title)}
+    compiled: list[tuple[str, str, re.Pattern[str]]] = []
+    for title in titles:
+        needle = _norm(title)
+        if len(needle) < 4:
+            continue
+        compiled.append((title, needle, re.compile(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])")))
+    if not compiled:
+        return {}
     hits: dict[str, int] = {}
     for item in items:
         blob = _norm(" ".join(str(item.get(key) or "") for key in ("title", "text")))
         if not blob:
             continue
-        for title, needle in normalized_titles.items():
-            if len(needle) < 4:
-                continue
-            if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", blob):
+        for title, needle, pattern in compiled:
+            if needle in blob and pattern.search(blob):
                 hits[title] = hits.get(title, 0) + 1
     return hits
 

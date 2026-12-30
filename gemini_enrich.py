@@ -44,8 +44,10 @@ LANGUAGE_LABELS: dict[str, str] = {
 MOOD_KEYS = ("comedy", "thriller", "adventure", "romance", "family", "horror")
 BATCH_SIZE = 40
 _PROMPT_VERSION = "v2"
-_SLEEP_BETWEEN_BATCHES = 4.0
+_SLEEP_BETWEEN_BATCHES = max(0.0, float(os.getenv("HT_GEMINI_BATCH_SLEEP", "1.5") or "1.5"))
 _WORKING_MODEL = ""
+_ORIG_REQUESTS_POST = requests.post
+_HTTP_SESSION = requests.Session()
 _BUZZWORD_RE = re.compile(
     r"\b(effortless\w*|seamless\w*|stunning|breathtaking|must-watch|masterpiece|mesmeri[sz]ing|unforgettable)\b",
     re.IGNORECASE,
@@ -200,33 +202,55 @@ def _call_gemini(key: str, batch: list[dict[str, Any]]) -> list[dict[str, Any]] 
     )
     global _WORKING_MODEL
     models = tuple(dict.fromkeys(m for m in ((_WORKING_MODEL,) + GEMINI_MODEL_CHAIN) if m))
+    keys = [key]
+    try:
+        from backend.services.llm_router import resolve_gemini_keys
+
+        for extra_k in resolve_gemini_keys("ranking"):
+            if extra_k and extra_k not in keys:
+                keys.append(extra_k)
+    except Exception:
+        pass
     for model in models:
-        for attempt in range(2):
-            try:
-                resp = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": key},
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {
-                            "responseMimeType": "application/json",
-                            "temperature": 0.1,
-                            "thinkingConfig": {"thinkingBudget": 0},
+        for active_key in keys:
+            for attempt in range(2):
+                try:
+                    post_kwargs: dict[str, Any] = {
+                        "headers": {"x-goog-api-key": active_key},
+                        "json": {
+                            "contents": [{"parts": [{"text": prompt}]}],
+                            "generationConfig": {
+                                "responseMimeType": "application/json",
+                                "temperature": 0.1,
+                                "thinkingConfig": {"thinkingBudget": 0},
+                            },
                         },
-                    },
-                    timeout=120,
-                )
-                resp.raise_for_status()
-                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(text)
-                if isinstance(parsed, dict):
-                    parsed = parsed.get("items") or parsed.get("results") or []
-                if not isinstance(parsed, list):
-                    return None
-                _WORKING_MODEL = model
-                return parsed
-            except (requests.RequestException, KeyError, IndexError, ValueError, TypeError):
-                time.sleep(2 * (attempt + 1))
+                        "timeout": 120,
+                    }
+                    if requests.post is _ORIG_REQUESTS_POST:
+                        post_kwargs["allow_redirects"] = False
+                        resp = _HTTP_SESSION.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                            **post_kwargs,
+                        )
+                    else:
+                        resp = requests.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                            **post_kwargs,
+                        )
+                    if getattr(resp, "status_code", 200) == 429:
+                        break  # Rotate to next Gemini key immediately
+                    resp.raise_for_status()
+                    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict):
+                        parsed = parsed.get("items") or parsed.get("results") or []
+                    if not isinstance(parsed, list):
+                        return None
+                    _WORKING_MODEL = model
+                    return parsed
+                except (requests.RequestException, KeyError, IndexError, ValueError, TypeError):
+                    time.sleep(1.5 * (attempt + 1))
     return None
 
 

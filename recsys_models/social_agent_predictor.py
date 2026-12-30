@@ -48,12 +48,35 @@ def normalize_title(title: str) -> str:
     return clean.strip()
 
 
+_SEQUEL_NUM_RE = re.compile(r"(?:part|chapter|vol|volume|episode)?(\d+)")
+
+
+def _extract_sequel_numbers(key: str) -> tuple[str, ...]:
+    return tuple(_SEQUEL_NUM_RE.findall(key))
+
+
 def _keys_compatible(a: str, b: str) -> bool:
     if not a or not b:
         return False
     if a == b:
         return True
-    return len(a) >= 5 and len(b) >= 5 and (a in b or b in a)
+    if len(a) < 5 or len(b) < 5:
+        return False
+    if not (a in b or b in a):
+        return False
+    # Never conflate original vs sequel or different parts (e.g. "pushpa" vs "pushpa2therule",
+    # "kgfchapter1" vs "kgfchapter2", "baahubali" vs "baahubali2")
+    nums_a = _extract_sequel_numbers(a)
+    nums_b = _extract_sequel_numbers(b)
+    if nums_a != nums_b:
+        return False
+    # Also guard trailing Roman sequel markers (ii / iii / iv) when one key appends them
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    if longer.startswith(shorter):
+        rem = longer[len(shorter) :]
+        if rem in ("ii", "iii", "iv") or re.match(r"^(?:part|chapter|vol)\d*", rem):
+            return False
+    return True
 
 
 def _clamp01(val: float) -> float:

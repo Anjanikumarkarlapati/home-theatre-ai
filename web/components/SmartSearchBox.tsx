@@ -189,6 +189,11 @@ export function SmartSearchBox({
                         <img
                           src={hit.movie.poster_url.trim()}
                           alt=""
+                          width={32}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
                           className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#141414]"
                         />
                       ) : (
@@ -262,6 +267,11 @@ export function SmartSearchBox({
                         <img
                           src={near.movie.poster_url.trim()}
                           alt=""
+                          width={32}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
                           className="h-12 w-8 shrink-0 rounded-md object-cover bg-[#141414]"
                         />
                       ) : (

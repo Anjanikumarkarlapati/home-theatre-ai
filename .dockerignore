@@ -1,14 +1,18 @@
 # Version control & local secrets (NEVER copy into images)
 .git
 .gitignore
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 *.pem
 *.key
 *.keystore
 *.jks
 *.p12
+*.apk
+**/*.apk
+debug.log
+**/debug.log
 working.md
 progress.txt
 
@@ -17,6 +21,8 @@ progress.txt
 .gemini_cache.json
 .embedding_cache.json
 .pytest_cache
+.hallmark
+.superpowers
 __pycache__
 *.py[cod]
 *$py.class
@@ -28,7 +34,7 @@ web/.next
 web/out
 frontend/node_modules
 
-# Non-runtime directories
+# Non-runtime directories & static legacy files
 .aistudio
 .agents
 .github
@@ -39,6 +45,7 @@ k8s
 tests
 web/__tests__
 docker-compose*.yml
+index.html
 README.md
 PRD.md
 AGENTS.md

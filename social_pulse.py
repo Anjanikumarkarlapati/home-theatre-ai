@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -761,23 +763,32 @@ def scrape_monthly_telugu_releases(year: int | None = None) -> dict[int, list[di
     return {m: [] for m in range(1, 13)}
 
 
+@lru_cache(maxsize=4096)
+def _compiled_mention_pattern(clean_title: str, short_case_sensitive: bool) -> re.Pattern[str]:
+    flags = 0 if short_case_sensitive else re.IGNORECASE
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(clean_title)}(?![A-Za-z0-9])", flags=flags)
+
+
 def extract_social_mentions(text: str, catalog_titles: dict[int, str]) -> dict[int, int]:
     """Count word-boundary title mentions, safely supporting short acronyms like RRR/MAD/KA."""
     raw_text = str(text or "")
     if not raw_text:
         return {}
+    raw_lower = raw_text.lower()
     hits: dict[int, int] = {}
     for mid, title in catalog_titles.items():
         clean = str(title or "").strip()
         if not clean:
             continue
-        if len(clean) <= 3:
-            # Require exact case match for short titles so "ok"/"love" never collide.
-            pattern = rf"(?<![A-Za-z0-9]){re.escape(clean)}(?![A-Za-z0-9])"
-            count = len(re.findall(pattern, raw_text))
+        is_short = len(clean) <= 3
+        if is_short:
+            if clean not in raw_text:
+                continue
+            count = len(_compiled_mention_pattern(clean, True).findall(raw_text))
         else:
-            pattern = rf"(?<![A-Za-z0-9]){re.escape(clean)}(?![A-Za-z0-9])"
-            count = len(re.findall(pattern, raw_text, flags=re.IGNORECASE))
+            if clean.lower() not in raw_lower:
+                continue
+            count = len(_compiled_mention_pattern(clean, False).findall(raw_text))
         if count > 0:
             hits[mid] = count
     return hits
@@ -815,14 +826,15 @@ _MAX_RSS_BYTES = 2 * 1024 * 1024
 
 
 def fetch_live_reddit_mentions() -> dict[str, int]:
-    """Fetch live Telugu/Indian cinema community mentions via Reddit RSS + optional Agent Reach snapshot."""
-    corpus_chunks: list[str] = []
+    """Fetch live Telugu/Indian cinema community mentions concurrently via Reddit RSS + optional Agent Reach snapshot."""
     headers = {"User-Agent": "HomeTheatreAI/3.1 (https://github.com/Anjanikumarkarlapati/home-theatre-ai)"}
-    for _label, rss_url in REDDIT_FEEDS:
+
+    def _fetch_one(rss_url: str) -> str:
         try:
             resp = requests.get(rss_url, headers=headers, timeout=12, stream=True)
             if resp.status_code != 200:
-                continue
+                resp.close()
+                return ""
             buf = bytearray()
             try:
                 for chunk in resp.iter_content(chunk_size=16384):
@@ -835,13 +847,15 @@ def fetch_live_reddit_mentions() -> dict[str, int]:
                 resp.close()
             parsed = feedparser.parse(bytes(buf))
             entries = getattr(parsed, "entries", []) or []
-            fetched_text = " ".join(
+            return " ".join(
                 f"{getattr(e, 'title', '')} {getattr(e, 'summary', '')}" for e in entries[:25]
-            )
-            if fetched_text.strip():
-                corpus_chunks.append(fetched_text)
+            ).strip()
         except Exception:
-            continue
+            return ""
+
+    urls = [rss_url for _label, rss_url in REDDIT_FEEDS]
+    with ThreadPoolExecutor(max_workers=min(5, max(1, len(urls)))) as pool:
+        corpus_chunks = [chunk for chunk in pool.map(_fetch_one, urls) if chunk]
 
     raw_blob = " ".join(corpus_chunks)
     hits: dict[str, int] = {}

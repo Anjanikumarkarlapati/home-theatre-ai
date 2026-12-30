@@ -14,7 +14,16 @@ logger = logging.getLogger("home_theatre_api.hybrid_rag")
 DEFAULT_RRF_K = 60
 MIN_RELEASE_YEAR = 2000
 _TS_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
+_DIR_SPLIT_RE = re.compile(r"[,&/;|]+|\band\b", re.I)
 _STOP_WORDS = frozenset({"a", "an", "the", "with", "and", "or", "for", "in", "on", "of", "to", "me", "like"})
+
+
+def _split_directors(raw: Any) -> list[str]:
+    if isinstance(raw, (list, tuple)):
+        parts = [str(x).strip().lower() for x in raw if str(x).strip()]
+    else:
+        parts = [p.strip().lower() for p in _DIR_SPLIT_RE.split(str(raw or "")) if p.strip()]
+    return [p for p in dict.fromkeys(parts) if p and p != "unknown"]
 
 
 def build_or_tsquery(query_text: str) -> str:
@@ -221,25 +230,37 @@ def retrieve_hybrid_candidates(
                     cur.execute("ROLLBACK TO SAVEPOINT sp_hybrid_dense")
                     cur.execute("RELEASE SAVEPOINT sp_hybrid_dense")
 
-        # 2. Lexical GIN tsvector branch (BM25-style ts_rank_cd with OR-joined tokens for natural-language recall)
+        # 2. Lexical GIN tsvector branch (simple OR-tsquery + English stemmed fallback for morphological recall)
         or_tsq = build_or_tsquery(query_text)
+        clean_q = (query_text or "").strip()[:200]
         if or_tsq:
             try:
                 if use_savepoints:
                     cur.execute("SAVEPOINT sp_hybrid_lex")
-                params = [or_tsq, MIN_RELEASE_YEAR, *lang_params]
+                params = [or_tsq, clean_q, MIN_RELEASE_YEAR, *lang_params]
                 if excl:
                     params.append(excl)
-                params.extend([or_tsq, int(pool_size)])
+                params.extend([or_tsq, clean_q, int(pool_size)])
                 cur.execute(
                     f"""
-                    SELECT m.tmdb_id, ts_rank_cd(m.search_tsv, to_tsquery('simple', %s))::float8 AS lex_score
+                    SELECT m.tmdb_id,
+                           GREATEST(
+                             ts_rank_cd(m.search_tsv, to_tsquery('simple', %s)),
+                             0.85 * ts_rank_cd(
+                               to_tsvector('english', COALESCE(m.title, '') || ' ' || COALESCE(m.metadata->>'overview', '')),
+                               websearch_to_tsquery('english', %s)
+                             )
+                           )::float8 AS lex_score
                     FROM public.catalog_movies m
                     WHERE m.year >= %s
                       AND COALESCE(lower(m.metadata->>'is_released') NOT IN ('false', '0', 'no'), true)
                       {lang_clause}
                       {excl_clause}
-                      AND m.search_tsv @@ to_tsquery('simple', %s)
+                      AND (
+                        m.search_tsv @@ to_tsquery('simple', %s)
+                        OR to_tsvector('english', COALESCE(m.title, '') || ' ' || COALESCE(m.metadata->>'overview', ''))
+                           @@ websearch_to_tsquery('english', %s)
+                      )
                     ORDER BY lex_score DESC, m.vote_average DESC
                     LIMIT %s
                     """,
@@ -367,13 +388,13 @@ class AgenticSelfCritic:
             is_dub = bool(cand.get("is_dubbed") or cand.get("is_dub"))
             if scope in ("all", "hi", "en") and is_dub:
                 continue
-            director = str(cand.get("director") or "").strip().lower()
-            if director and director_counts[director] >= max_per_director:
+            directors = _split_directors(cand.get("director"))
+            if directors and any(director_counts[d] >= max_per_director for d in directors):
                 continue
 
             seen_ids.add(mid)
-            if director:
-                director_counts[director] += 1
+            for d in directors:
+                director_counts[d] += 1
             accepted.append(dict(cand))
             if len(accepted) >= top_k:
                 break

@@ -9,12 +9,14 @@ import { enforceDistributedRateLimit } from "@/lib/server/distributedStore";
 import {
   attachGoogleBridgeCookie,
   attachLocalSessionCookie,
+  BRIDGE_TTL_SEC,
   checkExpectedEmailGuard,
   checkExpectedLocalUserGuard,
   clearGoogleBridgeCookie,
   clearLocalSessionCookie,
   issueGoogleBridgeToken,
   issueLocalSessionToken,
+  readBoundedJsonBody,
   resolveRequestGoogleIdentity,
   resolveRequestLocalIdentity,
   shouldRenewBridgeCookie,
@@ -39,7 +41,8 @@ function errorResponse(
   request: NextRequest,
   status: number,
   message: string,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  rateLimit?: { limit: number; remaining: number }
 ) {
   return applyCorsHeaders(
     request,
@@ -53,7 +56,7 @@ function errorResponse(
         },
       }
     ),
-    { credentials: true }
+    { credentials: true, rateLimit }
   );
 }
 
@@ -66,10 +69,11 @@ export async function GET(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
   const rate = await enforceDistributedRateLimit(request.headers, "profile_state", 60, 60_000);
+  const rlMeta = { limit: rate.limit, remaining: rate.remaining };
   if (!rate.allowed) {
     return errorResponse(request, 429, "Rate limit reached. Please retry shortly.", {
       "Retry-After": String(rate.retryAfterSec),
-    });
+    }, rlMeta);
   }
 
   const googleResolved = await resolveRequestGoogleIdentity(request, {
@@ -79,7 +83,7 @@ export async function GET(request: NextRequest) {
     ? await resolveRequestLocalIdentity(request, { requireCsrfForCookie: false })
     : null;
   if (!googleResolved && !localResolved) {
-    return errorResponse(request, 401, "Valid session token required.");
+    return errorResponse(request, 401, "Valid session token required.", undefined, rlMeta);
   }
 
   if (googleResolved) {
@@ -90,7 +94,7 @@ export async function GET(request: NextRequest) {
         { status: 409, headers: SECURITY_HEADERS }
       );
       clearGoogleBridgeCookie(res);
-      return applyCorsHeaders(request, res, { credentials: true });
+      return applyCorsHeaders(request, res, { credentials: true, rateLimit: rlMeta });
     }
   } else if (localResolved) {
     const userGuard = checkExpectedLocalUserGuard(request, localResolved.identity.username);
@@ -100,7 +104,7 @@ export async function GET(request: NextRequest) {
         { status: 409, headers: SECURITY_HEADERS }
       );
       clearLocalSessionCookie(res);
-      return applyCorsHeaders(request, res, { credentials: true });
+      return applyCorsHeaders(request, res, { credentials: true, rateLimit: rlMeta });
     }
   }
 
@@ -111,10 +115,14 @@ export async function GET(request: NextRequest) {
     const state = await readCentralProfileState(profileId);
     const res = NextResponse.json(state, { status: 200, headers: SECURITY_HEADERS });
     if (googleResolved && shouldRenewBridgeCookie(googleResolved.via, googleResolved.remainingSec)) {
-      const bridgeToken = await issueGoogleBridgeToken({
-        ...googleResolved.identity,
-        email: profileId.includes("@") ? profileId : googleResolved.identity.email,
-      });
+      const bridgeToken = await issueGoogleBridgeToken(
+        {
+          ...googleResolved.identity,
+          email: profileId.includes("@") ? profileId : googleResolved.identity.email,
+        },
+        BRIDGE_TTL_SEC,
+        googleResolved.tokenVersion ?? 1
+      );
       if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
     } else if (
       localResolved &&
@@ -125,11 +133,13 @@ export async function GET(request: NextRequest) {
     ) {
       const nextLocal = await issueLocalSessionToken(
         localResolved.identity.username,
-        localResolved.identity.displayName
+        localResolved.identity.displayName,
+        BRIDGE_TTL_SEC,
+        localResolved.tokenVersion ?? 1
       );
       if (nextLocal) attachLocalSessionCookie(res, nextLocal);
     }
-    return applyCorsHeaders(request, res, { credentials: true });
+    return applyCorsHeaders(request, res, { credentials: true, rateLimit: rlMeta });
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -138,7 +148,9 @@ export async function GET(request: NextRequest) {
     return errorResponse(
       request,
       status,
-      status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not load profile state."
+      status === 503 ? "Database unavailable." : status === 403 ? "Forbidden." : "Could not load profile state.",
+      undefined,
+      rlMeta
     );
   }
 }
@@ -148,10 +160,11 @@ export async function PUT(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
   const rate = await enforceDistributedRateLimit(request.headers, "profile_state", 60, 60_000);
+  const rlMeta = { limit: rate.limit, remaining: rate.remaining };
   if (!rate.allowed) {
     return errorResponse(request, 429, "Rate limit reached. Please retry shortly.", {
       "Retry-After": String(rate.retryAfterSec),
-    });
+    }, rlMeta);
   }
 
   const googleResolved = await resolveRequestGoogleIdentity(request, {
@@ -161,7 +174,7 @@ export async function PUT(request: NextRequest) {
     ? await resolveRequestLocalIdentity(request, { requireCsrfForCookie: true })
     : null;
   if (!googleResolved && !localResolved) {
-    return errorResponse(request, 401, "Valid session token required.");
+    return errorResponse(request, 401, "Valid session token required.", undefined, rlMeta);
   }
 
   if (googleResolved) {
@@ -172,7 +185,7 @@ export async function PUT(request: NextRequest) {
         { status: 409, headers: SECURITY_HEADERS }
       );
       clearGoogleBridgeCookie(res);
-      return applyCorsHeaders(request, res, { credentials: true });
+      return applyCorsHeaders(request, res, { credentials: true, rateLimit: rlMeta });
     }
   } else if (localResolved) {
     const userGuard = checkExpectedLocalUserGuard(request, localResolved.identity.username);
@@ -182,20 +195,21 @@ export async function PUT(request: NextRequest) {
         { status: 409, headers: SECURITY_HEADERS }
       );
       clearLocalSessionCookie(res);
-      return applyCorsHeaders(request, res, { credentials: true });
+      return applyCorsHeaders(request, res, { credentials: true, rateLimit: rlMeta });
     }
   }
 
-  let rawBody: unknown;
-  try {
-    const text = await request.text();
-    if (text.length > 512 * 1024) {
-      return errorResponse(request, 413, "Profile state payload is too large.");
-    }
-    rawBody = text ? JSON.parse(text) : {};
-  } catch {
-    return errorResponse(request, 400, "Invalid JSON payload.");
+  const bounded = await readBoundedJsonBody(request, 512 * 1024);
+  if (!bounded.ok) {
+    return errorResponse(
+      request,
+      bounded.status,
+      bounded.status === 413 ? "Profile state payload is too large." : bounded.error,
+      undefined,
+      rlMeta
+    );
   }
+  const rawBody: unknown = bounded.data;
 
   try {
     const profileId = googleResolved
@@ -205,10 +219,14 @@ export async function PUT(request: NextRequest) {
     const updated = await mergeCentralProfileState(profileId, sanitized);
     const res = NextResponse.json(updated, { status: 200, headers: SECURITY_HEADERS });
     if (googleResolved && shouldRenewBridgeCookie(googleResolved.via, googleResolved.remainingSec)) {
-      const bridgeToken = await issueGoogleBridgeToken({
-        ...googleResolved.identity,
-        email: profileId.includes("@") ? profileId : googleResolved.identity.email,
-      });
+      const bridgeToken = await issueGoogleBridgeToken(
+        {
+          ...googleResolved.identity,
+          email: profileId.includes("@") ? profileId : googleResolved.identity.email,
+        },
+        BRIDGE_TTL_SEC,
+        googleResolved.tokenVersion ?? 1
+      );
       if (bridgeToken) attachGoogleBridgeCookie(res, bridgeToken);
     } else if (
       localResolved &&
@@ -219,11 +237,13 @@ export async function PUT(request: NextRequest) {
     ) {
       const nextLocal = await issueLocalSessionToken(
         localResolved.identity.username,
-        sanitized.displayName || localResolved.identity.displayName
+        sanitized.displayName || localResolved.identity.displayName,
+        BRIDGE_TTL_SEC,
+        localResolved.tokenVersion ?? 1
       );
       if (nextLocal) attachLocalSessionCookie(res, nextLocal);
     }
-    return applyCorsHeaders(request, res, { credentials: true });
+    return applyCorsHeaders(request, res, { credentials: true, rateLimit: rlMeta });
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -240,7 +260,9 @@ export async function PUT(request: NextRequest) {
             ? err instanceof Error
               ? err.message
               : "Blocked suspicious mass clear."
-            : "Could not save profile state."
+            : "Could not save profile state.",
+      undefined,
+      rlMeta
     );
   }
 }

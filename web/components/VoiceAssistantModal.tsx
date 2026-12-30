@@ -20,8 +20,12 @@ import {
 import type { NluConstraints } from "@/lib/nlpTypes";
 import { buildFallbackOttUrl, resolveMovieOttActions } from "@/lib/ottPlatforms";
 import { searchMoviesWithNearby } from "@/lib/smartSearch";
-import { isTvBackKeyEvent } from "@/lib/spatialNav";
-import { launchOttDeepLink } from "@/lib/tvBridge";
+import {
+  isTvBackKeyEvent,
+  moveSpatialFocus,
+  trapFocusInContainer,
+} from "@/lib/spatialNav";
+import { launchOttDeepLink, normalizeTvKey } from "@/lib/tvBridge";
 import type { Movie } from "@/lib/types";
 
 interface SpeechRecInstance {
@@ -53,6 +57,7 @@ interface VoiceAssistantModalProps {
   catalog: Movie[];
   activeLang: "all" | "te" | "hi" | "en";
   activePlatform: string;
+  isTv?: boolean;
   onClose: () => void;
   onOpenMovie: (movie: Movie) => void;
   onApplySearch: (query: string) => void;
@@ -85,6 +90,7 @@ export function VoiceAssistantModal({
   catalog,
   activeLang,
   activePlatform,
+  isTv = false,
   onClose,
   onOpenMovie,
   onApplySearch,
@@ -115,6 +121,8 @@ export function VoiceAssistantModal({
   const constraintsRef = useRef<Record<string, unknown>>({});
   const nluConstraintsRef = useRef<NluConstraints | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   const stopAudioPlayback = useCallback(() => {
     if (audioRef.current) {
@@ -182,15 +190,47 @@ export function VoiceAssistantModal({
       setInterimText("");
       return;
     }
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const cleanupTrap = trapFocusInContainer(panelRef.current);
+    const frame = window.requestAnimationFrame(() => {
+      panelRef.current?.querySelector<HTMLElement>("#ht-assistant-input, button")?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" || isTvBackKeyEvent(e)) {
         e.preventDefault();
         onClose();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const inTextInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (inTextInput) return;
+      const action = normalizeTvKey(e.key, e.keyCode);
+      if (
+        (action.type === "up" ||
+          action.type === "down" ||
+          action.type === "left" ||
+          action.type === "right") &&
+        (isTv || document.documentElement.dataset.inputMode === "dpad")
+      ) {
+        const moved = moveSpatialFocus(action.type, {
+          container: panelRef.current || undefined,
+          strictAxis: false,
+        });
+        if (moved) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, stopAudioPlayback, stopMediaRecording]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cleanupTrap();
+      window.removeEventListener("keydown", onKey);
+      restoreFocusRef.current?.focus();
+    };
+  }, [open, isTv, onClose, stopAudioPlayback, stopMediaRecording]);
 
   useEffect(() => {
     return () => {
@@ -757,7 +797,10 @@ export function VoiceAssistantModal({
       }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-[#141414]/88 p-0 sm:items-center sm:p-4"
     >
-      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] text-[#FFFFFF] sm:rounded-2xl">
+      <div
+        ref={panelRef}
+        className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-[#FFFFFF]/15 bg-[#181818] text-[#FFFFFF] sm:rounded-2xl"
+      >
         <div className="flex items-center justify-between border-b border-[#FFFFFF]/10 px-5 py-3.5">
           <div>
             <h2 id="ht-assistant-title" className="text-base font-bold">
@@ -772,7 +815,7 @@ export function VoiceAssistantModal({
               type="button"
               onClick={() => setSpeakReplies((v) => !v)}
               aria-pressed={speakReplies}
-              className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-semibold ${
+              className={`min-h-[44px] rounded-lg border px-3 text-xs font-semibold ${
                 speakReplies
                   ? "border-[#46D369]/60 bg-[#46D369]/15 text-[#46D369]"
                   : "border-[#FFFFFF]/15 bg-[#0D0D0D] text-[#B3B3B3]"
@@ -785,7 +828,7 @@ export function VoiceAssistantModal({
               id="ht-assistant-close"
               aria-label="Close voice assistant"
               onClick={onClose}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414]/80 text-lg hover:border-white/40"
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-[#FFFFFF]/20 bg-[#141414]/80 text-lg hover:border-white/40"
             >
               ×
             </button>
@@ -872,7 +915,16 @@ export function VoiceAssistantModal({
           ))}
 
           {loading && (
-            <div className="text-xs text-[#B3B3B3]">Searching catalog, Gemini AI &amp; online…</div>
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Searching catalog and AI recommendations"
+              className="max-w-[82%] space-y-2 rounded-2xl border border-white/10 bg-[#0D0D0D] p-3.5"
+            >
+              <div className="h-3.5 w-3/4 animate-pulse rounded bg-[#232323]" />
+              <div className="h-3.5 w-1/2 animate-pulse rounded bg-[#232323]" />
+              <span className="sr-only">Searching catalog, Gemini AI &amp; online…</span>
+            </div>
           )}
           <div ref={endRef} />
         </div>
@@ -905,7 +957,21 @@ export function VoiceAssistantModal({
                 : "border-[#FFFFFF]/20 bg-[#181818] text-[#FFFFFF] hover:border-white/40"
             }`}
           >
-            {listening ? "■" : "🎙"}
+            {listening ? (
+              <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                <rect x="5" y="5" width="10" height="10" rx="1.5" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5" aria-hidden="true">
+                <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+                <path
+                  d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4M7.5 17.4h5"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
           </button>
           <input
             id="ht-assistant-input"

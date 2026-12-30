@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { humanizeStreamingReply } from "@/lib/nlg";
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "@/lib/outlierDetector";
-import type { NlgMovieContext, NluConstraints } from "@/lib/nlpTypes";
+import {
+  sanitizeNluConstraints,
+  type NlgMovieContext,
+  type NluConstraints,
+} from "@/lib/nlpTypes";
 import {
   applyCorsHeaders,
   handleCorsPreflight,
@@ -74,13 +78,15 @@ export async function POST(request: NextRequest) {
     rpmLimit: 30,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const startedAt = Date.now();
   try {
     const body = parseJsonBytes(guard.rawBytes);
     if (!body || typeof body.query !== "string") {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: "Missing search query." }, { status: 400 })
+        NextResponse.json({ error: "Missing search query." }, { status: 400 }),
+        rlOpts
       );
     }
     const query = body.query.trim();
@@ -90,13 +96,17 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { error: `Query must be between 1 and ${MAX_QUERY_CHARS} characters.` },
           { status: 400 }
-        )
+        ),
+        rlOpts
       );
     }
 
     const matches = sanitizeMovieContextList(body.matches, 6);
     const nearbyMatches = sanitizeMovieContextList(body.nearbyMatches, 4);
-    const nlu = (body.nlu && typeof body.nlu === "object" ? body.nlu : null) as NluConstraints | null;
+    const nlu: NluConstraints | null =
+      body.nlu && typeof body.nlu === "object"
+        ? sanitizeNluConstraints(body.nlu, query)
+        : null;
     const wantStream = body.stream !== false;
 
     const prompt =
@@ -166,7 +176,7 @@ export async function POST(request: NextRequest) {
       });
       res.headers.set("X-CineQ-LLM-Tier", tier);
       res.headers.set("Server-Timing", `total;dur=${Math.max(0.1, Date.now() - startedAt)}`);
-      return applyCorsHeaders(request, res);
+      return applyCorsHeaders(request, res, rlOpts);
     }
 
     let stream;
@@ -211,11 +221,13 @@ export async function POST(request: NextRequest) {
           headers: {
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
             Connection: "keep-alive",
             "X-CineQ-LLM-Tier": "nim",
             "Server-Timing": `total;dur=${Math.max(0.1, Date.now() - startedAt)}`,
           },
-        })
+        }),
+        rlOpts
       );
     }
 
@@ -263,17 +275,20 @@ export async function POST(request: NextRequest) {
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
           Connection: "keep-alive",
           "X-CineQ-LLM-Tier": "gemini",
           "Server-Timing": `total;dur=${Math.max(0.1, Date.now() - startedAt)}`,
         },
-      })
+      }),
+      rlOpts
     );
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(
       request,
-      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+      NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+      rlOpts
     );
   }
 }

@@ -11,6 +11,7 @@ interface MuseDiscoveriesProps {
   ratings: Record<string, number>;
   recommendedOtts?: RecommendedOttPlatform[];
   activePlatform?: string;
+  isCompactViewport?: boolean;
   onSelectPlatform?: (platform: string) => void;
   onOpenMovie: (movie: Movie, position?: number) => void;
   onDismissMovie?: (movie: Movie) => void;
@@ -23,6 +24,7 @@ export function MuseDiscoveries({
   ratings,
   recommendedOtts = [],
   activePlatform = "ALL",
+  isCompactViewport = false,
   onSelectPlatform,
   onOpenMovie,
   onDismissMovie,
@@ -97,6 +99,7 @@ export function MuseDiscoveries({
             <MovieCard
               key={pick.movie.id}
               movie={pick.movie}
+              isCompactViewport={isCompactViewport}
               preferredPlatform={activePlatform}
               userRating={ratings[String(pick.movie.id)]}
               subtitle={pick.museReason}
@@ -108,9 +111,20 @@ export function MuseDiscoveries({
           ))}
         </div>
       ) : (
-        <p className="text-xs text-[#B3B3B3]">
-          No personal recommendations found on {activePlatform}. Try clearing the platform filter.
-        </p>
+        <div className="rounded-2xl border border-dashed border-white/15 bg-[#181818] p-5 text-center">
+          <p className="text-sm text-[#B3B3B3]">
+            No personal recommendations found on {activePlatform}.
+          </p>
+          {onSelectPlatform && activePlatform !== "ALL" && (
+            <button
+              type="button"
+              onClick={() => onSelectPlatform("ALL")}
+              className="mt-3 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+            >
+              Show All Platforms
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

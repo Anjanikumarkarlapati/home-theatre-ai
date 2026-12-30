@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, Response, status
 from psycopg.types.json import Jsonb
 
 from backend.auth_deps import (
@@ -18,6 +18,8 @@ from backend.auth_deps import (
     is_guest_profile_id,
     login_ip_rate_limiter,
     login_rate_limiter,
+    profile_read_rate_limiter,
+    profile_write_rate_limiter,
     require_central_profile,
     require_same_profile,
     require_scope,
@@ -60,6 +62,13 @@ router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 _MAX_PROFILES = 50
 _MASS_WIPE_THRESHOLD = 3
+
+
+def _set_pagination_headers(response: Response, *, limit: int, offset: int, count: int) -> None:
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Offset"] = str(offset)
+    if count >= limit:
+        response.headers["X-Next-Offset"] = str(offset + count)
 
 
 def detect_suspicious_mass_wipe(
@@ -385,17 +394,24 @@ def get_profile_overview(
 @router.get("/{profile_id}/addons", response_model=list[AddonResponse])
 def list_addons(
     profile_id: str,
+    request: Request,
+    response: Response,
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=100_000),
     principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    profile_read_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         cur.execute(
-            "SELECT * FROM public.profile_addons WHERE profile_id = %s ORDER BY addon_label ASC, addon_key ASC",
-            (profile_id,),
+            "SELECT * FROM public.profile_addons WHERE profile_id = %s ORDER BY addon_label ASC, addon_key ASC LIMIT %s OFFSET %s",
+            (profile_id, limit, offset),
         )
-        return list(cur.fetchall())
+        rows = list(cur.fetchall())
+    _set_pagination_headers(response, limit=limit, offset=offset, count=len(rows))
+    return rows
 
 
 @router.post("/{profile_id}/addons", response_model=AddonResponse, status_code=status.HTTP_201_CREATED)
@@ -450,24 +466,31 @@ def delete_addon(
 @router.get("/{profile_id}/ratings", response_model=list[RatingResponse])
 def list_ratings(
     profile_id: str,
+    request: Request,
+    response: Response,
     stars: int | None = Query(default=None, ge=1, le=5),
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=100_000),
     principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    profile_read_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         if stars is not None:
             cur.execute(
-                "SELECT * FROM public.profile_ratings WHERE profile_id = %s AND stars = %s ORDER BY updated_at DESC",
-                (profile_id, stars),
+                "SELECT * FROM public.profile_ratings WHERE profile_id = %s AND stars = %s ORDER BY updated_at DESC LIMIT %s OFFSET %s",
+                (profile_id, stars, limit, offset),
             )
         else:
             cur.execute(
-                "SELECT * FROM public.profile_ratings WHERE profile_id = %s ORDER BY stars DESC, updated_at DESC",
-                (profile_id,),
+                "SELECT * FROM public.profile_ratings WHERE profile_id = %s ORDER BY stars DESC, updated_at DESC LIMIT %s OFFSET %s",
+                (profile_id, limit, offset),
             )
-        return list(cur.fetchall())
+        rows = list(cur.fetchall())
+    _set_pagination_headers(response, limit=limit, offset=offset, count=len(rows))
+    return rows
 
 
 @router.put("/{profile_id}/ratings/{tmdb_id}", response_model=RatingResponse)
@@ -562,17 +585,24 @@ def delete_rating(
 def get_list_items(
     profile_id: str,
     list_type: ListType,
+    request: Request,
+    response: Response,
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=100_000),
     principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    profile_read_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         cur.execute(
-            "SELECT * FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s ORDER BY updated_at DESC",
-            (profile_id, list_type),
+            "SELECT * FROM public.profile_movie_lists WHERE profile_id = %s AND list_type = %s ORDER BY updated_at DESC LIMIT %s OFFSET %s",
+            (profile_id, list_type, limit, offset),
         )
-        return list(cur.fetchall())
+        rows = list(cur.fetchall())
+    _set_pagination_headers(response, limit=limit, offset=offset, count=len(rows))
+    return rows
 
 
 @router.put("/{profile_id}/lists/{list_type}/{tmdb_id}", response_model=MovieListItemResponse)
@@ -730,12 +760,22 @@ def get_recommendations(
 def save_recommendations(
     profile_id: str,
     body: RecommendationBatchUpsert,
+    request: Request,
     surface: str = Query(default="home", max_length=40),
     principal: Principal = Depends(require_scope("profile:write")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    profile_write_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
     safe_surface = _slugify(surface, "home")
+    deduped_items: list[tuple[int, Any]] = []
+    seen_tmdb: set[int] = set()
+    for rank_idx, item in enumerate(body.items, start=1):
+        if item.tmdb_id in seen_tmdb:
+            continue
+        seen_tmdb.add(item.tmdb_id)
+        deduped_items.append((rank_idx, item))
+
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         if body.replace_existing:
@@ -749,7 +789,16 @@ def save_recommendations(
             except psycopg.Error:
                 cur.execute("ROLLBACK TO SAVEPOINT rec_del_surface")
                 cur.execute("DELETE FROM public.profile_recommendations WHERE profile_id = %s", (profile_id,))
-        for rank_idx, item in enumerate(body.items, start=1):
+        if deduped_items:
+            tmdb_ids = [item.tmdb_id for _, item in deduped_items]
+            media_types = [item.media_type for _, item in deduped_items]
+            titles = [item.title for _, item in deduped_items]
+            scores = [float(item.score) for _, item in deduped_items]
+            match_pcts = [item.match_pct for _, item in deduped_items]
+            reasons = [item.reason for _, item in deduped_items]
+            anchor_ids = [item.anchor_tmdb_id for _, item in deduped_items]
+            model_versions = [item.model_version for _, item in deduped_items]
+            ranks = [rank_idx for rank_idx, _ in deduped_items]
             cur.execute("SAVEPOINT rec_upsert_surface")
             try:
                 cur.execute(
@@ -757,7 +806,11 @@ def save_recommendations(
                     INSERT INTO public.profile_recommendations (
                       profile_id, surface, tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version, rank
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    SELECT %s, %s, t.tmdb_id, t.media_type, t.title, t.score, t.match_pct, t.reason, t.anchor_tmdb_id, t.model_version, t.rank
+                    FROM unnest(
+                      %s::int[], %s::text[], %s::text[], %s::double precision[],
+                      %s::int[], %s::text[], %s::int[], %s::text[], %s::int[]
+                    ) AS t(tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version, rank)
                     ON CONFLICT (profile_id, surface, tmdb_id) DO UPDATE
                     SET media_type = EXCLUDED.media_type,
                         title = EXCLUDED.title,
@@ -772,15 +825,15 @@ def save_recommendations(
                     (
                         profile_id,
                         safe_surface,
-                        item.tmdb_id,
-                        item.media_type,
-                        item.title,
-                        item.score,
-                        item.match_pct,
-                        item.reason,
-                        item.anchor_tmdb_id,
-                        item.model_version,
-                        rank_idx,
+                        tmdb_ids,
+                        media_types,
+                        titles,
+                        scores,
+                        match_pcts,
+                        reasons,
+                        anchor_ids,
+                        model_versions,
+                        ranks,
                     ),
                 )
                 cur.execute("RELEASE SAVEPOINT rec_upsert_surface")
@@ -792,7 +845,11 @@ def save_recommendations(
                     INSERT INTO public.profile_recommendations (
                       profile_id, tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    SELECT %s, t.tmdb_id, t.media_type, t.title, t.score, t.match_pct, t.reason, t.anchor_tmdb_id, t.model_version
+                    FROM unnest(
+                      %s::int[], %s::text[], %s::text[], %s::double precision[],
+                      %s::int[], %s::text[], %s::int[], %s::text[]
+                    ) AS t(tmdb_id, media_type, title, score, match_pct, reason, anchor_tmdb_id, model_version)
                     ON CONFLICT (profile_id, tmdb_id) DO UPDATE
                     SET media_type = EXCLUDED.media_type,
                         title = EXCLUDED.title,
@@ -805,14 +862,14 @@ def save_recommendations(
                     """,
                     (
                         profile_id,
-                        item.tmdb_id,
-                        item.media_type,
-                        item.title,
-                        item.score,
-                        item.match_pct,
-                        item.reason,
-                        item.anchor_tmdb_id,
-                        item.model_version,
+                        tmdb_ids,
+                        media_types,
+                        titles,
+                        scores,
+                        match_pcts,
+                        reasons,
+                        anchor_ids,
+                        model_versions,
                     ),
                 )
                 cur.execute("RELEASE SAVEPOINT rec_upsert_legacy")
@@ -848,17 +905,24 @@ def save_recommendations(
 @router.get("/{profile_id}/custom-items", response_model=list[CustomItemResponse])
 def list_custom_items(
     profile_id: str,
+    request: Request,
+    response: Response,
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=100_000),
     principal: Principal = Depends(require_scope("profile:read")),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     require_same_profile(profile_id, principal)
+    profile_read_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
     with conn.cursor() as cur:
         _ensure_profile_exists(cur, profile_id)
         cur.execute(
-            "SELECT * FROM public.custom_items WHERE profile_id = %s ORDER BY added_at DESC",
-            (profile_id,),
+            "SELECT * FROM public.custom_items WHERE profile_id = %s ORDER BY added_at DESC LIMIT %s OFFSET %s",
+            (profile_id, limit, offset),
         )
-        return list(cur.fetchall())
+        rows = list(cur.fetchall())
+    _set_pagination_headers(response, limit=limit, offset=offset, count=len(rows))
+    return rows
 
 
 @router.put("/{profile_id}/custom-items/{tmdb_id}", response_model=CustomItemResponse)
@@ -1206,6 +1270,7 @@ def get_profile_state(
     require_central_profile(profile_id, principal)
     require_same_profile(profile_id, principal)
     check_expected_identity_headers(request, profile_id)
+    profile_read_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
     with conn.cursor() as cur:
         return _read_profile_state(cur, profile_id)
 
@@ -1223,6 +1288,7 @@ def save_profile_state(
     require_central_profile(profile_id, principal)
     require_same_profile(profile_id, principal)
     check_expected_identity_headers(request, profile_id)
+    profile_write_rate_limiter.hit(extract_client_ip(request), profile_id, request=request)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -1272,24 +1338,30 @@ def save_profile_state(
                 conn.rollback()
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=wipe_error)
 
-        # 1. Non-destructive upsert for ratings (never wipe existing central Google ratings on empty/stale sync)
+        # 1. Batched non-destructive upsert for ratings (eliminates N+1)
+        rating_by_id: dict[int, tuple[int, datetime]] = {}
         for tmdb_key, stars in body.ratings.items():
             tmdb_id = int(tmdb_key)
-            rated_dt = _ms_to_dt(body.rating_ts.get(tmdb_key))
+            rating_by_id[tmdb_id] = (int(stars), _ms_to_dt(body.rating_ts.get(tmdb_key)))
+        if rating_by_id:
+            r_ids = list(rating_by_id.keys())
+            r_stars = [rating_by_id[i][0] for i in r_ids]
+            r_dts = [rating_by_id[i][1] for i in r_ids]
             cur.execute(
                 """
                 INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, stars, source, rated_at, updated_at)
-                VALUES (%s, %s, 'movie', %s, 'google_sync', %s, %s)
+                SELECT %s, t.tmdb_id, 'movie', t.stars, 'google_sync', t.rated_at, t.rated_at
+                FROM unnest(%s::int[], %s::int[], %s::timestamptz[]) AS t(tmdb_id, stars, rated_at)
                 ON CONFLICT (profile_id, tmdb_id) DO UPDATE
                 SET stars = EXCLUDED.stars,
                     rated_at = GREATEST(public.profile_ratings.rated_at, EXCLUDED.rated_at),
                     updated_at = now()
                 WHERE EXCLUDED.rated_at >= public.profile_ratings.rated_at
                 """,
-                (profile_id, tmdb_id, int(stars), rated_dt, rated_dt),
+                (profile_id, r_ids, r_stars, r_dts),
             )
 
-        # 2. Non-destructive union upsert for movie lists (explicit single-item DELETE uses DELETE /lists/{type}/{id})
+        # 2. Batched non-destructive union upsert for all 5 movie lists
         list_batches = (
             ("like", body.likes),
             ("dislike", body.dislikes),
@@ -1297,41 +1369,66 @@ def save_profile_state(
             ("watched", body.watched),
             ("watchlist", body.watchlist),
         )
+        list_pairs: list[tuple[int, str]] = []
+        seen_list_pairs: set[tuple[int, str]] = set()
         for list_type, ids in list_batches:
             for tmdb_id in ids:
-                cur.execute(
-                    """
-                    INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type)
-                    VALUES (%s, %s, 'movie', %s)
-                    ON CONFLICT (profile_id, tmdb_id, list_type) DO UPDATE SET updated_at = now()
-                    """,
-                    (profile_id, int(tmdb_id), list_type),
-                )
+                pair = (int(tmdb_id), list_type)
+                if pair not in seen_list_pairs:
+                    seen_list_pairs.add(pair)
+                    list_pairs.append(pair)
+        if list_pairs:
+            cur.execute(
+                """
+                INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type)
+                SELECT %s, t.tmdb_id, 'movie', t.list_type
+                FROM unnest(%s::int[], %s::text[]) AS t(tmdb_id, list_type)
+                ON CONFLICT (profile_id, tmdb_id, list_type) DO UPDATE SET updated_at = now()
+                """,
+                (profile_id, [p[0] for p in list_pairs], [p[1] for p in list_pairs]),
+            )
 
-        # 3. Non-destructive upsert for Continue Watching (in_progress)
+        # 3. Batched non-destructive upsert for Continue Watching (in_progress)
+        ip_by_id: dict[int, tuple[str, datetime]] = {}
         for item in body.in_progress:
+            ip_by_id[int(item.movie_id)] = (item.platform, _ms_to_dt(item.launched_at))
+        if ip_by_id:
+            ip_ids = list(ip_by_id.keys())
             cur.execute(
                 """
                 INSERT INTO public.profile_in_progress (profile_id, tmdb_id, platform, launched_at)
-                VALUES (%s, %s, %s, %s)
+                SELECT %s, t.tmdb_id, t.platform, t.launched_at
+                FROM unnest(%s::int[], %s::text[], %s::timestamptz[]) AS t(tmdb_id, platform, launched_at)
                 ON CONFLICT (profile_id, tmdb_id) DO UPDATE
                 SET platform = EXCLUDED.platform,
                     launched_at = EXCLUDED.launched_at,
                     updated_at = now()
                 """,
-                (profile_id, item.movie_id, item.platform, _ms_to_dt(item.launched_at)),
+                (
+                    profile_id,
+                    ip_ids,
+                    [ip_by_id[i][0] for i in ip_ids],
+                    [ip_by_id[i][1] for i in ip_ids],
+                ),
             )
 
-        # 4. Sync Pending Share Inbox (delete-and-replace strictly in authoritative mode)
+        # 4. Batched sync for Pending Share Inbox (delete-and-replace strictly in authoritative mode)
         if body.sync_mode == "authoritative":
             cur.execute("DELETE FROM public.profile_pending_shares WHERE profile_id = %s", (profile_id,))
+        shares_by_url: dict[str, Any] = {}
         for share in body.pending_shares:
+            shares_by_url[share.url] = share
+        if shares_by_url:
+            shares = list(shares_by_url.values())
             cur.execute(
                 """
                 INSERT INTO public.profile_pending_shares (
                   id, profile_id, url, source_host, raw_text, title, extracted_candidate, note, created_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                SELECT t.id, %s, t.url, t.source_host, t.raw_text, t.title, t.extracted_candidate, t.note, t.created_at
+                FROM unnest(
+                  %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::timestamptz[]
+                ) AS t(id, url, source_host, raw_text, title, extracted_candidate, note, created_at)
                 ON CONFLICT (profile_id, url) DO UPDATE
                 SET id = EXCLUDED.id,
                     source_host = EXCLUDED.source_host,
@@ -1342,41 +1439,47 @@ def save_profile_state(
                     updated_at = now()
                 """,
                 (
-                    share.id,
                     profile_id,
-                    share.url,
-                    share.source_host,
-                    share.raw_text or "",
-                    share.title or "",
-                    share.extracted_candidate or "",
-                    share.note or "",
-                    _ms_to_dt(share.created_at),
+                    [s.id for s in shares],
+                    [s.url for s in shares],
+                    [s.source_host for s in shares],
+                    [s.raw_text or "" for s in shares],
+                    [s.title or "" for s in shares],
+                    [s.extracted_candidate or "" for s in shares],
+                    [s.note or "" for s in shares],
+                    [_ms_to_dt(s.created_at) for s in shares],
                 ),
             )
 
-        # 5. Sync custom items (delete-and-replace strictly in authoritative mode)
+        # 5. Batched sync for custom items (delete-and-replace strictly in authoritative mode)
         if body.sync_mode == "authoritative":
             cur.execute("DELETE FROM public.custom_items WHERE profile_id = %s", (profile_id,))
+        custom_by_id: dict[int, Any] = {}
         for custom in body.custom_items:
+            custom_by_id[int(custom.id)] = custom
+        if custom_by_id:
+            customs = list(custom_by_id.values())
             cur.execute(
                 """
                 INSERT INTO public.custom_items (tmdb_id, profile_id, payload, added_at)
-                VALUES (%s, %s, %s, %s)
+                SELECT t.tmdb_id, %s, t.payload, t.added_at
+                FROM unnest(%s::int[], %s::jsonb[], %s::timestamptz[]) AS t(tmdb_id, payload, added_at)
                 ON CONFLICT (profile_id, tmdb_id) DO UPDATE
                 SET payload = EXCLUDED.payload,
                     added_at = EXCLUDED.added_at
                 """,
                 (
-                    custom.id,
                     profile_id,
-                    Jsonb(custom.model_dump(exclude_none=True)),
-                    _ms_to_dt(custom.added_at),
+                    [int(c.id) for c in customs],
+                    [Jsonb(c.model_dump(exclude_none=True)) for c in customs],
+                    [_ms_to_dt(c.added_at) for c in customs],
                 ),
             )
 
-        # 6. Sync addons (delete-and-replace strictly in authoritative mode)
+        # 6. Batched sync for addons (delete-and-replace strictly in authoritative mode)
         if body.sync_mode == "authoritative":
             cur.execute("DELETE FROM public.profile_addons WHERE profile_id = %s", (profile_id,))
+        addon_pairs: list[tuple[str, str]] = []
         seen_keys: set[str] = set()
         for addon in body.addons:
             label = addon.strip()[:80]
@@ -1386,13 +1489,18 @@ def save_profile_state(
             if key in seen_keys:
                 continue
             seen_keys.add(key)
+            addon_pairs.append((key, label))
+        if addon_pairs:
             cur.execute(
                 """
                 INSERT INTO public.profile_addons (profile_id, addon_key, addon_label, addon_value)
-                VALUES (%s, %s, %s, '')
-                ON CONFLICT (profile_id, addon_key) DO UPDATE SET addon_label = EXCLUDED.addon_label, updated_at = now()
+                SELECT %s, t.addon_key, t.addon_label, ''
+                FROM unnest(%s::text[], %s::text[]) AS t(addon_key, addon_label)
+                ON CONFLICT (profile_id, addon_key) DO UPDATE
+                SET addon_label = EXCLUDED.addon_label,
+                    updated_at = now()
                 """,
-                (profile_id, key, label),
+                (profile_id, [a[0] for a in addon_pairs], [a[1] for a in addon_pairs]),
             )
 
         if body.sync_mode == "authoritative":

@@ -19,9 +19,11 @@ import { parseJsonBytes, withLlmAuthAndLimits } from "@/lib/server/llmRouteGuard
 import {
   formatGeminiError,
   GEMINI_TEXT_MODEL,
+  isRetryableGeminiFailoverError,
   MAX_QUERY_CHARS,
   withGeminiKeyFailover,
 } from "@/lib/server/geminiServer";
+import { nimChatCompletion, stripJsonFences } from "@/lib/server/nimServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -167,13 +169,15 @@ export async function POST(request: NextRequest) {
     rpmLimit: 30,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const startedAt = Date.now();
   try {
     const body = parseJsonBytes(guard.rawBytes);
     if (!body || typeof body.query !== "string") {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: "Missing search query." }, { status: 400 })
+        NextResponse.json({ error: "Missing search query." }, { status: 400 }),
+        rlOpts
       );
     }
     const query = body.query.trim();
@@ -183,7 +187,8 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { error: `Query must be between 1 and ${MAX_QUERY_CHARS} characters.` },
           { status: 400 }
-        )
+        ),
+        rlOpts
       );
     }
 
@@ -250,28 +255,55 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { ...cachedNlu, latencyMs: Date.now() - startedAt, cached: true },
           { headers: { "X-CineQ-LLM-Tier": "cache", "Server-Timing": `total;dur=${dur}` } }
-        )
+        ),
+        rlOpts
       );
     }
 
-    const interaction = await withGeminiKeyFailover("interactive", (ai) =>
-      ai.interactions.create({
-        model: GEMINI_TEXT_MODEL,
-        system_instruction: NLU_SYSTEM_INSTRUCTION,
-        input: `User query: "${query}"${contextBlock}`,
-        generation_config: {
-          thinking_level: "minimal",
-        },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: NLU_RESPONSE_SCHEMA,
-        },
-        store: false,
-      })
-    );
+    let jsonText = "";
+    let usedModel: string = GEMINI_TEXT_MODEL;
+    let llmTier: "gemini" | "nim" = "gemini";
+    const userPrompt = `User query: "${query}"${contextBlock}`;
+    try {
+      const interaction = await withGeminiKeyFailover("interactive", (ai) =>
+        ai.interactions.create({
+          model: GEMINI_TEXT_MODEL,
+          system_instruction: NLU_SYSTEM_INSTRUCTION,
+          input: userPrompt,
+          generation_config: {
+            thinking_level: "minimal",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: NLU_RESPONSE_SCHEMA,
+          },
+          store: false,
+        })
+      );
+      jsonText = (interaction.output_text ?? "").trim();
+    } catch (gemErr) {
+      const gemMsg = gemErr instanceof Error ? gemErr.message.toLowerCase() : "";
+      const canFailoverToNim =
+        isRetryableGeminiFailoverError(gemErr) ||
+        gemMsg.includes("gemini_api_key is not configured");
+      if (!canFailoverToNim) {
+        throw gemErr;
+      }
+      const nimRes = await nimChatCompletion({
+        system: NLU_SYSTEM_INSTRUCTION,
+        user: userPrompt,
+        schema: NLU_RESPONSE_SCHEMA as unknown as Record<string, unknown>,
+        maxTokens: 350,
+      });
+      if (!nimRes.ok || !nimRes.text.trim()) {
+        throw gemErr;
+      }
+      jsonText = stripJsonFences(nimRes.text);
+      usedModel = nimRes.model;
+      llmTier = "nim";
+    }
 
-    const jsonText = (interaction.output_text ?? "").trim();
     let parsedRaw: unknown = null;
     try {
       parsedRaw = jsonText ? JSON.parse(jsonText) : null;
@@ -303,7 +335,7 @@ export async function POST(request: NextRequest) {
     };
 
     const mergedConstraints = mergeNluConstraints(previousConstraints, nlu);
-    void distributedPutJson(cacheKey, { nlu, mergedConstraints, model: GEMINI_TEXT_MODEL }, 300_000);
+    void distributedPutJson(cacheKey, { nlu, mergedConstraints, model: usedModel }, 300_000);
 
     const dur = Math.max(0.1, Date.now() - startedAt);
     return applyCorsHeaders(
@@ -313,16 +345,18 @@ export async function POST(request: NextRequest) {
           nlu,
           mergedConstraints,
           latencyMs: Date.now() - startedAt,
-          model: GEMINI_TEXT_MODEL,
+          model: usedModel,
         },
-        { headers: { "X-CineQ-LLM-Tier": "gemini", "Server-Timing": `total;dur=${dur}` } }
-      )
+        { headers: { "X-CineQ-LLM-Tier": llmTier, "Server-Timing": `total;dur=${dur}` } }
+      ),
+      rlOpts
     );
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(
       request,
-      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+      NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+      rlOpts
     );
   }
 }

@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path as FastApiPath, Quer
 
 from backend.auth_deps import (
     Principal,
+    catalog_read_rate_limiter,
     extract_client_ip,
     require_any_principal,
     smart_search_rate_limiter,
@@ -197,8 +198,9 @@ def _get_or_build_similar_index(
 ) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
     global _SIMILAR_INDEX_KEY, _SIMILAR_INDEX_ENTRIES, _SIMILAR_INDEX_BY_ID
     sig = (id(catalog), len(catalog))
-    if _SIMILAR_INDEX_KEY == sig and _SIMILAR_INDEX_ENTRIES:
-        return _SIMILAR_INDEX_ENTRIES, _SIMILAR_INDEX_BY_ID
+    with _SIMILAR_LOCK:
+        if _SIMILAR_INDEX_KEY == sig and _SIMILAR_INDEX_ENTRIES:
+            return _SIMILAR_INDEX_ENTRIES, _SIMILAR_INDEX_BY_ID
 
     entries: list[dict[str, Any]] = []
     by_id: dict[int, dict[str, Any]] = {}
@@ -236,16 +238,18 @@ def _get_or_build_similar_index(
         if entry["is_released"] and yr >= _MIN_RELEASE_YEAR:
             entries.append(entry)
 
-    _SIMILAR_INDEX_KEY = sig
-    _SIMILAR_INDEX_ENTRIES = entries
-    _SIMILAR_INDEX_BY_ID = by_id
+    with _SIMILAR_LOCK:
+        _SIMILAR_INDEX_KEY = sig
+        _SIMILAR_INDEX_ENTRIES = entries
+        _SIMILAR_INDEX_BY_ID = by_id
     return entries, by_id
 
 
 def clear_similar_cache() -> None:
     global _SIMILAR_INDEX_KEY
-    _SIMILAR_RESPONSE_CACHE.clear()
-    _SIMILAR_INDEX_KEY = None
+    with _SIMILAR_LOCK:
+        _SIMILAR_RESPONSE_CACHE.clear()
+        _SIMILAR_INDEX_KEY = None
 
 
 def rank_similar_catalog_movies(
@@ -406,13 +410,17 @@ def _load_full_catalog(conn: psycopg.Connection[dict[str, Any]]) -> list[dict[st
 
 @router.get("/search")
 def search_catalog(
+    request: Request,
+    response: Response,
     q: str = Query(default="", max_length=120),
     lang: str | None = Query(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$"),
     limit: int = Query(default=24, ge=1, le=100),
-    _principal: Principal = Depends(require_any_principal),
+    principal: Principal = Depends(require_any_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> list[dict[str, Any]]:
     """Case-insensitive partial/typo-tolerant search across the entire catalog_movies table."""
+    catalog_read_rate_limiter.hit(extract_client_ip(request), principal.profile_id, request=request)
+    response.headers["Cache-Control"] = "public, max-age=120"
     if q.strip():
         try:
             full_catalog = _load_full_catalog(conn)
@@ -457,7 +465,7 @@ def smart_search_post(
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> SmartSearchResponse:
     """Full-DB case-insensitive + fuzzy + Gemini LLM + TMDB internet movie search."""
-    smart_search_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id)
+    smart_search_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id, request=request)
     full_catalog = _load_full_catalog(conn)
     payload = run_smart_movie_search(
         body.query,
@@ -482,7 +490,7 @@ def smart_search_get(
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> SmartSearchResponse:
     """GET variant of full-DB smart movie search."""
-    smart_search_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id)
+    smart_search_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id, request=request)
     full_catalog = _load_full_catalog(conn)
     payload = run_smart_movie_search(
         q,
@@ -504,6 +512,7 @@ def hybrid_search_catalog(
     principal: Principal = Depends(require_any_principal),
 ) -> dict[str, Any]:
     """Authenticated Hybrid RAG search (halfvec(768) centroid + GIN tsvector + RRF + Self-Critic)."""
+    catalog_read_rate_limiter.hit(extract_client_ip(request), principal.profile_id, request=request)
     conn_factory = request.app.dependency_overrides.get(get_conn, get_conn)
     resource = conn_factory()
     if hasattr(resource, "__next__"):
@@ -529,15 +538,17 @@ def hybrid_search_catalog(
 
 @router.get("/similar/{movie_id}")
 def similar_catalog_movies(
+    request: Request,
     response: Response,
     movie_id: int = FastApiPath(..., ge=1, le=999_999_999),
     lang: str | None = Query(default=None, max_length=12, pattern=r"^[a-zA-Z-]{1,12}$"),
     limit: int = Query(default=18, ge=1, le=40),
     exclude: str = Query(default="", max_length=600),
-    _principal: Principal = Depends(require_any_principal),
+    principal: Principal = Depends(require_any_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> dict[str, Any]:
     """Millisecond similar-movie ranking endpoint backed by RAM-cached catalog + bounded LRU cache."""
+    catalog_read_rate_limiter.hit(extract_client_ip(request), principal.profile_id, request=request)
     t0 = time.perf_counter()
     exclude_ids: set[int] = set()
     if exclude.strip():
@@ -559,6 +570,7 @@ def similar_catalog_movies(
             payload = dict(cached_entry[1])
             payload["cached"] = True
             payload["elapsed_ms"] = hit_ms
+            response.headers["Cache-Control"] = "public, max-age=300"
             response.headers["Server-Timing"] = f"similar;dur={hit_ms}"
             response.headers["X-Response-Time-Ms"] = str(hit_ms)
             response.headers["X-Cache"] = "HIT"
@@ -601,6 +613,7 @@ def similar_catalog_movies(
 
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     result["elapsed_ms"] = total_ms
+    response.headers["Cache-Control"] = "public, max-age=300"
     response.headers["Server-Timing"] = f"similar;dur={total_ms}"
     response.headers["X-Response-Time-Ms"] = str(total_ms)
     response.headers["X-Cache"] = "MISS"

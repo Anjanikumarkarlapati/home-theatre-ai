@@ -269,8 +269,15 @@ def _student_tokens(text: str) -> list[str]:
     return out
 
 
-def _seed_keys(mood: str) -> set[str]:
-    return {norm_key(t) for t in SEED_TITLES.get(mood, ())}
+_SEED_KEY_SETS: dict[str, frozenset[str]] = {
+    mood: frozenset(norm_key(t) for t in titles if norm_key(t))
+    for mood, titles in SEED_TITLES.items()
+}
+_ZERO_SHOT_PIPELINES: dict[str, Any] = {}
+
+
+def _seed_keys(mood: str) -> frozenset[str]:
+    return _SEED_KEY_SETS.get(mood, frozenset())
 
 
 def genre_prior(movie: dict[str, Any]) -> dict[str, float]:
@@ -391,36 +398,87 @@ class TeluguClassifier:
 
         pos: dict[str, int] = {m: 0 for m in MOODS}
         neg: dict[str, int] = {m: 0 for m in MOODS}
-        p_count: dict[str, list[float]] = {m: [0.0] * len(self.vocab) for m in MOODS}
-        n_count: dict[str, list[float]] = {m: [0.0] * len(self.vocab) for m in MOODS}
+        ordered_mids = list(docs.keys())
+        n_vocab = len(self.vocab)
 
-        for mid, labels in gold.items():
-            vec = self._vectorize(docs[mid])
+        # Calibrated L2-regularized LogisticRegression text student (prevents Bernoulli NB log-odds saturation)
+        used_logreg = False
+        try:
+            import numpy as np
+            from scipy.sparse import csr_matrix
+            from sklearn.linear_model import LogisticRegression
+
+            rows_idx: list[int] = []
+            cols_idx: list[int] = []
+            vals: list[float] = []
+            for r_i, mid in enumerate(ordered_mids):
+                vec = self._vectorize(docs[mid])
+                for c_i, val in vec.items():
+                    rows_idx.append(r_i)
+                    cols_idx.append(c_i)
+                    vals.append(min(float(val), 4.0))
+            x_mat = csr_matrix((vals, (rows_idx, cols_idx)), shape=(len(ordered_mids), n_vocab), dtype=np.float32)
+
+            # Temperature scaling factor keeps calibrated probabilities well-spread in (0.03, 0.97)
+            temperature = 1.65
             for mood in MOODS:
-                target = p_count[mood] if mood in labels else n_count[mood]
-                if mood in labels:
-                    pos[mood] += 1
-                else:
-                    neg[mood] += 1
-                for i, v in vec.items():
-                    target[i] += 1.0 if v else 0.0
+                y = np.asarray([1 if mood in gold[mid] else 0 for mid in ordered_mids], dtype=np.int32)
+                p = int(y.sum())
+                n = int(len(y) - p)
+                pos[mood], neg[mood] = p, n
+                if p < 4 or n < 4:
+                    self.weights[mood] = [0.0] * n_vocab
+                    self.intercept[mood] = math.log((p + 1) / (n + 1)) if (p or n) else 0.0
+                    continue
+                clf = LogisticRegression(
+                    C=0.28,
+                    max_iter=150,
+                    solver="lbfgs",
+                    class_weight="balanced",
+                    random_state=42,
+                )
+                clf.fit(x_mat, y)
+                coef = clf.coef_[0] / temperature
+                bias = float(clf.intercept_[0]) / temperature
+                self.weights[mood] = [float(x) for x in coef.tolist()]
+                self.intercept[mood] = float(bias)
+            used_logreg = True
+        except Exception:
+            used_logreg = False
 
-        for mood in MOODS:
-            p, n = pos[mood], neg[mood]
-            if p < 4 or n < 4:
-                self.weights[mood] = [0.0] * len(self.vocab)
-                self.intercept[mood] = math.log((p + 1) / (n + 1)) if (p or n) else 0.0
-                continue
-            w = [
-                math.log((p_count[mood][i] + 1) / (p + 2)) - math.log((n_count[mood][i] + 1) / (n + 2))
-                for i in range(len(self.vocab))
-            ]
-            self.weights[mood] = w
-            self.intercept[mood] = math.log((p + 1) / (n + 1))
+        if not used_logreg:
+            p_count: dict[str, list[float]] = {m: [0.0] * n_vocab for m in MOODS}
+            n_count: dict[str, list[float]] = {m: [0.0] * n_vocab for m in MOODS}
+            for mid, labels in gold.items():
+                vec = self._vectorize(docs[mid])
+                for mood in MOODS:
+                    target = p_count[mood] if mood in labels else n_count[mood]
+                    if mood in labels:
+                        pos[mood] += 1
+                    else:
+                        neg[mood] += 1
+                    for i, v in vec.items():
+                        target[i] += 1.0 if v else 0.0
+
+            # Damped Bernoulli NB fallback with temperature scaling
+            temp_nb = 3.2
+            for mood in MOODS:
+                p, n = pos[mood], neg[mood]
+                if p < 4 or n < 4:
+                    self.weights[mood] = [0.0] * n_vocab
+                    self.intercept[mood] = math.log((p + 1) / (n + 1)) if (p or n) else 0.0
+                    continue
+                w = [
+                    (math.log((p_count[mood][i] + 1) / (p + 2)) - math.log((n_count[mood][i] + 1) / (n + 2))) / temp_nb
+                    for i in range(n_vocab)
+                ]
+                self.weights[mood] = w
+                self.intercept[mood] = math.log((p + 1) / (n + 1)) / temp_nb
 
         self.stats.update(
             {
                 "trained": True,
+                "student_model": "calibrated_logreg" if used_logreg else "damped_bernoulli_nb",
                 "docs": n_docs,
                 "vocab": len(self.vocab),
                 "positives": {m: pos[m] for m in MOODS},
@@ -637,6 +695,20 @@ def _select_tier() -> str:
     return "rules"
 
 
+def _get_zero_shot_pipeline(model: str) -> Any | None:
+    cached = _ZERO_SHOT_PIPELINES.get(model)
+    if cached is not None:
+        return cached
+    try:
+        from transformers import pipeline  # type: ignore
+
+        clf = pipeline("zero-shot-classification", model=model, device=-1)
+        _ZERO_SHOT_PIPELINES[model] = clf
+        return clf
+    except Exception:
+        return None
+
+
 def zero_shot_scores(
     movie: dict[str, Any],
     model: str = "MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33",
@@ -649,12 +721,10 @@ def zero_shot_scores(
     text = movie_text(movie)
     if not text.strip():
         return None
-    try:
-        from transformers import pipeline  # type: ignore
-    except Exception:
+    clf = _get_zero_shot_pipeline(model)
+    if clf is None:
         return None
     try:
-        clf = pipeline("zero-shot-classification", model=model, device=-1)
         labels = [MOOD_LABELS[m] for m in MOODS]
         out = clf(text[:1200], labels, multi_label=True, hypothesis_template="This example is {}.")
         scores = dict(zip(MOODS, out["scores"]))
@@ -676,12 +746,10 @@ def zero_shot_batch(
     texts = [movie_text(m)[:1200] for m in movies]
     if not any(t.strip() for t in texts):
         return {}
-    try:
-        from transformers import pipeline  # type: ignore
-    except Exception:
+    clf = _get_zero_shot_pipeline(model)
+    if clf is None:
         return {}
     try:
-        clf = pipeline("zero-shot-classification", model=model, device=-1)
         labels = [MOOD_LABELS[m] for m in MOODS]
         out: dict[int, dict[str, float]] = {}
         for i in range(0, len(movies), batch_size):

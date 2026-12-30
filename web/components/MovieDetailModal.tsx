@@ -73,10 +73,14 @@ export function MovieDetailModal({
 }: MovieDetailModalProps) {
   const { sheetRef: dialogRef, dragHandlers } = useSpringSheetDismiss<HTMLDivElement>(onClose);
   const primaryCtaRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareUsername, setShareUsername] = useState("");
   const [noOttToggle, setNoOttToggle] = useState(false);
   const [similarTab, setSimilarTab] = useState<SimilarMatchMode>("all");
+  const [artFailed, setArtFailed] = useState(false);
+  const [popStar, setPopStar] = useState<number | null>(null);
+  const [watchlistPop, setWatchlistPop] = useState(false);
 
   const movieId = movie?.id ?? null;
 
@@ -84,6 +88,7 @@ export function MovieDetailModal({
     setShareOpen(false);
     setNoOttToggle(false);
     setSimilarTab("all");
+    setArtFailed(false);
     if (typeof window === "undefined") return;
     try {
       const saved = window.localStorage.getItem("ht_share_username")?.trim() || "";
@@ -95,6 +100,8 @@ export function MovieDetailModal({
 
   useEffect(() => {
     if (movieId === null) return;
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const cleanupTrap = trapFocusInContainer(dialogRef.current);
     const frame = window.requestAnimationFrame(() => {
       primaryCtaRef.current?.focus();
@@ -135,6 +142,7 @@ export function MovieDetailModal({
       window.cancelAnimationFrame(frame);
       cleanupTrap();
       window.removeEventListener("keydown", onKey);
+      restoreFocusRef.current?.focus();
     };
   }, [movieId, isTv, onClose]);
 
@@ -223,11 +231,16 @@ export function MovieDetailModal({
           {...dragHandlers}
           className="ht-detail-art relative h-52 w-full overflow-hidden bg-[#000000] sm:h-72"
         >
-          {artSrc && (
+          {artSrc && !artFailed && (
             <img
               src={artSrc}
               alt={movie.title}
+              width={960}
+              height={540}
+              loading="eager"
+              decoding="async"
               referrerPolicy="no-referrer"
+              onError={() => setArtFailed(true)}
               className="h-full w-full object-cover object-[center_28%] opacity-78"
             />
           )}
@@ -400,8 +413,14 @@ export function MovieDetailModal({
             <button
               type="button"
               id="ht-watchlist-btn"
-              onClick={() => onToggleWatchlist(movie)}
+              onClick={() => {
+                setWatchlistPop(true);
+                window.setTimeout(() => setWatchlistPop(false), 260);
+                onToggleWatchlist(movie);
+              }}
               className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition-colors ${
+                watchlistPop ? "ht-pop-active " : ""
+              }${
                 isWatchlisted
                   ? "bg-white text-[#141414]"
                   : "bg-[#141414] text-white ring-1 ring-white/15 hover:bg-[#232323]"
@@ -425,8 +444,8 @@ export function MovieDetailModal({
               onClick={() => onToggleDislike(movie)}
               className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition-colors ${
                 isDisliked
-                  ? "bg-[#E50914]/18 text-[#F40612] ring-1 ring-[#E50914]/60"
-                  : "bg-[#141414] text-[#8C8C8C] ring-1 ring-white/12 hover:bg-[#232323] hover:text-white"
+                  ? "bg-[#E50914]/18 text-[#FF6B6B] ring-1 ring-[#E50914]/60"
+                  : "bg-[#141414] text-[#9CA3AF] ring-1 ring-white/12 hover:bg-[#232323] hover:text-white"
               }`}
             >
               Not for me
@@ -503,7 +522,7 @@ export function MovieDetailModal({
                     }
                   }}
                   placeholder={defaultShareUsername?.trim() || "Your name"}
-                  className="min-h-[44px] min-w-[180px] flex-1 rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 text-sm text-white placeholder:text-[#666] focus:border-[#E50914] focus:outline-none focus:ring-2 focus:ring-[#E50914]/40"
+                  className="min-h-[44px] min-w-[180px] flex-1 rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 text-sm text-white placeholder:text-[#9CA3AF] focus:border-[#E50914] focus:outline-none focus:ring-2 focus:ring-[#E50914]/40"
                 />
                 <button
                   type="submit"
@@ -544,8 +563,14 @@ export function MovieDetailModal({
                     data-value={star}
                     aria-label={star === userRating ? `Clear ${star}-star rating` : `Rate ${star} stars`}
                     aria-pressed={filled}
-                    onClick={() => onRate(movie, star === userRating ? 0 : star)}
+                    onClick={() => {
+                      setPopStar(star);
+                      window.setTimeout(() => setPopStar(null), 260);
+                      onRate(movie, star === userRating ? 0 : star);
+                    }}
                     className={`ht-rate-star flex h-11 w-11 items-center justify-center rounded-xl text-lg transition-colors ${
+                      popStar === star ? "ht-pop-active " : ""
+                    }${
                       filled
                         ? "bg-[#F5C518]/20 text-[#F5C518] ring-1 ring-[#F5C518]/60"
                         : "bg-[#232323] text-[#8C8C8C] hover:text-[#F5C518]"
@@ -632,7 +657,7 @@ export function MovieDetailModal({
                     <button
                       type="button"
                       onClick={() => setSimilarTab("franchise")}
-                      className={`min-h-[34px] shrink-0 rounded-full px-3 text-xs font-semibold transition-colors ${
+                      className={`min-h-[44px] shrink-0 rounded-full px-3.5 text-xs font-semibold transition-colors sm:pointer-fine:min-h-[36px] ${
                         similarTab === "franchise"
                           ? "bg-[#F5C518] text-black"
                           : "bg-[#F5C518]/15 text-[#FDE68A] ring-1 ring-[#F5C518]/40 hover:bg-[#F5C518]/25"
@@ -646,7 +671,7 @@ export function MovieDetailModal({
                       key={opt.key}
                       type="button"
                       onClick={() => setSimilarTab(opt.key)}
-                      className={`min-h-[34px] shrink-0 rounded-full px-3 text-xs font-medium transition-colors ${
+                      className={`min-h-[44px] shrink-0 rounded-full px-3.5 text-xs font-medium transition-colors sm:pointer-fine:min-h-[36px] ${
                         similarTab === opt.key
                           ? "bg-white text-black"
                           : "bg-white/[0.06] text-[#B3B3B3] hover:bg-white/[0.14] hover:text-white"
@@ -669,17 +694,21 @@ export function MovieDetailModal({
                         key={item.id}
                         type="button"
                         onClick={() => onOpenMovie(item)}
-                        className="flex items-center gap-3 rounded-xl bg-[#141414] p-2.5 text-left ring-1 ring-white/[0.08] transition-colors hover:bg-[#232323]"
+                        className="flex min-h-[68px] items-center gap-3 rounded-xl bg-[#141414] p-2.5 text-left ring-1 ring-white/[0.08] transition-colors hover:bg-[#232323]"
                       >
                         {thumb ? (
                           <img
                             src={thumb}
                             alt={item.title}
+                            width={40}
+                            height={56}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="h-14 w-10 shrink-0 rounded-md bg-[#232323] object-cover"
                           />
                         ) : (
-                          <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs text-[#8C8C8C]">
+                          <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs text-[#9CA3AF]">
                             Film
                           </div>
                         )}
@@ -687,7 +716,7 @@ export function MovieDetailModal({
                           <span className="line-clamp-1 text-sm font-semibold text-white">
                             {item.title}
                           </span>
-                          <span className="mt-0.5 block truncate text-xs tabular-nums text-[#8C8C8C]">
+                          <span className="mt-0.5 block truncate text-xs tabular-nums text-[#9CA3AF]">
                             {item.year} · {item.lang_code.toUpperCase()}
                             {reason ? ` · ${reason}` : ""}
                           </span>
@@ -697,9 +726,18 @@ export function MovieDetailModal({
                   })}
                 </div>
               ) : (
-                <p className="text-xs text-[#8C8C8C]">
-                  No exact matches for this filter in the current catalog. Try &ldquo;All Similar&rdquo;.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/12 bg-[#141414] px-4 py-3">
+                  <p className="text-xs text-[#B3B3B3]">
+                    No exact matches for this filter in the current catalog.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSimilarTab("all")}
+                    className="min-h-[44px] rounded-lg bg-white px-3.5 text-xs font-semibold text-black hover:bg-white/90"
+                  >
+                    Show All Similar
+                  </button>
+                </div>
               )}
             </div>
           )}

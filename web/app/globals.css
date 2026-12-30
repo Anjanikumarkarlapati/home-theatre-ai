@@ -25,13 +25,15 @@
 
   --color-accent-primary: #e50914;
   --color-accent-primary-hover: #f40612;
+  --color-accent-text: #ff4d57;
+  --color-error-text: #ff6b6b;
   --color-accent-positive: #46d369;
   --color-accent-warning: #f5c518;
   --color-focus-ring: #f5c518;
 
-  /* Native Apple variable SF Pro first + Plus Jakarta Sans + 4 Indic scripts */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Native Apple variable SF Pro first + Next self-hosted Plus Jakarta Sans + 4 Indic scripts */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", var(--font-plus-jakarta), "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", var(--font-jetbrains-mono), "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-brand: var(--font-cineq-fraktur), "UnifrakturCook", "UnifrakturMaguntia", "Old English Text MT", serif;
 }
 
@@ -237,14 +239,20 @@ main h2 {
 
 @media (min-width: 1920px) {
   .ht-tv-mode {
-    --tv-safe-x: 88px;
+    --tv-safe-x: 96px;
     --tv-safe-y: 54px;
-    --hero-min-height: 520px;
+    --hero-min-height: 500px;
     --poster-card-w: 224px;
     --still-card-w: 376px;
     --type-body: 1.375rem;
     --type-caption: 1.125rem;
   }
+}
+
+/* Focus Not Obscured (WCAG 2.2 AA): offset sticky 114px+ TV nav + remote hints */
+html.ht-tv-mode {
+  scroll-padding-top: 132px;
+  scroll-padding-bottom: 96px;
 }
 
 .ht-tv-mode button,
@@ -317,21 +325,25 @@ main h2 {
 /* CineQ 10-Foot Smart TV Cinema Edition — strictly gated under .ht-tv-mode (zero desktop/phone bleed) */
 .ht-tv-mode {
   --accent-cinema-gold: #f5c518;
-  --tv-edition-surface: #0b0b0f;
+  --accent-cinema-gold-deep: #ca8a04;
+  --tv-edition-surface: #0e0e14;
+  --bg-card: #0e0e14;
+  --bg-elevated: #161620;
+  background-color: #000000;
   background-image:
-    radial-gradient(ellipse 86% 44% at 50% 0%, rgba(245, 197, 24, 0.11), transparent 68%),
-    radial-gradient(ellipse 68% 36% at 90% 14%, rgba(229, 9, 20, 0.09), transparent 64%);
+    radial-gradient(ellipse 84% 40% at 50% 0%, rgba(245, 197, 24, 0.13), transparent 66%),
+    radial-gradient(ellipse 64% 34% at 92% 12%, rgba(202, 138, 4, 0.1), transparent 62%);
 }
 
 .ht-tv-mode #ht-top-nav {
-  background-color: #09090d !important;
-  border-bottom: 1px solid rgba(245, 197, 24, 0.28);
+  background-color: #08080c !important;
+  border-bottom: 1px solid rgba(245, 197, 24, 0.32);
 }
 
 .ht-tv-mode section[data-rail-id],
 .ht-tv-mode section[id^="section-"] {
   border-left: 4px solid transparent;
-  padding-left: 16px;
+  padding-left: 18px;
   transition: border-color 180ms ease;
 }
 
@@ -344,20 +356,57 @@ main h2 {
   display: inline-flex;
   align-items: center;
   border-radius: 6px;
-  border: 1.5px solid rgba(245, 197, 24, 0.72);
-  background: rgba(245, 197, 24, 0.14);
+  border: 1.5px solid rgba(245, 197, 24, 0.78);
+  background: rgba(245, 197, 24, 0.16);
   color: #f5c518;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   line-height: 1;
-  padding: 5px 8px;
+  padding: 5px 9px;
   text-transform: uppercase;
 }
 
-.ht-tv-mode #ht-hero {
-  border-color: rgba(245, 197, 24, 0.24);
-  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.78);
+.ht-tv-mode #ht-hero,
+.ht-tv-mode #ht-tv-cinema-stage {
+  border-color: rgba(245, 197, 24, 0.32);
+  background-color: #08080c;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.84);
+}
+
+/* Zero-clutter TV Home: hide redundant mobile/pointer browse chrome while keeping DOM anchors intact */
+.ht-tv-mode .ht-tv-hide-redundant {
+  display: none !important;
+}
+
+/* TV Cinema Live Focus Preview Stage typography & keycap legend */
+.ht-tv-mode #ht-tv-cinema-stage .ht-hero-title {
+  font-size: clamp(2.25rem, 3.4vw, 3.5rem);
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+}
+
+.ht-tv-mode #ht-tv-cinema-stage .ht-tv-stage-synopsis {
+  font-size: 1.1875rem;
+  line-height: 1.45;
+  color: #e4e4ec;
+}
+
+.ht-tv-mode .ht-tv-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding-inline: 7px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(245, 197, 24, 0.65);
+  background: rgba(245, 197, 24, 0.14);
+  color: #f5c518;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .ht-tv-mode .ht-card-focus:focus-visible {
@@ -367,19 +416,51 @@ main h2 {
 .ht-tv-mode .ht-card-halo {
   inset: -4px;
   border: 3.5px solid #ffffff;
-  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.9), 0 24px 44px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.92), 0 24px 44px rgba(0, 0, 0, 0.88);
 }
 
 .ht-tv-mode #ht-tv-quick-dock {
-  background-color: #101016;
-  border: 1px solid rgba(245, 197, 24, 0.28);
+  background-color: #0e0e14;
+  border: 1.5px solid rgba(245, 197, 24, 0.32);
 }
 
 .ht-tv-mode #ht-tv-quick-dock button {
-  min-height: 46px;
-  font-size: 14.5px;
-  padding-inline: 14px;
+  min-height: 52px;
+  font-size: 16px;
+  padding-inline: 18px;
   white-space: nowrap;
+}
+
+.ht-tv-mode #ht-tv-quick-dock button[aria-pressed="true"] {
+  border-color: #f5c518;
+  background-color: #f5c518;
+  color: #08080c;
+  font-weight: 800;
+}
+
+/* TV Remote 1-9 Mood Theatre Ribbon */
+.ht-tv-mode #ht-tv-mood-ribbon {
+  background-color: #0a0a10;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ht-tv-mode #ht-tv-mood-ribbon button {
+  min-height: 50px;
+  font-size: 16px;
+  padding-inline: 16px;
+}
+
+/* TV Similar Theatre 10-foot optical floor (>= 18px titles/metadata) */
+.ht-tv-mode #section-similar-podium p,
+.ht-tv-mode #section-similar-podium dd,
+.ht-tv-mode #section-similar-podium dt,
+.ht-tv-mode #section-similar-podium span {
+  font-size: max(1rem, 16px);
+}
+
+.ht-tv-mode #section-similar-podium .ht-tv-similar-title {
+  font-size: 1.25rem;
+  line-height: 1.25;
 }
 
 /* Disable any CSS blur() filter on imagery inside TV mode for smooth low-RAM TV GPUs */
@@ -407,14 +488,15 @@ main h2 {
 }
 
 .ht-tv-mode .ht-card-meta {
-  font-size: 17px;
+  font-size: 18px;
+  line-height: 1.35;
 }
 
 .ht-tv-mode button:not(.ht-card-focus):focus-visible,
 .ht-tv-mode a:focus-visible {
   outline: 3.5px solid #ffffff;
   outline-offset: 3px;
-  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.9);
+  box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.92);
 }
 
 html {

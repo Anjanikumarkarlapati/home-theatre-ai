@@ -9,6 +9,7 @@ interface TasteHomeShelfProps {
   dailyKey: string;
   picks: Movie[];
   preferredPlatform?: string;
+  isCompactViewport?: boolean;
   subtitleOverride?: string;
   ratings: Record<string, number>;
   onOpenMovie: (movie: Movie, position?: number) => void;
@@ -23,6 +24,7 @@ export function TasteHomeShelf({
   dailyKey,
   picks,
   preferredPlatform,
+  isCompactViewport = false,
   subtitleOverride,
   ratings,
   onOpenMovie,
@@ -41,7 +43,7 @@ export function TasteHomeShelf({
     >
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums text-[#E50914]">
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums text-[#FF4D57]">
             <span id="ht-taste-home-count">Daily edit · {picks.length} picks</span>
             {hasSignals && model.anchorMovie && (
               <>
@@ -94,6 +96,7 @@ export function TasteHomeShelf({
             <MovieCard
               key={mv.id}
               movie={mv}
+              isCompactViewport={isCompactViewport}
               preferredPlatform={preferredPlatform}
               userRating={ratings[String(mv.id)]}
               onOpen={(m) => onOpenMovie(m, idx)}

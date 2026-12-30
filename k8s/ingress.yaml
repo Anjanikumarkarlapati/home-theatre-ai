@@ -27,21 +27,9 @@ metadata:
     nginx.ingress.kubernetes.io/hsts-max-age: "63072000"
     nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
     nginx.ingress.kubernetes.io/hsts-preload: "true"
-    nginx.ingress.kubernetes.io/configuration-snippet: |
-      set $cineq_corp "same-origin";
-      set $cineq_csp "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests";
-      if ($uri ~ "^/api/") {
-        set $cineq_corp "cross-origin";
-        set $cineq_csp "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
-      }
-      more_set_headers "X-Content-Type-Options: nosniff";
-      more_set_headers "X-Frame-Options: DENY";
-      more_set_headers "Referrer-Policy: no-referrer";
-      more_set_headers "Permissions-Policy: camera=(), geolocation=(), payment=(), usb=(), browsing-topics=(), microphone=(self)";
-      more_set_headers "Cross-Origin-Opener-Policy: same-origin-allow-popups";
-      more_set_headers "Cross-Origin-Resource-Policy: $cineq_corp";
-      more_set_headers "X-DNS-Prefetch-Control: off";
-      more_set_headers "Content-Security-Policy: $cineq_csp";
+    # Portable hardened ingress-nginx annotations only (no configuration-snippet, compatible with allow-snippet-annotations=false).
+    # CSP, COOP, CORP, Permissions-Policy, X-Content-Type-Options, X-Frame-Options, and Referrer-Policy are enforced natively
+    # by web/next.config.ts, backend/main.py, and docker/nginx.conf.
 spec:
   ingressClassName: nginx
   tls:

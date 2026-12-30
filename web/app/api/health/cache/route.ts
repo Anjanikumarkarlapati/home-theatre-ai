@@ -6,7 +6,6 @@ import {
   rejectDisallowedOrigin,
 } from "@/lib/server/cors";
 import {
-  distributedIncrementWindow,
   enforceDistributedRateLimit,
   getConfiguredCacheDiagnostics,
 } from "@/lib/server/distributedStore";
@@ -30,7 +29,9 @@ export async function GET(request: NextRequest) {
   if (!isAllowedOrigin(request)) {
     return rejectDisallowedOrigin(request);
   }
+  const startedAt = Date.now();
   const rate = await enforceDistributedRateLimit(request.headers, "health_cache", 30, 60_000);
+  const rlOpts = { credentials: false, rateLimit: { limit: rate.limit, remaining: rate.remaining } };
   if (!rate.allowed) {
     return applyCorsHeaders(
       request,
@@ -38,26 +39,23 @@ export async function GET(request: NextRequest) {
         { error: "Rate limit reached." },
         { status: 429, headers: { ...SECURITY_HEADERS, "Retry-After": String(rate.retryAfterSec) } }
       ),
-      { credentials: false }
+      rlOpts
     );
   }
 
-  const startedAt = Date.now();
-  const ping = await distributedIncrementWindow("health:ping", 10_000);
   const diag = getConfiguredCacheDiagnostics();
 
   const res = NextResponse.json(
     {
       ok: true,
-      activeTier: ping.tier,
+      activeTier: rate.tier,
       upstashConfigured: diag.upstashConfigured,
       neonConfigured: diag.neonConfigured,
-      geminiKeyCount: resolveRoleKeyList("interactive").length,
-      nimKeyCount: getNimKeyCandidates().length,
+      geminiConfigured: resolveRoleKeyList("interactive").length > 0,
       nimConfigured: getNimKeyCandidates().length > 0,
       latencyMs: Date.now() - startedAt,
     },
     { status: 200, headers: SECURITY_HEADERS }
   );
-  return applyCorsHeaders(request, res, { credentials: false });
+  return applyCorsHeaders(request, res, rlOpts);
 }

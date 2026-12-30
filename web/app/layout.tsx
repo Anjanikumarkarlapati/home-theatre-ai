@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { UnifrakturCook } from "next/font/google";
+import { JetBrains_Mono, Plus_Jakarta_Sans, UnifrakturCook } from "next/font/google";
 import "./globals.css";
 
 const cineqFraktur = UnifrakturCook({
@@ -9,7 +9,29 @@ const cineqFraktur = UnifrakturCook({
   display: "swap",
 });
 
+const plusJakarta = Plus_Jakarta_Sans({
+  weight: ["400", "500", "600", "700"],
+  subsets: ["latin"],
+  variable: "--font-plus-jakarta",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  weight: ["400", "500", "600"],
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
 const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
+
+const isStaticExport =
+  process.env.HT_STATIC_EXPORT === "1" ||
+  process.env.NEXT_PUBLIC_STATIC_EXPORT === "1" ||
+  Boolean(basePath);
+
+const STATIC_EXPORT_CSP =
+  "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://images.tmdb.org https://lh3.googleusercontent.com https://m.media-amazon.com https://img.youtube.com https://i.ytimg.com data: blob:; media-src 'self' blob:; connect-src 'self' https://home-theatre-ai.vercel.app https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests";
 
 const siteOrigin = (
   process.env.NEXT_PUBLIC_VERCEL_API_URL || "https://home-theatre-ai.vercel.app"
@@ -79,13 +101,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`dark ${cineqFraktur.variable}`}>
+    <html
+      lang="en"
+      className={`dark ${cineqFraktur.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
+    >
       <head>
+        <meta name="referrer" content="no-referrer" />
+        {isStaticExport && (
+          <meta httpEquiv="Content-Security-Policy" content={STATIC_EXPORT_CSP} />
+        )}
+        <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
         />
       </head>
       <body className="min-h-screen bg-[#141414] font-sans text-[#FFFFFF] antialiased selection:bg-[#E50914]/40 selection:text-[#FFFFFF]">

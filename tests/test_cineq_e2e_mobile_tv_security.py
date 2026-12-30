@@ -91,8 +91,9 @@ def test_cineq_mobile_desktop_and_tv_contracts():
                 # Zero Not Interested buttons on Home cards
                 assert page.locator("button[title='Not interested']").count() == 0
 
-                # Open OTT Platform picker modal
+                # Open OTT Platform picker modal (code-split via next/dynamic)
                 page.locator("#ht-ott-selector-btn").click()
+                page.wait_for_selector("#ht-ott-picker-backdrop", state="visible", timeout=5_000)
                 assert page.locator("#ht-ott-picker-backdrop").is_visible()
                 page.keyboard.press("Escape")
 

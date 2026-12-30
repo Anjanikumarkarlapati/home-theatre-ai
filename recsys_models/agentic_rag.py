@@ -17,7 +17,9 @@ import json
 import math
 import os
 import re
-from collections import Counter
+import threading
+import unicodedata
+from collections import Counter, OrderedDict
 from datetime import date
 from typing import Any, Mapping
 
@@ -83,6 +85,10 @@ _MOOD_KEYWORDS: dict[str, tuple[str, ...]] = {
     "scifi": ("sci-fi", "scifi", "space", "future", "time travel", "cyberpunk"),
     "horror": ("horror", "scary", "ghost", "supernatural", "haunted"),
 }
+_MOOD_REGEX: dict[str, re.Pattern[str]] = {
+    mood: re.compile(r"(?<!\w)(?:" + "|".join(re.escape(kw) for kw in kws) + r")(?!\w)")
+    for mood, kws in _MOOD_KEYWORDS.items()
+}
 
 _STOPWORDS = frozenset(
     {
@@ -96,6 +102,88 @@ _STOPWORDS = frozenset(
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_INDIC_VOWEL_FOLD_RE = re.compile(r"aa+|ee+|oo+")
+
+_QUERY_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?<!\w)(?:bahuabli|bahubali)(?!\w)", re.I), "baahubali"),
+    (re.compile(r"(?<!\w)drishiyam(?!\w)", re.I), "drishyam"),
+    (re.compile(r"(?<!\w)hi nana(?!\w)", re.I), "hi nanna"),
+    (re.compile(r"(?<!\w)rajamoli(?!\w)", re.I), "rajamouli"),
+    (re.compile(r"(?<!\w)prabas(?!\w)", re.I), "prabhas"),
+    (re.compile(r"(?<!\w)interstelar(?!\w)", re.I), "interstellar"),
+    (re.compile(r"(?<!\w)salar(?!\w)", re.I), "salaar"),
+    (re.compile(r"(?<!\w)avesham(?!\w)", re.I), "aavesham"),
+    (re.compile(r"(?<!\w)kantaraa(?!\w)", re.I), "kantara"),
+)
+
+
+def _strip_diacritics(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def _fold_indic_vowels(text: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        ch = m.group(0)[0]
+        if ch == "a":
+            return "a"
+        if ch == "e":
+            return "i"
+        return "u"
+
+    return _INDIC_VOWEL_FOLD_RE.sub(_repl, _strip_diacritics(text))
+
+
+def _calibrate_source_scores(scores: np.ndarray) -> np.ndarray:
+    """SSCC per-source score calibration: robust min-max + z-score sigmoid normalization to [0, 1]."""
+    arr = np.asarray(scores, dtype=np.float32)
+    if arr.size == 0:
+        return arr
+    hi = float(arr.max())
+    lo = float(arr.min())
+    if hi - lo <= 1e-6:
+        return np.clip(arr, 0.0, 1.0)
+    nz = arr[arr > 0.0]
+    if nz.size >= 4:
+        med = float(np.median(nz))
+        mad = float(np.median(np.abs(nz - med)))
+        scale = max(mad * 1.4826, float(np.std(nz)), 1e-4)
+        z = np.clip((arr - med) / scale, -4.0, 4.0)
+        sig = 1.0 / (1.0 + np.exp(-z))
+        # Blend rank-preserving min-max with robust z-sigmoid, keeping zero entries at 0
+        mm = (arr - lo) / (hi - lo)
+        cal = np.where(arr > 0.0, 0.65 * mm + 0.35 * sig, 0.0)
+        return np.clip(cal, 0.0, 1.0).astype(np.float32)
+    return np.clip((arr - lo) / (hi - lo), 0.0, 1.0).astype(np.float32)
+
+
+def _rewrite_query_aliases(query: str) -> str:
+    out = str(query or "").strip()
+    for pat, repl in _QUERY_REWRITES:
+        if pat.search(out):
+            out = pat.sub(repl, out)
+    return out
+
+
+def _extract_cast_tokens(movie: Mapping[str, Any]) -> list[str]:
+    raw = movie.get("cast")
+    if isinstance(raw, list):
+        return [str(x).strip().lower() for x in raw[:4] if str(x).strip()]
+    if isinstance(raw, str):
+        return [p.strip().lower() for p in re.split(r"[,•|]", raw)[:4] if p.strip()]
+    return []
+
+
+def _extract_keyword_tokens(movie: Mapping[str, Any]) -> list[str]:
+    raw = movie.get("keywords")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[str] = []
+    for entry in raw[:12]:
+        txt = str(entry or "").strip().lower()
+        if len(txt) >= 3:
+            out.append(txt)
+    return out
 
 
 _GENERIC_ANCHOR_TOKENS = frozenset(
@@ -123,15 +211,19 @@ def _extract_max_runtime(query_lower: str) -> int | None:
 
 
 def _extract_anchor_titles(query: str, catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    q_low = f" {query.lower()} "
+    q_plain = _strip_diacritics(query)
+    q_fold = _fold_indic_vowels(query)
+    q_low = f" {q_plain} "
+    q_low_fold = f" {q_fold} "
+
     # Extract candidate phrases after "like" / "similar to" / around "meets"
-    phrases: list[str] = []
-    for match in re.finditer(r"(?:like|similar to|vibes of|such as)\s+([A-Za-z0-9:.'\- ]{2,48})", query, flags=re.I):
+    phrases: list[tuple[str, str]] = []
+    for match in re.finditer(r"(?:like|similar to|vibes of|such as)\s+([^\n,;.!?]{2,56})", q_plain, flags=re.I):
         chunk = match.group(1)
         for part in re.split(r"\b(?:meets|mixed with|and|with|on|under|in)\b|,", chunk, flags=re.I):
             clean = part.strip(" .,!?;:")
             if len(clean) >= 2:
-                phrases.append(clean.lower())
+                phrases.append((clean, _fold_indic_vowels(clean)))
 
     found: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
@@ -144,24 +236,57 @@ def _extract_anchor_titles(query: str, catalog: list[dict[str, Any]]) -> list[di
     candidates.sort(key=lambda t: -len(t[1]))
 
     for mid, title, movie in candidates:
-        tl = title.lower()
+        tl = _strip_diacritics(title)
+        tl_fold = _fold_indic_vowels(title)
+        base_tl = re.split(r"[:–—-]", tl, maxsplit=1)[0].strip()
+        base_fold = _fold_indic_vowels(base_tl) if base_tl and base_tl != tl else ""
+        is_generic_single = (" " not in tl) and (tl in _GENERIC_ANCHOR_TOKENS)
+        base_is_generic = (not base_tl) or ((" " not in base_tl) and (base_tl in _GENERIC_ANCHOR_TOKENS))
         matched = False
-        for phr in phrases:
-            if tl == phr:
+        for phr, phr_fold in phrases:
+            if is_generic_single and phr != tl:
+                continue
+            if tl == phr or (tl_fold and tl_fold == phr_fold):
                 matched = True
                 break
-            if len(phr) >= 3 and phr in tl and re.search(rf"(?<!\w){re.escape(phr)}(?!\w)", tl):
+            if (
+                len(phr) >= 3
+                and phr not in _GENERIC_ANCHOR_TOKENS
+                and (
+                    (phr in tl and re.search(rf"(?<!\w){re.escape(phr)}(?!\w)", tl))
+                    or (len(phr_fold) >= 3 and phr_fold in tl_fold and re.search(rf"(?<!\w){re.escape(phr_fold)}(?!\w)", tl_fold))
+                )
+            ):
                 matched = True
                 break
-            if len(tl) >= 4 and tl in phr and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", phr):
+            if (
+                len(tl) >= 4
+                and not is_generic_single
+                and (
+                    (tl in phr and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", phr))
+                    or (len(tl_fold) >= 4 and tl_fold in phr_fold and re.search(rf"(?<!\w){re.escape(tl_fold)}(?!\w)", phr_fold))
+                )
+            ):
+                matched = True
+                break
+            if (
+                len(base_tl) >= 4
+                and not base_is_generic
+                and (
+                    (base_tl in phr and re.search(rf"(?<!\w){re.escape(base_tl)}(?!\w)", phr))
+                    or (len(base_fold) >= 4 and base_fold in phr_fold and re.search(rf"(?<!\w){re.escape(base_fold)}(?!\w)", phr_fold))
+                )
+            ):
                 matched = True
                 break
         if (
             not matched
             and len(tl) >= 4
-            and tl in q_low
-            and (" " in tl or tl not in _GENERIC_ANCHOR_TOKENS)
-            and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", q_low)
+            and not is_generic_single
+            and (
+                (tl in q_low and re.search(rf"(?<!\w){re.escape(tl)}(?!\w)", q_low))
+                or (len(tl_fold) >= 4 and tl_fold in q_low_fold and re.search(rf"(?<!\w){re.escape(tl_fold)}(?!\w)", q_low_fold))
+            )
         ):
             matched = True
         if matched and mid not in seen_ids:
@@ -175,14 +300,57 @@ def _extract_anchor_titles(query: str, catalog: list[dict[str, Any]]) -> list[di
 class AgenticRAGRecommender:
     """4-step grounded RAG concierge over the profile's catalog."""
 
+    _QUERY_CACHE_MAX = 128
+
     def __init__(self, gemini_model: str = GEMINI_MODEL) -> None:
         clean_model = str(gemini_model or "").strip()
-        if not _MODEL_NAME_RE.match(clean_model):
+        if not clean_model or ".." in clean_model or not _MODEL_NAME_RE.fullmatch(clean_model):
             raise ValueError(f"Invalid Gemini model identifier: {gemini_model!r}")
         self.gemini_model = clean_model
+        self._lock = threading.Lock()
         self._tfidf_cache_key: tuple[Any, ...] | None = None
         self._tfidf_vectorizer: TfidfVectorizer | None = None
         self._tfidf_doc_mat: Any = None
+        self._graph_cache_key: tuple[Any, ...] | None = None
+        self._graph_entities_by_idx: list[tuple[tuple[str, float], ...]] = []
+        self._graph_postings: dict[str, list[int]] = {}
+        self._query_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+
+    def _ensure_graph_index(self, catalog: list[dict[str, Any]], cache_key: tuple[Any, ...]) -> None:
+        if self._graph_cache_key == cache_key and len(self._graph_entities_by_idx) == len(catalog):
+            return
+        kw_df: Counter[str] = Counter()
+        raw_kws: list[list[str]] = []
+        for m in catalog:
+            kws = list(dict.fromkeys(_extract_keyword_tokens(m)))
+            raw_kws.append(kws)
+            for kw in kws:
+                kw_df[kw] += 1
+
+        max_rare_df = max(4, min(20, max(1, len(catalog) // 25)))
+        postings: dict[str, list[int]] = {}
+        entities_by_idx: list[tuple[tuple[str, float], ...]] = []
+
+        for idx, m in enumerate(catalog):
+            ents: list[tuple[str, float]] = []
+            col_id = m.get("collection_id")
+            if isinstance(col_id, int) and not isinstance(col_id, bool) and col_id > 0:
+                ents.append((f"col:{col_id}", 1.0))
+            for d in item_directors(m)[:2]:
+                ents.append((f"dir:{d}", 0.55))
+            for actor in _extract_cast_tokens(m):
+                ents.append((f"cast:{actor}", 0.30))
+            for kw in raw_kws[idx]:
+                if 2 <= kw_df[kw] <= max_rare_df:
+                    ents.append((f"kw:{kw}", 0.25))
+            ent_tuple = tuple(ents)
+            entities_by_idx.append(ent_tuple)
+            for key, _ in ent_tuple:
+                postings.setdefault(key, []).append(idx)
+
+        self._graph_entities_by_idx = entities_by_idx
+        self._graph_postings = postings
+        self._graph_cache_key = cache_key
 
     def parse_intent(
         self,
@@ -191,16 +359,13 @@ class AgenticRAGRecommender:
         filters: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Step 1: parse natural-language mood, language, OTT, runtime, and anchor constraints."""
-        q_clean = str(query or "").strip()
-        q_low = q_clean.lower()
+        q_clean = _rewrite_query_aliases(query)
+        q_low = _strip_diacritics(q_clean)
 
         langs: list[str] = [code for code, rx in _LANG_REGEX.items() if rx.search(q_low)]
         platforms: list[str] = [canonical for canonical, rx in _PLATFORM_REGEX.items() if rx.search(q_low)]
 
-        moods: list[str] = []
-        for mood, kws in _MOOD_KEYWORDS.items():
-            if any(kw in q_low for kw in kws):
-                moods.append(mood)
+        moods: list[str] = [mood for mood, rx in _MOOD_REGEX.items() if rx.search(q_low)]
 
         max_runtime = _extract_max_runtime(q_low)
         anchors = _extract_anchor_titles(q_clean, catalog)
@@ -257,12 +422,12 @@ class AgenticRAGRecommender:
             + list(constraints.get("keywords") or [])
         ).strip()
 
+        sig_src = "|".join(f"{item_id(m)}:{str(m.get('title') or '')[:12]}" for m in catalog)
+        cache_key = (n, hashlib.blake2b(sig_src.encode("utf-8"), digest_size=12).hexdigest())
+
         lex_scores = np.zeros(n, dtype=np.float32)
         if q_terms:
             try:
-                # Deterministic full-catalog cache key matching _features.py
-                sig_src = "|".join(f"{item_id(m)}:{str(m.get('title') or '')[:12]}" for m in catalog)
-                cache_key = (n, hashlib.blake2b(sig_src.encode("utf-8"), digest_size=12).hexdigest())
                 if self._tfidf_cache_key != cache_key or self._tfidf_vectorizer is None or self._tfidf_doc_mat is None:
                     texts = [item_text(m) for m in catalog]
                     vec = TfidfVectorizer(max_features=3000, ngram_range=(1, 2), sublinear_tf=True)
@@ -290,6 +455,54 @@ class AgenticRAGRecommender:
         else:
             dense_scores = np.full(n, 0.5, dtype=np.float32)
 
+        # Popularity-selective 1-2 hop GraphRAG neighborhood boost (K-RagRec style hub damping)
+        graph_scores = np.zeros(n, dtype=np.float32)
+        seed_idxs: list[int] = list(anchor_idxs)
+        if not seed_idxs and float(lex_scores.max()) > 0.15:
+            seed_idxs = [int(i) for i in np.argsort(-lex_scores)[: min(2, n)] if float(lex_scores[i]) > 0.15]
+        if seed_idxs:
+            self._ensure_graph_index(catalog, cache_key)
+            seed_set = set(seed_idxs)
+            hop1_neighbors: list[tuple[int, float]] = []
+            for s_idx in seed_idxs:
+                if s_idx < 0 or s_idx >= len(self._graph_entities_by_idx):
+                    continue
+                for ent_key, weight in self._graph_entities_by_idx[s_idx]:
+                    neighbors = self._graph_postings.get(ent_key)
+                    if not neighbors:
+                        continue
+                    deg = len(neighbors)
+                    # Dampen mega-hub entities (>35 titles) so rare/specific links dominate
+                    hub_damp = 1.0 if deg <= 12 else (1.0 / math.log2(2.0 + deg / 6.0))
+                    eff_w = weight * hub_damp
+                    for nb_idx in neighbors:
+                        if nb_idx not in seed_set:
+                            graph_scores[nb_idx] += eff_w
+                            hop1_neighbors.append((nb_idx, eff_w))
+            # Popularity-selective 2-hop expansion ONLY for sparse neighborhoods (<6 1-hop hits)
+            distinct_hop1 = {nb for nb, _ in hop1_neighbors}
+            if 0 < len(distinct_hop1) < 6:
+                top_hop1 = sorted(
+                    ((nb, float(graph_scores[nb])) for nb in distinct_hop1),
+                    key=lambda kv: -kv[1],
+                )[:3]
+                for nb_idx, nb_w in top_hop1:
+                    if nb_idx < 0 or nb_idx >= len(self._graph_entities_by_idx):
+                        continue
+                    for ent_key, weight in self._graph_entities_by_idx[nb_idx]:
+                        if ent_key.startswith("cast:"):
+                            continue
+                        neighbors2 = self._graph_postings.get(ent_key)
+                        if not neighbors2 or len(neighbors2) > 25:
+                            continue
+                        hop2_w = 0.35 * weight * min(1.0, nb_w)
+                        for nb2 in neighbors2:
+                            if nb2 not in seed_set and nb2 not in distinct_hop1:
+                                graph_scores[nb2] += hop2_w
+            max_g = float(graph_scores.max()) if graph_scores.size else 0.0
+            if max_g > 1e-6:
+                graph_scores = np.clip(graph_scores / max(1.0, max_g), 0.0, 1.0).astype(np.float32)
+
         # Mood/genre soft alignment boost
         mood_set = {m.lower() for m in (constraints.get("moods") or ())}
         mood_scores = np.zeros(n, dtype=np.float32)
@@ -300,8 +513,21 @@ class AgenticRAGRecommender:
                 if hits:
                     mood_scores[i] = min(1.0, hits / max(1, len(mood_set)))
 
+        # SSCC per-source score calibration prior to fusion
+        cal_dense = _calibrate_source_scores(dense_scores)
+        cal_lex = _calibrate_source_scores(lex_scores)
         ens = np.clip(np.asarray(ensemble_scores, dtype=np.float32), 0.0, 1.0)
-        fused = 0.34 * dense_scores + 0.28 * lex_scores + 0.23 * ens + 0.15 * mood_scores
+        if float(graph_scores.max()) > 0.0:
+            cal_graph = _calibrate_source_scores(graph_scores)
+            fused = (
+                0.31 * cal_dense
+                + 0.26 * cal_lex
+                + 0.21 * ens
+                + 0.12 * mood_scores
+                + 0.10 * cal_graph
+            )
+        else:
+            fused = 0.34 * cal_dense + 0.28 * cal_lex + 0.23 * ens + 0.15 * mood_scores
 
         # Constraint-aware retrieval keeps recall high on tight lang/platform/runtime queries
         target_langs = {l.lower() for l in (constraints.get("languages") or ())}
@@ -339,6 +565,7 @@ class AgenticRAGRecommender:
                     {
                         "rag_dense": round(float(dense_scores[idx]), 4),
                         "rag_lexical": round(float(lex_scores[idx]), 4),
+                        "rag_graph": round(float(graph_scores[idx]), 4),
                         "rag_mood": round(float(mood_scores[idx]), 4),
                         "ensemble_prior": round(float(ens[idx]), 4),
                     },
@@ -420,15 +647,15 @@ class AgenticRAGRecommender:
 
             dirs = item_directors(movie)
             genres = item_genres(movie)
-            if dirs and dir_counts[dirs[0]] >= max_per_director:
+            if dirs and any(dir_counts[d] >= max_per_director for d in dirs):
                 trace["dropped_diversity"] += 1
                 continue
             if genres and genre_counts[genres[0]] >= max_per_genre:
                 trace["dropped_diversity"] += 1
                 continue
 
-            if dirs:
-                dir_counts[dirs[0]] += 1
+            for d in dirs:
+                dir_counts[d] += 1
             if genres:
                 genre_counts[genres[0]] += 1
             accepted.append((idx, score, parts))
@@ -478,6 +705,7 @@ class AgenticRAGRecommender:
         if not use_llm or not accepted:
             return explanations, False
 
+        from backend.cache import app_cache
         from backend.services.llm_router import LlmRouter
 
         allowed_ids = [item_id(catalog[idx]) for idx, _, _ in accepted]
@@ -504,7 +732,7 @@ class AgenticRAGRecommender:
         )
         clamped_timeout = max(0.5, min(30.0, float(timeout_s)))
         try:
-            router = LlmRouter(http_post=requests.post)
+            router = LlmRouter(cache=app_cache, http_post=requests.post)
             res = router.generate_text(
                 system="Return only a valid JSON object mapping string tmdb_id keys to concise grounded reason strings.",
                 prompt=prompt,
@@ -551,7 +779,49 @@ class AgenticRAGRecommender:
         use_llm: bool = False,
         today: date | str | None = None,
     ) -> dict[str, Any]:
-        """Run full 4-step Agentic RAG pipeline and return picks + critique trace."""
+        """Run full 4-step Agentic RAG pipeline with semantic cache & 1-step CRAG corrective retry."""
+        n = len(catalog)
+        q_norm = _strip_diacritics(_rewrite_query_aliases(query)).strip()
+        cache_key: tuple[Any, ...] | None = None
+        if not use_llm and n > 0:
+            ens_arr = np.asarray(ensemble_scores, dtype=np.float32)
+            ens_sig = (
+                round(float(ens_arr[0]), 4) if ens_arr.size else 0.0,
+                round(float(ens_arr[-1]), 4) if ens_arr.size else 0.0,
+                round(float(ens_arr.mean()), 4) if ens_arr.size else 0.0,
+            )
+            cat_sig = (
+                n,
+                item_id(catalog[0]),
+                item_id(catalog[-1]),
+                item_id(catalog[n // 2]),
+            )
+            f_sig = tuple(sorted((str(k), str(v)) for k, v in (filters or {}).items()))
+            excl_sig = hashlib.blake2b(
+                ",".join(str(x) for x in sorted(excluded_ids)).encode("utf-8"),
+                digest_size=8,
+            ).hexdigest()
+            cache_key = (
+                cat_sig,
+                q_norm,
+                f_sig,
+                excl_sig,
+                int(top_k),
+                str(today or ""),
+                ens_sig,
+            )
+            with self._lock:
+                hit = self._query_cache.get(cache_key)
+                if hit is not None:
+                    self._query_cache.move_to_end(cache_key)
+                    return {
+                        "parsed_constraints": dict(hit["parsed_constraints"]),
+                        "critique_trace": {**hit["critique_trace"], "cache_hit": True},
+                        "accepted": list(hit["accepted"]),
+                        "explanations": dict(hit["explanations"]),
+                        "primary_anchor_id": hit["primary_anchor_id"],
+                    }
+
         constraints = self.parse_intent(query, catalog, filters=filters)
         retrieved = self.hybrid_retrieve(
             constraints,
@@ -569,15 +839,52 @@ class AgenticRAGRecommender:
             top_k=top_k,
             today=today,
         )
+
+        # 1-step CRAG corrective retry when initial retrieval under-fills after safety/constraint audit
+        min_desired = min(top_k, max(3, top_k // 3))
+        trace["crag_retried"] = False
+        if len(accepted) < min_desired and n > len(retrieved):
+            retry_constraints = dict(constraints)
+            # Relax soft query-inferred mood bias while strictly preserving hard lang/platform/runtime/safety
+            retry_constraints["moods"] = []
+            retry_retrieved = self.hybrid_retrieve(
+                retry_constraints,
+                catalog,
+                item_matrix,
+                id_to_idx,
+                ensemble_scores,
+                retrieve_k=min(n, max(top_k * 10, 240)),
+            )
+            retry_accepted, retry_trace = self.self_critique(
+                retry_retrieved,
+                catalog,
+                constraints,
+                excluded_ids,
+                top_k=top_k,
+                today=today,
+            )
+            if len(retry_accepted) > len(accepted):
+                accepted = retry_accepted
+                trace = retry_trace
+                trace["crag_retried"] = True
+
         explanations, llm_used = self.generate_explanations(accepted, catalog, constraints, use_llm=use_llm)
         trace["llm_used"] = llm_used
+        trace["cache_hit"] = False
 
         anchor_ids = list(constraints.get("anchor_ids") or ())
         primary_anchor_id = int(anchor_ids[0]) if anchor_ids else None
-        return {
+        result = {
             "parsed_constraints": {k: v for k, v in constraints.items() if k != "anchor_ids"},
             "critique_trace": trace,
             "accepted": accepted,
             "explanations": explanations,
             "primary_anchor_id": primary_anchor_id,
         }
+        if cache_key is not None:
+            with self._lock:
+                self._query_cache[cache_key] = result
+                self._query_cache.move_to_end(cache_key)
+                while len(self._query_cache) > self._QUERY_CACHE_MAX:
+                    self._query_cache.popitem(last=False)
+        return result

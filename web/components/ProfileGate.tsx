@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { hashPassword, verifyPassword } from "@/lib/passwordHash";
 import { validateNewPasswordPair } from "@/lib/passwordValidation";
 import { AuthError, isApiBaseConfigured, loginProfile } from "@/lib/authClient";
@@ -94,6 +94,7 @@ export function ProfileGate({
   const [addError, setAddError] = useState<string | null>(null);
   const [selectedLangs, setSelectedLangs] = useState<Array<"te" | "hi" | "en">>(["te", "hi", "en"]);
   const [favQuery, setFavQuery] = useState("");
+  const deferredFavQuery = useDeferredValue(favQuery);
   const [favMovieIds, setFavMovieIds] = useState<number[]>([]);
 
   const gateRef = useRef<HTMLDivElement>(null);
@@ -173,7 +174,7 @@ export function ProfileGate({
 
   const onboardCandidates = useMemo(() => {
     const langSet = new Set(selectedLangs.length > 0 ? selectedLangs : ["te", "hi", "en"]);
-    const q = favQuery.trim().toLowerCase();
+    const q = deferredFavQuery.trim().toLowerCase();
     return catalogMovies
       .filter((m) => {
         if (!langSet.has(m.lang_code as "te" | "hi" | "en")) return false;
@@ -185,7 +186,7 @@ export function ProfileGate({
       })
       .sort((a, b) => (b.bayesian_quality || 0) - (a.bayesian_quality || 0))
       .slice(0, 12);
-  }, [catalogMovies, selectedLangs, favQuery]);
+  }, [catalogMovies, selectedLangs, deferredFavQuery]);
 
   const toggleLang = (lang: "te" | "hi" | "en") => {
     setSelectedLangs((prev) =>
@@ -311,7 +312,7 @@ export function ProfileGate({
   const existingPwCheck = validateNewPasswordPair(existingNewPw, existingConfirmPw, { optional: false });
   const newPwCheck = validateNewPasswordPair(newPass, newConfirmPass, { optional: true });
 
-  // Direct Google OAuth launch — never interrupts with a "Continue as Anjani" guest prompt
+  // Direct Google OAuth launch — handles 3p-cookie loop blocks cleanly without infinite redirects
   const startGoogleSignIn = async () => {
     setGoogleError(null);
     setGoogleBusy(true);
@@ -323,7 +324,13 @@ export function ProfileGate({
       }
       await signInWithGoogle();
     } catch (err) {
-      setGoogleError(err instanceof Error ? err.message : "Could not start Google sign-in.");
+      const msg = err instanceof Error ? err.message : "Could not start Google sign-in.";
+      const cookieBlocked = /cookie|loop|blocked|redirect|third-party/i.test(msg);
+      setGoogleError(
+        cookieBlocked
+          ? `${msg} Use TV QR Code or Continue as Guest below if your browser blocks third-party cookies.`
+          : msg
+      );
       setGoogleBusy(false);
     }
   };
@@ -457,6 +464,10 @@ export function ProfileGate({
             <img
               src={p.avatarUrl}
               alt=""
+              width={84}
+              height={84}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
@@ -518,6 +529,9 @@ export function ProfileGate({
           <img
             src={withBasePath("/logo.svg")}
             alt="CineQ"
+            width={isTv ? 36 : 32}
+            height={isTv ? 36 : 32}
+            decoding="async"
             className={isTv ? "h-9 w-9 rounded-[10px]" : "h-7 w-7 rounded-lg sm:h-8 sm:w-8"}
           />
           <span className={`ht-brand-wordmark text-white ${isTv ? "text-[26px]" : "text-[22px] sm:text-[24px]"}`}>
@@ -589,9 +603,9 @@ export function ProfileGate({
                 )}
 
                 {neonGoogleEnabled && isTv && (
-                  <p className="max-w-xs text-xs text-[#B3B3B3]">
+                  <p className="max-w-sm rounded-xl border border-[#F5C518]/25 bg-[#101018] px-4 py-2.5 text-sm leading-snug text-[#D4D4DC]">
                     {onOpenGoogleQr
-                      ? "Scan with your phone to sign in with Google and auto-sync your library."
+                      ? "1. Tap above · 2. Scan QR with phone · 3. Sync Watchlist, Ratings & Mic."
                       : "For security, sign in with Google on your phone browser or pair using a TV code."}
                   </p>
                 )}
@@ -608,7 +622,7 @@ export function ProfileGate({
                 )}
 
                 {googleError && (
-                  <p role="alert" className="text-xs text-[#F40612]">
+                  <p role="alert" className="text-xs font-medium text-[#FF6B6B]">
                     {googleError}
                   </p>
                 )}
@@ -635,7 +649,7 @@ export function ProfileGate({
                   </button>
                   <div className="mt-2 flex flex-col items-center">
                     <span className="max-w-[128px] truncate text-sm font-semibold text-white sm:text-[15px]">{p.name}</span>
-                    <span className="mt-0.5 max-w-[140px] truncate text-[11px] text-[#B3B3B3]">
+                    <span className="mt-0.5 max-w-[140px] truncate text-xs text-[#B3B3B3]">
                       {isGoogleProfile(p)
                         ? p.email || "Google Account"
                         : "Household Account"}
@@ -675,7 +689,7 @@ export function ProfileGate({
               id="ht-gate-guest-section"
               className={`w-full max-w-lg border-t border-white/[0.08] ${isTv ? "mt-5 pt-4" : "mt-5 pt-4 sm:mt-6 sm:pt-5"}`}
             >
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8C8C8C]">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#9CA3AF]">
                 Guest Access · Saved only in this browser
               </p>
 
@@ -695,7 +709,7 @@ export function ProfileGate({
                       {renderProfileAvatar(p, idx + 1, true)}
                       <div>
                         <div className="text-sm font-semibold text-white">{p.name}</div>
-                        <div className="text-[11px] text-[#8C8C8C]">Guest · Local only</div>
+                        <div className="text-xs text-[#9CA3AF]">Guest · Local only</div>
                       </div>
                     </button>
                     {!p.passwordHash && onUpdateProfile && (
@@ -782,7 +796,7 @@ export function ProfileGate({
                       ? "font-medium text-[#46D369]"
                       : existingPwCheck.strength.level === "fair"
                         ? "font-medium text-[#F5C518]"
-                        : "font-medium text-[#F40612]"
+                        : "font-medium text-[#FF6B6B]"
                   }
                 >
                   Strength: {existingPwCheck.strength.label}
@@ -825,8 +839,8 @@ export function ProfileGate({
                   existingPwCheck.matches
                     ? "text-[#46D369]"
                     : existingConfirmPw.length > 0
-                      ? "text-[#F40612]"
-                      : "text-[#8C8C8C]"
+                      ? "text-[#FF6B6B]"
+                      : "text-[#9CA3AF]"
                 }`}
               >
                 {existingPwCheck.matches
@@ -837,7 +851,7 @@ export function ProfileGate({
               </p>
             )}
             {setPwError && (
-              <p role="alert" className="mt-2 text-sm font-medium text-[#F40612]">
+              <p role="alert" className="mt-2 text-sm font-medium text-[#FF6B6B]">
                 {setPwError}
               </p>
             )}
@@ -914,7 +928,7 @@ export function ProfileGate({
             </div>
 
             {error && (
-              <p id="ht-gate-error" role="alert" className="mt-2.5 text-sm font-medium text-[#F40612]">
+              <p id="ht-gate-error" role="alert" className="mt-2.5 text-sm font-medium text-[#FF6B6B]">
                 {error}
               </p>
             )}
@@ -950,7 +964,7 @@ export function ProfileGate({
             onSubmit={handleStep1Next}
             className="mt-5 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl"
           >
-            <div className="mb-1 text-xs font-medium text-[#E50914] tabular-nums">Step 1 of 2</div>
+            <div className="mb-1 text-xs font-medium text-[#FF4D57] tabular-nums">Step 1 of 2</div>
             <h2 className="text-lg font-semibold text-white">Create profile</h2>
             <label htmlFor="ht-new-profile-name" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
               Profile name
@@ -1011,7 +1025,7 @@ export function ProfileGate({
                       ? "font-medium text-[#46D369]"
                       : newPwCheck.strength.level === "fair"
                         ? "font-medium text-[#F5C518]"
-                        : "font-medium text-[#F40612]"
+                        : "font-medium text-[#FF6B6B]"
                   }
                 >
                   Strength: {newPwCheck.strength.label}
@@ -1055,8 +1069,8 @@ export function ProfileGate({
                 newPwCheck.matches
                   ? "text-[#46D369]"
                   : newConfirmPass.length > 0
-                    ? "text-[#F40612]"
-                    : "text-[#8C8C8C]"
+                    ? "text-[#FF6B6B]"
+                    : "text-[#9CA3AF]"
               }`}
             >
               {newPwCheck.matches
@@ -1067,7 +1081,7 @@ export function ProfileGate({
             </p>
 
             {addError && (
-              <p role="alert" className="mt-2.5 text-sm font-medium text-[#F40612]">
+              <p role="alert" className="mt-2.5 text-sm font-medium text-[#FF6B6B]">
                 {addError}
               </p>
             )}
@@ -1107,7 +1121,7 @@ export function ProfileGate({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-medium text-[#E50914] tabular-nums">
+                <div className="text-xs font-medium text-[#FF4D57] tabular-nums">
                   Step 2 of 2 · {favMovieIds.length} selected
                 </div>
                 <h2 className="mt-0.5 text-lg font-semibold text-white">
@@ -1186,7 +1200,7 @@ export function ProfileGate({
             </div>
 
             {addError && (
-              <p role="alert" className="mt-3 text-sm font-medium text-[#F40612]">
+              <p role="alert" className="mt-3 text-sm font-medium text-[#FF6B6B]">
                 {addError}
               </p>
             )}

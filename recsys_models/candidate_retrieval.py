@@ -57,14 +57,13 @@ def _top_k_indices(scores: np.ndarray, eligible_mask: np.ndarray, k: int) -> lis
 def _matches_filters(
     movie: Mapping[str, Any],
     req_lang: str,
-    req_plat: str,
+    plat_re: re.Pattern[str] | None,
     req_rt: float,
 ) -> bool:
     if req_lang and item_lang(movie) != req_lang:
         return False
-    if req_plat:
+    if plat_re is not None:
         plats = [p.lower() for p in item_platforms(movie)]
-        plat_re = re.compile(rf"(?<!\w){re.escape(req_plat)}(?!\w)")
         if not any(plat_re.search(p) for p in plats):
             return False
     if req_rt > 0:
@@ -95,14 +94,6 @@ def retrieve_candidates(
     if n == 0:
         return [], {"taste_vector": 0, "director_cast": 0, "trending": 0, "muse_novelty": 0}
 
-    if n <= cap:
-        return list(range(n)), {
-            "taste_vector": n,
-            "director_cast": 0,
-            "trending": 0,
-            "muse_novelty": 0,
-        }
-
     f = filters or {}
     req_lang = str(f.get("lang") or "").strip().lower()
     if req_lang in ("all", "any"):
@@ -110,6 +101,7 @@ def retrieve_candidates(
     req_plat = str(f.get("platform") or "").strip().lower()
     if req_plat in ("all", "any"):
         req_plat = ""
+    plat_re = re.compile(rf"(?<!\w){re.escape(req_plat)}(?!\w)") if req_plat else None
     req_rt = 0.0
     if f.get("max_runtime") is not None:
         try:
@@ -128,10 +120,19 @@ def retrieve_candidates(
         mid = item_id(mv)
         if mid <= 0 or mid in blocked_ids:
             continue
-        if _matches_filters(mv, req_lang, req_plat, req_rt):
+        if _matches_filters(mv, req_lang, plat_re, req_rt):
             main_mask[idx] = True
-        if include_muse_cross_lang and _matches_filters(mv, "", req_plat, req_rt):
+        if include_muse_cross_lang and _matches_filters(mv, "", plat_re, req_rt):
             muse_mask[idx] = True
+
+    if n <= cap:
+        eligible = [int(i) for i in range(n) if main_mask[i] or muse_mask[i]]
+        return eligible, {
+            "taste_vector": len(eligible),
+            "director_cast": 0,
+            "trending": 0,
+            "muse_novelty": 0,
+        }
 
     # Budget allocation across the 4 complementary sources
     k_taste = max(40, int(cap * 0.42))

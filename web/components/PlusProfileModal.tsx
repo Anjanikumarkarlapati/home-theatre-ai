@@ -16,7 +16,9 @@ import {
   updateProfileDisplayName,
   updateProfileRating,
 } from "@/lib/profileStore";
-import { trapFocusInContainer } from "@/lib/spatialNav";
+import { isTvBackKeyEvent, moveSpatialFocus, trapFocusInContainer } from "@/lib/spatialNav";
+import { normalizeTvKey } from "@/lib/tvBridge";
+import { PWAInstallButton } from "@/components/PWAInstallButton";
 import type { TvOverrideMode } from "@/lib/deviceProfile";
 import type { SyncState } from "@/lib/syncStateMachine";
 import type { Movie, Profile } from "@/lib/types";
@@ -123,9 +125,31 @@ export function PlusProfileModal({
     const first = panelRef.current?.querySelector<HTMLElement>("button, input");
     first?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" || isTvBackKeyEvent(event)) {
         event.preventDefault();
         closeRef.current();
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const inTextInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable;
+      if (inTextInput) return;
+      const action = normalizeTvKey(event.key, event.keyCode);
+      if (
+        (action.type === "up" ||
+          action.type === "down" ||
+          action.type === "left" ||
+          action.type === "right") &&
+        (isTv || document.documentElement.dataset.inputMode === "dpad")
+      ) {
+        const moved = moveSpatialFocus(action.type, {
+          container: panelRef.current || undefined,
+          strictAxis: false,
+        });
+        if (moved) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -134,7 +158,7 @@ export function PlusProfileModal({
       window.removeEventListener("keydown", onKeyDown);
       restoreFocusRef.current?.focus();
     };
-  }, [open, isGuest]);
+  }, [open, isGuest, isTv]);
 
   if (!open) return null;
 
@@ -560,6 +584,10 @@ export function PlusProfileModal({
             <img
               src={profile.avatarUrl}
               alt=""
+              width={48}
+              height={48}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="h-12 w-12 shrink-0 rounded-full object-cover"
             />
@@ -725,7 +753,12 @@ export function PlusProfileModal({
               ))}
             </div>
 
-            {tab === "display" && renderDisplayAndNavSettings()}
+            {tab === "display" && (
+              <div className="space-y-4">
+                {!isTv && <PWAInstallButton className="w-full" />}
+                {renderDisplayAndNavSettings()}
+              </div>
+            )}
 
             {tab === "library" && (
               <div className="space-y-4">
@@ -835,14 +868,14 @@ export function PlusProfileModal({
                         <span className="font-semibold text-[#46D369]">
                           Google Cloud Sync · Locked Always On
                         </span>
-                        <span className="rounded-full border border-[#46D369]/40 bg-[#46D369]/10 px-2 py-0.5 text-[10px] font-medium text-[#46D369]">
+                        <span className="rounded-full border border-[#46D369]/40 bg-[#46D369]/10 px-2.5 py-0.5 text-xs font-medium text-[#46D369]">
                           Immutable Primary Key
                         </span>
                       </div>
-                      <p className="mt-2 font-mono text-[11px] text-white/90 break-all">
+                      <p className="mt-2 font-mono text-xs text-white/90 break-all">
                         {profile.email || profile.id}
                       </p>
-                      <p className="mt-2 text-[#8C8C8C]">
+                      <p className="mt-2 text-[#9CA3AF]">
                         {!isNeonAuthConfigured() && !isApiBaseConfigured()
                           ? "Cloud sync endpoint is not configured on this build."
                           : syncState?.mode === "ONLINE_SYNCED"
@@ -855,12 +888,12 @@ export function PlusProfileModal({
                         <button
                           type="button"
                           onClick={onSignInGoogle}
-                          className="mt-3 rounded-lg bg-[#E50914] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+                          className="mt-3 min-h-[44px] rounded-lg bg-[#E50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
                         >
                           Reconnect Google
                         </button>
                       )}
-                      <p className="mt-2.5 text-[11px] text-[#737373]">
+                      <p className="mt-2.5 text-xs text-[#9CA3AF]">
                         Google email identity and cross-device cloud sync are permanently locked and cannot be disabled or changed.
                       </p>
                     </div>
@@ -961,7 +994,7 @@ export function PlusProfileModal({
                               ? "font-medium text-[#46D369]"
                               : pwCheck.strength.level === "fair"
                                 ? "font-medium text-[#F5C518]"
-                                : "font-medium text-[#F40612]"
+                                : "font-medium text-[#FF6B6B]"
                           }
                         >
                           Strength: {pwCheck.strength.label}
@@ -1001,8 +1034,8 @@ export function PlusProfileModal({
                           pwCheck.matches
                             ? "text-[#46D369]"
                             : confirmPass.length > 0
-                              ? "text-[#F40612]"
-                              : "text-[#8C8C8C]"
+                              ? "text-[#FF6B6B]"
+                              : "text-[#9CA3AF]"
                         }`}
                       >
                         {pwCheck.matches
@@ -1040,7 +1073,7 @@ export function PlusProfileModal({
           <p
             role={status.kind === "error" ? "alert" : "status"}
             className={`mt-3 rounded-lg bg-[#0D0D0D] px-3 py-2 text-xs ${
-              status.kind === "error" ? "text-[#F40612]" : "text-[#46D369]"
+              status.kind === "error" ? "text-[#FF6B6B]" : "text-[#46D369]"
             }`}
           >
             {status.text}

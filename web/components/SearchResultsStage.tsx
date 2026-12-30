@@ -195,6 +195,11 @@ export function SearchResultsStage({
                       <img
                         src={posterUrl}
                         alt={item.title}
+                        width={44}
+                        height={64}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
                         className="h-16 w-11 shrink-0 rounded-md object-cover"
                       />
                     ) : (

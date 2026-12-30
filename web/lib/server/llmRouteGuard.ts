@@ -14,8 +14,15 @@ import {
   rejectDisallowedOrigin,
 } from "./cors";
 import { distributedIncrementWindow } from "./distributedStore";
-import { resolveRequestGoogleIdentity } from "./googleSessionBridge";
-import { getClientIp } from "./rateLimit";
+import {
+  resolveRequestGoogleIdentity,
+  resolveRequestLocalIdentity,
+} from "./googleSessionBridge";
+import {
+  getClientIp,
+  getEphemeralRateLimitBlock,
+  setEphemeralRateLimitBlock,
+} from "./rateLimit";
 
 const DEFAULT_DAILY_GUEST_CAP = 300;
 const DAY_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -29,7 +36,13 @@ export interface LlmGuardOptions {
 }
 
 export type LlmGuardResult =
-  | { ok: true; rawBytes: ArrayBuffer; authenticated: boolean; clientIp: string }
+  | {
+      ok: true;
+      rawBytes: ArrayBuffer;
+      authenticated: boolean;
+      clientIp: string;
+      rateLimit: { limit: number; remaining: number };
+    }
   | { ok: false; response: NextResponse };
 
 function utcDayKey(): string {
@@ -59,11 +72,26 @@ function guardErrorResponse(
   );
 }
 
+async function resolveAnyAuthenticatedSession(
+  request: NextRequest,
+  requireCsrfForCookie: boolean
+): Promise<boolean> {
+  const google = await resolveRequestGoogleIdentity(request, {
+    requireCsrfForCookie,
+  }).catch(() => null);
+  if (google) return true;
+  const local = await resolveRequestLocalIdentity(request, {
+    requireCsrfForCookie,
+  }).catch(() => null);
+  return Boolean(local);
+}
+
 export async function withLlmAuthAndLimits(
   request: NextRequest,
   opts: LlmGuardOptions
 ): Promise<LlmGuardResult> {
-  // 1. Origin allowlist OR authenticated session JWT (no anonymous origin-less CLI relays)
+  // 1. Origin allowlist OR authenticated Google/local session JWT/cookie
+  //    (blocks anonymous origin-less CLI quota burn while honoring signed-in same-origin cookies & @username accounts)
   let authenticated = false;
   const hasOriginHeader = Boolean(request.headers.get("origin"));
 
@@ -71,28 +99,19 @@ export async function withLlmAuthAndLimits(
     if (!isAllowedOrigin(request, { requireOrigin: true })) {
       return { ok: false, response: rejectDisallowedOrigin(request) };
     }
-    const authHeader = request.headers.get("authorization");
-    if (authHeader) {
-      const resolved = await resolveRequestGoogleIdentity(request, {
-        requireCsrfForCookie: false,
-      }).catch(() => null);
-      authenticated = Boolean(resolved);
-    }
+    authenticated = await resolveAnyAuthenticatedSession(request, true);
   } else {
-    const resolved = await resolveRequestGoogleIdentity(request, {
-      requireCsrfForCookie: true,
-    }).catch(() => null);
-    if (!resolved) {
+    authenticated = await resolveAnyAuthenticatedSession(request, true);
+    if (!authenticated) {
       return { ok: false, response: rejectDisallowedOrigin(request) };
     }
-    authenticated = true;
   }
 
   // 2. Pre-parse Content-Length check BEFORE hitting distributed rate-limit store
   const contentLength = request.headers.get("content-length");
-  if (contentLength) {
-    const parsedLen = Number(contentLength);
-    if (!Number.isFinite(parsedLen) || parsedLen < 0) {
+  if (contentLength !== null && contentLength.trim() !== "") {
+    const parsedLen = Number(contentLength.trim());
+    if (!Number.isInteger(parsedLen) || parsedLen < 0) {
       return { ok: false, response: guardErrorResponse(request, 400, "Invalid Content-Length header.") };
     }
     if (parsedLen > opts.maxBodyBytes) {
@@ -100,8 +119,27 @@ export async function withLlmAuthAndLimits(
     }
   }
 
-  // 3. Distributed per-IP RPM check + shared daily Guest LLM quota cap concurrently (Redis -> Neon -> L1)
+  // 3. L1 ephemeral DoS shield + distributed per-IP RPM check + shared daily Guest LLM quota cap
   const clientIp = getClientIp(request.headers);
+  const rpmKey = `rl:${opts.routeKey}:${clientIp}`;
+  const blockedUntil = getEphemeralRateLimitBlock(rpmKey);
+  if (blockedUntil !== null) {
+    const retryAfterSec = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 1000));
+    return {
+      ok: false,
+      response: guardErrorResponse(
+        request,
+        429,
+        `Rate limit reached. Please wait ${retryAfterSec}s before retrying.`,
+        {
+          "Retry-After": String(retryAfterSec),
+          "X-RateLimit-Limit": String(opts.rpmLimit),
+          "X-RateLimit-Remaining": "0",
+        }
+      ),
+    };
+  }
+
   const dailyCap =
     opts.dailyGuestCap ??
     (Number(process.env.LLM_DAILY_GUEST_BUDGET) > 0
@@ -109,13 +147,15 @@ export async function withLlmAuthAndLimits(
       : DEFAULT_DAILY_GUEST_CAP);
 
   const [rpm, daily] = await Promise.all([
-    distributedIncrementWindow(`rl:${opts.routeKey}:${clientIp}`, MINUTE_WINDOW_MS),
+    distributedIncrementWindow(rpmKey, MINUTE_WINDOW_MS),
     !authenticated
       ? distributedIncrementWindow(`guest_daily:${utcDayKey()}`, DAY_WINDOW_MS)
       : Promise.resolve(null),
   ]);
 
+  const remaining = Math.max(0, opts.rpmLimit - rpm.count);
   if (rpm.count > opts.rpmLimit) {
+    setEphemeralRateLimitBlock(rpmKey, rpm.resetAtMs);
     const retryAfterSec = Math.max(1, Math.ceil((rpm.resetAtMs - Date.now()) / 1000));
     return {
       ok: false,
@@ -123,7 +163,11 @@ export async function withLlmAuthAndLimits(
         request,
         429,
         `Rate limit reached. Please wait ${retryAfterSec}s before retrying.`,
-        { "Retry-After": String(retryAfterSec) }
+        {
+          "Retry-After": String(retryAfterSec),
+          "X-RateLimit-Limit": String(opts.rpmLimit),
+          "X-RateLimit-Remaining": "0",
+        }
       ),
     };
   }
@@ -136,13 +180,16 @@ export async function withLlmAuthAndLimits(
         request,
         429,
         "Daily Guest AI budget reached. Sign in with Google or try again tomorrow.",
-        { "Retry-After": String(retryAfterSec) }
+        {
+          "Retry-After": String(retryAfterSec),
+          "X-RateLimit-Limit": String(opts.rpmLimit),
+          "X-RateLimit-Remaining": String(remaining),
+        }
       ),
     };
   }
 
   // 4. Streamed ArrayBuffer byte-length verification
-
   let rawBytes: ArrayBuffer;
   try {
     rawBytes = await request.arrayBuffer();
@@ -153,7 +200,13 @@ export async function withLlmAuthAndLimits(
     return { ok: false, response: guardErrorResponse(request, 413, "Request payload is too large.") };
   }
 
-  return { ok: true, rawBytes, authenticated, clientIp };
+  return {
+    ok: true,
+    rawBytes,
+    authenticated,
+    clientIp,
+    rateLimit: { limit: opts.rpmLimit, remaining },
+  };
 }
 
 export function parseJsonBytes(rawBytes: ArrayBuffer): Record<string, unknown> | null {

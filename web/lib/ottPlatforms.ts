@@ -393,8 +393,13 @@ export interface ExternalFallbackAction {
 
 const DEFAULT_EXTERNAL_FALLBACK_BASE = "https://yuppow.app";
 
+const ALL_ALLOWLISTED_OTT_HOSTS: readonly string[] = Array.from(
+  new Set(Object.values(OTT_PLATFORMS).flatMap((m) => m.allowedHosts))
+);
+
 /**
  * External fallback stream link strictly gated to:
+ * - Explicit opt-in via `NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK=1` (disabled by default for safety)
  * - Laptops, Desktops, Tablets & Phones ONLY (`isTv === false`)
  * - English (`en`) & Hindi (`hi`) movies ONLY (never Telugu or regional languages)
  * - Unavailable on Indian OTT OR user explicitly indicates no subscription to the OTT.
@@ -405,6 +410,7 @@ export function resolveExternalFallbackAction(opts: {
   isTv: boolean;
   userLacksOttAccess?: boolean;
 }): ExternalFallbackAction | null {
+  if (process.env.NEXT_PUBLIC_ENABLE_YUPPOW_FALLBACK !== "1") return null;
   if (opts.isTv) return null;
   const orig = String(opts.movie.original_language || opts.movie.lang_code || "")
     .trim()
@@ -432,16 +438,17 @@ export function resolveExternalFallbackAction(opts: {
 
 /**
  * Verifies that a redirect URL belongs to the official domain of the target OTT platform.
- * Prevents stale aggregator/TMDB/cross-platform URLs from misdirecting users.
+ * Even when `key === "other"`, enforces the union of official OTT host allowlists so
+ * arbitrary/aggregator/phishing HTTPS links can never bypass redirect validation.
  */
 export function isUrlForOttPlatform(url: string | undefined | null, key: OttPlatformKey): boolean {
   if (!isSafeHttpsUrl(url)) return false;
-  if (key === "other") return true;
-  const meta = OTT_PLATFORMS[key];
-  if (!meta) return false;
+  const allowedHosts =
+    key === "other" ? ALL_ALLOWLISTED_OTT_HOSTS : OTT_PLATFORMS[key]?.allowedHosts;
+  if (!allowedHosts || allowedHosts.length === 0) return false;
   try {
     const host = new URL(url.trim()).hostname.toLowerCase();
-    return meta.allowedHosts.some(
+    return allowedHosts.some(
       (allowed) => host === allowed || host.endsWith(`.${allowed}`)
     );
   } catch {

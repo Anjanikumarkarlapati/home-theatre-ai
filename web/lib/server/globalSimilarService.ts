@@ -11,6 +11,7 @@
 
 import type { Movie } from "../types";
 import type { SimilarMatchBreakdown, SimilarMatchMode } from "../similarMovies";
+import { distributedGetJson, distributedPutJson } from "./distributedStore";
 
 export type FetchLike = typeof fetch;
 
@@ -144,6 +145,7 @@ export function clearGlobalSimilarCaches(): void {
   searchCache.clear();
   providerCache.clear();
   directorCache.clear();
+  candidateEnrichCache.clear();
   inFlightSimilar.clear();
   inFlightSearch.clear();
 }
@@ -219,6 +221,7 @@ async function fetchTmdbJson<T>(
     const res = await (fetchImpl ?? fetch)(url, {
       method: "GET",
       credentials: "omit",
+      redirect: "manual",
       headers: init.headers,
       signal: init.signal,
     });
@@ -354,6 +357,117 @@ function isEligibleTmdbMovie(raw: TmdbRawMovie, todayIso: string, allowLowVotes 
   return true;
 }
 
+interface CandidateEnrichment {
+  platforms: string[];
+  director: string;
+  cast: string;
+  runtime: number | null;
+  keywords: string[];
+}
+
+const candidateEnrichCache = new Map<number, CacheEntry<CandidateEnrichment>>();
+
+async function fetchCandidateEnrichment(
+  tmdbId: number,
+  apiKey: string,
+  fetchImpl?: FetchLike,
+  needCredits = true
+): Promise<CandidateEnrichment> {
+  if (!fetchImpl) {
+    const cached = candidateEnrichCache.get(tmdbId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+
+  // Single combined TMDB request cuts 2x calls (watch/providers + credits) down to 1x and also hydrates runtime, cast & keywords
+  const append = needCredits ? "credits,watch/providers,keywords" : "watch/providers,keywords";
+  const detail = await fetchTmdbJson<{
+    runtime?: number | null;
+    credits?: {
+      cast?: Array<{ name?: string; order?: number }>;
+      crew?: Array<{ name?: string; job?: string }>;
+    };
+    keywords?: { keywords?: Array<{ name?: string }> };
+    "watch/providers"?: {
+      results?: {
+        IN?: {
+          flatrate?: Array<{ provider_name?: string }>;
+          free?: Array<{ provider_name?: string }>;
+          ads?: Array<{ provider_name?: string }>;
+        };
+      };
+    };
+  }>(
+    `/movie/${tmdbId}`,
+    { append_to_response: append, language: "en-US" },
+    apiKey,
+    fetchImpl,
+    PROVIDER_FETCH_TIMEOUT_MS
+  );
+
+  let platforms: string[] = [];
+  let director = "";
+  let cast = "";
+  let runtime: number | null = null;
+  let keywords: string[] = [];
+
+  if (detail && "watch/providers" in detail) {
+    const inRegion = detail["watch/providers"]?.results?.IN;
+    if (inRegion) {
+      const rawProviders = [
+        ...(inRegion.flatrate || []),
+        ...(inRegion.free || []),
+        ...(inRegion.ads || []),
+      ];
+      for (const p of rawProviders) {
+        const name = normalizeProviderName(String(p.provider_name || ""));
+        if (name && !platforms.includes(name)) platforms.push(name);
+      }
+      platforms = platforms.slice(0, 4);
+    }
+  } else {
+    platforms = await fetchIndiaWatchProviders(tmdbId, apiKey, fetchImpl);
+  }
+
+  if (detail && ("credits" in detail || typeof detail.runtime === "number" || "keywords" in detail)) {
+    if (needCredits && detail.credits) {
+      director = (detail.credits.crew || [])
+        .filter((c) => c.job === "Director" && c.name)
+        .map((c) => String(c.name || "").trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(", ");
+      cast = (detail.credits.cast || [])
+        .slice(0, 5)
+        .map((c) => String(c.name || "").trim())
+        .filter(Boolean)
+        .join(", ");
+    }
+    if (typeof detail.runtime === "number" && detail.runtime > 0) {
+      runtime = detail.runtime;
+    }
+    if (detail.keywords?.keywords) {
+      keywords = detail.keywords.keywords
+        .map((k) => String(k.name || "").trim())
+        .filter((k) => k.length >= 3)
+        .slice(0, 8);
+    }
+  } else if (needCredits) {
+    director = await fetchCandidateDirector(tmdbId, apiKey, fetchImpl);
+  }
+
+  const enriched: CandidateEnrichment = { platforms, director, cast, runtime, keywords };
+  if (!fetchImpl && detail) {
+    if (candidateEnrichCache.size >= MAX_PROVIDER_CACHE_ENTRIES) {
+      const oldest = candidateEnrichCache.keys().next().value;
+      if (oldest !== undefined) candidateEnrichCache.delete(oldest);
+    }
+    candidateEnrichCache.set(tmdbId, { value: enriched, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+  return enriched;
+}
+
 export function normalizeTmdbRawToMovie(
   raw: TmdbRawMovie,
   options?: {
@@ -443,6 +557,15 @@ export async function fetchGlobalSimilarMovies(params: {
   const cached = similarCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { ...cached.value, cached: true };
+  }
+
+  // Distributed L2 cache check (Upstash Redis / Neon) on serverless cold starts
+  if (!params.fetchImpl) {
+    const remoteCached = await distributedGetJson<GlobalSimilarResult>(`gsim:${cacheKey}`).catch(() => null);
+    if (remoteCached && remoteCached.ok && Array.isArray(remoteCached.items)) {
+      similarCache.set(cacheKey, { value: remoteCached, expiresAt: Date.now() + CACHE_TTL_MS });
+      return { ...remoteCached, cached: true };
+    }
   }
 
   // Coalesce concurrent requests for the same anchor+mode+limit so TMDB is only queried once
@@ -677,43 +800,48 @@ export async function fetchGlobalSimilarMovies(params: {
   ranked.sort((a, b) => b.finalScore - a.finalScore);
   const topSlice = ranked.slice(0, limit);
 
-  // Fetch accurate Indian watch providers & missing directors for top candidates in parallel (keep non-India-OTT picks!)
-  const [providerLists, directorLists] = await Promise.all([
-    Promise.all(
-      topSlice.map((entry) =>
-        fetchIndiaWatchProviders(Number(entry.cand.raw.id), apiKey, params.fetchImpl)
+  // Hydrate Indian watch providers + director + cast + runtime + keywords in 1 combined TMDB call per candidate
+  const enrichments = await Promise.all(
+    topSlice.map((entry, idx) =>
+      fetchCandidateEnrichment(
+        Number(entry.cand.raw.id),
+        apiKey,
+        params.fetchImpl,
+        idx < 12 && !entry.cand.fromDirector
       )
-    ),
-    Promise.all(
-      topSlice.map((entry, idx) =>
-        entry.cand.fromDirector && directorCrew?.name
-          ? Promise.resolve(directorCrew.name)
-          : idx < 12
-            ? fetchCandidateDirector(Number(entry.cand.raw.id), apiKey, params.fetchImpl)
-            : Promise.resolve("")
-      )
-    ),
-  ]);
+    )
+  );
 
   const maxScore = topSlice[0]?.finalScore || 1;
   const items: GlobalSimilarItem[] = topSlice.map((entry, idx) => {
-    const platforms = providerLists[idx] || [];
-    const candidateDirector = directorLists[idx] || (entry.cand.fromDirector ? directorCrew?.name || "" : "");
+    const enrich = enrichments[idx];
+    const platforms = enrich?.platforms || [];
+    const candidateDirector =
+      enrich?.director || (entry.cand.fromDirector ? directorCrew?.name || "" : "");
+    const candidateCast =
+      enrich?.cast || (entry.cand.fromLeadCast ? leadCast[0]?.name || "" : "");
     const indiaAvailable = platforms.length > 0;
     const rawPct = entry.cand.fromCollection
       ? 96 - Math.min(6, idx)
       : Math.round(70 + Math.min(1, entry.finalScore / Math.max(maxScore, 12)) * 25);
     const matchPct = Math.max(62, Math.min(98, rawPct));
-    const movie = normalizeTmdbRawToMovie(entry.cand.raw, {
+    const rawWithRuntime =
+      enrich?.runtime && !entry.cand.raw.runtime
+        ? { ...entry.cand.raw, runtime: enrich.runtime }
+        : entry.cand.raw;
+    const movie = normalizeTmdbRawToMovie(rawWithRuntime, {
       platforms,
       collectionId: entry.cand.fromCollection ? collectionId : null,
       collectionName: entry.cand.fromCollection ? collectionName : null,
       director: candidateDirector,
-      cast: entry.cand.fromLeadCast ? leadCast[0]?.name || "" : "",
+      cast: candidateCast,
       why: entry.reason,
     });
-    if (entry.matchedKeywords.length > 0 && (!movie.keywords || movie.keywords.length === 0)) {
-      movie.keywords = entry.matchedKeywords;
+    const mergedKeywords = Array.from(
+      new Set([...(entry.matchedKeywords || []), ...(enrich?.keywords || [])])
+    ).slice(0, 8);
+    if (mergedKeywords.length > 0 && (!movie.keywords || movie.keywords.length === 0)) {
+      movie.keywords = mergedKeywords;
     }
 
     const signals: string[] = [];
@@ -781,6 +909,9 @@ export async function fetchGlobalSimilarMovies(params: {
     if (oldest) similarCache.delete(oldest);
   }
   similarCache.set(cacheKey, { value: result, expiresAt: Date.now() + CACHE_TTL_MS });
+  if (!params.fetchImpl) {
+    void distributedPutJson(`gsim:${cacheKey}`, result, CACHE_TTL_MS).catch(() => {});
+  }
   return result;
   })();
 

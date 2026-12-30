@@ -347,27 +347,54 @@ describe("3-Persona Guest Isolation & Core Fixes", () => {
     limiter.clear();
     expect(limiter.check("203.0.113.10")).toEqual({ allowed: true, retryAfterSec: 0 });
 
-    expect(
-      getClientIp(
-        new Headers({
-          "x-vercel-forwarded-for": "198.51.100.1, 10.0.0.1",
-          "x-real-ip": "198.51.100.2",
-          "x-forwarded-for": "198.51.100.3",
-        })
-      )
-    ).toBe("198.51.100.1");
-    expect(
-      getClientIp(
-        new Headers({
-          "x-real-ip": "198.51.100.2",
-          "x-forwarded-for": "198.51.100.3",
-        })
-      )
-    ).toBe("198.51.100.2");
-    expect(
-      getClientIp(new Headers({ "x-forwarded-for": "198.51.100.3, 198.51.100.4" }))
-    ).toBe("198.51.100.3");
-    expect(getClientIp(new Headers())).toBe("local");
+    const prevVercel = process.env.VERCEL;
+    const prevTrustProxy = process.env.HT_TRUST_PROXY;
+    try {
+      // Fail-closed off Vercel without HT_TRUST_PROXY=true (prevents header spoofing)
+      delete process.env.VERCEL;
+      delete process.env.HT_TRUST_PROXY;
+      expect(
+        getClientIp(
+          new Headers({
+            "x-vercel-forwarded-for": "198.51.100.1, 10.0.0.1",
+            "x-real-ip": "198.51.100.2",
+            "x-forwarded-for": "198.51.100.3",
+          })
+        )
+      ).toBe("local");
+
+      // On Vercel, x-vercel-forwarded-for is trusted first
+      process.env.VERCEL = "1";
+      expect(
+        getClientIp(
+          new Headers({
+            "x-vercel-forwarded-for": "198.51.100.1, 10.0.0.1",
+            "x-real-ip": "198.51.100.2",
+            "x-forwarded-for": "198.51.100.3",
+          })
+        )
+      ).toBe("198.51.100.1");
+
+      // Behind a trusted reverse proxy (HT_TRUST_PROXY=true), use rightmost trusted XFF hop or x-real-ip
+      delete process.env.VERCEL;
+      process.env.HT_TRUST_PROXY = "true";
+      expect(
+        getClientIp(
+          new Headers({
+            "x-real-ip": "198.51.100.2",
+          })
+        )
+      ).toBe("198.51.100.2");
+      expect(
+        getClientIp(new Headers({ "x-forwarded-for": "198.51.100.3, 198.51.100.4" }))
+      ).toBe("198.51.100.4");
+      expect(getClientIp(new Headers())).toBe("local");
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+      if (prevTrustProxy === undefined) delete process.env.HT_TRUST_PROXY;
+      else process.env.HT_TRUST_PROXY = prevTrustProxy;
+    }
   });
 
   it("supports search across all 3 personas and validates Instagram reel share payloads", () => {

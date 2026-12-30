@@ -7,9 +7,8 @@ import logging
 import os
 from typing import Any
 
-import httpx
 import psycopg
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 
 from backend.auth_deps import (
     Principal,
@@ -17,10 +16,12 @@ from backend.auth_deps import (
     extract_client_ip,
     require_any_principal,
 )
+from backend.cache import app_cache
 from backend.db import get_conn
 from backend.recsys_runtime import catalog_cache
 from backend.routers.recommendations import _load_catalog, _load_embeddings
 from backend.schemas import AssistantChatRequest, AssistantChatResponse, SmartSearchItem
+from backend.services.llm_router import LlmRouter, resolve_gemini_keys, resolve_nim_keys
 from backend.services.movie_search import (
     DEFAULT_GEMINI_MODEL,
     run_smart_movie_search,
@@ -49,12 +50,10 @@ def _gemini_chat_reply(
     model: str | None = None,
     timeout_s: float = 10.0,
 ) -> tuple[str | None, bool, str]:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
+    if not resolve_gemini_keys("interactive") and not resolve_nim_keys():
         return None, False, ""
 
     model_name = validate_gemini_model(model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL)
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     safe_timeout = max(0.5, min(15.0, float(timeout_s)))
 
     local_brief = [
@@ -104,32 +103,22 @@ def _gemini_chat_reply(
     }
 
     try:
-        with httpx.Client(timeout=safe_timeout, follow_redirects=False) as client:
-            resp = client.post(
-                url,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json={
-                    "system_instruction": {"parts": [{"text": system_text}]},
-                    "contents": [{"parts": [{"text": json.dumps(user_payload, ensure_ascii=False)}]}],
-                    "generationConfig": {"temperature": 0.35, "maxOutputTokens": 240},
-                },
-            )
-            resp.raise_for_status()
-            if len(resp.content) > _MAX_GEMINI_RESPONSE_BYTES:
-                return None, False, ""
-            data = resp.json()
-        raw_text = (
-            data.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
+        routed = LlmRouter(cache=app_cache).generate_text(
+            system=system_text,
+            prompt=json.dumps(user_payload, ensure_ascii=False),
+            role="interactive",
+            gemini_model=model_name,
+            max_tokens=240,
+            timeout=safe_timeout,
         )
-        text = strip_control_chars(str(raw_text)).strip()
+        if not routed.get("ok"):
+            return None, False, ""
+        text = strip_control_chars(str(routed.get("text") or "")).strip()
         if text:
-            return text[:800], True, model_name
+            return text[:800], True, str(routed.get("model") or model_name)
         return None, False, ""
     except Exception as exc:
-        logger.warning("Gemini assistant chat failed (%s).", type(exc).__name__)
+        logger.warning("Assistant LLM router failed (%s).", type(exc).__name__)
         return None, False, ""
 
 
@@ -162,11 +151,12 @@ def _build_deterministic_reply(search_result: dict[str, Any]) -> str:
 def assistant_chat(
     body: AssistantChatRequest,
     request: Request,
+    response: Response,
     principal: Principal = Depends(require_any_principal),
     conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
 ) -> AssistantChatResponse:
-    """Conversational voice/text assistant backed by full-DB search, TMDB internet lookup, and Gemini."""
-    assistant_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id)
+    """Conversational voice/text assistant backed by full-DB search, TMDB internet lookup, and Gemini/NIM."""
+    assistant_rate_limiter.hit_db(conn, extract_client_ip(request), principal.profile_id, request=request)
     effective_use_llm = _can_use_llm(principal, body.use_llm)
     with conn.cursor() as cur:
         catalog, _, _ = catalog_cache.get_or_load(
@@ -209,6 +199,9 @@ def assistant_chat(
         else (str(external_items[0].title) if external_items else None)
     )
 
+    response.headers["X-CineQ-LLM-Tier"] = (
+        "nim" if (llm_used and "/" in model_used) else ("gemini" if llm_used else "deterministic")
+    )
     return AssistantChatResponse(
         reply=final_reply,
         found=bool(search_result.get("found")),

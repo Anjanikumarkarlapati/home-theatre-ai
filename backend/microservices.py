@@ -42,6 +42,7 @@ from backend.routers import health
 
 logger = logging.getLogger("cineq_microservices")
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+API_VERSION = "2026-12"
 
 ServiceKind = Literal["auth-profile", "recsys", "ai-social"]
 
@@ -91,6 +92,11 @@ def create_service_app(service: ServiceKind) -> FastAPI:
         path = request.url.path
         _append_vary_origin(response.headers)
         response.headers.setdefault("X-Request-Id", request_id)
+        response.headers.setdefault("X-API-Version", API_VERSION)
+        rate_limit_meta = getattr(request.state, "rate_limit", None)
+        if isinstance(rate_limit_meta, tuple) and len(rate_limit_meta) == 2:
+            response.headers.setdefault("X-RateLimit-Limit", str(rate_limit_meta[0]))
+            response.headers.setdefault("X-RateLimit-Remaining", str(rate_limit_meta[1]))
         response.headers.setdefault("Server-Timing", f"app;dur={elapsed_ms}")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -107,7 +113,20 @@ def create_service_app(service: ServiceKind) -> FastAPI:
                 "Content-Security-Policy",
                 "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
             )
-        if response.status_code >= 400 or path.startswith("/api/v1/"):
+        if (
+            response.status_code >= 400
+            or path.startswith("/api/v1/auth")
+            or path.startswith("/api/v1/profiles")
+            or path.startswith("/api/v1/recommendations")
+            or path.startswith("/api/v1/events")
+            or path.startswith("/api/v1/impressions")
+            or path.startswith("/api/v1/assistant")
+            or path.startswith("/api/v1/nlp")
+            or path.startswith("/api/v1/social")
+            or path.startswith("/api/v1/catalog/hybrid-search")
+            or path.startswith("/api/v1/catalog/smart-search")
+            or path.endswith("/export")
+        ):
             response.headers["Cache-Control"] = "no-store"
             response.headers.setdefault("Pragma", "no-cache")
         if cfg.cookie_secure:
@@ -135,6 +154,12 @@ def create_service_app(service: ServiceKind) -> FastAPI:
             "Retry-After",
             "X-CineQ-LLM-Tier",
             "X-Request-Id",
+            "X-API-Version",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-Limit",
+            "X-Offset",
+            "X-Next-Offset",
             "Server-Timing",
             "X-Response-Time-Ms",
             "X-Cache",
@@ -162,6 +187,11 @@ def create_service_app(service: ServiceKind) -> FastAPI:
         if exc.sqlstate in ("23502", "23503", "23514", "22P02"):
             return JSONResponse(status_code=400, content={"detail": "Invalid reference or field constraint."})
         return JSONResponse(status_code=500, content={"detail": "Database operation failed."})
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logger.error("[%s] Unhandled server error: %s", service, type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
     app.include_router(health.router)
 

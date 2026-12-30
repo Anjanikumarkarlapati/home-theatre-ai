@@ -10,9 +10,14 @@ import {
 import { enforceDistributedRateLimit } from "@/lib/server/distributedStore";
 import {
   attachLocalSessionCookie,
+  BRIDGE_TTL_SEC,
+  bumpProfileTokenVersion,
   clearLocalSessionCookie,
+  CROSS_ORIGIN_BEARER_TTL_SEC,
   issueLocalSessionToken,
   normalizeLocalUsername,
+  readBoundedJsonBody,
+  resolveRequestLocalIdentity,
 } from "@/lib/server/googleSessionBridge";
 
 export const runtime = "nodejs";
@@ -80,6 +85,7 @@ export async function POST(request: NextRequest) {
     return rejectDisallowedOrigin(request);
   }
   const rate = await enforceDistributedRateLimit(request.headers, "local_account", 15, 60_000);
+  const rlOpts = { credentials: true, rateLimit: { limit: rate.limit, remaining: rate.remaining } };
   if (!rate.allowed) {
     return applyCorsHeaders(
       request,
@@ -87,50 +93,51 @@ export async function POST(request: NextRequest) {
         { error: "Too many local account attempts. Please retry shortly." },
         { status: 429, headers: { ...SECURITY_HEADERS, "Retry-After": String(rate.retryAfterSec) } }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 
-  let body: Record<string, unknown>;
-  try {
-    const text = await request.text();
-    if (text.length > 8192) {
-      return applyCorsHeaders(
-        request,
-        NextResponse.json({ error: "Payload too large." }, { status: 413, headers: SECURITY_HEADERS }),
-        { credentials: true }
-      );
-    }
-    const parsed = text ? JSON.parse(text) : {};
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("bad json");
-    body = parsed as Record<string, unknown>;
-  } catch {
+  if (request.headers.get("x-requested-with") !== "HomeTheatreAI") {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: "Missing CSRF header." }, { status: 403, headers: SECURITY_HEADERS }),
+      rlOpts
+    );
+  }
+
+  const bounded = await readBoundedJsonBody(request, 8192);
+  if (!bounded.ok) {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: bounded.error }, { status: bounded.status, headers: SECURITY_HEADERS }),
+      rlOpts
+    );
+  }
+  if (!bounded.data || typeof bounded.data !== "object" || Array.isArray(bounded.data)) {
     return applyCorsHeaders(
       request,
       NextResponse.json({ error: "Invalid JSON payload." }, { status: 400, headers: SECURITY_HEADERS }),
-      { credentials: true }
+      rlOpts
     );
   }
+  const body = bounded.data as Record<string, unknown>;
 
   const action = String(body.action || "").trim().toLowerCase();
   if (action === "logout") {
-    if (request.headers.get("x-requested-with") !== "HomeTheatreAI") {
-      return applyCorsHeaders(
-        request,
-        NextResponse.json({ error: "Missing CSRF header." }, { status: 403, headers: SECURITY_HEADERS }),
-        { credentials: true }
-      );
+    const resolved = await resolveRequestLocalIdentity(request, { requireCsrfForCookie: true });
+    if (resolved) {
+      await bumpProfileTokenVersion(resolved.identity.profileId);
     }
     const res = NextResponse.json({ ok: true }, { status: 200, headers: SECURITY_HEADERS });
     clearLocalSessionCookie(res);
-    return applyCorsHeaders(request, res, { credentials: true });
+    return applyCorsHeaders(request, res, rlOpts);
   }
 
   if (action !== "register" && action !== "login") {
     return applyCorsHeaders(
       request,
       NextResponse.json({ error: "Action must be register, login, or logout." }, { status: 400, headers: SECURITY_HEADERS }),
-      { credentials: true }
+      rlOpts
     );
   }
 
@@ -142,7 +149,7 @@ export async function POST(request: NextRequest) {
         { error: "Username must be 3–32 characters (letters, numbers, _, ., -) and cannot start with guest." },
         { status: 400, headers: SECURITY_HEADERS }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 
@@ -154,7 +161,7 @@ export async function POST(request: NextRequest) {
         { error: "Password must be between 8 and 128 characters." },
         { status: 400, headers: SECURITY_HEADERS }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 
@@ -164,9 +171,18 @@ export async function POST(request: NextRequest) {
     return applyCorsHeaders(
       request,
       NextResponse.json({ error: "Session secret is not configured." }, { status: 500, headers: SECURITY_HEADERS }),
-      { credentials: true }
+      rlOpts
     );
   }
+  const isCrossOriginReq = (() => {
+    const origin = request.headers.get("origin");
+    if (!origin) return false;
+    try {
+      return new URL(origin).origin !== new URL(request.url).origin;
+    } catch {
+      return false;
+    }
+  })();
   try {
     const sql = getSql();
     if (action === "register") {
@@ -183,7 +199,7 @@ export async function POST(request: NextRequest) {
         return applyCorsHeaders(
           request,
           NextResponse.json({ error: "Username is already taken." }, { status: 409, headers: SECURITY_HEADERS }),
-          { credentials: true }
+          rlOpts
         );
       }
       try {
@@ -203,35 +219,44 @@ export async function POST(request: NextRequest) {
           return applyCorsHeaders(
             request,
             NextResponse.json({ error: "Username is already taken." }, { status: 409, headers: SECURITY_HEADERS }),
-            { credentials: true }
+            rlOpts
           );
         }
         throw insertErr;
       }
-      const token = await issueLocalSessionToken(username, displayName);
+      const token = await issueLocalSessionToken(username, displayName, BRIDGE_TTL_SEC, 1);
       if (!token) {
         return applyCorsHeaders(
           request,
           NextResponse.json({ error: "Session secret is not configured." }, { status: 500, headers: SECURITY_HEADERS }),
-          { credentials: true }
+          rlOpts
         );
       }
+      const shortToken = isCrossOriginReq
+        ? await issueLocalSessionToken(username, displayName, CROSS_ORIGIN_BEARER_TTL_SEC, 1)
+        : null;
       const res = NextResponse.json(
-        { ok: true, profile_id: profileId, username, display_name: displayName, local_token: token },
+        {
+          ok: true,
+          profile_id: profileId,
+          username,
+          display_name: displayName,
+          ...(shortToken ? { local_token: shortToken } : {}),
+        },
         { status: 201, headers: SECURITY_HEADERS }
       );
       attachLocalSessionCookie(res, token);
-      return applyCorsHeaders(request, res, { credentials: true });
+      return applyCorsHeaders(request, res, rlOpts);
     }
 
     const rows = (await sql`
-      SELECT id, display_name, password_hash
+      SELECT id, display_name, password_hash, COALESCE(token_version, 1)::int AS token_version
       FROM public.profiles
       WHERE id = ${profileId}
         AND account_type = 'household'
         AND auth_provider = 'local'
       LIMIT 1
-    `) as Array<{ id: string; display_name: string; password_hash: string | null }>;
+    `) as Array<{ id: string; display_name: string; password_hash: string | null; token_version?: number }>;
     const row = rows[0];
     const ok = row?.password_hash
       ? verifyPasswordScrypt(password, row.password_hash)
@@ -240,23 +265,43 @@ export async function POST(request: NextRequest) {
       return applyCorsHeaders(
         request,
         NextResponse.json({ error: "Invalid username or password." }, { status: 401, headers: SECURITY_HEADERS }),
-        { credentials: true }
+        rlOpts
       );
     }
-    const token = await issueLocalSessionToken(username, row.display_name || username);
+    const tokenVersion = Math.max(1, Number(row.token_version) || 1);
+    const token = await issueLocalSessionToken(
+      username,
+      row.display_name || username,
+      BRIDGE_TTL_SEC,
+      tokenVersion
+    );
     if (!token) {
       return applyCorsHeaders(
         request,
         NextResponse.json({ error: "Session secret is not configured." }, { status: 500, headers: SECURITY_HEADERS }),
-        { credentials: true }
+        rlOpts
       );
     }
+    const shortToken = isCrossOriginReq
+      ? await issueLocalSessionToken(
+          username,
+          row.display_name || username,
+          CROSS_ORIGIN_BEARER_TTL_SEC,
+          tokenVersion
+        )
+      : null;
     const res = NextResponse.json(
-      { ok: true, profile_id: row.id, username, display_name: row.display_name, local_token: token },
+      {
+        ok: true,
+        profile_id: row.id,
+        username,
+        display_name: row.display_name,
+        ...(shortToken ? { local_token: shortToken } : {}),
+      },
       { status: 200, headers: SECURITY_HEADERS }
     );
     attachLocalSessionCookie(res, token);
-    return applyCorsHeaders(request, res, { credentials: true });
+    return applyCorsHeaders(request, res, rlOpts);
   } catch (err) {
     const status =
       typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
@@ -268,7 +313,7 @@ export async function POST(request: NextRequest) {
         { error: status === 503 ? "Database unavailable." : "Local account request failed." },
         { status, headers: SECURITY_HEADERS }
       ),
-      { credentials: true }
+      rlOpts
     );
   }
 }

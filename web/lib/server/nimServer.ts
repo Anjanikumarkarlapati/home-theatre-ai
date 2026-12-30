@@ -14,6 +14,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import {
   clearDistributedMemoryStore,
   distributedGetCooldown,
@@ -31,9 +32,79 @@ export const NIM_TIMEOUT_MS = 30_000;
 export const NIM_KEY_COOLDOWN_MS = 60_000;
 export const NIM_MAX_TOKENS = 700;
 
+function isPrivateOrNonGlobalIp(host: string): boolean {
+  const clean = host.replace(/^\[|\]$/g, "").toLowerCase();
+  const ver = isIP(clean);
+  if (ver === 4) {
+    const octets = clean.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = octets;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (ver === 6) {
+    if (clean === "::" || clean === "::1") return true;
+    if (clean.startsWith("fc") || clean.startsWith("fd")) return true; // ULA
+    if (clean.startsWith("fe8") || clean.startsWith("fe9") || clean.startsWith("fea") || clean.startsWith("feb")) return true; // link-local
+    if (clean.startsWith("ff")) return true; // multicast
+    if (clean.startsWith("::ffff:")) {
+      const mapped = clean.slice(7);
+      if (isIP(mapped) === 4) {
+        return isPrivateOrNonGlobalIp(mapped);
+      }
+      const hexParts = mapped.split(":");
+      if (hexParts.length === 2 && hexParts.every((p) => /^[0-9a-f]{1,4}$/.test(p))) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+        return isPrivateOrNonGlobalIp(ipv4);
+      }
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 export function getNimBaseURL(): string {
-  const raw = process.env.NVIDIA_NIM_BASE_URL?.trim();
-  return raw && /^https:\/\//i.test(raw) ? raw.replace(/\/+$/, "") : NIM_DEFAULT_BASE_URL;
+  const raw = process.env.NVIDIA_NIM_BASE_URL?.trim().replace(/\/+$/, "");
+  if (!raw) return NIM_DEFAULT_BASE_URL;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol !== "https:" ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return NIM_DEFAULT_BASE_URL;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      isPrivateOrNonGlobalIp(host)
+    ) {
+      return NIM_DEFAULT_BASE_URL;
+    }
+    return raw;
+  } catch {
+    return NIM_DEFAULT_BASE_URL;
+  }
 }
 
 export function getNimTextModel(): string {
@@ -225,6 +296,7 @@ export async function nimChatCompletion(params: NimChatParams): Promise<NimChatR
       try {
         const res = await fetchFn(`${base}/chat/completions`, {
           method: "POST",
+          redirect: "manual",
           headers: {
             Authorization: `Bearer ${key}`,
             "Content-Type": "application/json",

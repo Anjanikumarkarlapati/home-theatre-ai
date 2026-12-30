@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import math
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -897,13 +898,14 @@ def _retrieve_concierge_hybrid_rag(
 
     by_id = {int(c["tmdb_id"]): c for c in catalog if int(c.get("tmdb_id") or 0) > 0}
     plat_req = platform.strip().lower() if platform and platform.strip().upper() != "ALL" else ""
+    plat_re = re.compile(rf"(?<!\w){re.escape(plat_req)}(?!\w)") if plat_req else None
     filtered: list[dict[str, Any]] = []
     for hit in verified:
         mid = int(hit["tmdb_id"])
         cat_item = by_id.get(mid, {})
-        if plat_req:
+        if plat_re is not None:
             plats = [str(p).lower() for p in (hit.get("platforms") or cat_item.get("platforms") or [])]
-            if not any(plat_req in p for p in plats):
+            if not any(plat_re.search(p) for p in plats):
                 continue
         if max_runtime is not None:
             rt = cat_item.get("runtime")

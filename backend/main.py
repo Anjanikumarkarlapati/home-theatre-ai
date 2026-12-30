@@ -25,6 +25,7 @@ from backend.routers import assistant, auth, catalog, events, health, nlp, profi
 
 logger = logging.getLogger("home_theatre_api")
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+API_VERSION = "2026-12"
 
 
 def create_app() -> FastAPI:
@@ -72,6 +73,11 @@ def create_app() -> FastAPI:
         path = request.url.path
         _append_vary_origin(response.headers)
         response.headers.setdefault("X-Request-Id", request_id)
+        response.headers.setdefault("X-API-Version", API_VERSION)
+        rate_limit_meta = getattr(request.state, "rate_limit", None)
+        if isinstance(rate_limit_meta, tuple) and len(rate_limit_meta) == 2:
+            response.headers.setdefault("X-RateLimit-Limit", str(rate_limit_meta[0]))
+            response.headers.setdefault("X-RateLimit-Remaining", str(rate_limit_meta[1]))
         response.headers.setdefault("Server-Timing", f"app;dur={elapsed_ms}")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -129,6 +135,12 @@ def create_app() -> FastAPI:
             "Retry-After",
             "X-CineQ-LLM-Tier",
             "X-Request-Id",
+            "X-API-Version",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-Limit",
+            "X-Offset",
+            "X-Next-Offset",
             "Server-Timing",
             "X-Response-Time-Ms",
             "X-Cache",

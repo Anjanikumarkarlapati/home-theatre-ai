@@ -85,7 +85,7 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# CineQ Backend: ingress from ingress-nginx and cineq-web; egress to external HTTPS/Postgres (blocking private/metadata CIDRs)
+# CineQ Backend: ingress from ingress-nginx and cineq-web; egress to external HTTPS/Postgres/TLS-Redis (blocking private/metadata CIDRs)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -127,6 +127,8 @@ spec:
           port: 443
         - protocol: TCP
           port: 5432
+        - protocol: TCP
+          port: 6379
 ---
 # CineQ Sync CronJob: no ingress; egress only to external HTTPS (TMDB/Gemini) and Neon Postgres
 apiVersion: networking.k8s.io/v1

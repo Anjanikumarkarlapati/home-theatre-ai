@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import React, {
   useCallback,
   useDeferredValue,
@@ -8,25 +9,91 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AppleSearchView } from "@/components/AppleSearchView";
 import { HeroSpotlight } from "@/components/HeroSpotlight";
 import { MobileBottomNav, type MobileNavTab } from "@/components/MobileBottomNav";
 import { MobileFilterSheet } from "@/components/MobileFilterSheet";
 import { MovieCard } from "@/components/MovieCard";
-import { MovieDetailModal } from "@/components/MovieDetailModal";
 import { MovieRail } from "@/components/MovieRail";
 import { MuseDiscoveries } from "@/components/MuseDiscoveries";
 import { OttLogo } from "@/components/OttLogo";
-import { PairPhoneModal } from "@/components/PairPhoneModal";
-import { PendingShareInbox, type AudioListenMatchResult } from "@/components/PendingShareInbox";
-import { PlusProfileModal } from "@/components/PlusProfileModal";
+import type { AudioListenMatchResult } from "@/components/PendingShareInbox";
 import { ProfileGate } from "@/components/ProfileGate";
-import { RecommendedMoviePrompt } from "@/components/RecommendedMoviePrompt";
-import { SimilarPodiumView } from "@/components/SimilarPodiumView";
 import { externalMovieFromCanonical } from "@/lib/externalMovies";
 import { TasteHomeShelf } from "@/components/TasteHomeShelf";
 import { TopNavBar, type AppDestination } from "@/components/TopNavBar";
-import { VoiceAssistantModal } from "@/components/VoiceAssistantModal";
+
+function DynamicViewSkeleton({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      className="space-y-6 py-4"
+    >
+      <div className="h-44 w-full animate-pulse rounded-2xl border border-white/8 bg-[#181818]" />
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="aspect-[2/3] animate-pulse rounded-xl bg-[#181818]" />
+        ))}
+      </div>
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
+
+function DynamicModalSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Loading panel"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+    >
+      <div className="h-72 w-full max-w-lg animate-pulse rounded-2xl border border-white/12 bg-[#181818]" />
+    </div>
+  );
+}
+
+const AppleSearchView = dynamic(
+  () => import("@/components/AppleSearchView").then((m) => m.AppleSearchView),
+  { ssr: false, loading: () => <DynamicViewSkeleton label="Loading search" /> }
+);
+const SimilarPodiumView = dynamic(
+  () => import("@/components/SimilarPodiumView").then((m) => m.SimilarPodiumView),
+  { ssr: false, loading: () => <DynamicViewSkeleton label="Loading similar movies" /> }
+);
+const PendingShareInbox = dynamic(
+  () => import("@/components/PendingShareInbox").then((m) => m.PendingShareInbox),
+  { ssr: false, loading: () => <div className="h-24 animate-pulse rounded-2xl bg-[#181818]" /> }
+);
+const MovieDetailModal = dynamic(
+  () => import("@/components/MovieDetailModal").then((m) => m.MovieDetailModal),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
+const PlusProfileModal = dynamic(
+  () => import("@/components/PlusProfileModal").then((m) => m.PlusProfileModal),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
+const PairPhoneModal = dynamic(
+  () => import("@/components/PairPhoneModal").then((m) => m.PairPhoneModal),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
+const VoiceAssistantModal = dynamic(
+  () => import("@/components/VoiceAssistantModal").then((m) => m.VoiceAssistantModal),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
+const GenreShowcaseModal = dynamic(
+  () => import("@/components/GenreShowcaseModal").then((m) => m.GenreShowcaseModal),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
+const OttPlatformPickerModal = dynamic(
+  () => import("@/components/OttPlatformPickerModal").then((m) => m.OttPlatformPickerModal),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
+const RecommendedMoviePrompt = dynamic(
+  () => import("@/components/RecommendedMoviePrompt").then((m) => m.RecommendedMoviePrompt),
+  { ssr: false, loading: () => <DynamicModalSkeleton /> }
+);
 import {
   fetchCatalogDubbed,
   fetchCatalogLanguage,
@@ -61,8 +128,6 @@ import {
   type SharedMovieRecommendation,
 } from "@/lib/movieShareLink";
 import { dedupeCanonicalEntities } from "@/lib/canonicalEntity";
-import { GenreShowcaseModal } from "@/components/GenreShowcaseModal";
-import { OttPlatformPickerModal } from "@/components/OttPlatformPickerModal";
 import {
   buildLanguageCategoryRails,
   rankDubbedMoviesForTaste,
@@ -296,6 +361,10 @@ export default function HomePage() {
   const [moviesDubs, setMoviesDubs] = useState<Movie[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [catalogRetryNonce, setCatalogRetryNonce] = useState(0);
+  const [tvPreviewMovie, setTvPreviewMovie] = useState<Movie | null>(null);
+  const [tvScrolledPastStage, setTvScrolledPastStage] = useState(false);
+  const [myListVisibleCount, setMyListVisibleCount] = useState(24);
   const [incomingRec, setIncomingRec] = useState<SharedMovieRecommendation | null>(null);
   const [similarAnchorId, setSimilarAnchorId] = useState<number | null>(null);
   const [similarAnchorMovieOverride, setSimilarAnchorMovieOverride] = useState<Movie | null>(null);
@@ -333,7 +402,7 @@ export default function HomePage() {
   const [queuedImpressions, setQueuedImpressions] = useState<QueuedImpression[]>([]);
   const [undoDismiss, setUndoDismiss] = useState<{
     movie: Movie;
-    kind?: "dismiss" | "share_add";
+    kind?: "dismiss" | "share_add" | "dislike";
     note?: string;
   } | null>(null);
   const [shareInput, setShareInput] = useState("");
@@ -363,6 +432,8 @@ export default function HomePage() {
   const triggerVoiceRef = useRef<() => void>(() => {});
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tvPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const myListSentinelRef = useRef<HTMLDivElement | null>(null);
   const railMemoryRef = useRef(createRailFocusMemory());
   const trackerRef = useRef<ImpressionTracker | null>(null);
   const centralHydratedProfileRef = useRef<string | null>(null);
@@ -646,12 +717,15 @@ export default function HomePage() {
     return () => {
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       if (voiceToastTimerRef.current) clearTimeout(voiceToastTimerRef.current);
+      if (tvPreviewTimerRef.current) clearTimeout(tvPreviewTimerRef.current);
     };
   }, []);
 
   // Fast initial payload: fetch meta.json + catalog-te.json + catalog-dubs.json first; defer hi/en lazily
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
     (async () => {
       try {
         const [metaData, teData, dubsData] = await Promise.all([
@@ -683,7 +757,7 @@ export default function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [catalogRetryNonce]);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) || null,
@@ -1981,9 +2055,21 @@ export default function HomePage() {
   const handleToggleDislike = useCallback(
     (movie: Movie) => {
       if (!activeProfile) return;
+      const willBeDisliked = !activeProfile.data.dislikes.includes(movie.id);
       handleUpdateProfile(toggleProfileListId(activeProfile, "dislikes", movie.id));
+      if (willBeDisliked) {
+        setUndoDismiss({
+          movie,
+          kind: "dislike",
+          note: `Marked “${movie.title}” as Not for me`,
+        });
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = setTimeout(() => setUndoDismiss(null), 5000);
+      } else {
+        showVoiceToast(`Restored “${movie.title}”`, 2400);
+      }
     },
-    [activeProfile, handleUpdateProfile]
+    [activeProfile, handleUpdateProfile, showVoiceToast]
   );
 
   const handleOttLaunch = useCallback(
@@ -2016,6 +2102,10 @@ export default function HomePage() {
         handleUpdateProfile(updated);
         recordWatchlistHlcAndBroadcast(activeProfile, undoDismiss.movie.id, false);
         void flushGoogleProfileStateNow(updated);
+      }
+    } else if (undoDismiss.kind === "dislike") {
+      if (activeProfile.data.dislikes.includes(undoDismiss.movie.id)) {
+        handleUpdateProfile(toggleProfileListId(activeProfile, "dislikes", undoDismiss.movie.id));
       }
     } else if (activeProfile.data.ignored.includes(undoDismiss.movie.id)) {
       handleUpdateProfile(toggleProfileListId(activeProfile, "ignored", undoDismiss.movie.id));
@@ -3092,7 +3182,7 @@ export default function HomePage() {
       setRemoteSearchLoading(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setRemoteSearchLoading(true);
     const timer = window.setTimeout(async () => {
       try {
@@ -3101,16 +3191,17 @@ export default function HomePage() {
           limit: 16,
           useLlm: true,
           useInternet: true,
+          signal: controller.signal,
         });
-        if (!cancelled) setRemoteSearch(res);
+        if (!controller.signal.aborted) setRemoteSearch(res);
       } catch {
-        if (!cancelled) setRemoteSearch(null);
+        if (!controller.signal.aborted) setRemoteSearch(null);
       } finally {
-        if (!cancelled) setRemoteSearchLoading(false);
+        if (!controller.signal.aborted) setRemoteSearchLoading(false);
       }
     }, 450);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [isGuest, deferredSearchQuery, activeLang, smartSearchResult.directMatches]);
@@ -3661,6 +3752,66 @@ export default function HomePage() {
     handleDiceRoll();
   }, [userPersona.persona.quickSingleButtonAction, handleDiceRoll, handleTriggerVoice]);
 
+  // TV-only Live Focus Preview Stage (120ms debounced, skipped during rapid D-pad fast-scrub)
+  useEffect(() => {
+    if (!deviceProfile.isTv || activeDestination !== "home") {
+      setTvPreviewMovie(null);
+      setTvScrolledPastStage(false);
+      return;
+    }
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      const card = target?.closest<HTMLElement>("[data-movie-id]");
+      if (!card) return;
+      if (document.documentElement.dataset.focusVelocity === "fast") return;
+      const id = Number(card.dataset.movieId);
+      if (!Number.isFinite(id)) return;
+      const mv = moviesById.get(id);
+      if (!mv) return;
+      if (tvPreviewTimerRef.current) clearTimeout(tvPreviewTimerRef.current);
+      tvPreviewTimerRef.current = setTimeout(() => {
+        if (document.documentElement.dataset.focusVelocity === "fast") return;
+        setTvPreviewMovie(mv);
+      }, 120);
+    };
+    const onScroll = () => {
+      setTvScrolledPastStage(window.scrollY > 420);
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      window.removeEventListener("scroll", onScroll);
+      if (tvPreviewTimerRef.current) clearTimeout(tvPreviewTimerRef.current);
+    };
+  }, [deviceProfile.isTv, activeDestination, moviesById]);
+
+  const myListBatchSize = deviceProfile.isTv ? 12 : 24;
+
+  useEffect(() => {
+    if (activeDestination === "list") {
+      setMyListVisibleCount(myListBatchSize);
+    }
+  }, [activeDestination, myListBatchSize, activeProfileId]);
+
+  useEffect(() => {
+    if (activeDestination !== "list" || myListVisibleCount >= watchlistMovies.length) return;
+    const sentinel = myListSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setMyListVisibleCount((prev) =>
+            Math.min(watchlistMovies.length, prev + myListBatchSize)
+          );
+        }
+      },
+      { rootMargin: "240px 0px" }
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, [activeDestination, myListVisibleCount, watchlistMovies.length, myListBatchSize]);
+
   const handleSelectDestination = useCallback((dest: AppDestination) => {
     setActiveDestination(dest);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3703,19 +3854,28 @@ export default function HomePage() {
           }}
           suspended={pairOpen}
         />
-        <PairPhoneModal
-          open={pairOpen}
-          isTv={deviceProfile.isTv}
-          mode={pairMode}
-          onGoogleAuthenticated={handleTvGoogleAuthenticated}
-          onClose={() => {
-            setPairOpen(false);
-            setPairMode("voice");
-          }}
-        />
+        {pairOpen && (
+          <PairPhoneModal
+            open={pairOpen}
+            isTv={deviceProfile.isTv}
+            mode={pairMode}
+            onGoogleAuthenticated={handleTvGoogleAuthenticated}
+            onClose={() => {
+              setPairOpen(false);
+              setPairMode("voice");
+            }}
+          />
+        )}
       </>
     );
   }
+
+  const isCompactViewport = deviceProfile.formFactor === "mobile";
+  const visibleWatchlistMovies = watchlistMovies.slice(0, myListVisibleCount);
+  const remainingWatchlistCount = Math.max(0, watchlistMovies.length - visibleWatchlistMovies.length);
+  const pendingSyncCount =
+    syncState.pendingCount +
+    (hasUnsavedGoogleMutationRef.current ? 1 : 0);
 
   const ratings = activeProfile.data.ratings;
   const weeknightSubtitles = Object.fromEntries(
@@ -3765,6 +3925,19 @@ export default function HomePage() {
         onOpenVoice={handleTriggerVoice}
         onOpenAccount={() => setPlusOpen(true)}
         onLockSwitch={handleLockSwitch}
+        syncStatus={{
+          mode: storageMode,
+          pendingCount: pendingSyncCount,
+          syncing: Boolean(centralSaveQueueRef.current?.isBusy()),
+          needsReconnect: googleAuthNeedsReconnect,
+          error: syncState.lastError,
+          onReconnect: handleUpgradeToGoogle,
+          onRetry: activeProfile
+            ? () => {
+                void enqueueCentralProfileSave(activeProfile);
+              }
+            : undefined,
+        }}
       />
 
       {activeProfile && isGoogleProfile(activeProfile) && googleAuthNeedsReconnect && (
@@ -3779,7 +3952,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleUpgradeToGoogle}
-              className="shrink-0 rounded-lg bg-[#E50914] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+              className="min-h-[44px] shrink-0 rounded-lg bg-[#E50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
             >
               Reconnect Google
             </button>
@@ -3814,7 +3987,8 @@ export default function HomePage() {
                   {Array.from({ length: 4 }).map((_, i) => (
                     <div
                       key={i}
-                      className="aspect-video w-[268px] shrink-0 animate-pulse rounded-[12px] bg-[#181818] sm:w-[296px] lg:w-[324px]"
+                      className="aspect-video shrink-0 animate-pulse rounded-[12px] bg-[#181818]"
+                      style={{ width: "var(--still-card-w)" }}
                     />
                   ))}
                 </div>
@@ -3825,7 +3999,8 @@ export default function HomePage() {
                   {Array.from({ length: 6 }).map((_, i) => (
                     <div
                       key={i}
-                      className="aspect-[2/3] w-[148px] shrink-0 animate-pulse rounded-[12px] bg-[#181818] sm:w-[172px] lg:w-[188px]"
+                      className="aspect-[2/3] shrink-0 animate-pulse rounded-[12px] bg-[#181818]"
+                      style={{ width: "var(--poster-card-w)" }}
                     />
                   ))}
                 </div>
@@ -3833,8 +4008,22 @@ export default function HomePage() {
               <span className="sr-only">Loading catalog...</span>
             </div>
           ) : loadError ? (
-            <div className="rounded-2xl border border-[#E50914]/40 bg-[#181818] p-8 text-center">
-              <p className="text-sm font-semibold text-[#F40612]">{loadError}</p>
+            <div
+              role="alert"
+              className="rounded-2xl border border-[#E50914]/40 bg-[#181818] p-8 text-center"
+            >
+              <p className="text-base font-semibold text-[#FF6B6B]">{loadError}</p>
+              <p className="mt-1.5 text-xs text-[#B3B3B3]">
+                Check your connection or retry loading the catalog cache.
+              </p>
+              <button
+                type="button"
+                id="ht-catalog-retry-btn"
+                onClick={() => setCatalogRetryNonce((n) => n + 1)}
+                className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#F40612]"
+              >
+                Retry Loading Catalog
+              </button>
             </div>
           ) : activeDestination === "search" ? (
             /* DEDICATED APPLE TV FULL-STAGE SEARCH & VOICE HUB (zero floating dropdowns) */
@@ -3849,6 +4038,7 @@ export default function HomePage() {
               remoteSearch={remoteSearch}
               remoteLoading={remoteSearchLoading}
               isTv={deviceProfile.isTv}
+              isCompactViewport={isCompactViewport}
               isGuest={isGuest}
               voiceListening={isListeningVoice}
               voiceTranscript={voiceTranscript}
@@ -3900,6 +4090,8 @@ export default function HomePage() {
                   : null
               }
               activeLang={activeLang}
+              isTv={deviceProfile.isTv}
+              isCompactViewport={isCompactViewport}
               onSelectAnchor={(m) => {
                 setSimilarAnchorId(m.id);
                 setSimilarAnchorMovieOverride(moviesById.has(m.id) ? null : m);
@@ -4082,6 +4274,8 @@ export default function HomePage() {
                   badge="Resume"
                   showProgress
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4092,23 +4286,46 @@ export default function HomePage() {
               )}
 
               {watchlistMovies.length > 0 ? (
-                <div
-                  data-rail-id="my-list-grid"
-                  className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
-                >
-                  {watchlistMovies.map((mv, idx) => (
-                    <MovieCard
-                      key={mv.id}
-                      movie={mv}
-                      derived={derivedIndex.get(mv.id)}
-                      userRating={ratings[String(mv.id)]}
-                      inWatchlist
-                      preferredPlatform={activePlatform}
-                      onOpen={(m) => openMovie(m, "watchlist", idx)}
-                      onQuickToggleWatchlist={handleToggleWatchlist}
-                      onDismiss={handleDismissMovie}
-                    />
-                  ))}
+                <div className="space-y-6">
+                  <div
+                    data-rail-id="my-list-grid"
+                    className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+                  >
+                    {visibleWatchlistMovies.map((mv, idx) => (
+                      <MovieCard
+                        key={mv.id}
+                        movie={mv}
+                        fluidWidth
+                        isCompactViewport={isCompactViewport}
+                        derived={derivedIndex.get(mv.id)}
+                        userRating={ratings[String(mv.id)]}
+                        inWatchlist
+                        preferredPlatform={activePlatform}
+                        onOpen={(m) => openMovie(m, "watchlist", idx)}
+                        onQuickToggleWatchlist={handleToggleWatchlist}
+                        onDismiss={handleDismissMovie}
+                      />
+                    ))}
+                  </div>
+                  {remainingWatchlistCount > 0 && (
+                    <div ref={myListSentinelRef} className="flex justify-center pt-1">
+                      <button
+                        type="button"
+                        data-rail-item="true"
+                        onClick={() =>
+                          setMyListVisibleCount((prev) =>
+                            Math.min(watchlistMovies.length, prev + myListBatchSize)
+                          )
+                        }
+                        className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-white/18 bg-[#181818] px-6 text-sm font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-[#232323]"
+                      >
+                        <span>Load more saved titles</span>
+                        <span className="ht-tabular text-xs text-[#B3B3B3]">
+                          ({remainingWatchlistCount} left)
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="rounded-2xl border border-dashed border-white/15 bg-[#181818] p-8 text-center">
@@ -4134,90 +4351,169 @@ export default function HomePage() {
                 slides={heroSlides}
                 preferredPlatform={activePlatform}
                 autoPlayHero={uiPrefs.autoPlayHero}
-                isCompactViewport={deviceProfile.formFactor === "mobile"}
+                isCompactViewport={isCompactViewport}
+                isTv={deviceProfile.isTv}
+                tvPreviewMovie={deviceProfile.isTv ? tvPreviewMovie : null}
                 onOpenDetails={(m) => openMovie(m, "hero", 0)}
                 onOttLaunch={handleOttLaunch}
               />
 
-              {/* TV-only Living-Room Quick-Jump Rail Dock & QR Pairing Controls */}
+              {/* TV-only Living-Room Unified Cinema Dock & Remote 1-9 Mood Theatre Ribbon */}
               {deviceProfile.isTv && (
-                <nav
-                  id="ht-tv-quick-dock"
-                  aria-label="TV quick jump dock"
-                  data-rail-id="tv-quick-dock"
-                  className="mt-4 flex items-center justify-between gap-2 overflow-x-auto rounded-2xl px-3.5 py-2.5 [scrollbar-width:none]"
-                >
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="mr-1 text-[12px] font-bold uppercase tracking-[0.12em] text-[#F5C518]">
-                      Jump
-                    </span>
-                    {[
-                      { label: "New", targetId: "section-new_this_week" },
-                      { label: "Continue", targetId: "section-continue_watching" },
-                      { label: "Top 10", targetId: "section-trending_velocity" },
-                      { label: "Under 2h", targetId: "section-weeknight_sub2h" },
-                      { label: "Classics", targetId: "section-classics_2000s" },
-                    ].map((item) => (
+                <div className="mt-5 space-y-3">
+                  <nav
+                    id="ht-tv-quick-dock"
+                    aria-label="TV quick jump dock"
+                    data-rail-id="tv-quick-dock"
+                    className="flex items-center justify-between gap-2.5 overflow-x-auto rounded-2xl px-4 py-3 [scrollbar-width:none]"
+                  >
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="mr-1 text-xs font-extrabold uppercase tracking-[0.14em] text-[#F5C518]">
+                        Cinema Dock
+                      </span>
+                      {LANG_OPTIONS.map((opt) => (
+                        <button
+                          key={`tv-lang-${opt.key}`}
+                          type="button"
+                          data-rail-item="true"
+                          aria-pressed={activeLang === opt.key}
+                          onClick={() => setActiveLang(opt.key)}
+                          className="rounded-xl border border-white/15 bg-white/[0.06] font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.14]"
+                        >
+                          {opt.key === "all" ? "All" : opt.label}
+                        </button>
+                      ))}
                       <button
-                        key={item.targetId}
                         type="button"
+                        id="ht-ott-selector-btn"
                         data-rail-item="true"
-                        onClick={() => {
-                          const el = document.getElementById(item.targetId);
-                          if (el) {
-                            el.scrollIntoView({ behavior: "smooth", block: "start" });
-                            el.querySelector<HTMLElement>("[data-rail-item='true']")?.focus();
-                          }
-                        }}
+                        aria-haspopup="dialog"
+                        aria-expanded={ottPickerOpen}
+                        onClick={() => setOttPickerOpen(true)}
                         className="rounded-xl border border-white/15 bg-white/[0.06] font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.14]"
                       >
-                        {item.label}
+                        {activePlatform === "ALL" ? "OTT Apps" : activePlatform}
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      data-rail-item="true"
-                      onClick={() => handleSelectDestination("similar")}
-                      className="rounded-xl border border-white/15 bg-white/[0.06] font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.14]"
-                    >
-                      Similar
-                    </button>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      id="ht-tv-dock-mic-btn"
-                      data-rail-item="true"
-                      onClick={() => {
-                        setPairMode("voice");
-                        setPairOpen(true);
-                      }}
-                      className="rounded-xl border border-[#F5C518]/60 bg-[#F5C518]/14 font-bold text-[#F5C518] transition-colors hover:bg-[#F5C518]/24"
-                    >
-                      Mic (QR)
-                    </button>
-                    {isGuest && (
+                      {[
+                        { label: "New", targetId: "section-new_this_week" },
+                        { label: "Continue", targetId: "section-continue_watching" },
+                        { label: "Top 10", targetId: "section-trending_velocity" },
+                        { label: "Under 2h", targetId: "section-weeknight_sub2h" },
+                        { label: "Classics", targetId: "section-classics_2000s" },
+                      ].map((item) => (
+                        <button
+                          key={item.targetId}
+                          type="button"
+                          data-rail-item="true"
+                          onClick={() => {
+                            const el = document.getElementById(item.targetId);
+                            if (el) {
+                              el.scrollIntoView({ behavior: "smooth", block: "start" });
+                              el.querySelector<HTMLElement>("[data-rail-item='true']")?.focus();
+                            }
+                          }}
+                          className="rounded-xl border border-white/15 bg-white/[0.06] font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.14]"
+                        >
+                          {item.label}
+                        </button>
+                      ))}
                       <button
                         type="button"
-                        id="ht-tv-dock-google-qr-btn"
+                        id="ht-surprise-me-btn"
+                        data-rail-item="true"
+                        onClick={handleDiceRoll}
+                        className="ht-surprise-cta rounded-xl font-bold"
+                      >
+                        Surprise Me
+                      </button>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        id="ht-tv-dock-mic-btn"
                         data-rail-item="true"
                         onClick={() => {
-                          setPairMode("google-login");
+                          setPairMode("voice");
                           setPairOpen(true);
                         }}
-                        className="rounded-xl bg-white font-bold text-[#111111] transition-colors hover:bg-[#E5E5E5]"
+                        className="rounded-xl border border-[#F5C518]/65 bg-[#F5C518]/16 font-bold text-[#F5C518] transition-colors hover:bg-[#F5C518]/26"
                       >
-                        Google (QR)
+                        Mic (QR)
                       </button>
-                    )}
-                  </div>
-                </nav>
+                      {isGuest && (
+                        <button
+                          type="button"
+                          id="ht-tv-dock-google-qr-btn"
+                          data-rail-item="true"
+                          onClick={() => {
+                            setPairMode("google-login");
+                            setPairOpen(true);
+                          }}
+                          className="rounded-xl bg-white font-bold text-[#08080C] transition-colors hover:bg-[#E5E5E5]"
+                        >
+                          Google (QR)
+                        </button>
+                      )}
+                    </div>
+                  </nav>
+
+                  {menu.length > 0 && (
+                    <div
+                      id="ht-tv-mood-ribbon"
+                      data-rail-id="tv-mood-ribbon"
+                      aria-label="Mood Theatre shortcuts 1 to 9"
+                      className="flex items-center gap-2 overflow-x-auto rounded-2xl px-4 py-2.5 [scrollbar-width:none]"
+                    >
+                      <span className="mr-1 shrink-0 text-xs font-extrabold uppercase tracking-[0.14em] text-[#D4D4DC]">
+                        Mood Theatre
+                      </span>
+                      <button
+                        type="button"
+                        data-rail-item="true"
+                        aria-pressed={activeMood === "ALL"}
+                        onClick={() => setActiveMood("ALL")}
+                        className={`shrink-0 rounded-xl border font-semibold transition-colors ${
+                          activeMood === "ALL"
+                            ? "border-[#F5C518] bg-[#F5C518] text-[#08080C]"
+                            : "border-white/15 bg-white/[0.06] text-white hover:border-[#F5C518]"
+                        }`}
+                      >
+                        All Moods
+                      </button>
+                      {menu.slice(0, 9).map((mItem, idx) => {
+                        const active = activeMood === mItem.key;
+                        return (
+                          <button
+                            key={mItem.key}
+                            type="button"
+                            data-rail-item="true"
+                            aria-pressed={active}
+                            onClick={() => setActiveMood(active ? "ALL" : mItem.key)}
+                            className={`inline-flex shrink-0 items-center gap-2 rounded-xl border font-semibold transition-colors ${
+                              active
+                                ? "border-[#F5C518] bg-[#F5C518]/20 text-white"
+                                : "border-white/12 bg-white/[0.05] text-[#D4D4DC] hover:border-[#F5C518]/70 hover:text-white"
+                            }`}
+                          >
+                            <span className="ht-tv-keycap">{idx + 1}</span>
+                            <span
+                              aria-hidden="true"
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: mItem.color || "#F5C518" }}
+                            />
+                            <span>{mItem.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
 
-              {/* Contextual Browse Strip + Live Tailor-Made User Persona Bar */}
+              {/* Contextual Browse Strip + Live Tailor-Made User Persona Bar (hidden in TV mode to avoid redundant D-pad stops) */}
               <section
                 aria-label="Browse Filters"
-                className="mt-6 flex flex-col gap-3 border-b border-white/[0.07] pb-5"
+                className="ht-tv-hide-redundant mt-6 flex flex-col gap-3 border-b border-white/[0.07] pb-5"
               >
                 <div
                   data-rail-id="home-persona-bar"
@@ -4302,7 +4598,7 @@ export default function HomePage() {
                   {/* Single OTT Platforms selector button (shows all available platforms & recommendations) */}
                   <button
                     type="button"
-                    id="ht-ott-selector-btn"
+                    id={deviceProfile.isTv ? undefined : "ht-ott-selector-btn"}
                     data-rail-item="true"
                     aria-haspopup="dialog"
                     aria-expanded={ottPickerOpen}
@@ -4347,7 +4643,7 @@ export default function HomePage() {
                   {/* Highlighted Surprise Me CTA */}
                   <button
                     type="button"
-                    id="ht-surprise-me-btn"
+                    id={deviceProfile.isTv ? undefined : "ht-surprise-me-btn"}
                     data-rail-item="true"
                     onClick={handleDiceRoll}
                     className="ht-surprise-cta inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-bold transition-transform active:scale-95 sm:pointer-fine:min-h-[42px]"
@@ -4415,6 +4711,8 @@ export default function HomePage() {
                   movies={newThisWeekResult.movies}
                   badgesById={newThisWeekResult.badgesById}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4500,6 +4798,8 @@ export default function HomePage() {
                   badge="Resume"
                   showProgress
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4521,6 +4821,8 @@ export default function HomePage() {
                   subtitle={`${activeFestival.eyebrow} · ${activeFestival.subtitle}`}
                   movies={festivalMovies}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4546,6 +4848,8 @@ export default function HomePage() {
                     accentColor="#F5C518"
                     movies={indianFestivalRail.movies}
                     derivedIndex={derivedIndex}
+                    isCompactViewport={isCompactViewport}
+                    isTv={deviceProfile.isTv}
                     watchlistIds={watchlistIds}
                     ratings={ratings}
                     preferredPlatform={activePlatform}
@@ -4576,6 +4880,7 @@ export default function HomePage() {
                 picks={tastePicks}
                 ratings={ratings}
                 preferredPlatform={activePlatform}
+                isCompactViewport={isCompactViewport}
                 subtitleOverride={tasteShelfSubtitle}
                 onOpenMovie={(m, pos) => openMovie(m, "home", pos)}
                 onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("home", id, pos)}
@@ -4596,6 +4901,8 @@ export default function HomePage() {
                   subtitlesById={homeUnderratedRail.subtitlesById}
                   badgesById={homeUnderratedRail.badgesById}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4674,6 +4981,8 @@ export default function HomePage() {
                   subtitle={comebackRail.subtitle}
                   movies={comebackRail.movies}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4699,6 +5008,8 @@ export default function HomePage() {
                   subtitlesById={trendingSubtitles}
                   numbered
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4720,6 +5031,8 @@ export default function HomePage() {
                   subtitle="Matched by mood, genre, and filmmaking craft"
                   movies={becauseYouWatchedCards.map((c) => c.movie)}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4749,6 +5062,8 @@ export default function HomePage() {
                   }
                   movies={newArrivals}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4780,6 +5095,8 @@ export default function HomePage() {
                   initialVisibleCount={8}
                   movies={catRail.movies}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4809,6 +5126,8 @@ export default function HomePage() {
                   initialVisibleCount={8}
                   movies={tasteRankedDubs}
                   derivedIndex={derivedIndex}
+                  isCompactViewport={isCompactViewport}
+                  isTv={deviceProfile.isTv}
                   watchlistIds={watchlistIds}
                   ratings={ratings}
                   preferredPlatform={activePlatform}
@@ -4842,6 +5161,8 @@ export default function HomePage() {
                     movies={watchlistMovies}
                     badge="Saved"
                     derivedIndex={derivedIndex}
+                    isCompactViewport={isCompactViewport}
+                    isTv={deviceProfile.isTv}
                     watchlistIds={watchlistIds}
                     ratings={ratings}
                     preferredPlatform={activePlatform}
@@ -4902,6 +5223,8 @@ export default function HomePage() {
                       movies={weeknightCards.map((c) => c.movie)}
                       subtitlesById={weeknightSubtitles}
                       derivedIndex={derivedIndex}
+                      isCompactViewport={isCompactViewport}
+                      isTv={deviceProfile.isTv}
                       watchlistIds={watchlistIds}
                       ratings={ratings}
                       preferredPlatform={activePlatform}
@@ -4920,6 +5243,7 @@ export default function HomePage() {
                     ratings={ratings}
                     recommendedOtts={recommendedOtts}
                     activePlatform={activePlatform}
+                    isCompactViewport={isCompactViewport}
                     onSelectPlatform={setActivePlatform}
                     onOpenMovie={(m, pos) => openMovie(m, "muse", pos)}
                     onFocusStart={(id, pos) => trackerRef.current?.onFocusStart("muse", id, pos)}
@@ -4935,6 +5259,8 @@ export default function HomePage() {
                       subtitle="Critically acclaimed Telugu, Malayalam & Tamil films worth discovering"
                       movies={underratedGems}
                       derivedIndex={derivedIndex}
+                      isCompactViewport={isCompactViewport}
+                      isTv={deviceProfile.isTv}
                       watchlistIds={watchlistIds}
                       ratings={ratings}
                       preferredPlatform={activePlatform}
@@ -4959,6 +5285,8 @@ export default function HomePage() {
                     subtitle={`${filteredMovies.length} movies available`}
                     movies={filteredMovies}
                     derivedIndex={derivedIndex}
+                    isCompactViewport={isCompactViewport}
+                    isTv={deviceProfile.isTv}
                     watchlistIds={watchlistIds}
                     ratings={ratings}
                     preferredPlatform={activePlatform}
@@ -4978,6 +5306,8 @@ export default function HomePage() {
                       accentColor="#D4AF37"
                       movies={classics}
                       derivedIndex={derivedIndex}
+                      isCompactViewport={isCompactViewport}
+                      isTv={deviceProfile.isTv}
                       watchlistIds={watchlistIds}
                       ratings={ratings}
                       preferredPlatform={activePlatform}
@@ -5009,6 +5339,8 @@ export default function HomePage() {
                       badge="Soon"
                       movies={upcomingOttMovies}
                       derivedIndex={derivedIndex}
+                      isCompactViewport={isCompactViewport}
+                      isTv={deviceProfile.isTv}
                       watchlistIds={watchlistIds}
                       ratings={ratings}
                       preferredPlatform={activePlatform}
@@ -5225,6 +5557,38 @@ export default function HomePage() {
         </div>
       )}
 
+      {/* TV-Only Non-Obscuring Now-Focused Cinema Ribbon when scrolled deep into rails */}
+      {deviceProfile.isTv && activeDestination === "home" && tvScrolledPastStage && tvPreviewMovie && (
+        <div
+          id="ht-tv-focus-bar"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 border-t border-[#F5C518]/35 bg-[#08080C] px-[var(--tv-safe-x)] py-3"
+        >
+          <div className="mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3 text-[18px]">
+              <span className="ht-tv-badge shrink-0">Focused</span>
+              <span className="truncate font-bold text-white">{tvPreviewMovie.title}</span>
+              <span className="ht-tabular shrink-0 text-[#D4D4DC]">{tvPreviewMovie.year}</span>
+              {tvPreviewMovie.score && (
+                <span className="ht-tabular shrink-0 font-bold text-[#46D369]">
+                  {tvPreviewMovie.score}
+                </span>
+              )}
+              {tvPreviewMovie.platforms?.[0] && (
+                <span className="shrink-0 text-[#F5C518]">· {tvPreviewMovie.platforms[0]}</span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2 text-[15px] text-[#D4D4DC]">
+              <span className="ht-tv-keycap">OK</span>
+              <span>Details</span>
+              <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+              <span className="ht-tv-keycap">Back</span>
+              <span>Top</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile 4-Tab Apple TV Bottom Navigation Bar */}
       <MobileBottomNav
         activeTab={activeDestination as MobileNavTab}
@@ -5237,6 +5601,7 @@ export default function HomePage() {
         activeMood={activeMood}
         activePlatform={activePlatform}
         menu={menu}
+        isTv={deviceProfile.isTv}
         onLangChange={setActiveLang}
         onMoodChange={setActiveMood}
         onPlatformChange={setActivePlatform}
@@ -5244,115 +5609,118 @@ export default function HomePage() {
         onClose={() => setFilterSheetOpen(false)}
       />
 
-      <OttPlatformPickerModal
-        open={ottPickerOpen}
-        activePlatform={activePlatform}
-        availablePlatforms={availableOttOptions}
-        recommendedOtts={recommendedOtts}
-        onSelect={setActivePlatform}
-        onClose={() => setOttPickerOpen(false)}
-      />
+      {ottPickerOpen && (
+        <OttPlatformPickerModal
+          open={ottPickerOpen}
+          activePlatform={activePlatform}
+          availablePlatforms={availableOttOptions}
+          recommendedOtts={recommendedOtts}
+          isTv={deviceProfile.isTv}
+          onSelect={setActivePlatform}
+          onClose={() => setOttPickerOpen(false)}
+        />
+      )}
 
-      <GenreShowcaseModal
-        open={Boolean(showcaseModal)}
-        title={showcaseModal?.title || ""}
-        subtitle={showcaseModal?.subtitle}
-        accentColor={showcaseModal?.accentColor}
-        movies={showcaseModal?.movies || []}
-        derivedIndex={derivedIndex}
-        watchlistIds={watchlistIds}
-        ratings={ratings}
-        preferredPlatform={activePlatform}
-        onOpenMovie={(m) => openMovie(m, "genre_showcase", 0)}
-        onQuickToggleWatchlist={handleToggleWatchlist}
-        onClose={() => setShowcaseModal(null)}
-      />
+      {showcaseModal && (
+        <GenreShowcaseModal
+          open={Boolean(showcaseModal)}
+          title={showcaseModal.title}
+          subtitle={showcaseModal.subtitle}
+          accentColor={showcaseModal.accentColor}
+          movies={showcaseModal.movies}
+          derivedIndex={derivedIndex}
+          watchlistIds={watchlistIds}
+          ratings={ratings}
+          preferredPlatform={activePlatform}
+          isTv={deviceProfile.isTv}
+          isCompactViewport={isCompactViewport}
+          onOpenMovie={(m) => openMovie(m, "genre_showcase", 0)}
+          onQuickToggleWatchlist={handleToggleWatchlist}
+          onClose={() => setShowcaseModal(null)}
+        />
+      )}
 
-      <MovieDetailModal
-        movie={selectedMovie}
-        allMovies={activeCatalog}
-        isTv={deviceProfile.isTv}
-        excludedIds={tasteModel.excludedIds}
-        preferredPlatform={activePlatform}
-        userRating={selectedMovie ? activeProfile.data.ratings[String(selectedMovie.id)] || 0 : 0}
-        isWatched={selectedMovie ? activeProfile.data.watched.includes(selectedMovie.id) : false}
-        isWatchlisted={
-          selectedMovie ? activeProfile.data.watchlist.includes(selectedMovie.id) : false
-        }
-        isDisliked={selectedMovie ? activeProfile.data.dislikes.includes(selectedMovie.id) : false}
-        onClose={closeMovieModal}
-        onRate={handleRate}
-        onToggleWatched={handleToggleWatched}
-        onToggleWatchlist={handleToggleWatchlist}
-        onToggleDislike={handleToggleDislike}
-        onOpenMovie={(m) => openMovie(m, "modal_alike", 0)}
-        onOttLaunch={handleOttLaunch}
-        onShareMovie={(m, customUsername) => void handleShareMovie(m, customUsername)}
-        defaultShareUsername={activeProfile?.name}
-      />
+      {selectedMovie && (
+        <MovieDetailModal
+          movie={selectedMovie}
+          allMovies={activeCatalog}
+          isTv={deviceProfile.isTv}
+          excludedIds={tasteModel.excludedIds}
+          preferredPlatform={activePlatform}
+          userRating={activeProfile.data.ratings[String(selectedMovie.id)] || 0}
+          isWatched={activeProfile.data.watched.includes(selectedMovie.id)}
+          isWatchlisted={activeProfile.data.watchlist.includes(selectedMovie.id)}
+          isDisliked={activeProfile.data.dislikes.includes(selectedMovie.id)}
+          onClose={closeMovieModal}
+          onRate={handleRate}
+          onToggleWatched={handleToggleWatched}
+          onToggleWatchlist={handleToggleWatchlist}
+          onToggleDislike={handleToggleDislike}
+          onOpenMovie={(m) => openMovie(m, "modal_alike", 0)}
+          onOttLaunch={handleOttLaunch}
+          onShareMovie={(m, customUsername) => void handleShareMovie(m, customUsername)}
+          defaultShareUsername={activeProfile?.name}
+        />
+      )}
 
-      <RecommendedMoviePrompt
-        recommendation={activeProfile && !loading ? incomingRec : null}
-        movie={
-          activeProfile && !loading && incomingRec
-            ? hydrateRecommendedMovie(incomingRec, activeCatalog).movie
-            : null
-        }
-        isExternal={
-          activeProfile && !loading && incomingRec
-            ? hydrateRecommendedMovie(incomingRec, activeCatalog).isExternal
-            : false
-        }
-        isWatchlisted={
-          activeProfile && incomingRec
-            ? activeProfile.data.watchlist.includes(incomingRec.id)
-            : false
-        }
-        onAddToWatchlist={handleAcceptRecommendedMovie}
-        onViewDetails={(m) => {
-          setIncomingRec(null);
-          openMovie(m, "shared_rec", 0);
-        }}
-        onDismiss={() => setIncomingRec(null)}
-      />
+      {incomingRec && !loading && (
+        <RecommendedMoviePrompt
+          recommendation={incomingRec}
+          movie={hydrateRecommendedMovie(incomingRec, activeCatalog).movie}
+          isExternal={hydrateRecommendedMovie(incomingRec, activeCatalog).isExternal}
+          isWatchlisted={activeProfile.data.watchlist.includes(incomingRec.id)}
+          isTv={deviceProfile.isTv}
+          onAddToWatchlist={handleAcceptRecommendedMovie}
+          onViewDetails={(m) => {
+            setIncomingRec(null);
+            openMovie(m, "shared_rec", 0);
+          }}
+          onDismiss={() => setIncomingRec(null)}
+        />
+      )}
 
-      <PlusProfileModal
-        open={plusOpen}
-        profile={activeProfile}
-        allMovies={activeCatalog}
-        syncState={syncState}
-        uiPrefs={uiPrefs}
-        onUpdateUiPrefs={handleUpdateUiPrefs}
-        tvOverride={tvOverride}
-        onChangeTvOverride={handleChangeTvOverride}
-        isTv={deviceProfile.isTv}
-        guestMergeCandidate={guestMergeCandidate}
-        onMergeGuestHistory={handleMergeGuestHistory}
-        onResetGuestData={handleResetGuestData}
-        onSignInGoogle={handleUpgradeToGoogle}
-        onToggleSyncOptIn={!isGuest ? handleToggleSyncOptIn : undefined}
-        onClose={() => setPlusOpen(false)}
-        onUpdateProfile={handleUpdateProfile}
-        onLockSwitch={handleLockSwitch}
-      />
+      {plusOpen && (
+        <PlusProfileModal
+          open={plusOpen}
+          profile={activeProfile}
+          allMovies={activeCatalog}
+          syncState={syncState}
+          uiPrefs={uiPrefs}
+          onUpdateUiPrefs={handleUpdateUiPrefs}
+          tvOverride={tvOverride}
+          onChangeTvOverride={handleChangeTvOverride}
+          isTv={deviceProfile.isTv}
+          guestMergeCandidate={guestMergeCandidate}
+          onMergeGuestHistory={handleMergeGuestHistory}
+          onResetGuestData={handleResetGuestData}
+          onSignInGoogle={handleUpgradeToGoogle}
+          onToggleSyncOptIn={!isGuest ? handleToggleSyncOptIn : undefined}
+          onClose={() => setPlusOpen(false)}
+          onUpdateProfile={handleUpdateProfile}
+          onLockSwitch={handleLockSwitch}
+        />
+      )}
 
-      <PairPhoneModal
-        open={pairOpen}
-        isTv={deviceProfile.isTv}
-        mode={pairMode}
-        onGoogleAuthenticated={handleTvGoogleAuthenticated}
-        onClose={() => {
-          setPairOpen(false);
-          setPairMode("voice");
-        }}
-      />
+      {pairOpen && (
+        <PairPhoneModal
+          open={pairOpen}
+          isTv={deviceProfile.isTv}
+          mode={pairMode}
+          onGoogleAuthenticated={handleTvGoogleAuthenticated}
+          onClose={() => {
+            setPairOpen(false);
+            setPairMode("voice");
+          }}
+        />
+      )}
 
-      {!isGuest && (
+      {!isGuest && assistantOpen && (
         <VoiceAssistantModal
           open={assistantOpen}
           catalog={activeCatalog}
           activeLang={activeLang}
           activePlatform={activePlatform}
+          isTv={deviceProfile.isTv}
           onClose={() => setAssistantOpen(false)}
           onOpenMovie={(m) => openMovie(m, "assistant", 0)}
           onApplySearch={(q) => {

@@ -59,13 +59,15 @@ export async function POST(request: NextRequest) {
     rpmLimit: 25,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const startedAt = Date.now();
   try {
     const body = parseJsonBytes(guard.rawBytes);
     if (!body) {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: "Invalid request body." }, { status: 400 })
+        NextResponse.json({ error: "Invalid request body." }, { status: 400 }),
+        rlOpts
       );
     }
 
@@ -77,7 +79,8 @@ export async function POST(request: NextRequest) {
     if (!validated.ok) {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: validated.error }, { status: 400 })
+        NextResponse.json({ error: validated.error }, { status: 400 }),
+        rlOpts
       );
     }
 
@@ -124,7 +127,8 @@ export async function POST(request: NextRequest) {
           reason:
             "No caption or title text was included in this share link. Saved to Pending Share Inbox so you can add a clue or search.",
           latencyMs: Date.now() - startedAt,
-        })
+        }),
+        rlOpts
       );
     }
 
@@ -143,7 +147,8 @@ export async function POST(request: NextRequest) {
             nonMoviePrecheck.reason ||
             "No movie reference detected in this Instagram Reel or short-form clip.",
           latencyMs: Date.now() - startedAt,
-        })
+        }),
+        rlOpts
       );
     }
 
@@ -181,7 +186,8 @@ export async function POST(request: NextRequest) {
         );
         return applyCorsHeaders(
           request,
-          NextResponse.json({ error: formatted.message }, { status: formatted.status })
+          NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+          rlOpts
         );
       } else {
         // Deterministic fallback when the LLM call fails transiently.
@@ -204,7 +210,8 @@ export async function POST(request: NextRequest) {
           reason:
             "This shared Reel or post does not appear to reference a specific movie. Add a movie title clue if you meant a specific film.",
           latencyMs: Date.now() - startedAt,
-        })
+        }),
+        rlOpts
       );
     }
 
@@ -324,7 +331,8 @@ export async function POST(request: NextRequest) {
           reason:
             "No movie reference detected in this shared Reel or post. Paste a specific movie title clue if it recommends a film.",
           latencyMs: Date.now() - startedAt,
-        })
+        }),
+        rlOpts
       );
     }
 
@@ -392,13 +400,15 @@ export async function POST(request: NextRequest) {
             "Server-Timing": `total;dur=${Math.max(0.1, latencyMs)}`,
           },
         }
-      )
+      ),
+      rlOpts
     );
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(
       request,
-      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+      NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+      rlOpts
     );
   }
 }

@@ -28,13 +28,15 @@ export async function POST(request: NextRequest) {
     rpmLimit: 20,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const startedAt = Date.now();
   try {
     const body = parseJsonBytes(guard.rawBytes);
     if (!body || typeof body.text !== "string") {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: "Missing text to speak." }, { status: 400 })
+        NextResponse.json({ error: "Missing text to speak." }, { status: 400 }),
+        rlOpts
       );
     }
     const text = body.text.replace(/\s+/g, " ").trim();
@@ -44,7 +46,8 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { error: `Text must be between 1 and ${MAX_TTS_CHARS} characters.` },
           { status: 400 }
-        )
+        ),
+        rlOpts
       );
     }
 
@@ -93,7 +96,8 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           { error: "Voice synthesis returned empty audio." },
           { status: 502 }
-        )
+        ),
+        rlOpts
       );
     }
 
@@ -109,13 +113,15 @@ export async function POST(request: NextRequest) {
           model: GEMINI_TTS_MODEL,
         },
         { headers: { "X-CineQ-LLM-Tier": "gemini", "Server-Timing": `total;dur=${dur}` } }
-      )
+      ),
+      rlOpts
     );
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(
       request,
-      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+      NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+      rlOpts
     );
   }
 }

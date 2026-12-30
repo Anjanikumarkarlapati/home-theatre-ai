@@ -422,13 +422,20 @@ export async function ensureGoogleProfileRow(identity: VerifiedGoogleIdentity): 
   if (!resolvedEmail) {
     try {
       const authRows = (await sql`
-        SELECT email, name, image
+        SELECT email, name, image, "emailVerified" AS email_verified
         FROM neon_auth."user"
         WHERE id::text = ${identity.googleUserId}
         LIMIT 1
-      `) as Array<{ email?: string | null; name?: string | null; image?: string | null }>;
+      `) as Array<{
+        email?: string | null;
+        name?: string | null;
+        image?: string | null;
+        email_verified?: boolean | null;
+      }>;
       if (authRows.length > 0) {
-        resolvedEmail = normalizeCanonicalGoogleEmail(authRows[0].email);
+        if (authRows[0].email_verified === true) {
+          resolvedEmail = normalizeCanonicalGoogleEmail(authRows[0].email);
+        }
         if (!resolvedName || resolvedName === "Viewer") {
           const authName = String(authRows[0].name || "").trim();
           if (authName) resolvedName = authName.slice(0, 64);
@@ -467,20 +474,25 @@ export async function ensureGoogleProfileRow(identity: VerifiedGoogleIdentity): 
       throw Object.assign(new Error("Guest profiles cannot access central Neon storage."), { status: 403 });
     }
     if (resolvedEmail && foundId !== resolvedEmail) {
-      await sql`
-        UPDATE public.profiles
-        SET id = ${resolvedEmail},
-            google_email = ${resolvedEmail},
-            google_user_id = ${identity.googleUserId},
-            account_type = 'google',
-            auth_provider = 'google',
-            password_hash = NULL,
-            token_version = COALESCE(token_version, 0) + 1,
-            avatar_url = COALESCE(${resolvedAvatar}, avatar_url),
-            last_synced_at = now(),
-            updated_at = now()
-        WHERE id = ${foundId}
-      `;
+      await sql.transaction([
+        sql`DELETE FROM public.profile_sessions WHERE profile_id = ${foundId}`,
+        sql`
+          UPDATE public.profiles
+          SET id = ${resolvedEmail},
+              google_email = ${resolvedEmail},
+              google_user_id = ${identity.googleUserId},
+              account_type = 'google',
+              auth_provider = 'google',
+              password_hash = NULL,
+              password_updated_at = NULL,
+              token_version = COALESCE(token_version, 1) + 1,
+              avatar_url = COALESCE(${resolvedAvatar}, avatar_url),
+              google_linked_at = COALESCE(google_linked_at, now()),
+              last_synced_at = now(),
+              updated_at = now()
+          WHERE id = ${foundId}
+        `,
+      ]);
       return resolvedEmail;
     }
     await sql`
@@ -682,22 +694,34 @@ export async function mergeCentralProfileState(
     }
   }
 
-  // 1. Non-destructive timestamp-guarded rating upserts
-  for (const [tmdbKey, stars] of Object.entries(payload.ratings)) {
-    const tmdbId = Number(tmdbKey);
-    const ratedIso = new Date(payload.ratingTs[tmdbKey] || Date.now()).toISOString();
-    await sql`
+  // Build atomic single-transaction batched UNNEST mutations (zero N+1 round-trips, zero partial writes).
+  const txQueries: Array<ReturnType<typeof sql>> = [];
+
+  // 1. Batched non-destructive timestamp-guarded rating upserts
+  const ratingEntries = Object.entries(payload.ratings);
+  if (ratingEntries.length > 0) {
+    const rIds: number[] = [];
+    const rStars: number[] = [];
+    const rIso: string[] = [];
+    const nowMs = Date.now();
+    for (const [tmdbKey, stars] of ratingEntries) {
+      rIds.push(Number(tmdbKey));
+      rStars.push(stars);
+      rIso.push(new Date(payload.ratingTs[tmdbKey] || nowMs).toISOString());
+    }
+    txQueries.push(sql`
       INSERT INTO public.profile_ratings (profile_id, tmdb_id, media_type, stars, source, rated_at, updated_at)
-      VALUES (${profileId}, ${tmdbId}, 'movie', ${stars}, 'google_sync', ${ratedIso}::timestamptz, ${ratedIso}::timestamptz)
+      SELECT ${profileId}, u.tmdb_id, 'movie', u.stars, 'google_sync', u.rated_at, u.rated_at
+      FROM unnest(${rIds}::int[], ${rStars}::smallint[], ${rIso}::timestamptz[]) AS u(tmdb_id, stars, rated_at)
       ON CONFLICT (profile_id, tmdb_id) DO UPDATE
       SET stars = EXCLUDED.stars,
           rated_at = GREATEST(public.profile_ratings.rated_at, EXCLUDED.rated_at),
           updated_at = now()
       WHERE EXCLUDED.rated_at >= public.profile_ratings.rated_at
-    `;
+    `);
   }
 
-  // 2. Non-destructive union upserts for movie lists
+  // 2. Batched non-destructive union upserts for all 5 movie lists
   const listBatches: Array<[string, number[]]> = [
     ["like", payload.likes],
     ["dislike", payload.dislikes],
@@ -705,140 +729,173 @@ export async function mergeCentralProfileState(
     ["watched", payload.watched],
     ["watchlist", payload.watchlist],
   ];
+  const allListIds: number[] = [];
+  const allListTypes: string[] = [];
   for (const [listType, ids] of listBatches) {
     for (const tmdbId of ids) {
-      await sql`
-        INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type)
-        VALUES (${profileId}, ${tmdbId}, 'movie', ${listType})
-        ON CONFLICT (profile_id, tmdb_id, list_type) DO UPDATE SET updated_at = now()
-      `;
+      allListIds.push(tmdbId);
+      allListTypes.push(listType);
     }
   }
+  if (allListIds.length > 0) {
+    txQueries.push(sql`
+      INSERT INTO public.profile_movie_lists (profile_id, tmdb_id, media_type, list_type)
+      SELECT ${profileId}, u.tmdb_id, 'movie', u.list_type
+      FROM unnest(${allListIds}::int[], ${allListTypes}::text[]) AS u(tmdb_id, list_type)
+      ON CONFLICT (profile_id, tmdb_id, list_type) DO UPDATE SET updated_at = now()
+    `);
+  }
 
-  // 3. Non-destructive upserts for Continue Watching
-  for (const item of payload.inProgress) {
-    const launchedIso = new Date(item.launched_at).toISOString();
-    await sql`
+  // 3. Batched Continue Watching upserts
+  if (payload.inProgress.length > 0) {
+    const ipIds = payload.inProgress.map((item) => item.movie_id);
+    const ipPlats = payload.inProgress.map((item) => item.platform);
+    const ipIso = payload.inProgress.map((item) => new Date(item.launched_at).toISOString());
+    txQueries.push(sql`
       INSERT INTO public.profile_in_progress (profile_id, tmdb_id, platform, launched_at)
-      VALUES (${profileId}, ${item.movie_id}, ${item.platform}, ${launchedIso}::timestamptz)
+      SELECT ${profileId}, u.tmdb_id, u.platform, u.launched_at
+      FROM unnest(${ipIds}::int[], ${ipPlats}::text[], ${ipIso}::timestamptz[]) AS u(tmdb_id, platform, launched_at)
       ON CONFLICT (profile_id, tmdb_id) DO UPDATE
       SET platform = EXCLUDED.platform,
           launched_at = GREATEST(public.profile_in_progress.launched_at, EXCLUDED.launched_at),
           updated_at = now()
-    `;
+    `);
   }
 
-  // 4. Non-destructive upserts for Pending Share Inbox (compatible with schema.sql & live Neon defaults)
-  for (const share of payload.pendingShares) {
-    const createdIso = new Date(share.created_at).toISOString();
-    await sql`
+  // 4. Batched Pending Share Inbox upserts
+  if (payload.pendingShares.length > 0) {
+    const shIds = payload.pendingShares.map((s) => s.id);
+    const shUrls = payload.pendingShares.map((s) => s.url);
+    const shHosts = payload.pendingShares.map((s) => s.source_host);
+    const shRaw = payload.pendingShares.map((s) => s.raw_text);
+    const shTitles = payload.pendingShares.map((s) => s.title);
+    const shCand = payload.pendingShares.map((s) => s.extracted_candidate);
+    const shNotes = payload.pendingShares.map((s) => s.note);
+    const shIso = payload.pendingShares.map((s) => new Date(s.created_at).toISOString());
+    txQueries.push(sql`
       INSERT INTO public.profile_pending_shares (
         id, profile_id, url, source_host, raw_text, title, extracted_candidate, note, created_at
       )
-      VALUES (
-        ${share.id}, ${profileId}, ${share.url}, ${share.source_host},
-        ${share.raw_text}, ${share.title}, ${share.extracted_candidate}, ${share.note}, ${createdIso}::timestamptz
-      )
+      SELECT u.id, ${profileId}, u.url, u.source_host, u.raw_text, u.title, u.extracted_candidate, u.note, u.created_at
+      FROM unnest(
+        ${shIds}::text[], ${shUrls}::text[], ${shHosts}::text[], ${shRaw}::text[],
+        ${shTitles}::text[], ${shCand}::text[], ${shNotes}::text[], ${shIso}::timestamptz[]
+      ) AS u(id, url, source_host, raw_text, title, extracted_candidate, note, created_at)
       ON CONFLICT (profile_id, url) DO UPDATE
       SET title = COALESCE(NULLIF(EXCLUDED.title, ''), public.profile_pending_shares.title),
           note = COALESCE(NULLIF(EXCLUDED.note, ''), public.profile_pending_shares.note),
           updated_at = now()
-    `;
+    `);
   }
 
-  // 5. Non-destructive upserts for custom items
-  for (const custom of payload.customItems) {
-    const addedIso = new Date(custom.added_at).toISOString();
-    const jsonPayload = JSON.stringify(custom.payload);
-    await sql`
+  // 5. Batched custom items upserts
+  if (payload.customItems.length > 0) {
+    const cIds = payload.customItems.map((c) => c.id);
+    const cPayloads = payload.customItems.map((c) => JSON.stringify(c.payload));
+    const cIso = payload.customItems.map((c) => new Date(c.added_at).toISOString());
+    txQueries.push(sql`
       INSERT INTO public.custom_items (tmdb_id, profile_id, payload, added_at)
-      VALUES (${custom.id}, ${profileId}, ${jsonPayload}::jsonb, ${addedIso}::timestamptz)
+      SELECT u.tmdb_id, ${profileId}, u.payload, u.added_at
+      FROM unnest(${cIds}::int[], ${cPayloads}::jsonb[], ${cIso}::timestamptz[]) AS u(tmdb_id, payload, added_at)
       ON CONFLICT (profile_id, tmdb_id) DO UPDATE
       SET payload = EXCLUDED.payload,
           added_at = GREATEST(public.custom_items.added_at, EXCLUDED.added_at)
-    `;
+    `);
   }
 
-  // 6. Non-destructive upserts for addons
-  for (const addon of payload.addons) {
-    const key = addon.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "addon";
-    await sql`
-      INSERT INTO public.profile_addons (profile_id, addon_key, addon_label, addon_value)
-      VALUES (${profileId}, ${key}, ${addon}, '')
-      ON CONFLICT (profile_id, addon_key) DO UPDATE
-      SET addon_label = EXCLUDED.addon_label,
-          updated_at = now()
-    `;
+  // 6. Batched addons upserts
+  if (payload.addons.length > 0) {
+    const addonKeys: string[] = [];
+    const addonLabels: string[] = [];
+    const seenKeys = new Set<string>();
+    for (const addon of payload.addons) {
+      const key =
+        addon.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "addon";
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      addonKeys.push(key);
+      addonLabels.push(addon);
+    }
+    if (addonKeys.length > 0) {
+      txQueries.push(sql`
+        INSERT INTO public.profile_addons (profile_id, addon_key, addon_label, addon_value)
+        SELECT ${profileId}, u.addon_key, u.addon_label, ''
+        FROM unnest(${addonKeys}::text[], ${addonLabels}::text[]) AS u(addon_key, addon_label)
+        ON CONFLICT (profile_id, addon_key) DO UPDATE
+        SET addon_label = EXCLUDED.addon_label,
+            updated_at = now()
+      `);
+    }
   }
 
-  // 7. Authoritative pruning (already guarded by mass-wipe circuit breaker in step 0).
+  // 7. Authoritative pruning inside the SAME atomic transaction (already guarded by mass-wipe breaker in step 0).
   if (payload.syncMode === "authoritative") {
     const ratedIds = Object.keys(payload.ratings)
       .map(Number)
       .filter((n) => Number.isInteger(n) && n > 0);
     if (ratedIds.length === 0) {
-      await sql`DELETE FROM public.profile_ratings WHERE profile_id = ${profileId}`;
+      txQueries.push(sql`DELETE FROM public.profile_ratings WHERE profile_id = ${profileId}`);
     } else {
-      await sql`
+      txQueries.push(sql`
         DELETE FROM public.profile_ratings
         WHERE profile_id = ${profileId} AND NOT (tmdb_id = ANY(${ratedIds}::int[]))
-      `;
+      `);
     }
 
     for (const [listType, ids] of listBatches) {
       if (ids.length === 0) {
-        await sql`
+        txQueries.push(sql`
           DELETE FROM public.profile_movie_lists
           WHERE profile_id = ${profileId} AND list_type = ${listType}
-        `;
+        `);
       } else {
-        await sql`
+        txQueries.push(sql`
           DELETE FROM public.profile_movie_lists
           WHERE profile_id = ${profileId}
             AND list_type = ${listType}
             AND NOT (tmdb_id = ANY(${ids}::int[]))
-        `;
+        `);
       }
     }
 
     const shareUrls = payload.pendingShares.map((s) => s.url).filter(Boolean);
     if (shareUrls.length === 0) {
-      await sql`DELETE FROM public.profile_pending_shares WHERE profile_id = ${profileId}`;
+      txQueries.push(sql`DELETE FROM public.profile_pending_shares WHERE profile_id = ${profileId}`);
     } else {
-      await sql`
+      txQueries.push(sql`
         DELETE FROM public.profile_pending_shares
         WHERE profile_id = ${profileId} AND NOT (url = ANY(${shareUrls}::text[]))
-      `;
+      `);
     }
 
     const inProgressIds = payload.inProgress
       .map((i) => Number(i.movie_id))
       .filter((n) => Number.isInteger(n) && n > 0);
     if (inProgressIds.length === 0) {
-      await sql`DELETE FROM public.profile_in_progress WHERE profile_id = ${profileId}`;
+      txQueries.push(sql`DELETE FROM public.profile_in_progress WHERE profile_id = ${profileId}`);
     } else {
-      await sql`
+      txQueries.push(sql`
         DELETE FROM public.profile_in_progress
         WHERE profile_id = ${profileId} AND NOT (tmdb_id = ANY(${inProgressIds}::int[]))
-      `;
+      `);
     }
 
     const customIds = payload.customItems
       .map((c) => Number(c.id))
       .filter((n) => Number.isInteger(n) && n > 0);
     if (customIds.length === 0) {
-      await sql`DELETE FROM public.custom_items WHERE profile_id = ${profileId}`;
+      txQueries.push(sql`DELETE FROM public.custom_items WHERE profile_id = ${profileId}`);
     } else {
-      await sql`
+      txQueries.push(sql`
         DELETE FROM public.custom_items
         WHERE profile_id = ${profileId} AND NOT (tmdb_id = ANY(${customIds}::int[]))
-      `;
+      `);
     }
   }
 
   if (payload.displayName) {
     const newInitials = initialsOf(payload.displayName);
-    await sql`
+    txQueries.push(sql`
       UPDATE public.profiles
       SET display_name = ${payload.displayName},
           avatar_initials = ${newInitials},
@@ -846,12 +903,14 @@ export async function mergeCentralProfileState(
           last_synced_at = now(),
           updated_at = now()
       WHERE id = ${profileId}
-    `;
+    `);
   } else {
-    await sql`
+    txQueries.push(sql`
       UPDATE public.profiles SET last_synced_at = now() WHERE id = ${profileId}
-    `;
+    `);
   }
+
+  await sql.transaction(txQueries);
 
   return readCentralProfileState(profileId);
 }

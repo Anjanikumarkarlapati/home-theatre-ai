@@ -75,13 +75,15 @@ export async function POST(request: NextRequest) {
     rpmLimit: 30,
   });
   if (!guard.ok) return guard.response;
+  const rlOpts = { rateLimit: guard.rateLimit };
   const startedAt = Date.now();
   try {
     const body = parseJsonBytes(guard.rawBytes);
     if (!body || !Array.isArray(body.candidates)) {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: "Missing candidates array." }, { status: 400 })
+        NextResponse.json({ error: "Missing candidates array." }, { status: 400 }),
+        rlOpts
       );
     }
 
@@ -93,7 +95,8 @@ export async function POST(request: NextRequest) {
     if (candidates.length === 0) {
       return applyCorsHeaders(
         request,
-        NextResponse.json({ error: "No valid movie candidates supplied." }, { status: 400 })
+        NextResponse.json({ error: "No valid movie candidates supplied." }, { status: 400 }),
+        rlOpts
       );
     }
 
@@ -142,7 +145,7 @@ export async function POST(request: NextRequest) {
       });
       cachedRes.headers.set("X-CineQ-LLM-Tier", "cache");
       cachedRes.headers.set("Server-Timing", `total;dur=${Math.max(0.1, Date.now() - startedAt)}`);
-      return applyCorsHeaders(request, cachedRes);
+      return applyCorsHeaders(request, cachedRes, rlOpts);
     }
 
     type DecisionQuestion =
@@ -268,12 +271,13 @@ export async function POST(request: NextRequest) {
     const outRes = NextResponse.json(payload);
     outRes.headers.set("X-CineQ-LLM-Tier", "gemini");
     outRes.headers.set("Server-Timing", `total;dur=${Math.max(0.1, Date.now() - startedAt)}`);
-    return applyCorsHeaders(request, outRes);
+    return applyCorsHeaders(request, outRes, rlOpts);
   } catch (err) {
     const formatted = formatGeminiError(err);
     return applyCorsHeaders(
       request,
-      NextResponse.json({ error: formatted.message }, { status: formatted.status })
+      NextResponse.json({ error: formatted.message }, { status: formatted.status }),
+      rlOpts
     );
   }
 }

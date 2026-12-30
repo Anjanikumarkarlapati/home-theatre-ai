@@ -8,6 +8,7 @@ resources:
   - resourcequota.yaml
   - configmap.yaml
   # Note: cineq-ms-secrets must be provisioned out-of-band via ExternalSecrets / SealedSecrets / kubectl.
+  # See secret.example.yaml for required keys.
   - redis.yaml
   - auth-profile-service.yaml
   - recsys-service.yaml

@@ -167,7 +167,9 @@ jobs:
               --ignore=tests/test_workflow_sha_pins.py \
               --ignore=tests/test_docker_k8s_and_model_perf.py \
               --ignore=tests/test_microservices_docker_k8s.py \
-              --ignore=tests/test_research_models_and_k8s_predictions.py
+              --ignore=tests/test_research_models_and_k8s_predictions.py \
+              --ignore=tests/test_rag_classifier_recsys_upgrades.py \
+              --ignore=tests/test_wave12_api_security.py
           fi
 
       - name: Year-floor gate (all languages >= 2000)

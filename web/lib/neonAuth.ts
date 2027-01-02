@@ -186,6 +186,40 @@ export async function localAccountAuthRequest(payload: {
   };
 }
 
+export async function getLocalAccountSession(): Promise<{
+  profileId: string;
+  username: string;
+  displayName: string;
+} | null> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return null;
+  if (isStaticExportBuild() && !isCrossOriginBridge()) return null;
+  const base = resolveBridgeApiBase();
+  const crossOrigin = base.length > 0;
+  try {
+    const res = await fetch(`${base}/api/auth/local-account/`, {
+      method: "GET",
+      mode: crossOrigin ? "cors" : undefined,
+      credentials: crossOrigin ? "omit" : "same-origin",
+      headers: { "X-Requested-With": "HomeTheatreAI" },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      authenticated?: boolean;
+      profile_id?: string;
+      username?: string;
+      display_name?: string;
+    };
+    if (!data.authenticated || !data.profile_id || !data.username) return null;
+    return {
+      profileId: data.profile_id,
+      username: data.username,
+      displayName: data.display_name || data.username,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function buildTvGoogleLoginUrl(code: string, origin?: string): string {
   const cleanCode = String(code || "")
     .trim()
@@ -213,6 +247,8 @@ export type TvPairPollResult =
       profileId: string;
       user: NeonAuthUser;
       bridgeToken: string;
+      authProvider?: "google" | "local";
+      username?: string;
     };
 
 async function readErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -290,6 +326,8 @@ export async function pollTvGooglePair(
     profile_id?: unknown;
     user?: Partial<NeonAuthUser> | null;
     bridge_token?: unknown;
+    auth_provider?: unknown;
+    username?: unknown;
   };
   if (data.status === "pending") {
     return { status: "pending" };
@@ -314,9 +352,68 @@ export async function pollTvGooglePair(
         image: typeof data.user.image === "string" ? data.user.image : null,
       },
       bridgeToken: data.bridge_token.trim(),
+      ...(data.auth_provider === "local"
+        ? {
+            authProvider: "local" as const,
+            ...(typeof data.username === "string" && data.username.trim()
+              ? { username: data.username.trim() }
+              : {}),
+          }
+        : {}),
     };
   }
   throw new Error("Invalid TV sign-in poll response.");
+}
+
+export function watchTvPairStream(
+  code: string,
+  pollSecret: string,
+  onWake: () => void
+): () => void {
+  if (typeof window === "undefined" || typeof fetch !== "function") {
+    return () => {};
+  }
+  const cleanCode = code.trim().toUpperCase();
+  const base = resolveBridgeApiBase();
+  const crossOrigin = base.length > 0;
+  const controller = new AbortController();
+
+  void (async () => {
+    try {
+      const res = await fetch(
+        `${base}/api/auth/tv-pair/stream/?code=${encodeURIComponent(cleanCode)}`,
+        {
+          method: "GET",
+          mode: crossOrigin ? "cors" : undefined,
+          credentials: crossOrigin ? "omit" : "same-origin",
+          headers: {
+            Accept: "text/event-stream",
+            "X-TV-Poll-Secret": pollSecret,
+          },
+          signal: controller.signal,
+        }
+      );
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (!controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        if (buf.includes("event: pair_update")) {
+          onWake();
+          break;
+        }
+      }
+    } catch {
+      // Fallback polling handles everything reliably
+    }
+  })();
+
+  return () => {
+    controller.abort();
+  };
 }
 
 export async function approveTvGooglePair(

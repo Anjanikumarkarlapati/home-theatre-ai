@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { bumpProfileSyncRev, readProfileSyncRev } from "./realtimeHub";
 
 const GUEST_ID_RE = /^guest[-_]/i;
 const MAX_COLLECTION_ITEMS = 500;
@@ -63,6 +64,8 @@ export interface SanitizedProfileStatePayload {
   ignored: number[];
   watched: number[];
   watchlist: number[];
+  abandoned?: number[];
+  ottImportMeta?: Record<string, unknown>;
   inProgress: SanitizedInProgress[];
   customItems: SanitizedCustomItem[];
   pendingShares: SanitizedPendingShare[];
@@ -83,9 +86,13 @@ export interface ProfileCollectionCounts {
 
 const MASS_WIPE_THRESHOLD = 3;
 
+export const DURABLE_WIPE_GUARD_KEYS = ["ratings", "watchlist", "watched"] as const;
+
 /**
- * Circuit breaker blocking silent mass wipes (e.g., buggy client sending an empty
- * authoritative snapshot when the server holds >= 3 items) unless explicitly confirmed.
+ * Circuit breaker blocking silent mass wipes on durable user collections
+ * (ratings, watchlist, watched) when server holds >= 3 items unless explicitly confirmed.
+ * Transient queues (inProgress, pendingShares, likes/dislikes/ignored) may legitimately
+ * clear to 0 without triggering HTTP 409.
  */
 export function detectSuspiciousMassWipe(
   existing: ProfileCollectionCounts,
@@ -93,17 +100,7 @@ export function detectSuspiciousMassWipe(
   confirmMassClear: boolean
 ): string | null {
   if (confirmMassClear) return null;
-  for (const key of [
-    "ratings",
-    "watchlist",
-    "watched",
-    "likes",
-    "dislikes",
-    "ignored",
-    "inProgress",
-    "customItems",
-    "pendingShares",
-  ] as const) {
+  for (const key of DURABLE_WIPE_GUARD_KEYS) {
     if ((existing[key] ?? 0) >= MASS_WIPE_THRESHOLD && (incoming[key] ?? 0) === 0) {
       return `Refusing to clear all ${key} (${existing[key]} -> 0) without explicit confirmation.`;
     }
@@ -116,6 +113,7 @@ export interface CentralProfileStateResponse extends Omit<SanitizedProfileStateP
   account_type: "google" | "household";
   storage_scope: "neon_central";
   last_synced_at: string | null;
+  sync_rev?: number;
 }
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -381,6 +379,31 @@ export function sanitizeProfileStatePayload(rawBody: unknown): SanitizedProfileS
       : "";
   const displayName = rawDisplayName.length >= 2 ? rawDisplayName : undefined;
 
+  const abandoned = sanitizeIdList(body.abandoned);
+  let ottImportMeta: Record<string, unknown> | undefined;
+  if (body.ottImportMeta && typeof body.ottImportMeta === "object" && !Array.isArray(body.ottImportMeta)) {
+    const cleanMeta: Record<string, unknown> = {};
+    let entries = 0;
+    for (const [provider, val] of Object.entries(body.ottImportMeta as Record<string, unknown>)) {
+      if (entries >= 12) break;
+      const key = provider.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
+      if (!key || !val || typeof val !== "object" || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      cleanMeta[key] = {
+        lastImportedAt: toTimestampMs(rec.lastImportedAt, nowMs),
+        matchedCount: Math.max(0, Math.min(5000, Math.floor(Number(rec.matchedCount) || 0))),
+        sourceMode: String(rec.sourceMode || "export").slice(0, 24),
+        ...(typeof rec.handle === "string" && rec.handle.trim()
+          ? { handle: rec.handle.trim().slice(0, 64) }
+          : {}),
+      };
+      entries += 1;
+    }
+    if (Object.keys(cleanMeta).length > 0) {
+      ottImportMeta = cleanMeta;
+    }
+  }
+
   return {
     syncMode,
     confirmMassClear,
@@ -392,6 +415,8 @@ export function sanitizeProfileStatePayload(rawBody: unknown): SanitizedProfileS
     ignored: sanitizeIdList(body.ignored),
     watched: sanitizeIdList(body.watched),
     watchlist: sanitizeIdList(body.watchlist),
+    ...(abandoned.length > 0 ? { abandoned } : {}),
+    ...(ottImportMeta ? { ottImportMeta } : {}),
     inProgress,
     customItems,
     pendingShares,
@@ -540,7 +565,7 @@ export async function readCentralProfileState(profileId: string): Promise<Centra
 
   const [profRows, ratingRows, listRows, progressRows, shareRows, customRows, addonRows] =
     await Promise.all([
-      sql`SELECT id, COALESCE(account_type, 'google') AS account_type, last_synced_at FROM public.profiles WHERE id = ${profileId} LIMIT 1`,
+      sql`SELECT id, COALESCE(account_type, 'google') AS account_type, last_synced_at, custom_data FROM public.profiles WHERE id = ${profileId} LIMIT 1`,
       sql`SELECT tmdb_id, stars, EXTRACT(EPOCH FROM COALESCE(rated_at, updated_at, now())) * 1000 AS ts_ms FROM public.profile_ratings WHERE profile_id = ${profileId}`,
       sql`SELECT tmdb_id, list_type FROM public.profile_movie_lists WHERE profile_id = ${profileId} AND list_type IN ('like', 'dislike', 'ignored', 'watched', 'watchlist')`,
       sql`SELECT tmdb_id, platform, EXTRACT(EPOCH FROM launched_at) * 1000 AS launched_ms FROM public.profile_in_progress WHERE profile_id = ${profileId} ORDER BY launched_at DESC`,
@@ -549,7 +574,12 @@ export async function readCentralProfileState(profileId: string): Promise<Centra
       sql`SELECT addon_label FROM public.profile_addons WHERE profile_id = ${profileId} ORDER BY addon_label ASC`,
     ]);
 
-  const prof = (profRows as Array<{ id: string; account_type: string; last_synced_at: string | Date | null }>)[0];
+  const prof = (profRows as Array<{
+    id: string;
+    account_type: string;
+    last_synced_at: string | Date | null;
+    custom_data?: Record<string, unknown> | null;
+  }>)[0];
   if (!prof) {
     throw Object.assign(new Error("Profile not found."), { status: 404 });
   }
@@ -580,11 +610,27 @@ export async function readCentralProfileState(profileId: string): Promise<Centra
         ? String(prof.last_synced_at)
         : null;
 
+  const customData =
+    prof.custom_data && typeof prof.custom_data === "object" && !Array.isArray(prof.custom_data)
+      ? prof.custom_data
+      : {};
+  const storedAbandoned = sanitizeIdList(customData.abandoned);
+  const storedOttMeta =
+    customData.ott_import_meta &&
+    typeof customData.ott_import_meta === "object" &&
+    !Array.isArray(customData.ott_import_meta)
+      ? (customData.ott_import_meta as Record<string, unknown>)
+      : undefined;
+  const dbRev = Number(customData.sync_rev) || 0;
+  const hubRev = (await readProfileSyncRev(profileId).catch(() => ({ syncRev: 0 }))).syncRev;
+  const syncRev = Math.max(dbRev, hubRev);
+
   return {
     profile_id: prof.id,
     account_type: prof.account_type === "household" ? "household" : "google",
     storage_scope: "neon_central",
     last_synced_at: lastSynced,
+    sync_rev: syncRev,
     ratings,
     ratingTs,
     likes: lists.like,
@@ -592,6 +638,8 @@ export async function readCentralProfileState(profileId: string): Promise<Centra
     ignored: lists.ignored,
     watched: lists.watched,
     watchlist: lists.watchlist,
+    ...(storedAbandoned.length > 0 ? { abandoned: storedAbandoned } : {}),
+    ...(storedOttMeta && Object.keys(storedOttMeta).length > 0 ? { ottImportMeta: storedOttMeta } : {}),
     inProgress: (progressRows as Array<{ tmdb_id: number; platform: string; launched_ms: number | string }>).map(
       (r) => ({
         movie_id: Number(r.tmdb_id),
@@ -893,24 +941,51 @@ export async function mergeCentralProfileState(
     }
   }
 
+  const extraPatch: Record<string, unknown> = {};
+  if (payload.abandoned && payload.abandoned.length > 0) {
+    extraPatch.abandoned = payload.abandoned;
+  } else if (payload.syncMode === "authoritative") {
+    extraPatch.abandoned = [];
+  }
+  if (payload.ottImportMeta && Object.keys(payload.ottImportMeta).length > 0) {
+    extraPatch.ott_import_meta = payload.ottImportMeta;
+  }
+  const extraPatchJson = JSON.stringify(extraPatch);
+
   if (payload.displayName) {
     const newInitials = initialsOf(payload.displayName);
     txQueries.push(sql`
       UPDATE public.profiles
       SET display_name = ${payload.displayName},
           avatar_initials = ${newInitials},
-          custom_data = jsonb_set(COALESCE(custom_data, '{}'::jsonb), '{username_customized}', 'true'::jsonb),
+          custom_data = jsonb_set(
+            COALESCE(custom_data, '{}'::jsonb) || ${extraPatchJson}::jsonb || '{"username_customized":true}'::jsonb,
+            '{sync_rev}',
+            to_jsonb(COALESCE((custom_data->>'sync_rev')::bigint, 0) + 1)
+          ),
           last_synced_at = now(),
           updated_at = now()
       WHERE id = ${profileId}
     `);
   } else {
     txQueries.push(sql`
-      UPDATE public.profiles SET last_synced_at = now() WHERE id = ${profileId}
+      UPDATE public.profiles
+      SET custom_data = jsonb_set(
+            COALESCE(custom_data, '{}'::jsonb) || ${extraPatchJson}::jsonb,
+            '{sync_rev}',
+            to_jsonb(COALESCE((custom_data->>'sync_rev')::bigint, 0) + 1)
+          ),
+          last_synced_at = now(),
+          updated_at = now()
+      WHERE id = ${profileId}
     `);
   }
 
   await sql.transaction(txQueries);
 
-  return readCentralProfileState(profileId);
+  const nextState = await readCentralProfileState(profileId);
+  await bumpProfileSyncRev(profileId, { explicitRev: nextState.sync_rev }).catch(() => {
+    // Non-fatal real-time fan-out failure
+  });
+  return nextState;
 }

@@ -99,7 +99,9 @@ jobs:
             tests/test_research_models_and_k8s_predictions.py \
             tests/test_rag_classifier_recsys_upgrades.py \
             tests/test_wave12_api_security.py \
+            tests/test_antihype_ci_gate.py \
             -q
+          python tools/eval_antihype_recsys.py
 
   workflow-security:
     runs-on: ubuntu-latest

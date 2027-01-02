@@ -3001,10 +3001,13 @@ export async function resolveSharedLinkServer(params: {
     !String(params.userText || "").trim() &&
     !String(params.note || "").trim();
 
+  const hasLlmProvider =
+    Boolean(params.aiClient) || (!params.fetchImpl && (hasAnyGeminiKey() || hasNimKey()));
+
   // Start thumbnail download eagerly so it overlaps with LLM extraction & TMDB lookup.
   const canNeedThumbFetch =
     Boolean(candidateThumbUrl) &&
-    Boolean(params.aiClient || hasAnyGeminiKey() || hasNimKey()) &&
+    hasLlmProvider &&
     (bareLink || !hasStrongTextSignal(extractedText));
   const eagerThumbFetchPromise = canNeedThumbFetch
     ? fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
@@ -3022,7 +3025,7 @@ export async function resolveSharedLinkServer(params: {
     textContext.length > 0 && (hasStrongTextSignal(extractedText) || hasNote);
 
   let llmExtraction: LlmShareExtraction | null = null;
-  if (shouldExtractText && (params.aiClient || hasAnyGeminiKey() || hasNimKey())) {
+  if (shouldExtractText && hasLlmProvider) {
     const llmRes = await extractMovieSignalsWithGemini({
       text: extractedText || params.note || "",
       url: params.url,
@@ -3112,6 +3115,7 @@ export async function resolveSharedLinkServer(params: {
   if (
     bareLink &&
     !canonical &&
+    hasLlmProvider &&
     extractedTitles.length > 0 &&
     (llmExtraction || heuristicHints.length > 0)
   ) {
@@ -3172,7 +3176,7 @@ export async function resolveSharedLinkServer(params: {
     !canonical &&
     !captionRejectedAsNonMovie &&
     candidateThumbUrl &&
-    (params.aiClient || hasAnyGeminiKey() || hasNimKey())
+    hasLlmProvider
   ) {
     const crossThumbFetch = await (eagerThumbFetchPromise ??
       fetchWithSafeRedirects(candidateThumbUrl, isAllowedThumbnailUrl, {
@@ -3319,7 +3323,7 @@ export async function resolveSharedLinkServer(params: {
 
   // Signal #3: Thumbnail Vision fallback (og:image / JSON-LD thumbnail / oEmbed thumbnail_url)
   if (candidateThumbUrl) {
-    const apiKeyPresent = Boolean(params.aiClient || hasAnyGeminiKey() || hasNimKey());
+    const apiKeyPresent = hasLlmProvider;
     if (!apiKeyPresent) {
       return {
         ok: true,

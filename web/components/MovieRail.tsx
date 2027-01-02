@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { MovieDerivedEntry } from "@/lib/artworkSegregation";
+import { splitReelAndViewAll } from "@/lib/categoryRails";
 import { useMagneticHover } from "@/lib/useApplePhysics";
 import type { Movie } from "@/lib/types";
 import { MovieCard, type MovieCardVariant } from "./MovieCard";
@@ -15,6 +16,8 @@ interface MovieRailProps {
   initialVisibleCount?: number;
   onViewAll?: () => void;
   movies: Movie[];
+  /** Optional explicit disjoint overflow pool for View All (must not overlap movies) */
+  overflowMovies?: Movie[];
   variant?: MovieCardVariant;
   numbered?: boolean;
   derivedIndex?: Map<number, MovieDerivedEntry>;
@@ -45,6 +48,7 @@ function MovieRailInner({
   initialVisibleCount = 8,
   onViewAll,
   movies,
+  overflowMovies,
   variant = "poster",
   numbered = false,
   derivedIndex,
@@ -73,25 +77,36 @@ function MovieRailInner({
   const leftMag = useMagneticHover<HTMLButtonElement>(2.5);
   const rightMag = useMagneticHover<HTMLButtonElement>(2.5);
 
-  useEffect(() => {
-    setExpandedLimit(batchSize);
-  }, [batchSize, expanded, movies.length]);
+  const { reelItems, viewAllItems } = useMemo(() => {
+    if (overflowMovies) {
+      const reelIds = new Set(movies.map((m) => m.id));
+      return {
+        reelItems: movies,
+        viewAllItems: overflowMovies.filter((m) => !reelIds.has(m.id)),
+      };
+    }
+    return splitReelAndViewAll(movies, initialVisibleCount);
+  }, [movies, overflowMovies, initialVisibleCount]);
 
   useEffect(() => {
-    if (!expanded || expandedLimit >= movies.length) return;
+    setExpandedLimit(batchSize);
+  }, [batchSize, expanded, viewAllItems.length]);
+
+  useEffect(() => {
+    if (!expanded || expandedLimit >= viewAllItems.length) return;
     const sentinel = loadMoreSentinelRef.current;
     if (!sentinel || typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
-          setExpandedLimit((prev) => Math.min(movies.length, prev + batchSize));
+          setExpandedLimit((prev) => Math.min(viewAllItems.length, prev + batchSize));
         }
       },
       { rootMargin: "240px 0px" }
     );
     obs.observe(sentinel);
     return () => obs.disconnect();
-  }, [expanded, expandedLimit, movies.length, batchSize]);
+  }, [expanded, expandedLimit, viewAllItems.length, batchSize]);
 
   if (movies.length === 0 && !emptyMessage) return null;
 
@@ -103,17 +118,15 @@ function MovieRailInner({
     el.scrollBy({ left: dir * Math.max(400, el.clientWidth * 0.8), behavior: "smooth" });
   };
 
-  const visibleMovies = expanded
-    ? movies.slice(0, expandedLimit)
-    : movies.slice(0, initialVisibleCount);
-  const remainingExpanded = expanded ? Math.max(0, movies.length - visibleMovies.length) : 0;
-  const canViewAll = movies.length > initialVisibleCount || Boolean(onViewAll && movies.length > 0);
+  const visibleOverflow = expanded ? viewAllItems.slice(0, expandedLimit) : [];
+  const remainingExpanded = expanded ? Math.max(0, viewAllItems.length - visibleOverflow.length) : 0;
+  const canViewAll = viewAllItems.length > 0 || Boolean(onViewAll && movies.length > 0);
 
   return (
     <section id={id} className="ht-rail-cv mt-9 sm:mt-11 lg:mt-13">
-      <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="ht-section-title flex items-center gap-2.5 font-semibold tracking-[-0.018em] text-white">
+          <h2 className="ht-section-title flex items-center gap-2.5 font-semibold tracking-[-0.018em] text-[#F5F2EB]">
             {accentColor && (
               <span
                 aria-hidden="true"
@@ -124,7 +137,7 @@ function MovieRailInner({
             <span>{title}</span>
           </h2>
           {subtitle && (
-            <p className="ht-rail-subtitle mt-1 text-[13px] leading-snug text-[#A8A8B2] sm:text-sm">
+            <p className="ht-rail-subtitle mt-1 text-[13px] leading-snug text-[#A6A29A] sm:text-sm">
               {subtitle}
             </p>
           )}
@@ -138,15 +151,15 @@ function MovieRailInner({
               type="button"
               data-view-all-rail={railId}
               onClick={() => (onViewAll ? onViewAll() : setExpanded((v) => !v))}
-              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/14 bg-white/[0.05] px-4 text-xs font-semibold text-white/90 transition-colors hover:border-white/30 hover:bg-white/[0.12] hover:text-white sm:pointer-fine:min-h-[38px]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E6B84C]/22 bg-[#131317]/80 px-4 text-xs font-semibold text-[#F5F2EB]/92 transition-colors hover:border-[#E6B84C]/55 hover:bg-[#1D1D23] hover:text-[#F2CA63] sm:pointer-fine:min-h-[38px]"
             >
               <span>
                 {expanded && !onViewAll ? "Show Less" : "View All"}
               </span>
-              {(!expanded || onViewAll) && (
-                <span className="ht-tabular text-[#A8A8B2]">· {movies.length}</span>
+              {(!expanded || onViewAll) && viewAllItems.length > 0 && (
+                <span className="ht-tabular text-[#A6A29A]">· +{viewAllItems.length} more</span>
               )}
-              <span aria-hidden="true" className="text-sm leading-none text-white/70">›</span>
+              <span aria-hidden="true" className="text-sm leading-none text-[#E6B84C]">›</span>
             </button>
           )}
 
@@ -195,12 +208,12 @@ function MovieRailInner({
                 : "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
             }
           >
-            {visibleMovies.map((mv, idx) => (
+            {visibleOverflow.map((mv, idx) => (
               <MovieCard
                 key={mv.id}
                 movie={mv}
                 variant={variant}
-                rankNumber={numbered ? idx + 1 : undefined}
+                rankNumber={numbered ? reelItems.length + idx + 1 : undefined}
                 derived={derivedIndex?.get(mv.id)}
                 inWatchlist={watchlistIds?.has(mv.id)}
                 fluidWidth
@@ -210,10 +223,12 @@ function MovieRailInner({
                 badge={badgesById?.[mv.id] ?? badge}
                 showProgress={showProgress}
                 subtitle={subtitlesById?.[mv.id]}
-                onOpen={(m) => onOpenMovie(m, idx)}
+                onOpen={(m) => onOpenMovie(m, reelItems.length + idx)}
                 onQuickToggleWatchlist={onQuickToggleWatchlist}
                 onDismiss={onDismissMovie}
-                onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
+                onFocusStart={
+                  onFocusStart ? (mid) => onFocusStart(mid, reelItems.length + idx) : undefined
+                }
                 onFocusEnd={onFocusEnd}
               />
             ))}
@@ -223,7 +238,9 @@ function MovieRailInner({
               <button
                 type="button"
                 data-rail-item="true"
-                onClick={() => setExpandedLimit((prev) => Math.min(movies.length, prev + batchSize))}
+                onClick={() =>
+                  setExpandedLimit((prev) => Math.min(viewAllItems.length, prev + batchSize))
+                }
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/18 bg-[#181818] px-6 text-sm font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-[#232323]"
               >
                 <span>Load more</span>
@@ -239,7 +256,7 @@ function MovieRailInner({
           data-rail-id={railId}
           className="ht-rail-scroll flex gap-4 overflow-x-auto pb-5 pt-2.5 sm:gap-5 lg:gap-6"
         >
-          {visibleMovies.map((mv, idx) => (
+          {reelItems.map((mv, idx) => (
             <MovieCard
               key={mv.id}
               movie={mv}
@@ -260,14 +277,14 @@ function MovieRailInner({
               onFocusEnd={onFocusEnd}
             />
           ))}
-          {!expanded && canViewAll && movies.length > initialVisibleCount && (
+          {!expanded && canViewAll && viewAllItems.length > 0 && (
             <button
               type="button"
               data-rail-item="true"
               data-focus-group="rail"
               onClick={() => (onViewAll ? onViewAll() : setExpanded(true))}
-              aria-label={`View all ${movies.length} movies in ${title}`}
-              className="ht-card-focus flex shrink-0 snap-start flex-col items-center justify-center rounded-[14px] border border-white/14 bg-[#181818] px-5 text-center transition-colors hover:border-white/32 hover:bg-[#222226]"
+              aria-label={`View ${viewAllItems.length} more movies in ${title}`}
+              className="ht-card-focus flex shrink-0 snap-start flex-col items-center justify-center rounded-2xl border border-white/14 bg-white/[0.05] px-5 text-center transition-colors hover:border-white/32 hover:bg-white/[0.1]"
               style={{
                 width: isLandscape ? "200px" : "152px",
                 minHeight: isLandscape ? "140px" : "220px",
@@ -277,7 +294,7 @@ function MovieRailInner({
                 →
               </span>
               <span className="text-sm font-semibold text-white">View All</span>
-              <span className="ht-tabular mt-0.5 text-xs text-[#A8A8B2]">{movies.length} titles</span>
+              <span className="ht-tabular mt-0.5 text-xs text-[#A8A8B2]">+{viewAllItems.length} more</span>
             </button>
           )}
         </div>

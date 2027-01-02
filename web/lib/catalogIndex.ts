@@ -21,6 +21,7 @@ import {
   type CatalogQualityStats,
   type MovieQualityAssessment,
 } from "./outlierDetector";
+import { consonantSkeleton, extractBigrams } from "./nlpTokenizer";
 import type { Movie } from "./types";
 
 type IndianOttAssessment = ReturnType<typeof assessIndianOttAvailability>;
@@ -242,6 +243,10 @@ export interface CatalogFastIndex {
   directorScratch: Uint8Array;
   /** Inverted trigram index (3-char substrings of title/director/cast/phonetic) -> movie array indices */
   trigramPostings: Map<string, number[]>;
+  /** Inverted 2-char bigram index for short-word typo tolerance (e.g. "gril" -> "girl", "dor" -> "door") */
+  bigramPostings: Map<string, number[]>;
+  /** Inverted consonant-skeleton index (e.g. "grl", "nxt", "dr") -> movie array indices */
+  consonantPostings: Map<string, number[]>;
   /** Inverted token prefix index (2-char & full tokens) -> movie array indices */
   tokenPostings: Map<string, number[]>;
   /** Inverted exact lowercase director name -> movie array indices for O(k) director-mode similar lookups */
@@ -325,6 +330,8 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
   const qualityStats = computeCatalogQualityStats(catalog);
   const derivedById = new Map<number, MovieDerivedEntry>();
   const trigramPostings = new Map<string, number[]>();
+  const bigramPostings = new Map<string, number[]>();
+  const consonantPostings = new Map<string, number[]>();
   const tokenPostings = new Map<string, number[]>();
   const directorPostings = new Map<string, number[]>();
   const castPostings = new Map<string, number[]>();
@@ -473,7 +480,7 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       addPosting(castPostings, castListLower[c], i);
     }
 
-    // Index title, original title, phonetic skeleton, acronym, director, and lead cast
+    // Index title, original title, phonetic skeleton, acronym, bigrams, consonant skeletons, director, and ALL cast
     indexTrigrams(trigramPostings, titleCompact, i);
     if (origCompact && origCompact !== titleCompact) indexTrigrams(trigramPostings, origCompact, i);
     indexTrigrams(trigramPostings, titlePhonetic, i);
@@ -483,6 +490,12 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       if (w.length >= 2) {
         addPosting(tokenPostings, w.slice(0, 2), i);
         addPosting(tokenPostings, w, i);
+        const sk = consonantSkeleton(w);
+        if (sk.length >= 2) addPosting(consonantPostings, sk, i);
+        if (w.length <= 12) {
+          const bgs = extractBigrams(w);
+          for (let b = 0; b < bgs.length; b++) addPosting(bigramPostings, bgs[b], i);
+        }
       }
     }
     for (let wIdx = 0; wIdx < directorWords.length; wIdx++) {
@@ -490,15 +503,18 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       addPosting(tokenPostings, w, i);
       indexTrigrams(trigramPostings, w, i);
       indexTrigrams(trigramPostings, phoneticFromNormalized(w), i);
+      const sk = consonantSkeleton(w);
+      if (sk.length >= 2) addPosting(consonantPostings, sk, i);
     }
-    const maxIndexedCast = Math.min(castNorms.length, 6);
-    for (let cIdx = 0; cIdx < maxIndexedCast; cIdx++) {
+    for (let cIdx = 0; cIdx < castNorms.length; cIdx++) {
       const words = castNorms[cIdx].words;
       for (let wIdx = 0; wIdx < words.length; wIdx++) {
         const w = words[wIdx];
         addPosting(tokenPostings, w, i);
         indexTrigrams(trigramPostings, w, i);
         indexTrigrams(trigramPostings, phoneticFromNormalized(w), i);
+        const sk = consonantSkeleton(w);
+        if (sk.length >= 2) addPosting(consonantPostings, sk, i);
       }
     }
 
@@ -658,6 +674,8 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
     castRankScratch,
     directorScratch,
     trigramPostings,
+    bigramPostings,
+    consonantPostings,
     tokenPostings,
     directorPostings,
     castPostings,
@@ -702,12 +720,20 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
       ];
       for (let tIdx = 0; tIdx < tokens.length; tIdx++) {
         const tok = tokens[tIdx];
-        bumpList(tokenPostings.get(tok), 3);
+        bumpList(tokenPostings.get(tok), 4);
         if (tok.length <= 3) bumpList(tokenPostings.get(tok.slice(0, 2)), 2);
+        const sk = consonantSkeleton(tok);
+        if (sk.length >= 2) bumpList(consonantPostings.get(sk), 3);
         const phonTok = phoneticFromNormalized(tok).replace(/[\s-]+/g, "");
         if (tok.length >= 3) {
           for (let i = 0; i <= Math.min(tok.length, 24) - 3; i++) {
             bumpList(trigramPostings.get(tok.slice(i, i + 3)), 1);
+          }
+        }
+        if (tok.length >= 2 && tok.length <= 6) {
+          const bgs = extractBigrams(tok);
+          for (let b = 0; b < bgs.length; b++) {
+            bumpList(bigramPostings.get(bgs[b]), 1);
           }
         }
         if (phonTok.length >= 3 && phonTok !== tok) {
@@ -728,13 +754,13 @@ export function getCatalogFastIndex(catalog: Movie[]): CatalogFastIndex {
         }
       }
 
-      // If hits are large, keep top 180 highest-overlap candidates so fuzzy ranking stays <2ms
-      if (hitCounts.size <= 180) {
+      // If hits are large, keep top 240 highest-overlap candidates so fuzzy ranking stays <2ms
+      if (hitCounts.size <= 240) {
         return new Set(hitCounts.keys());
       }
       const sorted = Array.from(hitCounts.entries()).sort((a, b) => b[1] - a[1]);
       const out = new Set<number>();
-      for (let i = 0; i < 180; i++) out.add(sorted[i][0]);
+      for (let i = 0; i < 240; i++) out.add(sorted[i][0]);
       return out;
     },
   };

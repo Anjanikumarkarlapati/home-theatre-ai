@@ -133,7 +133,7 @@ export function GenreShowcaseModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex flex-col bg-[#0D0D10]/96 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex flex-col bg-[#09090B]/96 backdrop-blur-xl"
     >
       <div className="mx-auto flex w-full max-w-[var(--stage-max-width)] items-center justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-8">
         <div className="min-w-0">
@@ -143,13 +143,13 @@ export function GenreShowcaseModal({
               className="h-3 w-3 shrink-0 rounded-full"
               style={{ backgroundColor: accentColor }}
             />
-            <h2 className="truncate text-xl font-bold tracking-[-0.02em] text-white sm:text-2xl">
+            <h2 className="truncate text-[20px] font-semibold tracking-[-0.02em] text-white sm:text-[28px] sm:font-bold">
               {title}
             </h2>
           </div>
-          {subtitle && <p className="mt-0.5 truncate text-xs text-[#B3B3B3] sm:text-sm">{subtitle}</p>}
-          <p className="ht-tabular mt-0.5 text-xs font-medium text-[#9CA3AF]">
-            Showing {visibleMovies.length} of {movies.length} movies matching your filter
+          {subtitle && <p className="mt-0.5 truncate text-[13px] text-white/65 sm:text-sm">{subtitle}</p>}
+          <p className="ht-tabular mt-0.5 text-[13px] font-medium text-white/55">
+            Showing {visibleMovies.length} of {movies.length} more titles beyond the inline reel
           </p>
         </div>
         <button
@@ -173,7 +173,7 @@ export function GenreShowcaseModal({
             <button
               type="button"
               onClick={onClose}
-              className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white hover:bg-[#F40612]"
+              className="mt-4 min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-xs font-semibold text-[#09090B] hover:bg-[#F2CA63]"
             >
               Back to Home
             </button>

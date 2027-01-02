@@ -46,37 +46,62 @@
 }
 
 :root {
+  /* Obsidian & Champagne Gold — IMAX Prestige Palette */
   --bg-cinema: #000000;
-  --bg-canvas: #141414;
-  --bg-sidebar: #0d0d0d;
-  --bg-card: #181818;
-  --bg-elevated: #232323;
-  --bg-hover: #2d2d2d;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --bg-obsidian: #09090b;
+  --bg-canvas: #09090b;
+  --bg-sidebar: #0c0c10;
+  --bg-card: #131317;
+  --bg-elevated: #1d1d23;
+  --bg-hover: #26262f;
+  --border-subtle: rgba(245, 242, 235, 0.08);
+  --border-strong: rgba(230, 184, 76, 0.28);
 
-  --glass-surface: rgba(18, 18, 18, 0.74);
-  --glass-elevated: rgba(35, 35, 35, 0.78);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-specular: rgba(255, 255, 255, 0.18);
+  /* Layered Champagne-tinted Glass materials */
+  --glass-surface: rgba(245, 242, 235, 0.055);
+  --glass-elevated: rgba(245, 242, 235, 0.095);
+  --glass-border: rgba(230, 184, 76, 0.16);
+  --glass-specular: rgba(245, 242, 235, 0.18);
 
-  --text-primary: #ffffff;
-  --text-secondary: #b3b3b3;
-  --text-muted: #8c8c8c;
+  /* Strict 8-point spacing grid & radius tokens (all multiples of 8px) */
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 40px;
+  --space-6: 48px;
+  --space-8: 64px;
+  --radius-card: 16px;
+  --radius-control: 8px;
 
-  --accent-primary: #e50914;
-  --accent-primary-hover: #f40612;
-  --accent-positive: #46d369;
-  --accent-warning: #f5c518;
-  --focus-ring: #f5c518;
+  --text-primary: #f5f2eb;
+  --text-secondary: #c2beb6;
+  --text-muted: #8e8a82;
 
-  /* Apple TV responsive spacing & safe-zone tokens */
+  --accent-primary: #e6b84c;
+  --accent-primary-hover: #f2ca63;
+  --accent-ink: #09090b;
+  --accent-positive: #38c976;
+  --accent-warning: #e6b84c;
+  --focus-ring: #f2ca63;
+
+  /* CineQ IMAX Prestige ambient cinema light tokens (Champagne Gold + Warm Amber Spotlight) */
+  --ambient-crimson: rgba(184, 134, 42, 0.09);
+  --ambient-gold: rgba(230, 184, 76, 0.14);
+  --ambient-soft: rgba(245, 242, 235, 0.04);
+
+  /* Layered Glassmorphism elevation tokens (3 tiers: base bar, floating card, elevated sheet) */
+  --glass-l1-bg: rgba(9, 9, 11, 0.78);
+  --glass-l2-bg: rgba(19, 19, 23, 0.72);
+  --glass-l3-bg: rgba(29, 29, 35, 0.86);
+
+  /* Apple TV responsive spacing & safe-zone tokens (8-point aligned) */
   --stage-max-width: 1960px;
   --touch-min-target: 44px;
   --pointer-min-target: 32px;
   --tv-min-target: 48px;
-  --tv-safe-x: clamp(12px, 3.5vw, 16px);
-  --tv-safe-y: 10px;
+  --tv-safe-x: 16px;
+  --tv-safe-y: 16px;
   --hero-min-height: clamp(224px, 38dvh, 296px);
   --poster-card-w: clamp(128px, 37vw, 152px);
   --still-card-w: clamp(212px, 66vw, 248px);
@@ -90,12 +115,17 @@
   --ease-apple-smooth: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-apple-bouncy: cubic-bezier(0.175, 0.885, 0.32, 1.275);
 
-  /* Optical typography scale across Phone -> Tablet -> Laptop -> Smart TV */
+  /* Strict 4-size optical type scale across the whole app (Display / Heading / Body / Meta) */
   --text-scale-factor: 1;
-  --type-hero: clamp(1.5rem, 3.2vw, 2.75rem);
-  --type-section: clamp(1.0625rem, 1.6vw, 1.45rem);
+  --type-display: clamp(1.75rem, 3.2vw, 2.75rem);
+  --type-heading: 1.25rem;
   --type-body: 0.9375rem;
-  --type-caption: 0.8125rem;
+  --type-meta: 0.75rem;
+  /* Semantic aliases mapped strictly onto the 4 core sizes */
+  --type-hero: var(--type-display);
+  --type-section: var(--type-heading);
+  --type-title: var(--type-body);
+  --type-caption: var(--type-meta);
 }
 
 /* Compact phones (320px - 375px width) */
@@ -520,6 +550,11 @@ body {
 body {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
+  background-image:
+    radial-gradient(ellipse 76% 42% at 50% -8%, var(--ambient-crimson), transparent 64%),
+    radial-gradient(ellipse 58% 34% at 86% 6%, var(--ambient-gold), transparent 62%),
+    radial-gradient(ellipse 48% 30% at 14% 24%, var(--ambient-soft), transparent 60%);
+  background-attachment: fixed;
 }
 
 button,
@@ -535,23 +570,98 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Scoped Liquid Glass materials (Desktop, Tablet & Phone) ───────────────── */
+/* ── Strict 4-Size Type Scale & Visual-Hierarchy Lead Number Utilities ─────── */
+.ht-type-display {
+  font-size: var(--type-display);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+
+.ht-type-heading {
+  font-size: var(--type-heading);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  font-weight: 700;
+}
+
+.ht-type-body {
+  font-size: var(--type-body);
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+.ht-type-meta {
+  font-size: var(--type-meta);
+  line-height: 1.4;
+  font-weight: 500;
+}
+
+/* Visual hierarchy: eye lands immediately on the focal metric/number first */
+.ht-kpi-lead {
+  font-size: var(--type-display);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* Soft cinema ambient light backdrop layer for primary stages */
+.ht-ambient-stage {
+  position: relative;
+  isolation: isolate;
+}
+
+.ht-ambient-stage::before {
+  content: "";
+  position: absolute;
+  inset: -16px -16px -24px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse 68% 58% at 22% 18%, var(--ambient-crimson), transparent 68%),
+    radial-gradient(ellipse 56% 52% at 84% 24%, var(--ambient-gold), transparent 66%);
+}
+
+/* ── Scoped 3-Tier Layered Glass Materials (Desktop, Tablet & Phone) ───────── */
 .ht-glass {
-  background-color: var(--glass-surface);
+  background-color: var(--glass-l1-bg);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
   border-color: var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-specular);
 }
 
-.ht-glass-elevated {
-  background-color: var(--glass-elevated);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  backdrop-filter: blur(24px) saturate(190%);
+.ht-glass-l1 {
+  background-color: var(--glass-l1-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+}
+
+.ht-glass-surface,
+.ht-glass-l2 {
+  background-color: var(--glass-l2-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
   border-color: var(--glass-border);
   box-shadow:
-    inset 0 1px 0 var(--glass-specular),
-    0 18px 44px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 32px rgba(0, 0, 0, 0.36);
+}
+
+.ht-glass-elevated,
+.ht-glass-l3 {
+  background-color: var(--glass-l3-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  backdrop-filter: blur(28px) saturate(195%);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 56px rgba(0, 0, 0, 0.62);
 }
 
 /* Smart TV 10-foot GPU 60fps guardrail + user Reduce Transparency setting */
@@ -566,30 +676,45 @@ select {
 }
 
 .ht-tv-mode .ht-glass,
+.ht-tv-mode .ht-glass-l1,
+.ht-tv-mode .ht-glass-surface,
+.ht-tv-mode .ht-glass-l2,
 .ht-tv-mode .ht-glass-elevated,
+.ht-tv-mode .ht-glass-l3,
 [data-reduce-transparency="true"] .ht-glass,
-[data-reduce-transparency="true"] .ht-glass-elevated {
-  background-color: #0d0d0d !important;
+[data-reduce-transparency="true"] .ht-glass-l1,
+[data-reduce-transparency="true"] .ht-glass-surface,
+[data-reduce-transparency="true"] .ht-glass-l2,
+[data-reduce-transparency="true"] .ht-glass-elevated,
+[data-reduce-transparency="true"] .ht-glass-l3 {
+  background-color: #0d0d14 !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   box-shadow: none;
 }
 
 .ht-tv-mode .ht-glass-elevated,
-[data-reduce-transparency="true"] .ht-glass-elevated {
-  background-color: #181818 !important;
+.ht-tv-mode .ht-glass-l3,
+[data-reduce-transparency="true"] .ht-glass-elevated,
+[data-reduce-transparency="true"] .ht-glass-l3 {
+  background-color: #181822 !important;
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .ht-glass,
-  .ht-glass-elevated {
+  .ht-glass-l1,
+  .ht-glass-surface,
+  .ht-glass-l2,
+  .ht-glass-elevated,
+  .ht-glass-l3 {
     background-color: #0d0d0d !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     box-shadow: none;
   }
 
-  .ht-glass-elevated {
+  .ht-glass-elevated,
+  .ht-glass-l3 {
     background-color: #181818 !important;
   }
 }
@@ -618,17 +743,17 @@ select {
   isolation: isolate;
 }
 
-/* Zero-cost ambient hero glow (replaces expensive 46px full-bleed GPU blur) */
+/* Zero-cost ambient hero glow (Obsidian & Champagne Gold IMAX Prestige) */
 .ht-hero-bleed {
   position: absolute;
   inset: -16px -24px -36px;
   z-index: 0;
   pointer-events: none;
-  opacity: 0.28;
+  opacity: 0.34;
   background: radial-gradient(
     ellipse 70% 62% at 62% 28%,
-    rgba(229, 9, 20, 0.26) 0%,
-    rgba(35, 35, 35, 0.14) 46%,
+    rgba(230, 184, 76, 0.24) 0%,
+    rgba(29, 29, 35, 0.16) 46%,
     transparent 78%
   );
   transition: opacity 420ms var(--ease-apple-smooth);
@@ -734,7 +859,7 @@ select {
   position: absolute;
   inset: -4px;
   border-radius: 9999px;
-  border: 2px solid rgba(229, 9, 20, 0.85);
+  border: 2px solid rgba(230, 184, 76, 0.88);
   pointer-events: none;
   animation: ht-voice-ring 1.35s var(--ease-apple-smooth) infinite;
 }
@@ -1119,14 +1244,14 @@ select {
 ::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(
     180deg,
-    rgba(229, 9, 20, 0.72) 0%,
-    rgba(255, 255, 255, 0.34) 100%
+    rgba(230, 184, 76, 0.72) 0%,
+    rgba(245, 242, 235, 0.34) 100%
   );
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:active {
-  background: rgba(229, 9, 20, 0.9);
+  background: rgba(230, 184, 76, 0.92);
 }
 
 ::-webkit-scrollbar-corner {
@@ -1145,14 +1270,14 @@ select {
   display: none;
 }
 
-/* Subtle cinema spotlight vignette for Apple TV Profile/Login Gate */
+/* Subtle IMAX Prestige Champagne spotlight vignette for Profile/Login Gate */
 .ht-gate-canvas {
-  background-color: #000000;
+  background-color: #09090b;
   background-image: radial-gradient(
     ellipse 75% 55% at 50% 18%,
-    rgba(229, 9, 20, 0.16) 0%,
-    rgba(20, 20, 20, 0.92) 48%,
-    #000000 100%
+    rgba(230, 184, 76, 0.16) 0%,
+    rgba(19, 19, 23, 0.92) 48%,
+    #09090b 100%
   );
 }
 

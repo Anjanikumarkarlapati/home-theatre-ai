@@ -99,6 +99,33 @@ def _compute_ece(probs: list[float], labels: list[float], n_bins: int = 5) -> fl
     return float(max(0.0, ece))
 
 
+def hit_rate_at_k(ranked_ids: list[int], relevant_ids: set[int], k: int = 10) -> float:
+    """Binary HitRate@K: 1.0 if any relevant item appears in ranked_ids[:k], else 0.0."""
+    if not relevant_ids or k <= 0:
+        return 0.0
+    return 1.0 if any(mid in relevant_ids for mid in ranked_ids[:k]) else 0.0
+
+
+def novelty_at_k(top_k_items: list[dict[str, Any]], catalog_items: list[dict[str, Any]]) -> float:
+    """Mean self-information novelty (-log2 p(item)) normalized into [0, 1] over catalog popularity."""
+    if not top_k_items or not catalog_items:
+        return 0.0
+    max_votes = max((float(m.get("vote_count") or m.get("votes") or 1.0) for m in catalog_items), default=1.0)
+    denom = math.log1p(max(1.0, max_votes))
+    if denom <= 0:
+        return 0.0
+    vals = []
+    for item in top_k_items:
+        v = max(0.0, float(item.get("vote_count") or item.get("votes") or 0.0))
+        vals.append(max(0.0, min(1.0, 1.0 - math.log1p(v) / denom)))
+    return float(round(sum(vals) / len(vals), 4))
+
+
+def feature_ece_at_k(probs: list[float], labels: list[float], n_bins: int = 5) -> float:
+    """Public Feature/Expected Calibration Error (F-ECE@K) wrapper."""
+    return round(_compute_ece(probs, labels, n_bins=n_bins), 4)
+
+
 def temporal_cv(
     events: list[dict[str, Any]],
     catalog_items: list[dict[str, Any]],
@@ -129,6 +156,7 @@ def temporal_cv(
             "calibration_ece": 0.0,
             "slice_ece": {},
             "ild": 0.0,
+            "novelty_at_k": 0.0,
             "catalog_coverage": 0.0,
             "pop_lift": 0.0,
         }
@@ -138,6 +166,7 @@ def temporal_cv(
 
     ndcgs: list[float] = []
     hits: list[float] = []
+    novelties: list[float] = []
     y_true: list[float] = []
     y_pred: list[float] = []
     ece_probs: list[float] = []
@@ -207,6 +236,7 @@ def temporal_cv(
         ]
         kls.append(_kl_divergence(_genre_dist(train_pos_items), _genre_dist(top_k)))
         ilds.append(_ild(top_k))
+        novelties.append(novelty_at_k(top_k, catalog_items))
         if top_k:
             pops.append(sum(float(m.get("popularity") or 0.0) for m in top_k) / len(top_k))
 
@@ -237,6 +267,7 @@ def temporal_cv(
         "evaluated_steps": len(kls),
         "ndcg_at_k": round(sum(ndcgs) / len(ndcgs), 4) if ndcgs else 0.0,
         "hit_rate_at_k": round(sum(hits) / len(hits), 4) if hits else 0.0,
+        "novelty_at_k": round(sum(novelties) / len(novelties), 4) if novelties else 0.0,
         "rating_mae": round(mae, 4),
         "rating_spearman": round(sp_corr, 4),
         "calibration_kl": round(sum(kls) / len(kls), 4) if kls else 0.0,

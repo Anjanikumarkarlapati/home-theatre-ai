@@ -77,7 +77,7 @@ export function ShareResolutionDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Confirm shared movie match"
-      className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-3xl rounded-t-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-5 text-[var(--text-primary)] shadow-2xl"
+      className="ht-glass-l3 fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-3xl rounded-t-2xl border p-6 text-[var(--text-primary)]"
     >
       <div className="flex items-center justify-between gap-4">
         <div>

@@ -43,13 +43,18 @@ export type HomeRailSlotKey =
   | "festival_spotlight"
   | "indian_festivals"
   | "taste_home"
+  | "hidden_gems_antihype"
+  | "included_on_your_otts"
   | "comeback"
   | "trending_velocity"
   | "because_you_watched"
+  | "because_you_loved_cluster2"
   | "new_arrivals"
   | "category_rails"
+  | "director_spotlight"
   | "telugu_dubbed"
   | "watchlist"
+  | "watch_it_again"
   | "weeknight_sub2h"
   | "muse"
   | "underrated_gems"
@@ -59,28 +64,53 @@ export type HomeRailSlotKey =
 export interface HomeRailOrderEntry {
   slot: HomeRailSlotKey;
   label: string;
-  inspiration: "netflix" | "prime" | "hybrid";
+  inspiration: "netflix" | "prime" | "appletv" | "jiohotstar" | "hybrid";
 }
 
 export const HOME_RAIL_ORDER_CONFIG: readonly HomeRailOrderEntry[] = [
   { slot: "new_this_week", label: "New This Week · Telugu & Dubbed", inspiration: "hybrid" },
   { slot: "continue_watching", label: "Continue Watching", inspiration: "hybrid" },
-  { slot: "festival_spotlight", label: "Active Seasonal / Festival Spotlight", inspiration: "hybrid" },
-  { slot: "indian_festivals", label: "Indian Festivals", inspiration: "hybrid" },
-  { slot: "taste_home", label: "Top Picks for You (Taste DNA)", inspiration: "netflix" },
+  { slot: "festival_spotlight", label: "Active Seasonal / Festival Spotlight", inspiration: "jiohotstar" },
+  { slot: "indian_festivals", label: "Indian Festivals", inspiration: "jiohotstar" },
+  { slot: "taste_home", label: "Top Picks for You (True-Taste Anti-Hype)", inspiration: "netflix" },
+  { slot: "hidden_gems_antihype", label: "Hidden Gems Below the Hype", inspiration: "netflix" },
+  { slot: "included_on_your_otts", label: "Included on Your OTTs Tonight", inspiration: "prime" },
   { slot: "comeback", label: "COMEBACK", inspiration: "hybrid" },
   { slot: "trending_velocity", label: "Top 10 Trending Now", inspiration: "netflix" },
   { slot: "because_you_watched", label: "Because You Watched", inspiration: "hybrid" },
-  { slot: "new_arrivals", label: "Just Added", inspiration: "prime" },
+  { slot: "because_you_loved_cluster2", label: "From Your Other Taste World", inspiration: "netflix" },
   { slot: "category_rails", label: "Plot-Exception Genre Categories", inspiration: "hybrid" },
+  { slot: "director_spotlight", label: "Director & Auteur Spotlight", inspiration: "appletv" },
   { slot: "telugu_dubbed", label: "Dubbed Movies", inspiration: "prime" },
   { slot: "watchlist", label: "My List", inspiration: "netflix" },
+  { slot: "watch_it_again", label: "Watch It Again", inspiration: "netflix" },
   { slot: "weeknight_sub2h", label: "Weeknight Under 2h", inspiration: "prime" },
   { slot: "muse", label: "Cross-Language Muse", inspiration: "hybrid" },
   { slot: "underrated_gems", label: "Underrated South Indian Gems", inspiration: "prime" },
   { slot: "all_picks", label: "Top Catalog / Language Picks", inspiration: "hybrid" },
   { slot: "classics_2000s", label: "2000s Modern Classics", inspiration: "prime" },
 ] as const;
+
+/**
+ * Strictly partitions a ranked pool into visible inline reel cards and disjoint View All overflow.
+ * Invariant: reelIds ∩ viewAllIds === ∅. If pool <= reelCount, viewAllItems is empty.
+ */
+export function splitReelAndViewAll<T extends { id: number }>(
+  fullRankedPool: readonly T[],
+  reelCount: number
+): { reelItems: T[]; viewAllItems: T[] } {
+  const safeCount = Math.max(0, Math.floor(reelCount));
+  const seen = new Set<number>();
+  const deduped: T[] = [];
+  for (const item of fullRankedPool) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    deduped.push(item);
+  }
+  const reelItems = deduped.slice(0, safeCount);
+  const viewAllItems = deduped.slice(safeCount);
+  return { reelItems, viewAllItems };
+}
 
 export const MOOD_COLOR_MAP = {
   comedy: "#F5C518",

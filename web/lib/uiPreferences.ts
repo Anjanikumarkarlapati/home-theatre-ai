@@ -13,6 +13,7 @@ export interface UiPreferences {
   continueWatchingArt: ContinueWatchingArtStyle;
   textScale: TextScaleMode;
   pinnedOtts: string[];
+  connectedOtts?: string[];
   autoPlayHero: boolean;
   reduceTransparency: boolean;
   reduceMotion: boolean;
@@ -49,6 +50,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   continueWatchingArt: "still",
   textScale: "standard",
   pinnedOtts: [...DEFAULT_PINNED_OTTS],
+  connectedOtts: [],
   autoPlayHero: true,
   reduceTransparency: false,
   reduceMotion: false,
@@ -77,6 +79,9 @@ export function normalizeUiPreferences(raw: unknown): UiPreferences {
     Array.isArray(obj.pinnedOtts) && obj.pinnedOtts.length > 0
       ? obj.pinnedOtts.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 10)
       : [...DEFAULT_PINNED_OTTS];
+  const connectedOtts = Array.isArray(obj.connectedOtts)
+    ? obj.connectedOtts.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 12)
+    : [];
   const rawSeason = typeof obj.seasonalOverride === "string" ? obj.seasonalOverride.trim().toLowerCase() : "auto";
   const seasonalOverride = VALID_SEASONAL_KEYS.has(rawSeason) ? rawSeason : "auto";
 
@@ -86,6 +91,7 @@ export function normalizeUiPreferences(raw: unknown): UiPreferences {
     continueWatchingArt,
     textScale,
     pinnedOtts,
+    connectedOtts,
     autoPlayHero: typeof obj.autoPlayHero === "boolean" ? obj.autoPlayHero : true,
     reduceTransparency: Boolean(obj.reduceTransparency),
     reduceMotion: Boolean(obj.reduceMotion),

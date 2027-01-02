@@ -1,4 +1,5 @@
 import { isSafeHttpsUrl } from "@/lib/ottPlatforms";
+import { INDIAN_OTT_UNAVAILABLE_MSG } from "@/lib/outlierDetector";
 import type { Movie } from "@/lib/types";
 
 export interface SharedMovieRecommendation {
@@ -30,7 +31,32 @@ export interface SharedMovieRecommendation {
   fan_consensus?: string;
 }
 
+export interface SharedMovieMetadataSummary {
+  pageTitle: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImage: string | null;
+  languageLabel: string;
+  runtimeLabel: string | null;
+  ottLabel: string;
+}
+
+export const PENDING_REC_SESSION_KEY = "ht_pending_rec_v1";
+
 const MAX_INT32 = 2_147_483_647;
+
+const LANGUAGE_LABELS: Record<string, string> = {
+  te: "Telugu",
+  hi: "Hindi",
+  en: "English",
+  ta: "Tamil",
+  ml: "Malayalam",
+  kn: "Kannada",
+  ko: "Korean",
+  ja: "Japanese",
+  es: "Spanish",
+  fr: "French",
+};
 
 function sanitizeText(value: unknown, maxLen: number): string {
   if (typeof value !== "string") return "";
@@ -61,6 +87,77 @@ function sanitizeTmdbImageUrl(value: unknown): string | undefined {
   const safe = sanitizeUrl(value);
   if (!safe) return undefined;
   return safe.startsWith("https://image.tmdb.org/t/p/") ? safe : undefined;
+}
+
+function extractTmdbPath(url?: string): string {
+  const safe = sanitizeTmdbImageUrl(url);
+  if (!safe) return "";
+  const m = safe.match(/https:\/\/image\.tmdb\.org\/t\/p\/[^/]+(\/[^\s?#]+)/);
+  return m ? m[1] : "";
+}
+
+function buildTmdbImageFromPath(rawPath: string, size: "w500" | "w780" = "w500"): string | undefined {
+  const clean = sanitizeText(rawPath, 120);
+  if (!clean || !clean.startsWith("/") || clean.includes("..") || /[^A-Za-z0-9._/-]/.test(clean)) {
+    return undefined;
+  }
+  return `https://image.tmdb.org/t/p/${size}${clean}`;
+}
+
+export function formatLanguageLabel(langCode?: string, explicitLanguage?: string): string {
+  const explicit = sanitizeText(explicitLanguage || "", 40);
+  if (explicit) return explicit;
+  const code = sanitizeText(langCode || "", 12).toLowerCase();
+  return LANGUAGE_LABELS[code] || (code ? code.toUpperCase() : "Movie");
+}
+
+export function formatRuntimeLabel(runtime?: number | null): string | null {
+  if (typeof runtime !== "number" || !Number.isFinite(runtime) || runtime <= 0) return null;
+  const mins = Math.round(runtime);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h <= 0) return `${m}m`;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+export function buildSharedMovieMetadataSummary(
+  movie: Pick<
+    Movie | SharedMovieRecommendation,
+    "title" | "year" | "score" | "runtime" | "lang_code" | "language" | "platforms" | "poster_url" | "backdrop_url"
+  >,
+  senderName?: string | null
+): SharedMovieMetadataSummary {
+  const sender = sanitizeText(senderName || "", 60) || "A friend";
+  const title = sanitizeText(movie.title, 140) || "Shared Movie";
+  const year = sanitizeText(String(movie.year || ""), 8);
+  const yearSuffix = year ? ` (${year})` : "";
+  const languageLabel = formatLanguageLabel(movie.lang_code, movie.language);
+  const runtimeLabel = formatRuntimeLabel(movie.runtime ?? null);
+  const platforms = (movie.platforms || []).filter(Boolean).slice(0, 2);
+  const ottLabel =
+    platforms.length > 0
+      ? `Streaming on ${platforms.join(", ")}`
+      : INDIAN_OTT_UNAVAILABLE_MSG;
+
+  const ogImage =
+    sanitizeTmdbImageUrl(movie.backdrop_url) ||
+    sanitizeTmdbImageUrl(movie.poster_url) ||
+    null;
+
+  const metaBits: string[] = [languageLabel];
+  if (movie.score) metaBits.push(`★ ${sanitizeText(movie.score, 12)}`);
+  if (runtimeLabel) metaBits.push(runtimeLabel);
+  metaBits.push(ottLabel);
+
+  return {
+    pageTitle: `${title}${yearSuffix} — Recommended by ${sender}`,
+    ogTitle: `${sender} recommended "${title}"${yearSuffix} on CineQ`,
+    ogDescription: `${metaBits.join(" · ")}. Open on CineQ to add it to My List.`,
+    ogImage,
+    languageLabel,
+    runtimeLabel,
+    ottLabel,
+  };
 }
 
 function toBase64Url(input: string): string {
@@ -132,11 +229,32 @@ export function buildSharedMoviePayload(
 export function buildMovieShareUrl(
   movie: Movie,
   senderName: string | null | undefined,
-  baseAppUrl: string
+  baseAppUrl: string,
+  opts?: { compact?: boolean; shareRoute?: boolean }
 ): string {
+  const cleanBase = baseAppUrl.trim().replace(/[?#].*$/, "").replace(/\/?$/, "/");
+  if (opts?.compact || opts?.shareRoute) {
+    const sp = new URLSearchParams();
+    sp.set("movie", String(Math.trunc(movie.id)));
+    const from = sanitizeText(senderName || "", 40);
+    if (from) sp.set("from", from);
+    const title = sanitizeText(movie.title, 70);
+    if (title) sp.set("t", title);
+    const year = sanitizeText(String(movie.year || ""), 4);
+    if (year) sp.set("y", year);
+    const lang = sanitizeText(movie.lang_code || "", 8).toLowerCase();
+    if (lang) sp.set("l", lang);
+    const score = sanitizeText(movie.score || "", 8);
+    if (score) sp.set("s", score);
+    const posterPath = extractTmdbPath(movie.backdrop_url || movie.poster_url);
+    if (posterPath) sp.set("p", posterPath);
+    const ott = (movie.platforms || []).slice(0, 2).join(",");
+    if (ott) sp.set("ott", ott.slice(0, 36));
+    const routePrefix = opts?.shareRoute ? `${cleanBase}share/movie/` : cleanBase;
+    return `${routePrefix}?${sp.toString()}`;
+  }
   const payload = buildSharedMoviePayload(movie, senderName);
   const encoded = toBase64Url(JSON.stringify(payload));
-  const cleanBase = baseAppUrl.trim().replace(/[?#].*$/, "").replace(/\/?$/, "/");
   return `${cleanBase}?rec=${encoded}`;
 }
 
@@ -145,23 +263,86 @@ export function buildMovieShareMessage(movie: Movie, senderName?: string | null)
   const year = sanitizeText(String(movie.year || ""), 8);
   const yearLabel = year ? ` (${year})` : "";
   const kind = movie.media_type === "tv" ? "series" : "movie";
+  const summary = buildSharedMovieMetadataSummary(movie, sender);
   const metaParts: string[] = [];
   if (movie.score) metaParts.push(`★ ${sanitizeText(movie.score, 20)}`);
-  if (movie.lang_code) metaParts.push(movie.lang_code.toUpperCase());
+  metaParts.push(summary.languageLabel);
+  if (summary.runtimeLabel) metaParts.push(summary.runtimeLabel);
   if (movie.platforms?.length) metaParts.push(movie.platforms.slice(0, 2).join(", "));
   const metaSuffix = metaParts.length > 0 ? ` · ${metaParts.join(" · ")}` : "";
-  return `${sender} shared ${kind} "${sanitizeText(movie.title, 120)}"${yearLabel} for your taste${metaSuffix}. Open it on CineQ to add it to your Watchlist!`;
+  return `${sender} shared ${kind} "${sanitizeText(movie.title, 120)}"${yearLabel} for your taste${metaSuffix}. Open it on CineQ to add it to My List!`;
 }
 
-export function parseMovieShareFromSearch(search: string): SharedMovieRecommendation | null {
-  if (!search || typeof search !== "string") return null;
-  let token = "";
+function extractQueryString(searchOrUrl: string): string {
+  const trimmed = searchOrUrl.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).search;
+    } catch {
+      return "";
+    }
+  }
+  const qIdx = trimmed.indexOf("?");
+  if (qIdx >= 0) return trimmed.slice(qIdx);
+  return `?${trimmed}`;
+}
+
+export function parseMovieShareFromSearch(searchOrUrl: string): SharedMovieRecommendation | null {
+  if (!searchOrUrl || typeof searchOrUrl !== "string") return null;
+  let params: URLSearchParams;
   try {
-    const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-    token = (params.get("rec") || "").trim();
+    const queryStr = extractQueryString(searchOrUrl);
+    if (!queryStr) return null;
+    params = new URLSearchParams(queryStr.startsWith("?") ? queryStr.slice(1) : queryStr);
   } catch {
     return null;
   }
+
+  // 1. Compact ?movie=<id>&t=...&y=...&l=...&from=... format (truncation-proof)
+  const compactMovieRaw = (params.get("movie") || params.get("id") || "").trim();
+  if (compactMovieRaw && !params.get("rec")) {
+    const id = Number(compactMovieRaw);
+    if (!Number.isInteger(id) || id <= 0 || id > MAX_INT32) return null;
+    const title = sanitizeText(params.get("t") || params.get("title") || "", 160) || `Movie #${id}`;
+    const year = sanitizeText(params.get("y") || params.get("year") || "", 8);
+    const langCode = sanitizeText(params.get("l") || params.get("lang") || "te", 12).toLowerCase() || "te";
+    const score = sanitizeText(params.get("s") || params.get("score") || "", 20);
+    const from = sanitizeText(params.get("from") || "", 60) || "A friend";
+    const rawPoster = params.get("p") || "";
+    const backdropUrl = buildTmdbImageFromPath(rawPoster, "w780");
+    const posterUrl = buildTmdbImageFromPath(rawPoster, "w500");
+    const ottRaw = (params.get("ott") || "")
+      .split(",")
+      .map((s) => sanitizeText(s, 40))
+      .filter(Boolean);
+    const runtimeRaw = Number(params.get("rt") || "");
+    const runtime =
+      Number.isFinite(runtimeRaw) && runtimeRaw > 0 && runtimeRaw <= 2000
+        ? Math.round(runtimeRaw)
+        : undefined;
+
+    return {
+      v: 1,
+      id,
+      mt: params.get("mt") === "tv" ? "tv" : "movie",
+      from,
+      title,
+      year,
+      ...(score ? { score } : {}),
+      ...(runtime !== undefined ? { runtime } : {}),
+      lang_code: langCode,
+      language: formatLanguageLabel(langCode),
+      genres: [],
+      moods: [],
+      platforms: ottRaw.slice(0, 4),
+      ...(posterUrl ? { poster_url: posterUrl } : {}),
+      ...(backdropUrl ? { backdrop_url: backdropUrl } : {}),
+    };
+  }
+
+  // 2. Legacy ?rec=<base64url> format (100% backwards-compatible)
+  const token = (params.get("rec") || "").trim();
   if (!token || token.length > 8192) return null;
   try {
     const raw = JSON.parse(fromBase64Url(token)) as Record<string, unknown>;
@@ -210,6 +391,39 @@ export function parseMovieShareFromSearch(search: string): SharedMovieRecommenda
   }
 }
 
+export function savePendingSharedMovie(rec: SharedMovieRecommendation): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PENDING_REC_SESSION_KEY, JSON.stringify(rec));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadPendingSharedMovie(): SharedMovieRecommendation | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_REC_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SharedMovieRecommendation;
+    if (parsed && typeof parsed === "object" && Number.isInteger(parsed.id) && parsed.id > 0) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingSharedMovie(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(PENDING_REC_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function hydrateRecommendedMovie(
   rec: SharedMovieRecommendation,
   catalog: Movie[]
@@ -230,7 +444,7 @@ export function hydrateRecommendedMovie(
     bayesian_quality: Number.isFinite(numericScore) ? Math.min(1, numericScore / 10) : 0.65,
     runtime: rec.runtime ?? null,
     lang_code: rec.lang_code || "te",
-    language: rec.language,
+    language: rec.language || formatLanguageLabel(rec.lang_code),
     media_type: rec.mt,
     genres: rec.genres,
     moods: rec.moods,

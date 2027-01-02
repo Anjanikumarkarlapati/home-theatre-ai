@@ -255,7 +255,7 @@ export function assessMovieQualityAndOutliers(
     outlierPenalty += 0.09;
   }
 
-  // 2. Robust MAD modified Z-score spike check (0.6745 * (x - median) / MAD)
+  // 2. Two-sided robust MAD modified Z-score spike/drop check (0.6745 * (x - median) / MAD)
   let isRatingSpikeOutlier = false;
   if (stats && hasExplicitVotes) {
     const med = stats.medianBayesianByLang[lg] ?? stats.globalMedianBayesian;
@@ -265,13 +265,47 @@ export function assessMovieQualityAndOutliers(
       isRatingSpikeOutlier = true;
       flags.push("mad_score_spike");
       outlierPenalty += 0.1;
+    } else if (modZ < -3.5 && votes < 25) {
+      isRatingSpikeOutlier = true;
+      flags.push("mad_score_collapse");
+      outlierPenalty += 0.08;
     }
+  }
+
+  // 2b. Runtime outlier (< 55m short/featurette or > 260m marathon mis-entry)
+  if (typeof movie.runtime === "number" && Number.isFinite(movie.runtime) && movie.runtime > 0) {
+    if (movie.runtime < 55) {
+      flags.push("short_runtime_outlier");
+      outlierPenalty += 0.12;
+    } else if (movie.runtime > 260) {
+      flags.push("extreme_runtime_outlier");
+      outlierPenalty += 0.08;
+    }
+  }
+
+  // 2c. Bleak/horror/gore synopsis contradicting feel-good/comedy label
+  const synopsisLower = `${movie.overview || ""} ${movie.why || ""}`.toLowerCase();
+  const hasLightTag =
+    (movie.moods || []).some((m) => /feel[-_ ]?good|wholesome|cozy|light/i.test(m)) ||
+    ((movie.genres || []).some((g) => /^comedy$/i.test(g)) &&
+      !(movie.genres || []).some((g) => /^(horror|crime|thriller)$/i.test(g)));
+  if (
+    hasLightTag &&
+    /\b(serial killer|brutal murder|dismember\w*|torture|gore|massacre|rape|suicide pact|cannibal\w*)\b/i.test(
+      synopsisLower
+    )
+  ) {
+    flags.push("plot_mood_contradiction");
+    outlierPenalty += 0.12;
   }
 
   // 3. Metadata completeness outlier (only penalize when explicit catalog metadata is empty)
   const hasPoster = Boolean(movie.poster_url || movie.backdrop_url);
   const hasSynopsis = Boolean((movie.overview || movie.why || "").trim().length >= 16);
-  const isMetadataOutlier = hasExplicitVotes && ((!hasPoster && !hasSynopsis) || (!hasPoster && votes < 15));
+  const isMetadataOutlier =
+    (hasExplicitVotes && ((!hasPoster && !hasSynopsis) || (!hasPoster && votes < 15))) ||
+    flags.includes("short_runtime_outlier") ||
+    flags.includes("plot_mood_contradiction");
   if (hasExplicitVotes && !hasPoster) {
     flags.push("missing_artwork");
     outlierPenalty += 0.08;

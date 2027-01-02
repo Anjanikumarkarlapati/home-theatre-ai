@@ -124,7 +124,7 @@ export function RecommendedMoviePrompt({
           id="ht-rec-close-btn"
           aria-label="Close recommendation"
           onClick={onDismiss}
-          className="absolute right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-black/75 text-xl text-white ring-1 ring-white/20 transition-colors hover:bg-[#E50914]"
+          className="absolute right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-black/75 text-xl text-white ring-1 ring-white/20 transition-colors hover:bg-[#E6B84C] hover:text-[#09090B]"
         >
           ×
         </button>
@@ -147,9 +147,9 @@ export function RecommendedMoviePrompt({
           <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/55 to-black/40" />
           <div className="absolute left-5 right-16 top-4 flex items-center gap-2">
             <span className="ht-brand-wordmark rounded-lg bg-black/65 px-2.5 py-1 text-[17px] text-white ring-1 ring-white/15">
-              Cine<span className="text-[#E50914]">Q</span>
+              Cine<span className="text-[#E6B84C]">Q</span>
             </span>
-            <span className="rounded-full bg-[#E50914]/90 px-3 py-1 text-xs font-semibold text-white">
+            <span className="rounded-full bg-[#E6B84C]/90 px-3 py-1 text-xs font-semibold text-white">
               Shared {kindLabel}
             </span>
           </div>
@@ -244,7 +244,7 @@ export function RecommendedMoviePrompt({
               {movie.moods.map((md) => (
                 <span
                   key={`m-${md}`}
-                  className="rounded-full border border-[#E50914]/35 bg-[#E50914]/12 px-2.5 py-1 text-xs font-medium text-[#FFD0D3]"
+                  className="rounded-full border border-[#E6B84C]/35 bg-[#E6B84C]/12 px-2.5 py-1 text-xs font-medium text-[#FFD0D3]"
                 >
                   {md}
                 </span>
@@ -330,7 +330,7 @@ export function RecommendedMoviePrompt({
                       setAddedPulse(true);
                       onAddToWatchlist(movie, isExternal);
                     }}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white transition-transform duration-150 hover:scale-[1.02] hover:bg-[#F40612] active:scale-[0.97]"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E6B84C] px-5 text-sm font-semibold text-[#09090B] transition-transform duration-150 hover:scale-[1.02] hover:bg-[#F2CA63] active:scale-[0.97]"
                   >
                     + Yes, add to Watchlist
                   </button>

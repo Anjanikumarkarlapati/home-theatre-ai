@@ -46,7 +46,7 @@ const LANGS: Array<{ key: "all" | "te" | "hi" | "en"; label: string }> = [
 ];
 
 function NavIcon({ kind, active }: { kind: "home" | "search" | "similar" | "list" | "profile"; active: boolean }) {
-  const cls = `h-5 w-5 shrink-0 ${active ? "text-[#E50914]" : "text-[#B3B3B3]"}`;
+  const cls = `h-5 w-5 shrink-0 ${active ? "text-[#E6B84C]" : "text-[#B3B3B3]"}`;
   switch (kind) {
     case "home":
       return (
@@ -199,7 +199,7 @@ export function SidebarNav({
             />
             {isExpanded && (
               <span className="ht-brand-wordmark truncate text-[22px] text-white">
-                Cine<span className="text-[#E50914]">Q</span>
+                Cine<span className="text-[#E6B84C]">Q</span>
               </span>
             )}
           </button>
@@ -247,7 +247,7 @@ export function SidebarNav({
               onClick={onVoiceSearch}
               className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
                 isListeningVoice
-                  ? "bg-[#E50914] text-white"
+                  ? "bg-[#E6B84C] text-[#09090B]"
                   : "bg-white/[0.05] text-[#B3B3B3] hover:bg-white/[0.12] hover:text-white"
               }`}
             >
@@ -276,7 +276,7 @@ export function SidebarNav({
                 title="Switch Profile"
                 aria-label="Switch Profile"
                 onClick={onLockSwitch}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E50914] text-sm font-bold text-white transition-transform hover:scale-105"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E6B84C] text-sm font-bold text-[#09090B] transition-transform hover:scale-105"
               >
                 {activeProfile.name.charAt(0).toUpperCase()}
               </button>
@@ -333,7 +333,7 @@ export function SidebarNav({
                   onClick={onVoiceSearch}
                   className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
                     isListeningVoice
-                      ? "bg-[#E50914] text-white"
+                      ? "bg-[#E6B84C] text-[#09090B]"
                       : "bg-white/[0.07] text-white hover:bg-white/[0.13]"
                   }`}
                 >
@@ -367,7 +367,7 @@ export function SidebarNav({
                         onClick={() => onLangChange(l.key)}
                         className={`min-h-[40px] rounded-xl px-2 text-xs font-semibold transition-colors ${
                           active
-                            ? "bg-[#E50914] text-white"
+                            ? "bg-[#E6B84C] text-[#09090B]"
                             : "bg-white/[0.05] text-[#B3B3B3] hover:bg-white/[0.12] hover:text-white"
                         }`}
                       >
@@ -399,7 +399,7 @@ export function SidebarNav({
                       >
                         <span className="truncate">{item.label}</span>
                         {active ? (
-                          <span className="text-xs font-semibold text-[#E50914]">Active</span>
+                          <span className="text-xs font-semibold text-[#E6B84C]">Active</span>
                         ) : (
                           isTv && idx < 9 && <span className="text-xs text-[#8C8C8C]">{idx + 1}</span>
                         )}
@@ -424,7 +424,7 @@ export function SidebarNav({
                         onClick={() => onPlatformChange(plat)}
                         className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
                           active
-                            ? "bg-[#E50914] text-white"
+                            ? "bg-[#E6B84C] text-[#09090B]"
                             : "bg-white/[0.06] text-[#B3B3B3] hover:bg-white/[0.12] hover:text-white"
                         }`}
                       >
@@ -492,7 +492,7 @@ export function SidebarNav({
               </div>
               <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-white/[0.06] px-2.5 py-2">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E50914] text-xs font-bold text-white">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E6B84C] text-xs font-bold text-[#09090B]">
                     {activeProfile.name.charAt(0).toUpperCase()}
                   </span>
                   <span className="truncate text-xs font-semibold text-white">{activeProfile.name}</span>

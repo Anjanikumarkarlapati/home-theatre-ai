@@ -43,7 +43,7 @@ export function TasteHomeShelf({
     >
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums text-[#FF4D57]">
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums text-[#E6B84C]">
             <span id="ht-taste-home-count">Daily edit · {picks.length} picks</span>
             {hasSignals && model.anchorMovie && (
               <>
@@ -81,7 +81,7 @@ export function TasteHomeShelf({
             type="button"
             id="ht-taste-home-reset-filters"
             onClick={onResetFilters}
-            className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white hover:bg-[#F40612]"
+            className="mt-4 min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-xs font-semibold text-[#09090B] hover:bg-[#F2CA63]"
           >
             Reset filters
           </button>

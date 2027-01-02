@@ -8,17 +8,15 @@ import { isApiBaseConfigured } from "@/lib/authClient";
 import { isNeonAuthConfigured } from "@/lib/neonAuth";
 import {
   addCustomItem,
-  exportProfileJson,
-  importProfileJson,
   isGoogleProfile,
   isGuestProfile,
-  parseRatingsCsv,
   updateProfileDisplayName,
-  updateProfileRating,
 } from "@/lib/profileStore";
 import { isTvBackKeyEvent, moveSpatialFocus, trapFocusInContainer } from "@/lib/spatialNav";
 import { normalizeTvKey } from "@/lib/tvBridge";
+import { FastTransferWorkspace } from "@/components/FastTransferWorkspace";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
+import { OTTImportHubModal } from "@/components/OTTImportHubModal";
 import type { TvOverrideMode } from "@/lib/deviceProfile";
 import type { SyncState } from "@/lib/syncStateMachine";
 import type { Movie, Profile } from "@/lib/types";
@@ -31,7 +29,6 @@ import {
   type UiPreferences,
 } from "@/lib/uiPreferences";
 
-const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const ALL_PINNABLE_OTTS = [
   "Netflix",
   "Prime Video",
@@ -41,10 +38,13 @@ const ALL_PINNABLE_OTTS = [
   "SonyLIV",
   "Sun NXT",
   "ETV Win",
+  "Apple TV+",
+  "MUBI",
 ];
 
 interface PlusProfileModalProps {
   open: boolean;
+  initialTab?: "display" | "library" | "security";
   profile: Profile;
   allMovies: Movie[];
   syncState?: SyncState;
@@ -65,6 +65,7 @@ interface PlusProfileModalProps {
 
 export function PlusProfileModal({
   open,
+  initialTab = "display",
   profile,
   allMovies,
   syncState,
@@ -85,7 +86,10 @@ export function PlusProfileModal({
   const isGuest = isGuestProfile(profile);
   const isGoogle = isGoogleProfile(profile);
 
-  const [tab, setTab] = useState<"display" | "library" | "security">("display");
+  const [tab, setTab] = useState<"display" | "library" | "security">(
+    isGuest && initialTab === "security" ? "display" : initialTab
+  );
+  const [ottImportOpen, setOttImportOpen] = useState(false);
   const [confirmGuestReset, setConfirmGuestReset] = useState(false);
   const [editUsername, setEditUsername] = useState(profile.name);
 
@@ -118,7 +122,7 @@ export function PlusProfileModal({
       setStatus(null);
       return;
     }
-    if (isGuest) setTab("display");
+    setTab(isGuest && initialTab === "security" ? "display" : initialTab);
     restoreFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const cleanup = trapFocusInContainer(panelRef.current);
@@ -158,7 +162,7 @@ export function PlusProfileModal({
       window.removeEventListener("keydown", onKeyDown);
       restoreFocusRef.current?.focus();
     };
-  }, [open, isGuest, isTv]);
+  }, [open, isGuest, isTv, initialTab]);
 
   if (!open) return null;
 
@@ -174,6 +178,13 @@ export function PlusProfileModal({
     updatePref("pinnedOtts", next.length > 0 ? next : [...DEFAULT_PINNED_OTTS]);
   };
 
+  const toggleConnectedOtt = (ott: string) => {
+    const current = uiPrefs.connectedOtts ?? [];
+    const exists = current.includes(ott);
+    const next = exists ? current.filter((o) => o !== ott) : [...current, ott];
+    updatePref("connectedOtts", next);
+  };
+
   const handleAddCustom = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customTitle.trim()) return;
@@ -187,62 +198,6 @@ export function PlusProfileModal({
     onUpdateProfile(next);
     setCustomTitle("");
     setStatus({ kind: "ok", text: "Saved custom title to your library." });
-  };
-
-  const handleExport = () => {
-    const json = exportProfileJson(profile);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `home-theatre-${profile.id}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatus({ kind: "ok", text: "Exported profile JSON backup (password hash omitted)." });
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      if (file.size > MAX_IMPORT_BYTES) {
-        setStatus({ kind: "error", text: "Import file is too large (5 MB max)." });
-        return;
-      }
-      const text = await file.text();
-      if (file.name.toLowerCase().endsWith(".csv")) {
-        const rows = parseRatingsCsv(text);
-        const byTitle = new Map(allMovies.map((m) => [m.title.toLowerCase(), m]));
-        let updated = profile;
-        let matched = 0;
-        const nowMs = Date.now();
-        for (const r of rows) {
-          const hit = byTitle.get(r.title.toLowerCase());
-          if (hit && r.stars >= 1) {
-            updated = updateProfileRating(updated, hit.id, r.stars, nowMs);
-            matched++;
-          }
-        }
-        onUpdateProfile(updated);
-        setStatus({ kind: "ok", text: `Imported ${matched} matched ratings from CSV.` });
-        return;
-      }
-
-      const imported = importProfileJson(text);
-      if (!imported) {
-        setStatus({ kind: "error", text: "Could not parse JSON backup." });
-        return;
-      }
-      onUpdateProfile({
-        ...profile,
-        data: { ...profile.data, ...imported },
-      });
-      setStatus({ kind: "ok", text: "Imported profile backup JSON." });
-    } catch {
-      setStatus({ kind: "error", text: "Could not read import file." });
-    } finally {
-      e.target.value = "";
-    }
   };
 
   const pwCheck = validateNewPasswordPair(newPass, confirmPass, { optional: false });
@@ -498,11 +453,39 @@ export function PlusProfileModal({
                 onClick={() => togglePinnedOtt(ott)}
                 className={`min-h-[44px] rounded-lg px-3 text-xs font-medium transition-colors ${
                   active
-                    ? "bg-[#E50914] text-white"
+                    ? "bg-[#E6B84C] text-[#09090B]"
                     : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
                 }`}
               >
                 {ott}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Connected OTT Subscriptions (prioritizes your active services without sharing credentials) */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3.5">
+        <div className="text-xs font-semibold text-white">My Connected OTT Subscriptions</div>
+        <p className="mt-0.5 text-xs text-[#8C8C8C]">
+          Select apps you subscribe to so Choose Movie and recommendations prioritize instant watches. No account passwords needed.
+        </p>
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {ALL_PINNABLE_OTTS.map((ott) => {
+            const active = (uiPrefs.connectedOtts ?? []).includes(ott);
+            return (
+              <button
+                key={ott}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggleConnectedOtt(ott)}
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-medium transition-colors ${
+                  active
+                    ? "bg-[#46D369] text-black font-semibold"
+                    : "bg-white/[0.06] text-[#B3B3B3] hover:text-white"
+                }`}
+              >
+                {active ? `✓ ${ott}` : ott}
               </button>
             );
           })}
@@ -557,7 +540,9 @@ export function PlusProfileModal({
     >
       <div
         ref={panelRef}
-        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-white/15 bg-[#181818] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-white shadow-2xl sm:rounded-2xl sm:pb-5"
+        className={`max-h-[90dvh] w-full overflow-y-auto rounded-t-2xl border border-white/15 bg-[#181818] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-white shadow-2xl transition-[max-width] sm:rounded-2xl sm:pb-5 ${
+          tab === "library" ? "max-w-2xl" : "max-w-lg"
+        }`}
       >
         <div className="mb-2 flex justify-center sm:hidden">
           <span className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
@@ -593,8 +578,8 @@ export function PlusProfileModal({
             />
           ) : (
             <div
-              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold text-white ${
-                isGuest ? "bg-[#2C2C2E]" : "bg-[#E50914]"
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold ${
+                isGuest ? "bg-[#2C2C2E] text-white" : "bg-[#E6B84C] text-[#09090B]"
               }`}
             >
               {profile.name.charAt(0).toUpperCase()}
@@ -674,7 +659,41 @@ export function PlusProfileModal({
               )}
             </div>
 
-            {renderDisplayAndNavSettings()}
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { key: "display", label: "Display & Nav" },
+                  { key: "library", label: "Export & Import" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => {
+                    setTab(t.key);
+                    setStatus(null);
+                  }}
+                  className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
+                    tab === t.key
+                      ? "bg-[#E6B84C] text-[#09090B]"
+                      : "border border-white/12 bg-[#141414] text-[#B3B3B3] hover:text-white"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {tab === "library" ? (
+              <FastTransferWorkspace
+                profile={profile}
+                allMovies={allMovies}
+                onUpdateProfile={onUpdateProfile}
+                onOpenAdvancedHub={() => setOttImportOpen(true)}
+              />
+            ) : (
+              renderDisplayAndNavSettings()
+            )}
 
             <div className="space-y-2.5 border-t border-white/10 pt-4">
               {onResetGuestData && (
@@ -698,7 +717,7 @@ export function PlusProfileModal({
                           setConfirmGuestReset(false);
                           setStatus({ kind: "ok", text: "Guest ratings and lists cleared." });
                         }}
-                        className="min-h-[44px] rounded-lg bg-[#E50914] px-3.5 text-xs font-semibold text-white"
+                        className="min-h-[44px] rounded-lg bg-[#E6B84C] px-3.5 text-xs font-semibold text-[#09090B]"
                       >
                         Confirm
                       </button>
@@ -744,7 +763,7 @@ export function PlusProfileModal({
                   }}
                   className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
                     tab === t.key
-                      ? "bg-[#E50914] text-white"
+                      ? "bg-[#E6B84C] text-[#09090B]"
                       : "border border-white/12 bg-[#141414] text-[#B3B3B3] hover:text-white"
                   }`}
                 >
@@ -790,72 +809,64 @@ export function PlusProfileModal({
                   </div>
                 )}
 
-                <form onSubmit={handleAddCustom} className="space-y-3 rounded-xl border border-white/10 bg-[#141414] p-3.5">
-                  <div className="text-xs font-semibold text-white">Add Custom Movie</div>
-                  <input
-                    type="text"
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder="Movie title"
-                    className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#181818] px-3 text-sm text-white"
-                  />
-                  <div className="grid grid-cols-3 gap-2">
+                <FastTransferWorkspace
+                  profile={profile}
+                  allMovies={allMovies}
+                  onUpdateProfile={onUpdateProfile}
+                  onOpenAdvancedHub={() => setOttImportOpen(true)}
+                />
+
+                <details className="rounded-xl border border-white/[0.08] bg-[#131317] p-3.5">
+                  <summary className="cursor-pointer select-none text-xs font-semibold text-white">
+                    Add Custom Movie Manually
+                  </summary>
+                  <form onSubmit={handleAddCustom} className="mt-3 space-y-3">
                     <input
                       type="text"
-                      value={customYear}
-                      onChange={(e) => setCustomYear(e.target.value)}
-                      placeholder="Year"
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder="Movie title"
                       className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#181818] px-3 text-sm text-white"
                     />
-                    <select
-                      value={customLang}
-                      onChange={(e) => setCustomLang(e.target.value)}
-                      className="min-h-[44px] rounded-xl border border-white/15 bg-[#181818] px-2 text-sm text-white"
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={customYear}
+                        onChange={(e) => setCustomYear(e.target.value)}
+                        placeholder="Year"
+                        className="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#181818] px-3 text-sm text-white"
+                      />
+                      <select
+                        value={customLang}
+                        onChange={(e) => setCustomLang(e.target.value)}
+                        className="min-h-[44px] rounded-xl border border-white/15 bg-[#181818] px-2 text-sm text-white"
+                      >
+                        <option value="te">Telugu</option>
+                        <option value="hi">Hindi</option>
+                        <option value="en">English</option>
+                        <option value="ml">Malayalam</option>
+                        <option value="ta">Tamil</option>
+                      </select>
+                      <select
+                        value={customStars}
+                        onChange={(e) => setCustomStars(Number(e.target.value))}
+                        className="min-h-[44px] rounded-xl border border-white/15 bg-[#181818] px-2 text-sm text-white"
+                      >
+                        {[5, 4, 3, 2, 1].map((s) => (
+                          <option key={s} value={s}>
+                            {s} ★
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="submit"
+                      className="min-h-[44px] w-full rounded-xl bg-[#E6B84C] text-sm font-semibold text-[#09090B]"
                     >
-                      <option value="te">Telugu</option>
-                      <option value="hi">Hindi</option>
-                      <option value="en">English</option>
-                      <option value="ml">Malayalam</option>
-                      <option value="ta">Tamil</option>
-                    </select>
-                    <select
-                      value={customStars}
-                      onChange={(e) => setCustomStars(Number(e.target.value))}
-                      className="min-h-[44px] rounded-xl border border-white/15 bg-[#181818] px-2 text-sm text-white"
-                    >
-                      {[5, 4, 3, 2, 1].map((s) => (
-                        <option key={s} value={s}>
-                          {s} ★
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    className="min-h-[44px] w-full rounded-xl bg-[#E50914] text-sm font-semibold text-white"
-                  >
-                    Save to Library
-                  </button>
-                </form>
-
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={handleExport}
-                    className="min-h-[46px] w-full rounded-xl bg-white/[0.1] text-sm font-semibold text-white hover:bg-white/[0.16]"
-                  >
-                    Export JSON Backup
-                  </button>
-                  <label className="flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-white/25 bg-[#141414] text-sm font-medium text-white hover:border-white/40">
-                    Import JSON / IMDb / Letterboxd CSV
-                    <input
-                      type="file"
-                      accept=".json,.csv"
-                      onChange={handleImportFile}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                      Save to Library
+                    </button>
+                  </form>
+                </details>
               </div>
             )}
 
@@ -888,7 +899,7 @@ export function PlusProfileModal({
                         <button
                           type="button"
                           onClick={onSignInGoogle}
-                          className="mt-3 min-h-[44px] rounded-lg bg-[#E50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+                          className="mt-3 min-h-[44px] rounded-lg bg-[#E6B84C] px-4 text-xs font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63]"
                         >
                           Reconnect Google
                         </button>
@@ -1048,7 +1059,7 @@ export function PlusProfileModal({
                     <button
                       type="submit"
                       disabled={!pwCheck.valid || (Boolean(profile.passwordHash) && !currentPass)}
-                      className="min-h-[48px] w-full rounded-xl bg-[#E50914] text-sm font-semibold text-white disabled:opacity-50"
+                      className="min-h-[48px] w-full rounded-xl bg-[#E6B84C] text-sm font-semibold text-[#09090B] disabled:opacity-50"
                     >
                       Update Password
                     </button>
@@ -1080,6 +1091,21 @@ export function PlusProfileModal({
           </p>
         )}
       </div>
+
+      <OTTImportHubModal
+        open={ottImportOpen}
+        profile={profile}
+        allMovies={allMovies}
+        onClose={() => setOttImportOpen(false)}
+        onApplyProfile={(next, receipt) => {
+          onUpdateProfile(next);
+          setStatus({
+            kind: "ok",
+            text: `Imported ${receipt.matchedCount} matched titles (${receipt.addedLikes} liked, ${receipt.addedDislikes} disliked, ${receipt.addedWatchlist} watch-later, ${receipt.addedAbandoned} dropped). Recommendations refreshed!`,
+          });
+          setOttImportOpen(false);
+        }}
+      />
     </div>
   );
 }

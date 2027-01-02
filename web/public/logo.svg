@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="CineQ">
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0B0B0E"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
-  <circle cx="31" cy="31" r="15.5" stroke="#FFFFFF" stroke-width="5.2"/>
-  <path d="M39.5 39.5L49 49" stroke="#E50914" stroke-width="5.6" stroke-linecap="round"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#09090B"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#E6B84C" stroke-opacity="0.34" stroke-width="1.5"/>
+  <circle cx="31" cy="31" r="15.5" stroke="#F5F2EB" stroke-width="5.2"/>
+  <path d="M39.5 39.5L49 49" stroke="#E6B84C" stroke-width="5.6" stroke-linecap="round"/>
 </svg>

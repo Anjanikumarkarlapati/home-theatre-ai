@@ -18,7 +18,7 @@ export default function GlobalError({
       <button
         type="button"
         onClick={() => reset()}
-        className="mt-6 min-h-[48px] rounded-xl bg-[#E50914] px-6 text-sm font-semibold text-[#FFFFFF] transition-colors hover:bg-[#F40612]"
+        className="mt-6 min-h-[48px] rounded-xl bg-[#E6B84C] px-6 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63]"
       >
         Try again
       </button>

@@ -118,6 +118,8 @@ export interface WeekendReleasesMeta {
 
 export interface CatalogMeta {
   build_day: string;
+  daily_refresh_at?: string;
+  daily_refresh_ist?: string;
   total_movies: number;
   counts_by_lang: Record<string, number>;
   menu: MenuItem[];
@@ -222,6 +224,18 @@ export interface PendingShareItem {
   note?: string;
 }
 
+export interface OttImportProviderSummary {
+  lastImportedAt: number;
+  matched: number;
+  watched?: number;
+  likes?: number;
+  dislikes?: number;
+  watchlist?: number;
+  abandoned?: number;
+  sourceMode?: string;
+  handle?: string;
+}
+
 export interface ProfileData {
   ratings: Record<string, number>;
   ratingTs: Record<string, number>;
@@ -230,6 +244,9 @@ export interface ProfileData {
   ignored: number[];
   watched: number[];
   watchlist: number[];
+  abandoned?: number[];
+  ottImportMeta?: Record<string, OttImportProviderSummary>;
+  syncRev?: number;
   inProgress?: InProgressEntry[];
   customItems: CustomMovieItem[];
   pendingShares?: PendingShareItem[];
@@ -296,6 +313,17 @@ export interface ConciergeResponse {
   summary?: string;
 }
 
+export interface TasteInterestCluster {
+  id: string;
+  label: string;
+  genres: string[];
+  moods: string[];
+  langCode: string | null;
+  weight: number;
+  anchorMovie: Movie | null;
+  movieIds: number[];
+}
+
 export interface TasteModel {
   anchorMovie: Movie | null;
   genreWeights: Record<string, number>;
@@ -307,6 +335,7 @@ export interface TasteModel {
   keywordWeights?: Record<string, number>;
   positiveIds: Set<number>;
   negativeIds: Set<number>;
+  abandonedIds?: Set<number>;
   excludedIds: Set<number>;
   ratedCount: number;
   signalCount: number;
@@ -315,6 +344,12 @@ export interface TasteModel {
   dominantLang: string | null;
   dominantPlatform: string | null;
   dnaTags: string[];
+  interestClusters?: TasteInterestCluster[];
+  genreDistribution?: Record<string, number>;
+  langDistribution?: Record<string, number>;
+  eraDistribution?: Record<string, number>;
+  recentSequenceIds?: number[];
+  topDirectors?: Array<{ name: string; weight: number }>;
 }
 
 export interface VoiceConfig {

@@ -436,10 +436,39 @@ export function resolveExternalFallbackAction(opts: {
   };
 }
 
+const OPEN_REDIRECT_PARAM_KEYS = new Set([
+  "redirect",
+  "redirect_uri",
+  "redirect_url",
+  "next",
+  "returnurl",
+  "return_url",
+  "dest",
+  "destination",
+  "target",
+  "continue",
+]);
+
+function isIpLiteralHost(hostname: string): boolean {
+  const clean = hostname.replace(/^\[|\]$/g, "");
+  return (
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(clean) ||
+    clean.includes(":") ||
+    clean === "localhost"
+  );
+}
+
+function getAccessPriorityScore(access?: string): number {
+  const val = String(access || "").toLowerCase();
+  if (!val || /flatrate|included|subscription|stream|free/.test(val)) return 2;
+  if (/rent|buy|purchase/.test(val)) return 0;
+  return 1;
+}
+
 /**
  * Verifies that a redirect URL belongs to the official domain of the target OTT platform.
  * Even when `key === "other"`, enforces the union of official OTT host allowlists so
- * arbitrary/aggregator/phishing HTTPS links can never bypass redirect validation.
+ * arbitrary/aggregator/phishing HTTPS links or open-redirect query payloads can never bypass validation.
  */
 export function isUrlForOttPlatform(url: string | undefined | null, key: OttPlatformKey): boolean {
   if (!isSafeHttpsUrl(url)) return false;
@@ -447,31 +476,43 @@ export function isUrlForOttPlatform(url: string | undefined | null, key: OttPlat
     key === "other" ? ALL_ALLOWLISTED_OTT_HOSTS : OTT_PLATFORMS[key]?.allowedHosts;
   if (!allowedHosts || allowedHosts.length === 0) return false;
   try {
-    const host = new URL(url.trim()).hostname.toLowerCase();
-    return allowedHosts.some(
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (isIpLiteralHost(host)) return false;
+    const hostAllowed = allowedHosts.some(
       (allowed) => host === allowed || host.endsWith(`.${allowed}`)
     );
+    if (!hostAllowed) return false;
+    for (const [paramKey, paramVal] of parsed.searchParams.entries()) {
+      if (
+        OPEN_REDIRECT_PARAM_KEYS.has(paramKey.toLowerCase()) &&
+        /^(https?:|\/\/)/i.test(paramVal.trim())
+      ) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
 export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
-  const seen = new Set<string>();
-  const resolved: ResolvedOttAction[] = [];
+  const byKey = new Map<string, ResolvedOttAction>();
+  const order: string[] = [];
 
   const pushAction = (raw: Partial<MovieAction> & { platform: string }) => {
     const key = normalizeOttKey(raw.platform);
     const dedupeKey = key === "other" ? raw.platform.trim().toLowerCase() : key;
-    if (!dedupeKey || seen.has(dedupeKey)) return;
-    seen.add(dedupeKey);
+    if (!dedupeKey) return;
 
     const meta = key !== "other" ? OTT_PLATFORMS[key] : null;
     const rawUrl = raw.launch_url?.trim();
     const urlMatchesPlatform = isUrlForOttPlatform(rawUrl, key);
-    const safeUrl = urlMatchesPlatform && rawUrl
-      ? rawUrl
-      : buildFallbackOttUrl(raw.platform, movie.title, movie.year);
+    const safeUrl =
+      urlMatchesPlatform && rawUrl
+        ? rawUrl
+        : buildFallbackOttUrl(raw.platform, movie.title, movie.year);
 
     const rawTvUrl = raw.tv_url?.trim();
     const safeTvUrl =
@@ -480,7 +521,7 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
         ? rawTvUrl
         : safeUrl;
 
-    resolved.push({
+    const candidate: ResolvedOttAction = {
       key,
       platform: meta?.displayName || raw.platform,
       shortLabel: meta?.shortLabel || raw.platform,
@@ -490,7 +531,30 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
       is_direct: Boolean(raw.is_direct && urlMatchesPlatform),
       access: raw.access,
       brandColor: meta?.brandColor || "#e66c49",
-    });
+    };
+
+    const existing = byKey.get(dedupeKey);
+    if (!existing) {
+      byKey.set(dedupeKey, candidate);
+      order.push(dedupeKey);
+      return;
+    }
+
+    // Upgrade duplicate entry when the new entry has a verified direct link or better subscription access
+    const candidateBetter =
+      (candidate.is_direct && !existing.is_direct) ||
+      (candidate.is_direct === existing.is_direct &&
+        getAccessPriorityScore(candidate.access) > getAccessPriorityScore(existing.access));
+    if (candidateBetter) {
+      byKey.set(dedupeKey, {
+        ...existing,
+        ...candidate,
+        package: candidate.package || existing.package,
+        access: candidate.access || existing.access,
+      });
+    } else if (!existing.access && candidate.access) {
+      byKey.set(dedupeKey, { ...existing, access: candidate.access });
+    }
   };
 
   for (const act of movie.actions || []) {
@@ -500,19 +564,23 @@ export function resolveMovieOttActions(movie: Movie): ResolvedOttAction[] {
     if (plat) pushAction({ platform: plat });
   }
 
-  return resolved;
+  return order.map((k) => byKey.get(k)!);
 }
 
 /**
  * Picks the exact best OTT redirect action for a movie:
  * 1. User's preferredPlatform if the movie actually streams on it
- * 2. First verified direct Indian OTT link (non-YouTube)
- * 3. First available Indian OTT platform (non-YouTube)
- * 4. Any remaining available platform (e.g. YouTube)
+ * 2. Verified direct subscription/flatrate match on user's connectedOtts
+ * 3. Any match on user's connectedOtts
+ * 4. First verified direct Indian subscription/flatrate OTT (non-YouTube)
+ * 5. First verified direct Indian OTT link (non-YouTube)
+ * 6. First available Indian OTT platform (non-YouTube)
+ * 7. Any remaining available platform (e.g. YouTube)
  */
 export function pickPrimaryOttAction(
   movie: Movie,
-  preferredPlatform?: string | null
+  preferredPlatform?: string | null,
+  connectedOtts?: string[]
 ): ResolvedOttAction | null {
   const actions = resolveMovieOttActions(movie);
   if (actions.length === 0) return null;
@@ -526,6 +594,29 @@ export function pickPrimaryOttAction(
     );
     if (exactPref) return exactPref;
   }
+
+  if (Array.isArray(connectedOtts) && connectedOtts.length > 0) {
+    const connectedKeys = new Set<OttPlatformKey>(
+      connectedOtts.map((p) => normalizeOttKey(p)).filter((k) => k !== "other")
+    );
+    if (connectedKeys.size > 0) {
+      const directSubConnected = actions.find(
+        (a) =>
+          connectedKeys.has(a.key) &&
+          a.is_direct &&
+          getAccessPriorityScore(a.access) >= 1
+      );
+      if (directSubConnected) return directSubConnected;
+
+      const anyConnected = actions.find((a) => connectedKeys.has(a.key));
+      if (anyConnected) return anyConnected;
+    }
+  }
+
+  const directSubNonYt = actions.find(
+    (a) => a.is_direct && a.key !== "youtube" && getAccessPriorityScore(a.access) >= 1
+  );
+  if (directSubNonYt) return directSubNonYt;
 
   const directNonYt = actions.find((a) => a.is_direct && a.key !== "youtube");
   if (directNonYt) return directNonYt;

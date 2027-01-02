@@ -338,3 +338,6 @@ export function mergeRatingsWithHlc(
   }
   return { ratings, ratingTs };
 }
+
+export { mergeInProgressWithHlc } from "./continueWatchingEngine";
+

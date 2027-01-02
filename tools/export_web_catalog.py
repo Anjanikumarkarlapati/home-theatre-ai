@@ -33,6 +33,7 @@ from ott_freshness import (
     OTT_SEEN_DATES_PATH,
     build_new_this_week_ott,
     has_verified_telugu_dub,
+    ist_today,
     load_ott_seen_dates,
     save_ott_seen_dates,
     stamp_ott_first_seen,
@@ -647,8 +648,16 @@ def export_web_catalog(
     index_html_path: Path = DEFAULT_INDEX_HTML,
     cache_path: Path = DEFAULT_CACHE_PATH,
     out_dir: Path = DEFAULT_OUT_DIR,
+    use_ist_today: bool = False,
+    build_day_override: date | None = None,
 ) -> dict[str, Any]:
-    raw_items, menu, classifier_model, build_day = _load_source_catalog(index_html_path, cache_path)
+    raw_items, menu, classifier_model, html_build_day = _load_source_catalog(index_html_path, cache_path)
+    if build_day_override is not None:
+        build_day = build_day_override
+    elif use_ist_today:
+        build_day = max(html_build_day, ist_today())
+    else:
+        build_day = html_build_day
     filtered = _dedupe_and_filter(raw_items, build_day)
 
     if not filtered:
@@ -701,7 +710,7 @@ def export_web_catalog(
     seen_state = load_ott_seen_dates(OTT_SEEN_DATES_PATH)
     was_initialized = bool(str(seen_state.get("initialized_on") or "").strip())
     stamp_ott_first_seen(enriched, seen_state, build_day, allow_new_today=was_initialized)
-    if out_dir.resolve() == DEFAULT_OUT_DIR.resolve() and not was_initialized:
+    if out_dir.resolve() == DEFAULT_OUT_DIR.resolve():
         save_ott_seen_dates(OTT_SEEN_DATES_PATH, seen_state)
 
     ntw_items, released_today, ntw_fallback, ntw_window = build_new_this_week_ott(
@@ -801,8 +810,14 @@ def export_web_catalog(
         "version": str(classifier_model.get("version") or "v1") if isinstance(classifier_model, dict) else "v1",
     }
 
+    now_utc = datetime.now(timezone.utc)
+    from datetime import timedelta as _td
+
+    now_ist = now_utc + _td(hours=5, minutes=30)
     meta: dict[str, Any] = {
         "build_day": build_day.isoformat(),
+        "daily_refresh_at": now_utc.isoformat(),
+        "daily_refresh_ist": now_ist.replace(tzinfo=timezone(_td(hours=5, minutes=30))).isoformat(),
         "total_movies": len(enriched),
         "counts_by_lang": dict(sorted(counts_by_lang.items())),
         "daily_picks_count": DAILY_TASTE_PICKS_LIMIT,
@@ -866,11 +881,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--index-html", type=Path, default=DEFAULT_INDEX_HTML)
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_PATH)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument(
+        "--use-ist-today",
+        action="store_true",
+        help="Advance build_day to current IST calendar date (00:00 IST daily refresh).",
+    )
+    parser.add_argument(
+        "--build-day",
+        type=str,
+        default="",
+        help="Optional explicit YYYY-MM-DD build day override.",
+    )
     args = parser.parse_args(argv)
+    override_day = _parse_iso_date(args.build_day) if args.build_day else None
     summary = export_web_catalog(
         index_html_path=args.index_html,
         cache_path=args.cache,
         out_dir=args.out_dir,
+        use_ist_today=bool(args.use_ist_today),
+        build_day_override=override_day,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0

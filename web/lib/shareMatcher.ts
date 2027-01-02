@@ -30,9 +30,11 @@ import {
   type TmdbSuggestionLike,
 } from "./shareIntelligence";
 import { externalMovieFromCanonical } from "./externalMovies";
+import { hydrateRecommendedMovie, parseMovieShareFromSearch } from "./movieShareLink";
 import type { Movie } from "./types";
 
 export const MAX_SHARE_PAYLOAD_CHARS = 1000;
+const MAX_CINEQ_SELF_SHARE_CHARS = 2400;
 export const AUTO_ADD_THRESHOLD = 0.8;
 export const CONFIRM_THRESHOLD = 0.4;
 
@@ -48,7 +50,9 @@ export type SharePlatform =
   | "letterboxd"
   | "imdb"
   | "tmdb"
-  | "pinterest";
+  | "pinterest"
+  | "cineq"
+  | "ott";
 
 export const ALLOWED_SHARE_HOSTS = new Set([
   "instagram.com",
@@ -101,6 +105,35 @@ export const ALLOWED_SHARE_HOSTS = new Set([
   "www.pinterest.com",
   "in.pinterest.com",
   "pin.it",
+  // CineQ self-share links
+  "home-theatre-ai.vercel.app",
+  "anjanikumarkarlapati.github.io",
+  "localhost",
+  "127.0.0.1",
+  // Public Indian & Global OTT movie links
+  "netflix.com",
+  "www.netflix.com",
+  "jiohotstar.com",
+  "www.jiohotstar.com",
+  "hotstar.com",
+  "www.hotstar.com",
+  "primevideo.com",
+  "www.primevideo.com",
+  "amazon.in",
+  "www.amazon.in",
+  "aha.video",
+  "www.aha.video",
+  "zee5.com",
+  "www.zee5.com",
+  "sonyliv.com",
+  "www.sonyliv.com",
+  "sunnxt.com",
+  "www.sunnxt.com",
+  "tv.apple.com",
+  "etvwin.com",
+  "www.etvwin.com",
+  "mubi.com",
+  "www.mubi.com",
 ]);
 
 const TRACKING_QUERY_PARAMS = new Set([
@@ -232,6 +265,30 @@ export function classifySourcePlatform(hostname: string): SharePlatform | null {
   if (host.includes("imdb.com")) return "imdb";
   if (host.includes("themoviedb.org")) return "tmdb";
   if (host.includes("pinterest.com") || host === "pin.it") return "pinterest";
+  if (
+    host === "home-theatre-ai.vercel.app" ||
+    host === "anjanikumarkarlapati.github.io" ||
+    host === "localhost" ||
+    host === "127.0.0.1"
+  ) {
+    return "cineq";
+  }
+  if (
+    host.includes("netflix.com") ||
+    host.includes("jiohotstar.com") ||
+    host.includes("hotstar.com") ||
+    host.includes("primevideo.com") ||
+    host.includes("amazon.in") ||
+    host.includes("aha.video") ||
+    host.includes("zee5.com") ||
+    host.includes("sonyliv.com") ||
+    host.includes("sunnxt.com") ||
+    host === "tv.apple.com" ||
+    host.includes("etvwin.com") ||
+    host.includes("mubi.com")
+  ) {
+    return "ott";
+  }
   return null;
 }
 
@@ -261,10 +318,15 @@ export function extractAndValidateSharePayload(raw: RawSharePayload): ValidatedS
       rawText: "",
     };
   }
-  if (totalLen > MAX_SHARE_PAYLOAD_CHARS) {
+  const looksLikeCineqSelfShare =
+    /[?&]rec=[A-Za-z0-9_-]{16,}/i.test(rawUrl) || /[?&]rec=[A-Za-z0-9_-]{16,}/i.test(rawText);
+  const maxAllowedChars = looksLikeCineqSelfShare
+    ? MAX_CINEQ_SELF_SHARE_CHARS
+    : MAX_SHARE_PAYLOAD_CHARS;
+  if (totalLen > maxAllowedChars) {
     return {
       ok: false,
-      error: `Shared content is too long (max ${MAX_SHARE_PAYLOAD_CHARS} characters).`,
+      error: `Shared content is too long (max ${maxAllowedChars} characters).`,
       url: "",
       sourceHost: "",
       sourcePlatform: "instagram",
@@ -1582,6 +1644,32 @@ export async function resolveShareViaPipeline(
   let externalMovie: Movie | null = null;
   let serverSignalConflict = false;
 
+  // Deterministic 0ms resolution for CineQ self-share URLs (?movie= or ?rec=)
+  if (validated.sourcePlatform === "cineq") {
+    const rec = parseMovieShareFromSearch(validated.url);
+    if (rec) {
+      const hydrated = hydrateRecommendedMovie(rec, params.catalog);
+      const matchCand: ShareMatchCandidate = {
+        movie: hydrated.movie,
+        confidence: 1.0,
+        reason: `CineQ shared movie from ${rec.from}`,
+      };
+      return {
+        ok: true,
+        validated,
+        resolution: {
+          tier: "auto_add",
+          extractedQuery: hydrated.movie.title,
+          bestConfidence: 1.0,
+          topMatch: matchCand,
+          candidates: [matchCand],
+          payload: validated,
+        },
+        externalMovie: hydrated.isExternal ? hydrated.movie : null,
+      };
+    }
+  }
+
   // A safe local exact match needs no extra network/Gemini round-trips.
   const localStrong = localRes.tier === "auto_add" && localRes.bestConfidence >= 0.9;
 
@@ -1590,7 +1678,10 @@ export async function resolveShareViaPipeline(
       const resolveRes = await fetchFn(params.resolveEndpointUrl, {
         method: "POST",
         ...corsInit,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "HomeTheatreAI",
+        },
         body: JSON.stringify({
           url: validated.url,
           text: validated.rawText,
@@ -1839,7 +1930,10 @@ export async function resolveShareViaPipeline(
       const apiRes = await fetchFn(params.matchEndpointUrl, {
         method: "POST",
         ...corsInit,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "HomeTheatreAI",
+        },
         body: JSON.stringify({
           title: validated.title,
           text: validated.rawText || finalRes.extractedQuery,

@@ -142,7 +142,7 @@ export function MobileFilterSheet({
                   onClick={() => onLangChange(l.key)}
                   className={`min-h-[44px] rounded-xl text-xs font-semibold transition-colors ${
                     activeLang === l.key
-                      ? "bg-[#E50914] text-white"
+                      ? "bg-[#E6B84C] text-[#09090B]"
                       : "border border-[#FFFFFF]/12 bg-[#0D0D0D] text-[#B3B3B3]"
                   }`}
                 >
@@ -168,7 +168,7 @@ export function MobileFilterSheet({
                     onClick={() => onPlatformChange(plat)}
                     className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-semibold transition-colors ${
                       active
-                        ? "bg-[#E50914] text-white"
+                        ? "bg-[#E6B84C] text-[#09090B]"
                         : "border border-[#FFFFFF]/12 bg-[#0D0D0D] text-[#B3B3B3]"
                     }`}
                   >
@@ -219,7 +219,7 @@ export function MobileFilterSheet({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[48px] flex-[2] rounded-xl bg-[#E50914] text-sm font-semibold text-white"
+            className="min-h-[48px] flex-[2] rounded-xl bg-[#E6B84C] text-sm font-semibold text-[#09090B]"
           >
             Apply Filters
           </button>

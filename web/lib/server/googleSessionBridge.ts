@@ -351,21 +351,37 @@ export async function verifyLocalSessionToken(
   }
 }
 
+function resolveSessionCookiePolicy(): { secure: boolean; sameSite: "lax" | "none" } {
+  const appUrl = (process.env.APP_URL || "").trim().toLowerCase();
+  const isHttpsApp = appUrl.startsWith("https://");
+  const crossSite =
+    isHttpsApp ||
+    process.env.COOKIE_SAME_SITE === "none" ||
+    process.env.VERCEL === "1";
+  const secure = process.env.NODE_ENV === "production" || crossSite;
+  return {
+    secure,
+    sameSite: crossSite && secure ? "none" : "lax",
+  };
+}
+
 export function attachLocalSessionCookie(res: NextResponse, token: string): void {
+  const policy = resolveSessionCookiePolicy();
   res.cookies.set(LOCAL_SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: policy.secure,
+    sameSite: policy.sameSite,
     path: "/",
     maxAge: BRIDGE_TTL_SEC,
   });
 }
 
 export function clearLocalSessionCookie(res: NextResponse): void {
+  const policy = resolveSessionCookiePolicy();
   res.cookies.set(LOCAL_SESSION_COOKIE, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: policy.secure,
+    sameSite: policy.sameSite,
     path: "/",
     maxAge: 0,
   });
@@ -423,20 +439,22 @@ export async function resolveRequestLocalIdentity(
 }
 
 export function attachGoogleBridgeCookie(res: NextResponse, token: string): void {
+  const policy = resolveSessionCookiePolicy();
   res.cookies.set(GOOGLE_BRIDGE_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: policy.secure,
+    sameSite: policy.sameSite,
     path: "/",
     maxAge: BRIDGE_TTL_SEC,
   });
 }
 
 export function clearGoogleBridgeCookie(res: NextResponse): void {
+  const policy = resolveSessionCookiePolicy();
   res.cookies.set(GOOGLE_BRIDGE_COOKIE, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: policy.secure,
+    sameSite: policy.sameSite,
     path: "/",
     maxAge: 0,
   });

@@ -535,7 +535,7 @@ export function ProfileGate({
             className={isTv ? "h-9 w-9 rounded-[10px]" : "h-7 w-7 rounded-lg sm:h-8 sm:w-8"}
           />
           <span className={`ht-brand-wordmark text-white ${isTv ? "text-[26px]" : "text-[22px] sm:text-[24px]"}`}>
-            Cine<span className="text-[#E50914]">Q</span>
+            Cine<span className="text-[#E6B84C]">Q</span>
           </span>
           {isTv && (
             <span className="ht-tv-badge" aria-label="TV Cinema Edition">
@@ -859,7 +859,7 @@ export function ProfileGate({
               <button
                 type="submit"
                 disabled={busy || !existingPwCheck.valid}
-                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-50"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E6B84C] px-4 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63] disabled:opacity-50"
               >
                 {busy ? "Saving" : "Save and enter"}
               </button>
@@ -937,7 +937,7 @@ export function ProfileGate({
               <button
                 type="submit"
                 disabled={busy}
-                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-60"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E6B84C] px-4 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63] disabled:opacity-60"
               >
                 {busy ? "Unlocking" : "Unlock"}
               </button>
@@ -964,7 +964,7 @@ export function ProfileGate({
             onSubmit={handleStep1Next}
             className="mt-5 w-full max-w-sm rounded-2xl border border-white/12 bg-[#181818] p-5 text-left shadow-2xl"
           >
-            <div className="mb-1 text-xs font-medium text-[#FF4D57] tabular-nums">Step 1 of 2</div>
+            <div className="mb-1 text-xs font-medium text-[#E6B84C] tabular-nums">Step 1 of 2</div>
             <h2 className="text-lg font-semibold text-white">Create profile</h2>
             <label htmlFor="ht-new-profile-name" className="mt-4 block text-xs font-medium text-[#B3B3B3]">
               Profile name
@@ -1090,7 +1090,7 @@ export function ProfileGate({
               <button
                 type="submit"
                 disabled={busy || !newPwCheck.valid}
-                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-50"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E6B84C] px-4 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63] disabled:opacity-50"
               >
                 {catalogMovies.length > 0 ? "Next: Taste setup" : busy ? "Creating" : "Create and enter"}
               </button>
@@ -1121,7 +1121,7 @@ export function ProfileGate({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-medium text-[#FF4D57] tabular-nums">
+                <div className="text-xs font-medium text-[#E6B84C] tabular-nums">
                   Step 2 of 2 · {favMovieIds.length} selected
                 </div>
                 <h2 className="mt-0.5 text-lg font-semibold text-white">
@@ -1150,7 +1150,7 @@ export function ProfileGate({
                       onClick={() => toggleLang(lang.key)}
                       className={`min-h-[44px] rounded-xl px-3 text-sm font-semibold transition-colors ${
                         active
-                          ? "bg-[#E50914] text-white"
+                          ? "bg-[#E6B84C] text-[#09090B]"
                           : "bg-[#141414] text-[#B3B3B3] hover:bg-[#232323] hover:text-white"
                       }`}
                     >
@@ -1184,7 +1184,7 @@ export function ProfileGate({
                       onClick={() => toggleFavMovie(mv.id)}
                       className={`flex min-h-[58px] flex-col justify-center rounded-xl border p-3 text-left transition-colors ${
                         picked
-                          ? "border-[#E50914] bg-[#E50914]/15 text-white"
+                          ? "border-[#E6B84C] bg-[#E6B84C]/15 text-white"
                           : "border-white/10 bg-[#141414] text-white hover:border-white/30"
                       }`}
                     >
@@ -1210,7 +1210,7 @@ export function ProfileGate({
                 type="button"
                 disabled={busy}
                 onClick={() => void finalizeNewProfile(favMovieIds)}
-                className="min-h-[48px] flex-1 rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-60"
+                className="min-h-[48px] flex-1 rounded-xl bg-[#E6B84C] px-5 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63] disabled:opacity-60"
               >
                 {busy
                   ? "Creating profile"

@@ -1,4 +1,5 @@
 import { INDIAN_OTT_UNAVAILABLE_MSG } from "./outlierDetector";
+import { normalizeNlpText, orderInvariantFuzzyScore } from "./nlpTokenizer";
 import type { NlgMovieContext, NlgUserSignals, NluConstraints } from "./nlpTypes";
 
 export interface HumanSearchReplyInput {
@@ -271,6 +272,26 @@ function describePlotConstraint(nlu?: NluConstraints | null): string | null {
     return `trimmed under ${nlu.maxRuntimeMin} minutes`;
   }
   return null;
+}
+
+export function suggestCorrectedQueryFromTitles(
+  query: string,
+  candidateTitles: string[]
+): string | null {
+  const qNorm = normalizeNlpText(query);
+  if (qNorm.length < 3) return null;
+  let bestTitle: string | null = null;
+  let bestScore = 0;
+  for (const title of candidateTitles) {
+    const tNorm = normalizeNlpText(title);
+    if (!tNorm || tNorm === qNorm) continue;
+    const score = orderInvariantFuzzyScore(qNorm, tNorm);
+    if (score >= 0.72 && score > bestScore) {
+      bestScore = score;
+      bestTitle = title;
+    }
+  }
+  return bestTitle;
 }
 
 /**

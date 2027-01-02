@@ -12,6 +12,7 @@ on:
   workflow_run:
     workflows:
       - "India OTT Feed Update (daily, weekly & monthly)"
+      - "Daily 12 AM IST New This Week (Telugu & Dubbed)"
     types:
       - completed
   workflow_dispatch:

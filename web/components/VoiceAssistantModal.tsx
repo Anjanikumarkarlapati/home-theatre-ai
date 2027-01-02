@@ -844,7 +844,7 @@ export function VoiceAssistantModal({
               <div
                 className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                   turn.role === "user"
-                    ? "bg-[#E50914] font-medium text-white"
+                    ? "bg-[#E6B84C] font-medium text-[#09090B]"
                     : turn.notFound
                       ? "border border-[#F5C518]/40 bg-[#0D0D0D] text-[#F5C518]"
                       : "border border-[#FFFFFF]/10 bg-[#0D0D0D] text-[#FFFFFF]"
@@ -985,7 +985,7 @@ export function VoiceAssistantModal({
           <button
             type="submit"
             disabled={loading || !input.trim()}
-            className="min-h-[44px] rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612] disabled:opacity-45"
+            className="min-h-[44px] rounded-xl bg-[#E6B84C] px-4 text-sm font-semibold text-[#09090B] hover:bg-[#F2CA63] disabled:opacity-45"
           >
             Ask
           </button>

@@ -109,7 +109,7 @@ describe("Wave 1.4 — UI/UX Pro Max: Code Splitting, Pagination, Skeletons, Ima
     expect(layoutSrc).toContain('httpEquiv="Content-Security-Policy"');
     expect(layoutSrc).toContain("https://home-theatre-ai.vercel.app");
     expect(layoutSrc).toContain('name="referrer" content="no-referrer"');
-    expect(swSrc).toContain("ht-pwa-shell-v3");
+    expect(swSrc).toContain("ht-pwa-shell-v4");
     expect(swSrc).toContain("/_next/static/");
     expect(swSrc).toContain("pruneCache");
   });

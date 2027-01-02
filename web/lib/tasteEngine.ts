@@ -1,5 +1,6 @@
 import { matchesLanguageSelection } from "./artworkSegregation";
 import { getCatalogFastIndex, splitPeopleFast } from "./catalogIndex";
+import { buildContinueWatchingRail } from "./continueWatchingEngine";
 import { matchPlatformFilter, normalizeOttKey } from "./ottPlatforms";
 import {
   assessIndianOttAvailability,
@@ -8,7 +9,15 @@ import {
   type CatalogQualityStats,
 } from "./outlierDetector";
 import { RECSYS_CONTRACT, type SurfaceId } from "./recsysContract";
-import type { Movie, MusePick, ProfileData, RankedCard, TasteModel } from "./types";
+import type {
+  InProgressEntry,
+  Movie,
+  MusePick,
+  ProfileData,
+  RankedCard,
+  TasteInterestCluster,
+  TasteModel,
+} from "./types";
 
 const LANG_LABELS: Record<string, string> = {
   te: "Telugu",
@@ -107,19 +116,42 @@ export function buildTasteModel(
 
   const positiveIds = new Set<number>(data.likes);
   const negativeIds = new Set<number>(data.dislikes);
-  // Unified exclusion contract: My List (watchlist) items are excluded from discovery rails
-  // while remaining active positive taste signals in step 4 below.
+  const abandonedIds = new Set<number>(
+    (data.abandoned || []).filter((id) => !positiveIds.has(id) && !(String(id) in (data.ratings || {})))
+  );
+  // Unified exclusion contract: My List (watchlist) & abandoned drop-offs are excluded from discovery rails
+  // while watchlist remains an active positive taste signal and abandoned acts as soft negative repulsion.
   const excludedIds = new Set<number>([
     ...data.dislikes,
     ...data.ignored,
     ...data.watched,
     ...(data.watchlist || []),
+    ...abandonedIds,
   ]);
 
   let anchorMovie: Movie | null = null;
   let anchorScore = -1;
   let ratedCount = 0;
   let signalCount = 0;
+  const positiveAnchors: Array<{ movie: Movie; strength: number; ts: number }> = [];
+  const rawGenrePos: Record<string, number> = {};
+  const rawLangPos: Record<string, number> = {};
+  const rawEraPos: Record<string, number> = {};
+
+  const recordPositiveForDistribution = (mv: Movie, strength: number, ts: number) => {
+    positiveAnchors.push({ movie: mv, strength, ts });
+    for (const g of mv.genres || []) {
+      const k = g.trim().toLowerCase();
+      if (k) rawGenrePos[k] = (rawGenrePos[k] || 0) + strength;
+    }
+    const lang = (mv.original_language || mv.lang_code || "").trim().toLowerCase();
+    if (lang) rawLangPos[lang] = (rawLangPos[lang] || 0) + strength;
+    const yr = Number(mv.year);
+    if (Number.isFinite(yr) && yr >= 2000) {
+      const decade = `${Math.floor(yr / 10) * 10}s`;
+      rawEraPos[decade] = (rawEraPos[decade] || 0) + strength;
+    }
+  };
 
   const bump = (bucket: Record<string, number>, key: string, delta: number) => {
     const k = key.trim().toLowerCase();
@@ -172,6 +204,7 @@ export function buildTasteModel(
           anchorScore = strength;
           anchorMovie = mv;
         }
+        recordPositiveForDistribution(mv, strength, data.ratingTs[idStr] || 0);
         mv.genres.forEach((g) => bump(genreWeights, g, strength));
         mv.moods.forEach((m) => bump(moodWeights, m, strength * 1.1));
         if (mv.lang_code) bump(langWeights, mv.lang_code, strength * 0.8);
@@ -204,6 +237,7 @@ export function buildTasteModel(
       anchorScore = 0.85;
       anchorMovie = mv;
     }
+    recordPositiveForDistribution(mv, 0.85, 0);
     mv.genres.forEach((g) => bump(genreWeights, g, 0.8));
     mv.moods.forEach((m) => bump(moodWeights, m, 0.9));
     if (mv.lang_code) bump(langWeights, mv.lang_code, 0.5);
@@ -212,15 +246,30 @@ export function buildTasteModel(
     bumpMoviePlatforms(mv, 0.35);
   }
 
-  // 3. Explicit dislikes
+  // 3. Explicit dislikes (hard negative repulsion)
   for (const mid of data.dislikes) {
     if (String(mid) in data.ratings) continue;
     signalCount += 1;
     const mv = moviesById.get(mid);
     if (!mv) continue;
-    mv.genres.forEach((g) => bump(genreWeights, g, -0.5));
-    mv.moods.forEach((m) => bump(moodWeights, m, -0.6));
-    bumpLeadActors(mv, -0.35);
+    mv.genres.forEach((g) => bump(genreWeights, g, -0.65));
+    mv.moods.forEach((m) => bump(moodWeights, m, -0.75));
+    if (mv.director) bump(directorWeights, mv.director, -0.8);
+    bumpLeadActors(mv, -0.45);
+    bumpKeywords(mv, -0.35);
+  }
+
+  // 3b. Abandoned / dropped-early OTT views (<10m completion -> soft negative repulsion)
+  for (const mid of abandonedIds) {
+    if (negativeIds.has(mid)) continue;
+    signalCount += 1;
+    const mv = moviesById.get(mid);
+    if (!mv) continue;
+    mv.genres.forEach((g) => bump(genreWeights, g, -0.45));
+    mv.moods.forEach((m) => bump(moodWeights, m, -0.5));
+    if (mv.director) bump(directorWeights, mv.director, -0.35);
+    bumpLeadActors(mv, -0.3);
+    bumpKeywords(mv, -0.25);
   }
 
   // 4. Implicit dev/offline signals: Watchlist (strong positive intent)
@@ -233,6 +282,7 @@ export function buildTasteModel(
       anchorScore = 0.75;
       anchorMovie = mv;
     }
+    recordPositiveForDistribution(mv, 0.65, 0);
     mv.genres.forEach((g) => bump(genreWeights, g, 0.65));
     mv.moods.forEach((m) => bump(moodWeights, m, 0.75));
     if (mv.lang_code) bump(langWeights, mv.lang_code, 0.45);
@@ -273,6 +323,7 @@ export function buildTasteModel(
       anchorScore = 0.55;
       anchorMovie = mv;
     }
+    recordPositiveForDistribution(mv, 0.45, 0);
     mv.genres.forEach((g) => bump(genreWeights, g, 0.45));
     mv.moods.forEach((m) => bump(moodWeights, m, 0.5));
     if (mv.lang_code) bump(langWeights, mv.lang_code, 0.35);
@@ -342,6 +393,114 @@ export function buildTasteModel(
       if (!dnaTags.includes(lbl)) dnaTags.push(lbl);
     });
 
+  const normalizeDist = (raw: Record<string, number>): Record<string, number> => {
+    const entries = Object.entries(raw).filter(([, v]) => v > 0);
+    const total = entries.reduce((sum, [, v]) => sum + v, 0);
+    if (total <= 0) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of entries) {
+      out[k] = Number((v / total).toFixed(4));
+    }
+    return out;
+  };
+
+  const genreDistribution = normalizeDist(rawGenrePos);
+  const langDistribution = normalizeDist(rawLangPos);
+  const eraDistribution = normalizeDist(rawEraPos);
+
+  // MIND / ComiRec-inspired Multi-Interest Taste Clusters (up to 4 distinct personas)
+  const positiveGenresRanked = Object.entries(genreWeights)
+    .filter(([, w]) => w > 0.35)
+    .sort((a, b) => b[1] - a[1]);
+  const interestClusters: TasteInterestCluster[] = [];
+  const usedClusterAnchors = new Set<number>();
+  for (const [gKey, gWeight] of positiveGenresRanked) {
+    if (interestClusters.length >= 4) break;
+    const matchingPos = positiveAnchors
+      .filter((p) => (p.movie.genres || []).some((g) => g.toLowerCase() === gKey))
+      .sort((a, b) => b.strength - a.strength || b.ts - a.ts);
+    const bestAnchor =
+      matchingPos.find((p) => !usedClusterAnchors.has(p.movie.id))?.movie ||
+      matchingPos[0]?.movie ||
+      null;
+    if (bestAnchor) usedClusterAnchors.add(bestAnchor.id);
+
+    const clusterMoodCounts: Record<string, number> = {};
+    const clusterGenreCounts: Record<string, number> = { [gKey]: gWeight };
+    for (const p of matchingPos.slice(0, 8)) {
+      for (const m of p.movie.moods || []) {
+        const mk = m.toLowerCase();
+        if ((moodWeights[mk] || 0) > 0) {
+          clusterMoodCounts[mk] = (clusterMoodCounts[mk] || 0) + p.strength;
+        }
+      }
+      for (const g2 of p.movie.genres || []) {
+        const g2k = g2.toLowerCase();
+        if (g2k !== gKey && (genreWeights[g2k] || 0) > 0.25) {
+          clusterGenreCounts[g2k] = (clusterGenreCounts[g2k] || 0) + p.strength * 0.45;
+        }
+      }
+    }
+    const topClusterMoods = Object.entries(clusterMoodCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([k]) => k);
+    const topClusterGenres = Object.entries(clusterGenreCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([k]) => k);
+    const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/[_-]+/g, " ");
+    const label = topClusterMoods[0]
+      ? `${cap(topClusterMoods[0])} ${cap(gKey)}`
+      : cap(gKey);
+    interestClusters.push({
+      id: `cluster_${gKey}`,
+      label,
+      genres: topClusterGenres,
+      moods: topClusterMoods,
+      langCode: bestAnchor?.lang_code || null,
+      weight: Number(gWeight.toFixed(3)),
+      anchorMovie: bestAnchor,
+      movieIds: matchingPos.map((p) => p.movie.id),
+    });
+  }
+
+  // TiSASRec-inspired recent positive sequence (last 5 positive/watched/opened titles)
+  const recentSequenceIds: number[] = [];
+  const seqSeen = new Set<number>();
+  for (let i = recentEvents.length - 1; i >= 0 && recentSequenceIds.length < 5; i--) {
+    const ev = recentEvents[i];
+    if (
+      ev.item_id > 0 &&
+      !negativeIds.has(ev.item_id) &&
+      !abandonedIds.has(ev.item_id) &&
+      !seqSeen.has(ev.item_id) &&
+      (ev.type === "like" ||
+        ev.type === "watch" ||
+        ev.type === "ott_launch" ||
+        (ev.type === "rate" && Number(ev.value) >= 4))
+    ) {
+      seqSeen.add(ev.item_id);
+      recentSequenceIds.push(ev.item_id);
+    }
+  }
+  if (recentSequenceIds.length < 5) {
+    const byRecency = [...positiveAnchors].sort((a, b) => b.ts - a.ts || b.strength - a.strength);
+    for (const p of byRecency) {
+      if (recentSequenceIds.length >= 5) break;
+      if (!seqSeen.has(p.movie.id)) {
+        seqSeen.add(p.movie.id);
+        recentSequenceIds.push(p.movie.id);
+      }
+    }
+  }
+
+  const topDirectors = Object.entries(directorWeights)
+    .filter(([, w]) => w >= 0.65)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([name, weight]) => ({ name, weight: Number(weight.toFixed(3)) }));
+
   return {
     anchorMovie,
     genreWeights,
@@ -353,6 +512,7 @@ export function buildTasteModel(
     keywordWeights,
     positiveIds,
     negativeIds,
+    abandonedIds,
     excludedIds,
     ratedCount,
     signalCount,
@@ -361,7 +521,36 @@ export function buildTasteModel(
     dominantLang,
     dominantPlatform,
     dnaTags: dnaTags.slice(0, 4),
+    interestClusters,
+    genreDistribution,
+    langDistribution,
+    eraDistribution,
+    recentSequenceIds,
+    topDirectors,
   };
+}
+
+/**
+ * MACR / PDA Counterfactual Popularity Propensity in [0, 1].
+ * Estimates how heavily a movie is driven by mainstream OTT hype & vote volume
+ * so personal taste signals can actively de-bias against generic platform promotion.
+ */
+export function computePopularityPropensity(
+  movie: Movie,
+  _stats?: CatalogQualityStats
+): number {
+  const votes = Math.max(0, Number(movie.vote_count) || 0);
+  const logVotes = Math.log1p(votes);
+  // Typical Indian + global catalog spans ~20 to ~25,000 votes (log1p ~3.0 to ~10.1)
+  const medianVotes = 320;
+  const refHigh = Math.log1p(Math.max(4000, medianVotes * 18));
+  const votePropensity = Math.max(0, Math.min(1, (logVotes - Math.log1p(40)) / Math.max(1, refHigh - Math.log1p(40))));
+  const promoBoost = movie.is_new ? 0.08 : 0;
+  const socialBoost =
+    movie.buzz_source === "live" && typeof movie.social?.velocity_score === "number" && movie.social.velocity_score > 1.2
+      ? 0.08
+      : 0;
+  return Math.max(0, Math.min(1, votePropensity * 0.88 + promoBoost + socialBoost));
 }
 
 export function tasteHomeScore(
@@ -373,6 +562,8 @@ export function tasteHomeScore(
     preferredPlatform?: string | null;
     entry?: ReturnType<typeof getCatalogFastIndex>["entries"][number];
     dailyPrefixHash?: number;
+    /** Override MACR anti-hype counterfactual penalty strength (default auto-scales with user signals). */
+    antiHypeStrength?: number;
   }
 ): number {
   const entry = opts?.entry;
@@ -383,6 +574,7 @@ export function tasteHomeScore(
       : assessIndianOttAvailability(movie, opts?.preferredPlatform);
 
   let affinity = 0;
+  let strongPersonalCraftMatch = false;
   const genresLower = entry ? entry.genresLower : movie.genres.map((g) => g.toLowerCase());
   const moodsLower = entry ? entry.moodsLower : movie.moods.map((m) => m.toLowerCase());
   for (let i = 0; i < genresLower.length; i++) affinity += model.genreWeights[genresLower[i]] || 0;
@@ -399,9 +591,12 @@ export function tasteHomeScore(
         const dw = model.directorWeights[dirs[i]] || 0;
         if (Math.abs(dw) > Math.abs(dirBest)) dirBest = dw;
       }
+      if (dirBest >= 0.75) strongPersonalCraftMatch = true;
       affinity += dirBest * 1.25;
     } else {
-      affinity += (model.directorWeights[movie.director.toLowerCase()] || 0) * 1.25;
+      const dw = model.directorWeights[movie.director.toLowerCase()] || 0;
+      if (dw >= 0.75) strongPersonalCraftMatch = true;
+      affinity += dw * 1.25;
     }
   }
   if (model.actorWeights && movie.cast) {
@@ -411,6 +606,7 @@ export function tasteHomeScore(
     for (let i = 0; i < maxCast; i++) {
       actorAff += model.actorWeights[castLower[i]] || 0;
     }
+    if (actorAff >= 0.9) strongPersonalCraftMatch = true;
     affinity += Math.max(-1.2, Math.min(1.8, actorAff * 0.95));
   }
 
@@ -421,9 +617,27 @@ export function tasteHomeScore(
       const w = model.keywordWeights[kw];
       if (w) kwAff += w;
     }
+    if (kwAff >= 0.65) strongPersonalCraftMatch = true;
     if (kwAff !== 0) {
       affinity += Math.max(-0.6, Math.min(1.1, kwAff * 0.45));
     }
+  }
+
+  // MIND / ComiRec Multi-Interest Max-Cluster Affinity (preserves secondary taste niches)
+  let maxClusterBoost = 0;
+  if (model.interestClusters && model.interestClusters.length > 0) {
+    for (let c = 0; c < model.interestClusters.length; c++) {
+      const cl = model.interestClusters[c];
+      let cMatch = 0;
+      for (let g = 0; g < cl.genres.length; g++) {
+        if (genresLower.includes(cl.genres[g])) cMatch += 0.55;
+      }
+      for (let m = 0; m < cl.moods.length; m++) {
+        if (moodsLower.includes(cl.moods[m])) cMatch += 0.45;
+      }
+      if (cMatch > maxClusterBoost) maxClusterBoost = cMatch;
+    }
+    maxClusterBoost = Math.min(0.14, maxClusterBoost * 0.11);
   }
 
   // Add learned Indian OTT platform affinity
@@ -442,25 +656,58 @@ export function tasteHomeScore(
       ? seededJitterWithPrefix(opts.dailyPrefixHash, movie.id)
       : seededJitter(`${dailyKey}:${movie.id}`);
   const daily = (jitter - 0.5) * band;
-  const freshBonus = movie.is_new ? 0.05 : 0;
+  const freshBonus = movie.is_new ? 0.03 : 0;
+
+  // MACR / PDA Counterfactual Anti-Hype Popularity Debiasing:
+  // Actively discounts mainstream OTT-promoted popularity bias when user has real taste signals,
+  // while sparing titles with genuine personal craft/theme resonance.
+  const defaultLambda =
+    model.signalCount >= 4 ? 0.22 : model.signalCount >= 2 ? 0.14 : 0.04;
+  const lambdaHype = opts?.antiHypeStrength ?? defaultLambda;
+  const popPropensity = computePopularityPropensity(movie, opts?.stats);
+  const craftShield = strongPersonalCraftMatch && normAff >= 0.7 ? 0.55 : 1.0;
+  const antiHypeAdjustment = -lambdaHype * popPropensity * craftShield;
 
   // Prefer movies genuinely streaming on Indian OTTs over unavailable theatrical-only titles
   const indianOttAdjustment = ott.availableInIndia ? 0.09 : -0.14;
 
-  return qa.calibratedQuality * 0.44 + normAff * 0.48 + freshBonus + indianOttAdjustment + daily;
+  // Weight shift: for users with real taste signals, prioritize true-taste affinity over generic quality/hype
+  const tasteWeight = model.signalCount >= 3 ? 0.56 : 0.48;
+  const qualityWeight = model.signalCount >= 3 ? 0.36 : 0.44;
+
+  return (
+    qa.calibratedQuality * qualityWeight +
+    normAff * tasteWeight +
+    maxClusterBoost +
+    antiHypeAdjustment +
+    freshBonus +
+    indianOttAdjustment +
+    daily
+  );
 }
 
 /**
- * Calibrated MMR selector limiting repeated primary genres AND enforcing the
- * contract director fatigue cap (`maxPerDirector <= 2` per rail).
- * Uses pre-extracted lowercase keys and a Uint8Array mask (zero splice shifts).
+ * Steck KL-Calibrated MMR selector limiting repeated primary genres, matching the user's
+ * real historical genre/language distribution `p(g)` (preventing 100% dominance by one genre),
+ * AND enforcing the contract director fatigue cap (`maxPerDirector <= 2` per rail).
  */
 export function calibratedMmr(
   candidates: Array<{ movie: Movie; score: number }>,
   limit: number = 20,
-  opts?: { maxPerDirector?: number }
+  opts?: {
+    maxPerDirector?: number;
+    targetGenreDist?: Record<string, number>;
+    targetLangDist?: Record<string, number>;
+    calibrationWeight?: number;
+  }
 ): Movie[] {
   const maxPerDirector = opts?.maxPerDirector ?? RECSYS_CONTRACT.director_fatigue_cap_per_rail;
+  const targetGenreDist = opts?.targetGenreDist;
+  const targetLangDist = opts?.targetLangDist;
+  const hasGenreCalibration = Boolean(targetGenreDist && Object.keys(targetGenreDist).length >= 2);
+  const hasLangCalibration = Boolean(targetLangDist && Object.keys(targetLangDist).length >= 2);
+  const calWeight = opts?.calibrationWeight ?? 0.16;
+
   const n = candidates.length;
   if (n === 0 || limit <= 0) return [];
 
@@ -472,7 +719,7 @@ export function calibratedMmr(
     const m = sorted[i].movie;
     dirsList[i] = m.director ? splitPeopleFast(m.director).map((d) => d.toLowerCase()) : [];
     pgs[i] = (m.genres[0] || "").toLowerCase();
-    lgs[i] = (m.lang_code || "").toLowerCase();
+    lgs[i] = (m.original_language || m.lang_code || "").toLowerCase();
   }
 
   const used = new Uint8Array(n);
@@ -489,6 +736,7 @@ export function calibratedMmr(
     let bestIdx = -1;
     let bestScore = -Infinity;
     let scanned = 0;
+    const nextTotal = selected.length + 1;
 
     // Pass 1: inspect top 48 unpicked candidates respecting director fatigue cap across all co-directors
     for (let i = firstUnpicked; i < n && scanned < 48; i++) {
@@ -500,10 +748,26 @@ export function calibratedMmr(
       }
       const pg = pgs[i];
       const lg = lgs[i];
-      const penalty =
-        (pg ? (genreCounts[pg] || 0) * 0.07 : 0) +
-        (lg ? (langCounts[lg] || 0) * 0.03 : 0);
-      const adj = sorted[i].score - penalty;
+      const basePenalty =
+        (pg ? (genreCounts[pg] || 0) * 0.065 : 0) +
+        (lg ? (langCounts[lg] || 0) * 0.025 : 0);
+
+      // Steck Calibration marginal gain: reward genres/languages currently under-represented vs user's real history
+      let steckAdjustment = 0;
+      if (hasGenreCalibration && pg && targetGenreDist) {
+        const targetP = targetGenreDist[pg] || 0;
+        const currentQ = (genreCounts[pg] || 0) / nextTotal;
+        const deficit = targetP - currentQ;
+        steckAdjustment += Math.max(-0.14, Math.min(0.18, deficit * calWeight * 1.4));
+      }
+      if (hasLangCalibration && lg && targetLangDist) {
+        const targetL = targetLangDist[lg] || 0;
+        const currentL = (langCounts[lg] || 0) / nextTotal;
+        const deficitL = targetL - currentL;
+        steckAdjustment += Math.max(-0.08, Math.min(0.12, deficitL * calWeight));
+      }
+
+      const adj = sorted[i].score - basePenalty + steckAdjustment;
       if (adj > bestScore) {
         bestScore = adj;
         bestIdx = i;
@@ -626,6 +890,8 @@ export function rankTasteHome(
   }
   return calibratedMmr(scored, limit, {
     maxPerDirector: RECSYS_CONTRACT.surface_configs.home.max_per_director,
+    targetGenreDist: model.genreDistribution,
+    targetLangDist: model.langDistribution,
   });
 }
 
@@ -816,6 +1082,9 @@ export interface RankSurfaceOptions {
   activeLang?: "all" | "te" | "hi" | "en";
   activeMood?: string;
   inProgressIds?: number[];
+  inProgressEntries?: InProgressEntry[];
+  profileData?: ProfileData;
+  nowMs?: number;
   topRankedIds?: Set<number>;
   /** Optional cross-rail seen-set to avoid repeating cards shown in higher Home rails */
   seenIds?: Set<number>;
@@ -890,7 +1159,38 @@ export function rankSurface(
   }
 
   if (surface === "continue_watching") {
+    if (opts.profileData) {
+      return buildContinueWatchingRail(catalog, opts.profileData, {
+        activePlatform: opts.activePlatform,
+        nowMs: opts.nowMs,
+        limit,
+        minYear,
+      });
+    }
     const ids = opts.inProgressIds || [];
+    const entries = opts.inProgressEntries;
+    if (entries && entries.length > 0) {
+      const syntheticData: ProfileData = {
+        ratings: {},
+        ratingTs: {},
+        likes: [],
+        dislikes: Array.from(model.negativeIds),
+        ignored: [],
+        watched: [],
+        watchlist: [],
+        inProgress: entries,
+        customItems: [],
+        pendingShares: [],
+        addons: [],
+        events: [],
+      };
+      return buildContinueWatchingRail(catalog, syntheticData, {
+        activePlatform: opts.activePlatform,
+        nowMs: opts.nowMs,
+        limit,
+        minYear,
+      });
+    }
     if (ids.length === 0) return [];
     const byId = fastIdx.byId;
     const cards: RankedCard[] = [];
@@ -899,7 +1199,9 @@ export function rankSurface(
       if (!mv) continue;
       const yr = Number(mv.year);
       if (!Number.isFinite(yr) || yr < minYear || !mv.is_released) continue;
-      if (model.excludedIds.has(mv.id) || model.negativeIds.has(mv.id)) continue;
+      // Never drop watchlisted or positively rated movies from Continue Watching;
+      // exclude only explicit negative signals (disliked / ignored / <=2★).
+      if (model.negativeIds.has(mv.id)) continue;
       const ott = assessIndianOttAvailability(mv, opts.activePlatform);
       cards.push({
         movie: mv,
@@ -1223,4 +1525,277 @@ export function rankMoviePoolForTaste(
 
   return [...primary, ...fallback].slice(0, targetLimit);
 }
+
+/**
+ * OTT-Inspired Rail 1 (Anti-Hype Counterfactual Discovery):
+ * "Hidden Gems Below the Hype" — High Bayesian craft quality + strong personal taste fit
+ * with aggressive MACR popularity debiasing (`antiHypeStrength: 0.44`) to escape mainstream promo titles.
+ */
+export function rankAntiHypeHiddenGems(
+  catalog: Movie[],
+  model: TasteModel,
+  dailyKey: string = tasteDailyKey(),
+  limit: number = 14,
+  filters?: RankFilterOptions
+): Movie[] {
+  const fastIdx = getCatalogFastIndex(catalog);
+  const dedupedEntries = fastIdx.getDedupedEntries(
+    filters?.activeLang && filters.activeLang !== "all" ? filters.activeLang : model.dominantLang
+  );
+  const stats = fastIdx.qualityStats;
+  const dailyPrefixHash = hashPrefix(`${dailyKey}:gems`);
+  const scored: Array<{ movie: Movie; score: number }> = [];
+
+  for (let i = 0; i < dedupedEntries.length; i++) {
+    const entry = dedupedEntries[i];
+    const mv = entry.movie;
+    if (entry.yearNum < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
+    if (model.excludedIds.has(mv.id) || model.negativeIds.has(mv.id)) continue;
+    if (filters?.seenIds && filters.seenIds.has(mv.id)) continue;
+    if (!passesActiveFilters(mv, filters, entry)) continue;
+    // Must be genuinely acclaimed (quality floor) and not a mega-blockbuster
+    if (entry.quality.calibratedQuality < 0.56) continue;
+    const propensity = computePopularityPropensity(mv, stats);
+    if (propensity > 0.78) continue;
+
+    const base = tasteHomeScore(mv, model, dailyKey, {
+      stats,
+      preferredPlatform: filters?.activePlatform,
+      entry,
+      dailyPrefixHash,
+      antiHypeStrength: 0.44,
+    });
+    const gemBonus = (1 - propensity) * 0.16 + (entry.quality.calibratedQuality - 0.55) * 0.25;
+    scored.push({ movie: mv, score: base + gemBonus });
+  }
+
+  return calibratedMmr(scored, limit, {
+    maxPerDirector: 2,
+    targetGenreDist: model.genreDistribution,
+    targetLangDist: model.langDistribution,
+  });
+}
+
+/**
+ * OTT-Inspired Rail 2 (Prime Video "Included With Your Subscriptions"):
+ * "Included on Your OTTs Tonight" — Strictly filtered to user's connected/frequently-used
+ * Indian OTT subscriptions (Netflix, Prime Video, JioHotstar, Apple TV+, etc.), ranked by True-Taste Anti-Hype.
+ */
+export function rankIncludedOnUserOtts(
+  catalog: Movie[],
+  model: TasteModel,
+  connectedOtts: string[] = [],
+  dailyKey: string = tasteDailyKey(),
+  limit: number = 14,
+  filters?: RankFilterOptions
+): { ottLabels: string[]; movies: Movie[] } {
+  const ottKeySet = new Set<string>();
+  for (const raw of connectedOtts) {
+    const k = normalizeOttKey(raw);
+    if (k && k !== "other") ottKeySet.add(k);
+  }
+  // Also learn user's active OTTs from platformWeights
+  const learnedKeys = Object.entries(model.platformWeights || {})
+    .filter(([, w]) => w >= 0.4)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([k]) => k);
+  for (const k of learnedKeys) {
+    if (k && k !== "other") ottKeySet.add(k);
+  }
+  if (ottKeySet.size === 0) {
+    // Priority household OTT defaults: Netflix, Prime Video, JioHotstar, Apple TV+
+    ottKeySet.add("netflix");
+    ottKeySet.add("prime");
+    ottKeySet.add("hotstar");
+    ottKeySet.add("appletv");
+  }
+
+  const fastIdx = getCatalogFastIndex(catalog);
+  const dedupedEntries = fastIdx.getDedupedEntries(
+    filters?.activeLang && filters.activeLang !== "all" ? filters.activeLang : model.dominantLang
+  );
+  const stats = fastIdx.qualityStats;
+  const dailyPrefixHash = hashPrefix(`${dailyKey}:myotts`);
+  const scored: Array<{ movie: Movie; score: number }> = [];
+
+  for (let i = 0; i < dedupedEntries.length; i++) {
+    const entry = dedupedEntries[i];
+    const mv = entry.movie;
+    if (entry.yearNum < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
+    if (model.excludedIds.has(mv.id) || model.negativeIds.has(mv.id)) continue;
+    if (filters?.seenIds && filters.seenIds.has(mv.id)) continue;
+    if (!passesActiveFilters(mv, filters, entry)) continue;
+    if (!entry.ott.availableInIndia) continue;
+    if (!entry.ott.indianKeys.some((k) => ottKeySet.has(k))) continue;
+
+    const score = tasteHomeScore(mv, model, dailyKey, {
+      stats,
+      preferredPlatform: filters?.activePlatform,
+      entry,
+      dailyPrefixHash,
+      antiHypeStrength: 0.24,
+    });
+    scored.push({ movie: mv, score });
+  }
+
+  const labelMap: Record<string, string> = {
+    netflix: "Netflix",
+    prime: "Prime Video",
+    hotstar: "JioHotstar",
+    appletv: "Apple TV+",
+    zee5: "ZEE5",
+    sonyliv: "SonyLIV",
+    aha: "aha",
+    jiocinema: "JioCinema",
+  };
+  const ottLabels = Array.from(ottKeySet)
+    .slice(0, 4)
+    .map((k) => labelMap[k] || k.toUpperCase());
+
+  return {
+    ottLabels,
+    movies: calibratedMmr(scored, limit, {
+      maxPerDirector: 2,
+      targetGenreDist: model.genreDistribution,
+      targetLangDist: model.langDistribution,
+    }),
+  };
+}
+
+/**
+ * OTT-Inspired Rail 3 (Apple TV+ "Director & Auteur Spotlight"):
+ * Highlights a filmmaker the user clearly loves (or a top acclaimed director matching their taste)
+ * along with their acclaimed works in the catalog.
+ */
+export function rankDirectorSpotlight(
+  catalog: Movie[],
+  model: TasteModel,
+  dailyKey: string = tasteDailyKey(),
+  limit: number = 10,
+  filters?: RankFilterOptions
+): { director: string; movies: Movie[] } | null {
+  const fastIdx = getCatalogFastIndex(catalog);
+  const dedupedEntries = fastIdx.getDedupedEntries(
+    filters?.activeLang && filters.activeLang !== "all" ? filters.activeLang : model.dominantLang
+  );
+  const stats = fastIdx.qualityStats;
+  const dailyPrefixHash = hashPrefix(`${dailyKey}:auteur`);
+
+  // Candidate directors: first user's positively weighted directors, then top matching directors
+  const candidateDirs = (model.topDirectors || []).map((d) => d.name);
+
+  for (const dirLower of candidateDirs) {
+    const matches: Array<{ movie: Movie; score: number }> = [];
+    let displayDir = "";
+    for (let i = 0; i < dedupedEntries.length; i++) {
+      const entry = dedupedEntries[i];
+      const mv = entry.movie;
+      if (entry.yearNum < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
+      if (model.negativeIds.has(mv.id)) continue;
+      if (!passesActiveFilters(mv, filters, entry)) continue;
+      const idx = entry.directorListLower.indexOf(dirLower);
+      if (idx === -1) continue;
+      if (!displayDir) displayDir = entry.directorList[idx] || mv.director || dirLower;
+      const unseenBonus = model.excludedIds.has(mv.id) ? -0.18 : 0.14;
+      const score =
+        tasteHomeScore(mv, model, dailyKey, {
+          stats,
+          preferredPlatform: filters?.activePlatform,
+          entry,
+          dailyPrefixHash,
+        }) + unseenBonus;
+      matches.push({ movie: mv, score });
+    }
+    if (matches.length >= 2) {
+      matches.sort((a, b) => b.score - a.score || a.movie.id - b.movie.id);
+      return {
+        director: displayDir,
+        movies: matches.slice(0, limit).map((m) => m.movie),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * OTT-Inspired Rail 4 (Netflix "Watch It Again" Comfort Revisit):
+ * Surfaces the user's highest-rated (4-5★) and explicitly liked titles that are safe to revisit
+ * (never disliked, never abandoned), ordered by fondness and revisit readiness.
+ */
+export function rankComfortRevisit(
+  catalog: Movie[],
+  model: TasteModel,
+  profileData: ProfileData,
+  limit: number = 12,
+  filters?: RankFilterOptions
+): Movie[] {
+  const fastIdx = getCatalogFastIndex(catalog);
+  const scored: Array<{ movie: Movie; score: number }> = [];
+  const candidateIds = new Set<number>([
+    ...profileData.likes,
+    ...Object.entries(profileData.ratings || {})
+      .filter(([, s]) => Number(s) >= 4)
+      .map(([id]) => Number(id)),
+  ]);
+
+  const nowMs = Date.now();
+  for (const id of candidateIds) {
+    if (model.negativeIds.has(id) || model.abandonedIds?.has(id)) continue;
+    const entry = fastIdx.entryById.get(id);
+    if (!entry) continue;
+    const mv = entry.movie;
+    if (entry.yearNum < RECSYS_CONTRACT.min_release_year || !mv.is_released) continue;
+    if (!passesActiveFilters(mv, filters, entry)) continue;
+    const stars = Number(profileData.ratings?.[String(id)] || 0);
+    const ts = Number(profileData.ratingTs?.[String(id)] || 0);
+    const ageDays = ts > 0 ? Math.max(0, (nowMs - ts) / 86_400_000) : 45;
+    // Older 5-star favorites get higher revisit readiness than something rated 1 hour ago
+    const revisitReadiness = Math.min(1.0, ageDays / 45);
+    const ottBoost = entry.ott.availableInIndia ? 0.25 : 0;
+    const score = (stars === 5 ? 1.8 : stars === 4 ? 1.25 : 1.0) + revisitReadiness * 0.45 + ottBoost;
+    scored.push({ movie: mv, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.movie.id - b.movie.id);
+  return scored.slice(0, limit).map((s) => s.movie);
+}
+
+/**
+ * Multi-Interest Cluster #2 "Because You Loved [Anchor 2]":
+ * Gives users with diverse tastes a dedicated second anchor rail (e.g., if primary anchor is
+ * a dark crime thriller, secondary rail spotlights their feel-good comedy/sci-fi cluster).
+ */
+export function rankSecondaryBecauseYouLoved(
+  catalog: Movie[],
+  model: TasteModel,
+  dailyKey: string = tasteDailyKey(),
+  limit: number = 14,
+  filters?: RankFilterOptions
+): { anchor: Movie; clusterLabel: string; movies: Movie[] } | null {
+  const clusters = model.interestClusters || [];
+  const primaryId = model.anchorMovie?.id ?? -1;
+  const secondary = clusters.find((c) => c.anchorMovie && c.anchorMovie.id !== primaryId);
+  if (!secondary?.anchorMovie) return null;
+
+  const altModel: TasteModel = {
+    ...model,
+    anchorMovie: secondary.anchorMovie,
+  };
+  const cards = rankSurface("because_you_watched", catalog, altModel, {
+    limit,
+    dailyKey,
+    activePlatform: filters?.activePlatform,
+    activeLang: filters?.activeLang,
+    activeMood: filters?.activeMood,
+    seenIds: filters?.seenIds,
+  });
+  if (cards.length < 3) return null;
+  return {
+    anchor: secondary.anchorMovie,
+    clusterLabel: secondary.label,
+    movies: cards.map((c) => c.movie),
+  };
+}
+
 

@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { getVoiceConfig, withBasePath } from "@/lib/apiClient";
+import { getVoiceConfig, pushRemoteRelayCommand, withBasePath } from "@/lib/apiClient";
 import { exchangePairingCode, isApiBaseConfigured } from "@/lib/authClient";
 import {
   approveTvGooglePair,
+  getLocalAccountSession,
   getNeonAuthSession,
   getNeonAuthToken,
   isNeonAuthConfigured,
+  localAccountAuthRequest,
   signInWithGoogle,
   type NeonAuthUser,
 } from "@/lib/neonAuth";
@@ -41,6 +43,7 @@ export default function RemotePage() {
   const [tvLoginSession, setTvLoginSession] = useState<{
     sessionUser: NeonAuthUser | null;
     token: string | null;
+    authProvider: "google" | "local" | null;
     loading: boolean;
     error: string | null;
     approved: boolean;
@@ -48,11 +51,15 @@ export default function RemotePage() {
   }>({
     sessionUser: null,
     token: null,
+    authProvider: null,
     loading: true,
     error: null,
     approved: false,
     approving: false,
   });
+  const [localUsername, setLocalUsername] = useState("");
+  const [localPassword, setLocalPassword] = useState("");
+  const [localSigningIn, setLocalSigningIn] = useState(false);
   const [code, setCode] = useState("");
   const [approvedCode, setApprovedCode] = useState("");
   const [text, setText] = useState("");
@@ -76,26 +83,48 @@ export default function RemotePage() {
     if (isTvLogin) {
       setTvLoginMode(true);
       if (qCode) setCode(qCode);
-      if (!isNeonAuthConfigured()) {
-        setTvLoginSession({
-          sessionUser: null,
-          token: null,
-          loading: false,
-          error: null,
-          approved: false,
-          approving: false,
-        });
-        return;
-      }
       let cancelled = false;
       void (async () => {
         try {
-          const session = await getNeonAuthSession();
-          const token = await getNeonAuthToken();
+          if (isNeonAuthConfigured()) {
+            const session = await getNeonAuthSession();
+            const token = await getNeonAuthToken();
+            if (!cancelled && session?.user) {
+              setTvLoginSession({
+                sessionUser: session.user,
+                token,
+                authProvider: "google",
+                loading: false,
+                error: null,
+                approved: false,
+                approving: false,
+              });
+              return;
+            }
+          }
+          const localSession = await getLocalAccountSession();
           if (cancelled) return;
+          if (localSession) {
+            setTvLoginSession({
+              sessionUser: {
+                id: localSession.profileId,
+                email: localSession.profileId,
+                name: localSession.displayName,
+                image: null,
+              },
+              token: null,
+              authProvider: "local",
+              loading: false,
+              error: null,
+              approved: false,
+              approving: false,
+            });
+            return;
+          }
           setTvLoginSession({
-            sessionUser: session?.user ?? null,
-            token,
+            sessionUser: null,
+            token: null,
+            authProvider: null,
             loading: false,
             error: null,
             approved: false,
@@ -106,8 +135,9 @@ export default function RemotePage() {
           setTvLoginSession({
             sessionUser: null,
             token: null,
+            authProvider: null,
             loading: false,
-            error: err instanceof Error ? err.message : "Could not check Google sign-in.",
+            error: err instanceof Error ? err.message : "Could not check account sign-in.",
             approved: false,
             approving: false,
           });
@@ -160,6 +190,49 @@ export default function RemotePage() {
         ...prev,
         error: err instanceof Error ? err.message : "Could not start Google sign-in.",
       }));
+    }
+  };
+
+  const handleTvLocalSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!localUsername.trim() || !localPassword) return;
+    setLocalSigningIn(true);
+    setTvLoginSession((prev) => ({ ...prev, error: null }));
+    try {
+      const res = await localAccountAuthRequest({
+        action: "login",
+        username: localUsername.trim(),
+        password: localPassword,
+      });
+      if (!res.ok || !res.profile_id) {
+        setTvLoginSession((prev) => ({
+          ...prev,
+          error: res.error || "Invalid username or password.",
+        }));
+        return;
+      }
+      setTvLoginSession({
+        sessionUser: {
+          id: res.profile_id,
+          email: res.profile_id,
+          name: res.display_name || res.username || localUsername.trim(),
+          image: null,
+        },
+        token: res.local_token ?? null,
+        authProvider: "local",
+        loading: false,
+        error: null,
+        approved: false,
+        approving: false,
+      });
+      setLocalPassword("");
+    } catch (err) {
+      setTvLoginSession((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : "Could not sign in.",
+      }));
+    } finally {
+      setLocalSigningIn(false);
     }
   };
 
@@ -232,6 +305,16 @@ export default function RemotePage() {
     // Post on local BroadcastChannel (for same-origin / local TV testing & instant tv_ack)
     channelRef.current?.postMessage(enrichedPayload);
 
+    // Server-backed cross-device relay (works on any network without Supabase credentials)
+    const relayed = await pushRemoteRelayCommand({
+      command_id: commandId,
+      code,
+      type: "voice_query",
+      query: payload.query,
+      ts: payload.ts,
+      source: "remote",
+    });
+
     if (voiceCfg.supabaseUrl && voiceCfg.supabaseKey) {
       try {
         const res = await fetch(`${voiceCfg.supabaseUrl}/realtime/v1/api/broadcast`, {
@@ -256,14 +339,21 @@ export default function RemotePage() {
         setText("");
         return;
       } catch (err) {
-        setStatus(`Relay error: ${err instanceof Error ? err.message : "unknown"}`);
-        return;
+        if (!relayed) {
+          setStatus(`Relay error: ${err instanceof Error ? err.message : "unknown"}`);
+          return;
+        }
       }
     }
 
-    setStatus(
-      `Sent "${payload.query}" to TV #${code} — awaiting TV acknowledgement (open Hub on TV to confirm).`
-    );
+    if (relayed) {
+      setDeliveryState("delivered");
+      setStatus(`Sent "${payload.query}" to TV #${code} via CineQ Relay ✓`);
+    } else {
+      setStatus(
+        `Sent "${payload.query}" to TV #${code} — awaiting TV acknowledgement (open Hub on TV to confirm).`
+      );
+    }
     setText("");
   };
 
@@ -309,6 +399,8 @@ export default function RemotePage() {
 
     channelRef.current?.postMessage(payload);
 
+    const relayed = await pushRemoteRelayCommand(payload);
+
     if (voiceCfg.supabaseUrl && voiceCfg.supabaseKey) {
       try {
         const res = await fetch(`${voiceCfg.supabaseUrl}/realtime/v1/api/broadcast`, {
@@ -333,12 +425,19 @@ export default function RemotePage() {
         setShareLinkInput("");
         return;
       } catch (err) {
-        setStatus(`Share relay error: ${err instanceof Error ? err.message : "unknown"}`);
-        return;
+        if (!relayed) {
+          setStatus(`Share relay error: ${err instanceof Error ? err.message : "unknown"}`);
+          return;
+        }
       }
     }
 
-    setStatus(`Sent shared link to TV #${code} — awaiting TV acknowledgement…`);
+    if (relayed) {
+      setDeliveryState("delivered");
+      setStatus(`Sent shared link to TV #${code} via CineQ Relay ✓`);
+    } else {
+      setStatus(`Sent shared link to TV #${code} — awaiting TV acknowledgement…`);
+    }
     setShareLinkInput("");
   };
 
@@ -440,31 +539,59 @@ export default function RemotePage() {
             className="min-h-[52px] w-full rounded-xl border border-[#F5C518]/40 bg-[#0D0D0D] text-center text-2xl font-bold tracking-[0.35em] text-[#F5C518] placeholder:text-sm placeholder:tracking-normal placeholder:text-[#8C8C8C] focus:border-white/40 focus:outline-none"
           />
 
-          {!configured ? (
-            <p className="text-sm text-[#B3B3B3]">
-              Google sign-in is not configured on this deployment.
-            </p>
-          ) : tvLoginSession.loading ? (
-            <p className="text-sm text-[#B3B3B3]">Checking Google sign-in...</p>
+          {tvLoginSession.loading ? (
+            <p className="text-sm text-[#B3B3B3]">Checking account sign-in...</p>
           ) : !tvLoginSession.sessionUser ? (
             <div className="flex w-full flex-col gap-3">
               <p className="text-xs text-[#B3B3B3]">
-                Sign in with your Google account to approve TV #{code || "------"}.
+                Sign in on your phone to approve TV #{code || "------"} and sync your library in real time.
               </p>
-              <button
-                id="remote-google-signin-btn"
-                type="button"
-                onClick={() => void handleTvGoogleSignIn()}
-                className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98]"
-              >
-                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
-                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
-                  <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
-                  <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
-                  <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z" />
-                </svg>
-                <span>Continue with Google</span>
-              </button>
+              {configured && (
+                <button
+                  id="remote-google-signin-btn"
+                  type="button"
+                  onClick={() => void handleTvGoogleSignIn()}
+                  className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 text-[15px] font-semibold text-[#141414] shadow-lg transition-colors hover:bg-[#E5E5E5] active:scale-[0.98]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
+                    <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1A12 12 0 0 0 12 24Z" />
+                    <path fill="#FBBC05" d="M5.2 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.2a12 12 0 0 0 0 10.8l4-3.1Z" />
+                    <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.2 6.6l4 3.1c1-2.9 3.6-5 6.8-5Z" />
+                  </svg>
+                  <span>Continue with Google</span>
+                </button>
+              )}
+              <form onSubmit={(e) => void handleTvLocalSignIn(e)} className="flex w-full flex-col gap-2 rounded-xl border border-white/10 bg-[#121216] p-3 text-left">
+                <p className="text-[11px] font-semibold text-[#B3B3B3]">
+                  {configured ? "Or sign in with your CineQ Account" : "Sign in with your CineQ Account"}
+                </p>
+                <input
+                  type="text"
+                  autoComplete="username"
+                  value={localUsername}
+                  onChange={(e) => setLocalUsername(e.target.value)}
+                  placeholder="Username"
+                  aria-label="CineQ username"
+                  className="min-h-[42px] w-full rounded-lg border border-white/15 bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#737373] focus:border-white/40 focus:outline-none"
+                />
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={localPassword}
+                  onChange={(e) => setLocalPassword(e.target.value)}
+                  placeholder="Password"
+                  aria-label="CineQ password"
+                  className="min-h-[42px] w-full rounded-lg border border-white/15 bg-[#0D0D0D] px-3 text-xs text-white placeholder:text-[#737373] focus:border-white/40 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={localSigningIn || !localUsername.trim() || !localPassword}
+                  className="min-h-[44px] w-full rounded-lg bg-[#2A2A2A] px-4 text-xs font-semibold text-white hover:bg-[#383838] disabled:opacity-45"
+                >
+                  {localSigningIn ? "Signing in…" : "Sign In & Approve TV"}
+                </button>
+              </form>
             </div>
           ) : tvLoginSession.approved ? (
             <p
@@ -488,7 +615,7 @@ export default function RemotePage() {
                 type="button"
                 disabled={!isCodeValid || tvLoginSession.approving}
                 onClick={() => void handleApproveTvLogin()}
-                className="min-h-[50px] w-full rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-50"
+                className="min-h-[50px] w-full rounded-xl bg-[#E6B84C] px-5 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63] disabled:opacity-50"
               >
                 {tvLoginSession.approving ? "Signing in on TV…" : `Sign In on TV #${code || "------"}`}
               </button>
@@ -557,7 +684,7 @@ export default function RemotePage() {
             isApproved
               ? "border border-[#46D369]/40 bg-[#46D369]/15 text-[#46D369]"
               : isCodeValid
-                ? "bg-[#E50914] text-white hover:bg-[#F40612]"
+                ? "bg-[#E6B84C] text-[#09090B] hover:bg-[#F2CA63]"
                 : "border border-[#FFFFFF]/12 bg-[#181818] text-[#8C8C8C]"
           }`}
         >
@@ -590,8 +717,8 @@ export default function RemotePage() {
           onClick={handleMic}
           className={`flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-full text-sm font-bold transition-colors disabled:opacity-45 ${
             listening
-              ? "bg-[#F40612] text-white ring-4 ring-[#F5C518]"
-              : "bg-[#E50914] text-white hover:bg-[#F40612]"
+              ? "bg-[#F2CA63] text-[#09090B] ring-4 ring-[#F5C518]"
+              : "bg-[#E6B84C] text-[#09090B] hover:bg-[#F2CA63]"
           }`}
         >
           <svg viewBox="0 0 20 20" fill="none" className="h-6 w-6" aria-hidden="true">
@@ -640,7 +767,7 @@ export default function RemotePage() {
           <button
             type="submit"
             disabled={!isApproved}
-            className="min-h-[48px] rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#F40612] disabled:opacity-45"
+            className="min-h-[48px] rounded-xl bg-[#E6B84C] px-5 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63] disabled:opacity-45"
           >
             Send
           </button>

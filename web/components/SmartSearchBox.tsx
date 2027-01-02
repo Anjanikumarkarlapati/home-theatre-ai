@@ -222,7 +222,7 @@ export function SmartSearchBox({
                           ) : (
                             <span
                               data-ott-unavailable="true"
-                              className="truncate text-xs font-medium text-[#E50914]"
+                              className="truncate text-xs font-medium text-[#E6B84C]"
                             >
                               {INDIAN_OTT_UNAVAILABLE_MSG}
                             </span>
@@ -300,7 +300,7 @@ export function SmartSearchBox({
                           ) : (
                             <span
                               data-ott-unavailable="true"
-                              className="truncate text-xs font-medium text-[#E50914]"
+                              className="truncate text-xs font-medium text-[#E6B84C]"
                             >
                               {INDIAN_OTT_UNAVAILABLE_MSG}
                             </span>

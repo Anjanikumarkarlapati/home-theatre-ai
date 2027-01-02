@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { withBasePath } from "@/lib/apiClient";
+import { parseMovieShareFromSearch, savePendingSharedMovie } from "@/lib/movieShareLink";
 import { extractAndValidateSharePayload } from "@/lib/shareMatcher";
 
 const INCOMING_SHARE_KEY = "ht_incoming_share_v1";
@@ -9,21 +10,37 @@ const INCOMING_SHARE_KEY = "ht_incoming_share_v1";
 /**
  * Lightweight Web Share Target receiver (`/share/`).
  *
- * Reads incoming GET query params (`title`, `text`, `url`), extracts URLs from `text`
- * (Android Share quirk), validates against the strict social host allowlist, stores the
- * payload in sessionStorage, and hands off immediately to the main CineQ shell
- * without introducing any redesigned screens.
+ * Reads incoming GET query params (`title`, `text`, `url`, or CineQ `movie`/`rec`),
+ * extracts URLs from `text` (Android Share quirk), validates against the strict social/OTT/CineQ
+ * allowlist, stores the payload in sessionStorage, and hands off immediately to the main CineQ shell.
  */
 export default function ShareTargetPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    const directRec = parseMovieShareFromSearch(window.location.search);
+    if (directRec) {
+      savePendingSharedMovie(directRec);
+      window.location.replace(withBasePath("/"));
+      return;
+    }
+
     const params = new URLSearchParams(window.location.search);
     const raw = {
       title: params.get("title") || "",
       text: params.get("text") || "",
       url: params.get("url") || "",
     };
+
+    // If a CineQ share URL was pasted/shared via text or url, unwrap it directly in 0ms
+    const embeddedRec =
+      parseMovieShareFromSearch(raw.url) || parseMovieShareFromSearch(raw.text);
+    if (embeddedRec) {
+      savePendingSharedMovie(embeddedRec);
+      window.location.replace(withBasePath("/"));
+      return;
+    }
+
     const validated = extractAndValidateSharePayload(raw);
     if (!validated.ok) {
       setErrorMsg(validated.error || "Unsupported share payload.");
@@ -49,7 +66,7 @@ export default function ShareTargetPage() {
         </p>
         <a
           href={withBasePath("/")}
-          className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white hover:bg-[#F40612]"
+          className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E6B84C] px-5 text-xs font-semibold text-[#09090B] hover:bg-[#F2CA63]"
         >
           Return to CineQ
         </a>

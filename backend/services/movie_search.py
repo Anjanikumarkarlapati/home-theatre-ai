@@ -43,6 +43,40 @@ _WS_RE = re.compile(r"\s+")
 _DUP_CHAR_RE = re.compile(r"([a-z])\1+")
 _BASE_SPLIT_RE = re.compile(r"[:–—-]")
 _CAST_SPLIT_RE = re.compile(r"[,•|]")
+_PRE_2000_YEAR_RE = re.compile(r"(?<!\d)(19[0-9]{2}|18[89][0-9])(?!\d)")
+_PRE_2000_DECADE_RE = re.compile(r"(?<!\w)(?:19\d0s|\b[6789]0s\b|before\s+2000|pre[\s-]?2000|vintage|old\s+classic|retro\s+classic|golden\s+era)(?!\w)", re.I)
+_VOWELS_RE = re.compile(r"[aeiou]+")
+_ARTICLES_STOP = frozenset({"the", "a", "an", "of", "in", "on", "to", "and", "or"})
+
+
+def consonant_skeleton(token: str) -> str:
+    """Return consonant-collapsed skeleton preserving leading char so 'dor'->'dr' and 'gril'->'grl'."""
+    t = normalize_search_text(token).replace(" ", "")
+    if len(t) <= 2:
+        return t
+    body = _VOWELS_RE.sub("", t[1:])
+    collapsed = _DUP_CHAR_RE.sub(r"\1", t[0] + body)
+    return collapsed
+
+
+def resolve_effective_min_year(
+    query: str = "",
+    *,
+    explicit_min_year: int | None = None,
+    explicit_max_year: int | None = None,
+    allow_pre_2000: bool = False,
+) -> int:
+    """Default to 2000 unless user explicitly asks for pre-2000 classics/decades/years."""
+    if allow_pre_2000:
+        return 1900
+    if explicit_min_year is not None and 1900 <= explicit_min_year < _MIN_RELEASE_YEAR:
+        return explicit_min_year
+    if explicit_max_year is not None and 1900 <= explicit_max_year < _MIN_RELEASE_YEAR:
+        return 1900
+    q = str(query or "")
+    if _PRE_2000_YEAR_RE.search(q) or _PRE_2000_DECADE_RE.search(q):
+        return 1900
+    return _MIN_RELEASE_YEAR
 
 
 def strip_control_chars(value: str) -> str:
@@ -257,6 +291,64 @@ def fuzzy_similarity(raw_a: str, raw_b: str) -> float:
     return _fuzzy_sim_norm(normalize_search_text(raw_a), normalize_search_text(raw_b))
 
 
+def _token_pair_similarity(qt: str, tt: str) -> float:
+    if qt == tt:
+        return 1.0
+    if len(qt) >= 2 and tt.startswith(qt):
+        return 0.92
+    if len(qt) >= 3 and qt in tt:
+        return 0.88
+    dist = damerau_levenshtein(qt, tt)
+    max_len = max(len(qt), len(tt))
+    if max_len > 0:
+        allowed = 1 if min(len(qt), len(tt)) <= 4 else (2 if max_len <= 8 else 3)
+        if dist <= allowed:
+            return max(0.74, 1.0 - (dist / float(max_len)) * 0.85)
+    sk_q = consonant_skeleton(qt)
+    sk_t = consonant_skeleton(tt)
+    if len(sk_q) >= 2 and sk_q == sk_t:
+        return 0.86
+    if len(sk_q) >= 3 and len(sk_t) >= 3 and damerau_levenshtein(sk_q, sk_t) <= 1:
+        return 0.78
+    return _fuzzy_sim_norm(qt, tt)
+
+
+def order_invariant_fuzzy_score(query: str, target: str) -> float:
+    """Order-invariant greedy bipartite Damerau-Levenshtein + consonant-skeleton similarity in [0, 1]."""
+    q_norm = normalize_search_text(query)
+    t_norm = normalize_search_text(target)
+    if not q_norm or not t_norm:
+        return 0.0
+    if q_norm == t_norm:
+        return 1.0
+    q_tokens = [w for w in q_norm.split(" ") if w and w not in _ARTICLES_STOP] or [w for w in q_norm.split(" ") if w]
+    t_tokens = [w for w in t_norm.split(" ") if w and w not in _ARTICLES_STOP] or [w for w in t_norm.split(" ") if w]
+    if not q_tokens or not t_tokens:
+        return 0.0
+    used: set[int] = set()
+    total = 0.0
+    matched = 0
+    for qt in q_tokens:
+        best_sim = 0.0
+        best_idx = -1
+        for idx, tt in enumerate(t_tokens):
+            if idx in used:
+                continue
+            sim = _token_pair_similarity(qt, tt)
+            if sim > best_sim:
+                best_sim = sim
+                best_idx = idx
+        if best_idx >= 0 and best_sim >= 0.65:
+            used.add(best_idx)
+            total += best_sim
+            matched += 1
+    if matched == 0:
+        return 0.0
+    recall = total / float(len(q_tokens))
+    precision = total / float(max(len(t_tokens), len(q_tokens)))
+    return round(min(1.0, 0.78 * recall + 0.22 * precision), 4)
+
+
 def _cast_list(movie: dict[str, Any]) -> list[str]:
     raw = movie.get("cast")
     if isinstance(raw, list):
@@ -374,10 +466,11 @@ def score_catalog_movie(query: str, movie: dict[str, Any]) -> tuple[float, str]:
         full_sim = _fuzzy_sim_norm(q_norm, t_norm, q_phon, t_phon)
         base_sim = _fuzzy_sim_norm(q_norm, base_norm, q_phon) if base_norm else 0.0
         compact_sim = _fuzzy_sim_norm(q_compact, t_compact) if len(q_compact) >= 4 else 0.0
-        best_sim = max(full_sim, base_sim, compact_sim)
-        if best_sim >= 0.72:
-            score += 56.0 + best_sim * 32.0
-            reason = "Close spelling match"
+        oi_sim = order_invariant_fuzzy_score(q_norm, t_norm)
+        best_sim = max(full_sim, base_sim, compact_sim, oi_sim)
+        if best_sim >= 0.68:
+            score += 56.0 + best_sim * 38.0
+            reason = "Title match" if oi_sim >= 0.94 else "Close spelling match"
 
     # 2. Multi-word partial / out-of-order / per-word typo matching
     if meaningful and t_words:
@@ -506,12 +599,13 @@ class _IndexedMovie:
 class _CatalogSearchIndex:
     """Pre-normalized + inverted token/trigram index cutting 1,350-movie search from ~612ms to <20ms."""
 
-    __slots__ = ("entries", "token_postings", "trigram_postings")
+    __slots__ = ("entries", "token_postings", "trigram_postings", "consonant_postings")
 
     def __init__(self, catalog: list[dict[str, Any]]) -> None:
         self.entries: list[_IndexedMovie] = []
         self.token_postings: dict[str, list[int]] = {}
         self.trigram_postings: dict[str, list[int]] = {}
+        self.consonant_postings: dict[str, list[int]] = {}
 
         def _add_posting(table: dict[str, list[int]], key: str, idx: int) -> None:
             if not key:
@@ -532,13 +626,6 @@ class _CatalogSearchIndex:
 
         for mv in catalog:
             if mv.get("is_released") is False:
-                continue
-            yr_raw = mv.get("year") or str(mv.get("release_date") or "")[:4]
-            try:
-                yr_num = int(str(yr_raw)[:4])
-            except (TypeError, ValueError):
-                yr_num = 0
-            if 1800 <= yr_num < _MIN_RELEASE_YEAR:
                 continue
             try:
                 tid = int(mv.get("tmdb_id") or mv.get("id") or 0)
@@ -613,11 +700,14 @@ class _CatalogSearchIndex:
                 if len(w) >= 2:
                     _add_posting(self.token_postings, w[:2], idx)
                     _add_posting(self.token_postings, w, idx)
+                    sk = consonant_skeleton(w)
+                    if len(sk) >= 2:
+                        _add_posting(self.consonant_postings, sk, idx)
             for dw in dir_words:
                 _add_posting(self.token_postings, dw, idx)
                 _add_trigrams(dw, idx)
                 _add_trigrams(_phonetic_from_norm(dw), idx)
-            for _, _, awords in cast_entries_list[:8]:
+            for _, _, awords in cast_entries_list:
                 for aw in awords:
                     _add_posting(self.token_postings, aw, idx)
                     _add_trigrams(aw, idx)
@@ -644,6 +734,9 @@ class _CatalogSearchIndex:
             _bump(self.token_postings.get(tok), 4)
             if len(tok) <= 3:
                 _bump(self.token_postings.get(tok[:2]), 2)
+            sk = consonant_skeleton(tok)
+            if len(sk) >= 2:
+                _bump(self.consonant_postings.get(sk), 3)
             for text in (tok, _phonetic_from_norm(tok)):
                 c = text.replace(" ", "")
                 for i in range(max(0, min(len(c), 24) - 2)):
@@ -761,10 +854,11 @@ def _score_indexed_movie(
         full_sim = _fuzzy_sim_norm(q_norm, t_norm, q_phon, t_phon)
         base_sim = _fuzzy_sim_norm(q_norm, entry.base_norm, q_phon) if entry.base_norm else 0.0
         compact_sim = _fuzzy_sim_norm(q_compact, t_compact) if len(q_compact) >= 4 else 0.0
-        best_sim = max(full_sim, base_sim, compact_sim)
-        if best_sim >= 0.72:
-            score += 56.0 + best_sim * 32.0
-            reason = "Close spelling match"
+        oi_sim = order_invariant_fuzzy_score(q_norm, t_norm)
+        best_sim = max(full_sim, base_sim, compact_sim, oi_sim)
+        if best_sim >= 0.68:
+            score += 56.0 + best_sim * 38.0
+            reason = "Title match" if oi_sim >= 0.94 else "Close spelling match"
 
     if meaningful and entry.t_words:
         matched_tokens = 0
@@ -856,6 +950,7 @@ def search_full_catalog(
     limit: int = 24,
     source_tag: str = "catalog",
     reason_prefix: str = "",
+    allow_pre_2000: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None, float]:
     """Scan the catalog case-insensitively with cached pre-normalized + inverted-trigram ranking."""
     cleaned_query = strip_control_chars(str(query or "")).strip()[:200]
@@ -863,6 +958,7 @@ def search_full_catalog(
     if not q_norm:
         return [], None, 0.0
 
+    effective_min_year = resolve_effective_min_year(cleaned_query, allow_pre_2000=allow_pre_2000)
     q_compact = q_norm.replace(" ", "")
     q_phon = _phonetic_from_norm(q_norm)
     q_tokens = [t for t in q_norm.split(" ") if t]
@@ -873,9 +969,20 @@ def search_full_catalog(
     search_idx = _get_catalog_search_index(catalog)
     cand_idxs = search_idx.candidate_indices(q_norm, q_compact, q_phon, meaningful)
 
+    def _passes_year(entry: _IndexedMovie) -> bool:
+        if not entry.year_str:
+            return True
+        try:
+            yr = int(entry.year_str[:4])
+        except ValueError:
+            return True
+        return yr == 0 or yr >= effective_min_year
+
     ranked: list[tuple[float, int, dict[str, Any], str]] = []
     for idx in cand_idxs:
         entry = search_idx.entries[idx]
+        if not _passes_year(entry):
+            continue
         score, reason = _score_indexed_movie(
             q_norm, q_compact, q_phon, q_tokens, meaningful, meaningful_phons, entry
         )
@@ -890,7 +997,7 @@ def search_full_catalog(
     if (not ranked or max(r[0] for r in ranked) < _STRONG_MATCH_THRESHOLD) and len(cand_idxs) < len(search_idx.entries):
         checked = set(cand_idxs)
         for idx, entry in enumerate(search_idx.entries):
-            if idx in checked:
+            if idx in checked or not _passes_year(entry):
                 continue
             score, reason = _score_indexed_movie(
                 q_norm, q_compact, q_phon, q_tokens, meaningful, meaningful_phons, entry

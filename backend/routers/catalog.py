@@ -27,6 +27,8 @@ from backend.routers.recommendations import _load_catalog, _load_embeddings
 from backend.schemas import SmartSearchRequest, SmartSearchResponse
 from backend.services.movie_search import (
     hybrid_search_catalog as run_hybrid_search_catalog,
+    order_invariant_fuzzy_score,
+    resolve_effective_min_year,
     run_smart_movie_search,
     search_full_catalog,
 )
@@ -618,4 +620,139 @@ def similar_catalog_movies(
     response.headers["X-Response-Time-Ms"] = str(total_ms)
     response.headers["X-Cache"] = "MISS"
     return result
+
+
+_ACTOR_GENRE_BUCKETS: tuple[tuple[str, str, frozenset[str]], ...] = (
+    ("action", "Action & Adventure", frozenset({"action", "adventure", "war"})),
+    ("thriller", "Thriller, Crime & Mystery", frozenset({"thriller", "crime", "mystery"})),
+    ("drama", "Drama & Biopic", frozenset({"drama", "history", "biography", "music", "western"})),
+    ("comedy", "Comedy & Family", frozenset({"comedy", "family", "animation"})),
+    ("romance", "Romance", frozenset({"romance"})),
+    ("scifi_fantasy", "Sci-Fi & Fantasy", frozenset({"science fiction", "sci-fi", "fantasy"})),
+    ("horror", "Horror", frozenset({"horror"})),
+    ("documentary", "Documentary", frozenset({"documentary"})),
+)
+
+
+def _classify_actor_genre_bucket(genres: list[str]) -> tuple[str, str]:
+    norm = [g.strip().lower() for g in genres if g and g.strip()]
+    for key, label, aliases in _ACTOR_GENRE_BUCKETS:
+        if any(g in aliases for g in norm):
+            return key, label
+    return "other", "Other & Special"
+
+
+@router.get("/actor-filmography")
+def actor_filmography_by_genre(
+    request: Request,
+    response: Response,
+    name: str = Query(..., min_length=2, max_length=120),
+    allow_pre_2000: bool = Query(default=False, alias="allowPre2000"),
+    principal: Principal = Depends(require_any_principal),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(get_conn),
+) -> dict[str, Any]:
+    """Return 100% of an actor's released catalog filmography partitioned by primary genre."""
+    catalog_read_rate_limiter.hit(extract_client_ip(request), principal.profile_id, request=request)
+    actor_query = name.strip()
+    effective_min_year, _ = resolve_effective_min_year(actor_query, allow_pre_2000=allow_pre_2000)
+
+    catalog: list[dict[str, Any]] = []
+    try:
+        catalog = _load_full_catalog(conn)
+    except Exception:
+        catalog = []
+    if not catalog:
+        catalog = _load_static_catalog_cached()
+
+    matched: list[dict[str, Any]] = []
+    canonical_actor = actor_query
+    best_name_score = 0.0
+    seen_ids: set[int] = set()
+
+    for mv in catalog:
+        if mv.get("is_released") is False:
+            continue
+        yr = _parse_year(mv)
+        if yr < effective_min_year:
+            continue
+        raw_id = mv.get("id") or mv.get("tmdb_id")
+        try:
+            mid = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if mid in seen_ids:
+            continue
+
+        cast_list = mv.get("cast")
+        if isinstance(cast_list, str):
+            cast_members = [c.strip() for c in cast_list.split(",") if c.strip()]
+        elif isinstance(cast_list, list):
+            cast_members = [str(c).strip() for c in cast_list if str(c).strip()]
+        else:
+            cast_members = []
+
+        best_member_score = 0.0
+        matched_member = ""
+        for member in cast_members:
+            sc = order_invariant_fuzzy_score(actor_query, member)
+            if sc > best_member_score:
+                best_member_score = sc
+                matched_member = member
+        if best_member_score < 0.78:
+            continue
+
+        if best_member_score > best_name_score and matched_member:
+            best_name_score = best_member_score
+            canonical_actor = matched_member
+        seen_ids.add(mid)
+        matched.append(mv)
+
+    matched.sort(
+        key=lambda m: (
+            -_parse_year(m),
+            -_parse_numeric(m.get("score") or m.get("vote_average"), 0.0),
+        )
+    )
+
+    buckets_map: dict[str, dict[str, Any]] = {}
+    for mv in matched:
+        raw_genres = mv.get("genres")
+        genres_list = (
+            [str(g) for g in raw_genres]
+            if isinstance(raw_genres, list)
+            else [g.strip() for g in str(raw_genres or "").split(",") if g.strip()]
+        )
+        key, label = _classify_actor_genre_bucket(genres_list)
+        if key not in buckets_map:
+            buckets_map[key] = {"key": key, "label": label, "movies": []}
+        buckets_map[key]["movies"].append(
+            {
+                "id": int(mv.get("id") or mv.get("tmdb_id")),
+                "title": mv.get("title"),
+                "year": _parse_year(mv),
+                "original_language": mv.get("original_language") or mv.get("lang_code"),
+                "genres": genres_list,
+                "director": mv.get("director"),
+                "score": mv.get("score") or mv.get("vote_average"),
+                "poster": mv.get("poster") or mv.get("poster_path"),
+                "platforms": mv.get("platforms") or [],
+            }
+        )
+
+    order_index = {k: idx for idx, (k, _, _) in enumerate(_ACTOR_GENRE_BUCKETS)}
+    by_genre = sorted(
+        buckets_map.values(),
+        key=lambda b: (-len(b["movies"]), order_index.get(b["key"], 99)),
+    )
+
+    response.headers["Cache-Control"] = "public, max-age=300"
+    response.headers["X-Total-Count"] = str(len(matched))
+    response.headers["X-Min-Release-Year"] = str(effective_min_year)
+    return {
+        "actorName": canonical_actor,
+        "totalCount": len(matched),
+        "minReleaseYear": effective_min_year,
+        "byGenre": by_genre,
+    }
+
 

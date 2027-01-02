@@ -80,6 +80,35 @@ export function OPTIONS(request: NextRequest) {
   return handleCorsPreflight(request, { credentials: true });
 }
 
+export async function GET(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return rejectDisallowedOrigin(request);
+  }
+  const resolved = await resolveRequestLocalIdentity(request, {
+    requireCsrfForCookie: false,
+  });
+  if (!resolved) {
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ authenticated: false }, { status: 200, headers: SECURITY_HEADERS }),
+      { credentials: true }
+    );
+  }
+  return applyCorsHeaders(
+    request,
+    NextResponse.json(
+      {
+        authenticated: true,
+        profile_id: resolved.identity.profileId,
+        username: resolved.identity.username,
+        display_name: resolved.identity.displayName,
+      },
+      { status: 200, headers: SECURITY_HEADERS }
+    ),
+    { credentials: true }
+  );
+}
+
 export async function POST(request: NextRequest) {
   if (!isAllowedOrigin(request)) {
     return rejectDisallowedOrigin(request);

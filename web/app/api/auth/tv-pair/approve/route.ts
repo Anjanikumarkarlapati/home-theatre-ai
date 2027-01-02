@@ -13,12 +13,15 @@ import {
 import {
   getProfileTokenVersion,
   issueGoogleBridgeToken,
+  issueLocalSessionToken,
   resolveRequestGoogleIdentity,
+  resolveRequestLocalIdentity,
 } from "@/lib/server/googleSessionBridge";
 import {
   ensureGoogleProfileRow,
   type VerifiedGoogleIdentity,
 } from "@/lib/server/profileStateService";
+import { publishTvPairSignal } from "@/lib/server/realtimeHub";
 import {
   getClientIp,
   getEphemeralRateLimitBlock,
@@ -47,6 +50,8 @@ interface TvPairRecord {
   status: "pending" | "approved";
   createdAt: number;
   approvedAt?: number;
+  auth_provider?: "google" | "local";
+  username?: string;
   profile_id?: string;
   user?: {
     id: string;
@@ -157,7 +162,12 @@ export async function POST(request: NextRequest) {
   const resolved = await resolveRequestGoogleIdentity(request, {
     requireCsrfForCookie: true,
   });
-  if (!resolved) {
+  const localResolved = !resolved
+    ? await resolveRequestLocalIdentity(request, {
+        requireCsrfForCookie: true,
+      })
+    : null;
+  if (!resolved && !localResolved) {
     return withAuthCors(
       request,
       NextResponse.json(
@@ -223,9 +233,94 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (localResolved && !resolved) {
+    const tokenVersion =
+      (await getProfileTokenVersion(localResolved.identity.profileId)) ??
+      localResolved.tokenVersion ??
+      1;
+    const localToken = await issueLocalSessionToken(
+      localResolved.identity.username,
+      localResolved.identity.displayName,
+      TV_BRIDGE_TTL_SEC,
+      tokenVersion
+    );
+    if (!localToken) {
+      return withAuthCors(
+        request,
+        NextResponse.json(
+          { error: "Session bridge secret not configured." },
+          { status: 500, headers: SECURITY_HEADERS }
+        ),
+        rlMeta
+      );
+    }
+
+    const updatedLocal: TvPairRecord = {
+      pollSecretHash: record.pollSecretHash,
+      status: "approved",
+      createdAt: record.createdAt,
+      approvedAt: Date.now(),
+      auth_provider: "local",
+      username: localResolved.identity.username,
+      profile_id: localResolved.identity.profileId,
+      user: {
+        id: localResolved.identity.profileId,
+        email: localResolved.identity.profileId,
+        name: localResolved.identity.displayName,
+        image: null,
+      },
+      bridge_token: localToken,
+    };
+    const casResult = await distributedCasJson(
+      `tvpair:${code}`,
+      "pending",
+      updatedLocal,
+      APPROVED_TTL_MS
+    );
+    if (casResult === "missing") {
+      return withAuthCors(
+        request,
+        NextResponse.json(
+          { error: "TV pairing code expired or not found." },
+          { status: 404, headers: SECURITY_HEADERS }
+        ),
+        rlMeta
+      );
+    }
+    if (casResult === "conflict") {
+      return withAuthCors(
+        request,
+        NextResponse.json(
+          { error: "TV pairing code already approved." },
+          { status: 409, headers: SECURITY_HEADERS }
+        ),
+        rlMeta
+      );
+    }
+
+    publishTvPairSignal(code, "approved");
+
+    return withAuthCors(
+      request,
+      NextResponse.json(
+        {
+          ok: true,
+          code,
+          auth_provider: "local",
+          user: {
+            name: localResolved.identity.displayName,
+            email: localResolved.identity.profileId,
+          },
+        },
+        { status: 200, headers: SECURITY_HEADERS }
+      ),
+      rlMeta
+    );
+  }
+
   let profileId: string;
   try {
-    profileId = await ensureGoogleProfileRow(resolved.identity);
+    profileId = await ensureGoogleProfileRow(resolved!.identity);
   } catch (err) {
     const rawStatus =
       typeof err === "object" &&
@@ -246,8 +341,8 @@ export async function POST(request: NextRequest) {
   }
 
   const enrichedIdentity: VerifiedGoogleIdentity = {
-    ...resolved.identity,
-    email: profileId.includes("@") ? profileId : resolved.identity.email,
+    ...resolved!.identity,
+    email: profileId.includes("@") ? profileId : resolved!.identity.email,
   };
   const tokenVersion = (await getProfileTokenVersion(profileId)) ?? 1;
   const bridgeToken = await issueGoogleBridgeToken(
@@ -306,6 +401,8 @@ export async function POST(request: NextRequest) {
       rlMeta
     );
   }
+
+  publishTvPairSignal(code, "approved");
 
   return withAuthCors(
     request,

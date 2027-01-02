@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActorGenreFilmographyView } from "@/components/ActorGenreFilmographyView";
 import {
+  blendLocalAndGlobalSimilarMatches,
   rankSimilarMovies,
   searchAnchorMovies,
   SIMILAR_MATCH_OPTIONS,
@@ -20,7 +22,6 @@ import {
 } from "@/lib/clientEmbeddings";
 import { resolveMovieFranchise } from "@/lib/franchiseGraph";
 import { pickPrimaryOttAction } from "@/lib/ottPlatforms";
-import { tasteDailyKey, tasteHomeScore } from "@/lib/tasteEngine";
 import { launchOttDeepLink } from "@/lib/tvBridge";
 import type { Movie, TasteModel } from "@/lib/types";
 
@@ -76,7 +77,7 @@ function formatReleaseDate(dateStr?: string, year?: string): string {
 }
 
 type AvailabilityScope = "all" | "india" | "global_only";
-type SimilarSortMode = "best_match" | "for_taste" | "highest_rated" | "newest" | "under_2h";
+type SimilarSortMode = "best_match" | "highest_rated" | "newest" | "under_2h";
 
 interface GlobalAnchorMeta {
   director?: string;
@@ -122,7 +123,6 @@ const LANG_LABEL: Record<string, string> = {
 
 const SORT_OPTIONS: Array<{ key: SimilarSortMode; label: string }> = [
   { key: "best_match", label: "Best Match" },
-  { key: "for_taste", label: "For Your Taste" },
   { key: "highest_rated", label: "Highest Rated" },
   { key: "newest", label: "Newest" },
   { key: "under_2h", label: "Under 2h" },
@@ -164,9 +164,12 @@ export function SimilarPodiumView({
   onToggleWatchlist,
 }: SimilarPodiumViewProps) {
   const [matchMode, setMatchMode] = useState<SimilarMatchMode>("all");
-  const [languageScope, setLanguageScope] = useState<SimilarLanguageScope>("all");
+  const [languageScope, setLanguageScope] = useState<SimilarLanguageScope>("same");
   const [availabilityScope, setAvailabilityScope] = useState<AvailabilityScope>("all");
   const [sortMode, setSortMode] = useState<SimilarSortMode>("best_match");
+  const [allowPre2000, setAllowPre2000] = useState<boolean>(false);
+  const [hideWatched, setHideWatched] = useState<boolean>(false);
+  const [selectedActor, setSelectedActor] = useState<string | null>(null);
   const pageBatchSize = isTv ? 12 : 24;
   const [visibleCount, setVisibleCount] = useState<number>(pageBatchSize);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
@@ -271,7 +274,7 @@ export function SimilarPodiumView({
       setGlobalAnchorMeta(null);
       return;
     }
-    const cacheKey = `${anchorMovie.id}:${matchMode}`;
+    const cacheKey = `${anchorMovie.id}:${matchMode}:${allowPre2000 ? "1950" : "2000"}`;
     const cached = CLIENT_GLOBAL_SIMILAR_CACHE.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       setGlobalEnabled(cached.globalEnabled);
@@ -293,7 +296,7 @@ export function SimilarPodiumView({
     setGlobalSemanticBoosts(null);
 
     const url = getWebApiUrl(
-      `/api/similar/?tmdbId=${encodeURIComponent(String(anchorMovie.id))}&mode=${encodeURIComponent(matchMode)}&limit=20`
+      `/api/similar/?tmdbId=${encodeURIComponent(String(anchorMovie.id))}&mode=${encodeURIComponent(matchMode)}&limit=24${allowPre2000 ? "&allowPre2000=1" : ""}`
     );
 
     void fetch(url, {
@@ -391,7 +394,7 @@ export function SimilarPodiumView({
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [anchorMovie?.id, matchMode, globalRetryTick]);
+  }, [anchorMovie?.id, matchMode, allowPre2000, globalRetryTick]);
 
   // Live global TMDB search inside both the Anchor Picker and Floating Circle Switcher
   useEffect(() => {
@@ -498,26 +501,21 @@ export function SimilarPodiumView({
 
   const franchiseSiblings = useMemo(() => {
     if (!enrichedAnchor) return [];
-    const negativeIds = tasteModel?.negativeIds || new Set<number>();
     const out: Movie[] = [];
     const seen = new Set<number>([enrichedAnchor.id]);
     for (const m of anchorFranchise?.movies || []) {
-      if (seen.has(m.id) || negativeIds.has(m.id)) continue;
+      if (seen.has(m.id)) continue;
       seen.add(m.id);
       out.push(m);
     }
     for (const gm of globalMatches) {
-      if (
-        gm.matchBreakdown?.sameFranchise &&
-        !seen.has(gm.movie.id) &&
-        !negativeIds.has(gm.movie.id)
-      ) {
+      if (gm.matchBreakdown?.sameFranchise && !seen.has(gm.movie.id)) {
         seen.add(gm.movie.id);
         out.push(gm.movie);
       }
     }
     return out.sort((a, b) => (Number(a.year) || 9999) - (Number(b.year) || 9999));
-  }, [enrichedAnchor, anchorFranchise, globalMatches, tasteModel]);
+  }, [enrichedAnchor, anchorFranchise, globalMatches]);
 
   const effectiveFranchiseName =
     anchorFranchise?.franchiseLabel ||
@@ -525,26 +523,21 @@ export function SimilarPodiumView({
     globalAnchorMeta?.collectionName ||
     null;
 
+  // Always expose all 8 similarity modes permanently (zero hidden/disappearing tabs)
   const modeOptions = useMemo(() => {
-    if (effectiveFranchiseName) {
-      return [
-        SIMILAR_MATCH_OPTIONS[0],
-        {
-          key: "franchise" as SimilarMatchMode,
-          label: "Same Franchise",
-          description: `Parts & chapters in ${effectiveFranchiseName}`,
-        },
-        ...SIMILAR_MATCH_OPTIONS.slice(1),
-      ];
-    }
-    return SIMILAR_MATCH_OPTIONS;
+    return SIMILAR_MATCH_OPTIONS.map((opt) =>
+      opt.key === "franchise" && effectiveFranchiseName
+        ? {
+            ...opt,
+            description: `Parts & chapters in ${effectiveFranchiseName}`,
+          }
+        : opt
+    );
   }, [effectiveFranchiseName]);
 
   useEffect(() => {
-    if (matchMode === "franchise" && !effectiveFranchiseName) {
-      setMatchMode("all");
-    }
-  }, [anchorMovie?.id, effectiveFranchiseName, matchMode]);
+    setSelectedActor(null);
+  }, [anchorMovie?.id]);
 
   // Fuse offline int8 client embeddings (works on GitHub TV & offline) with live Neon pgvector boosts
   const mergedSemanticBoosts = useMemo(() => {
@@ -556,18 +549,17 @@ export function SimilarPodiumView({
     return hasGlobal ? { ...localBoosts, ...globalSemanticBoosts } : localBoosts;
   }, [embeddingStore, enrichedAnchor, globalSemanticBoosts, matchMode]);
 
-  // Local catalog matches (uses enrichedAnchor + fused client/Neon semantic embeddings!)
+  // Pure cinema-fit local catalog matches (0% taste/persona bias, optional Hide Watched toggle)
   const localMatches = useMemo(() => {
     if (!enrichedAnchor) return [];
-    const effectiveExcluded =
-      matchMode === "franchise"
-        ? new Set<number>(tasteModel?.negativeIds ? Array.from(tasteModel.negativeIds) : [])
-        : new Set<number>(excludedIds ? Array.from(excludedIds) : []);
-    return rankSimilarMovies(enrichedAnchor, catalog, matchMode, effectiveExcluded, 28, {
+    return rankSimilarMovies(enrichedAnchor, catalog, matchMode, hideWatched ? excludedIds : undefined, 500, {
       languageScope,
       activeLang,
-      tasteModel,
-      persona,
+      pureCinema: true,
+      strictNativeLanguage: true,
+      allowPre2000,
+      hideWatched,
+      suppressDislikedIds: hideWatched ? tasteModel?.negativeIds : null,
       includeWatchedInFranchise: true,
       semanticBoostById: mergedSemanticBoosts,
     });
@@ -575,132 +567,29 @@ export function SimilarPodiumView({
     enrichedAnchor,
     catalog,
     matchMode,
-    excludedIds,
     languageScope,
     activeLang,
-    tasteModel,
-    persona,
+    allowPre2000,
+    hideWatched,
+    excludedIds,
+    tasteModel?.negativeIds,
     mergedSemanticBoosts,
   ]);
 
-  // Blend local + global TMDB matches seamlessly, deduplicating by movie ID and preserving non-India-OTT titles!
+  // Blend local + global TMDB matches via Reciprocal Rank Fusion (RRF) with title+year dedup & monotonic matchPct
   const allBlendedMatches = useMemo(() => {
     if (!enrichedAnchor) return [];
-    const excluded =
-      matchMode === "franchise"
-        ? new Set<number>()
-        : excludedIds || new Set<number>();
-    const negativeIds = tasteModel?.negativeIds || new Set<number>();
-    const byId = new Map<number, SimilarMovieMatch>();
-
-    const isEligibleYearAndRelease = (m: Movie): boolean => {
-      if (m.is_released === false) return false;
-      const yr = Number(String(m.year || m.release_date || "").slice(0, 4));
-      return Number.isFinite(yr) && yr >= 2000;
-    };
-
-    for (const lm of localMatches) {
-      if (
-        lm.movie.id === enrichedAnchor.id ||
-        excluded.has(lm.movie.id) ||
-        negativeIds.has(lm.movie.id) ||
-        !isEligibleYearAndRelease(lm.movie)
-      ) {
-        continue;
-      }
-      byId.set(lm.movie.id, lm);
-    }
-
-    for (const gm of globalMatches) {
-      if (
-        gm.movie.id === enrichedAnchor.id ||
-        excluded.has(gm.movie.id) ||
-        negativeIds.has(gm.movie.id) ||
-        !isEligibleYearAndRelease(gm.movie)
-      ) {
-        continue;
-      }
-      if (languageScope === "same" && enrichedAnchor.lang_code) {
-        const gLang = (gm.movie.original_language || gm.movie.lang_code || "").toLowerCase();
-        const aLang = (enrichedAnchor.original_language || enrichedAnchor.lang_code || "").toLowerCase();
-        if (gLang && aLang && gLang !== aLang && !gm.reason.toLowerCase().includes("franchise")) {
-          continue;
-        }
-      }
-      const existing = byId.get(gm.movie.id);
-      if (existing) {
-        // Corroboration boost when BOTH local engine & TMDB global agree!
-        const mergedSignals = Array.from(
-          new Set([
-            ...(existing.matchBreakdown?.signals || []),
-            ...(gm.matchBreakdown?.signals || []),
-            "Verified Local + Global Match",
-          ])
-        ).slice(0, 4);
-        byId.set(gm.movie.id, {
-          ...existing,
-          matchPct: Math.min(99, Math.max(existing.matchPct || 80, gm.matchPct || 80) + 3),
-          score: existing.score + 2.8,
-          matchBreakdown: existing.matchBreakdown
-            ? {
-                ...existing.matchBreakdown,
-                sharedKeywords: Array.from(
-                  new Set([
-                    ...existing.matchBreakdown.sharedKeywords,
-                    ...(gm.matchBreakdown?.sharedKeywords || []),
-                  ])
-                ).slice(0, 4),
-                signals: mergedSignals,
-              }
-            : gm.matchBreakdown,
-        });
-      } else {
-        // Enrich global-only item with taste alignment if tasteModel has signals
-        let enrichedGm = gm;
-        if (tasteModel && tasteModel.signalCount > 0) {
-          const ts = tasteHomeScore(gm.movie, tasteModel, tasteDailyKey());
-          if (ts >= 0.72 && gm.matchBreakdown) {
-            enrichedGm = {
-              ...gm,
-              matchBreakdown: {
-                ...gm.matchBreakdown,
-                tasteAligned: true,
-                signals: Array.from(
-                  new Set([...gm.matchBreakdown.signals, "Matches Your Taste"])
-                ).slice(0, 4),
-              },
-            };
-          }
-        }
-        byId.set(gm.movie.id, enrichedGm);
-      }
-    }
-
-    const list = Array.from(byId.values());
-    list.sort((a, b) => {
-      const pctDiff = (b.matchPct ?? 0) - (a.matchPct ?? 0);
-      if (pctDiff !== 0) return pctDiff;
-      return b.score - a.score;
+    return blendLocalAndGlobalSimilarMatches({
+      anchor: enrichedAnchor,
+      localMatches,
+      globalMatches,
+      languageScope,
+      allowPre2000,
+      hideWatched,
+      excludedIds,
+      negativeIds: tasteModel?.negativeIds,
     });
-
-    // Enforce director fatigue cap (max 2 non-franchise titles per director) on final blended "all" grid
-    if (matchMode === "all") {
-      const capped: SimilarMovieMatch[] = [];
-      const dirCounts: Record<string, number> = {};
-      for (const item of list) {
-        const dir = (item.movie.director || "").trim().toLowerCase();
-        const isFran = Boolean(item.matchBreakdown?.sameFranchise);
-        if (!isFran && dir && (dirCounts[dir] || 0) >= 2) {
-          continue;
-        }
-        if (dir) dirCounts[dir] = (dirCounts[dir] || 0) + 1;
-        capped.push(item);
-      }
-      return capped;
-    }
-
-    return list;
-  }, [enrichedAnchor, localMatches, globalMatches, excludedIds, tasteModel, languageScope, matchMode]);
+  }, [enrichedAnchor, localMatches, globalMatches, languageScope, allowPre2000, hideWatched, excludedIds, tasteModel?.negativeIds]);
 
   const indiaCount = useMemo(
     () => allBlendedMatches.filter((m) => m.indiaAvailable ?? (m.movie.platforms || []).length > 0).length,
@@ -711,7 +600,7 @@ export function SimilarPodiumView({
     [allBlendedMatches]
   );
 
-  // Apply user's availability filter + sort mode
+  // Apply user's availability filter + pure cinema sort mode
   const matches = useMemo(() => {
     let scoped = allBlendedMatches;
     if (availabilityScope === "india") {
@@ -725,10 +614,9 @@ export function SimilarPodiumView({
     }
 
     if (sortMode === "under_2h") {
-      const shortList = scoped.filter(
+      return scoped.filter(
         (m) => typeof m.movie.runtime === "number" && m.movie.runtime > 0 && m.movie.runtime <= 120
       );
-      return shortList;
     }
 
     if (sortMode === "highest_rated") {
@@ -747,21 +635,12 @@ export function SimilarPodiumView({
       );
     }
 
-    if (sortMode === "for_taste" && tasteModel && tasteModel.signalCount > 0) {
-      const dk = tasteDailyKey();
-      return [...scoped].sort((a, b) => {
-        const ta = tasteHomeScore(a.movie, tasteModel, dk) * 28 + (a.matchPct ?? 70) * 0.72;
-        const tb = tasteHomeScore(b.movie, tasteModel, dk) * 28 + (b.matchPct ?? 70) * 0.72;
-        return tb - ta;
-      });
-    }
-
     return scoped;
-  }, [allBlendedMatches, availabilityScope, sortMode, tasteModel]);
+  }, [allBlendedMatches, availabilityScope, sortMode]);
 
   useEffect(() => {
     setVisibleCount(pageBatchSize);
-  }, [anchorMovie?.id, matchMode, languageScope, availabilityScope, sortMode, pageBatchSize]);
+  }, [anchorMovie?.id, matchMode, languageScope, availabilityScope, sortMode, allowPre2000, pageBatchSize]);
 
   useEffect(() => {
     if (visibleCount >= matches.length) return;
@@ -835,18 +714,13 @@ export function SimilarPodiumView({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-[#F5C518]">
-                Similar Movies Explorer
-                {persona?.label
-                  ? ` · Tuned for ${persona.label}`
-                  : tasteModel && tasteModel.signalCount > 0
-                    ? " · Tuned to Your Taste"
-                    : ""}
+                Similar Movies Explorer · Pure Cinema Match
               </p>
               <h1 className="mt-1 text-balance text-xl font-extrabold tracking-tight text-white sm:text-2xl lg:text-3xl">
                 Movies Similar to {enrichedAnchor ? enrichedAnchor.title : "Your Pick"}
               </h1>
               <p className="mt-1 text-xs text-[#A3A3A3] sm:text-sm">
-                Matches plot, director, cast, franchise, tone, keywords &amp; your ratings — including acclaimed global titles not on Indian OTT.
+                Pure 8-mode cinema similarity across franchise, genre, cast, director, vibe, era &amp; timeline — zero personal bias or watched exclusions.
               </p>
             </div>
 
@@ -882,7 +756,7 @@ export function SimilarPodiumView({
                     onClick={() => onSelectAnchor(qa)}
                     className={`min-h-[44px] shrink-0 rounded-lg border px-3 text-xs font-semibold transition-colors ${
                       isSelected
-                        ? "border-[#E50914] bg-[#E50914]/20 text-white"
+                        ? "border-[#E6B84C] bg-[#E6B84C]/20 text-white"
                         : "border-white/[0.1] bg-white/[0.05] text-[#CCCCCC] hover:border-white/30 hover:text-white"
                     }`}
                   >
@@ -928,7 +802,7 @@ export function SimilarPodiumView({
                       }}
                       className={`flex min-h-[60px] items-center gap-3 rounded-xl border p-2 text-left transition-colors ${
                         active
-                          ? "border-[#E50914] bg-[#E50914]/15"
+                          ? "border-[#E6B84C] bg-[#E6B84C]/15"
                           : "border-white/[0.08] bg-[#181818] hover:border-white/30 hover:bg-[#222222]"
                       }`}
                     >
@@ -1062,9 +936,26 @@ export function SimilarPodiumView({
                     </div>
                   )}
                   {anchorCast.length > 0 && (
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <dt className="shrink-0 font-semibold text-[#8C8C8C]">Starring:</dt>
-                      <dd className="truncate text-white">{anchorCast.join(", ")}</dd>
+                      <dd className="flex flex-wrap items-center gap-1.5 text-white">
+                        {anchorCast.map((actor) => (
+                          <button
+                            key={actor}
+                            type="button"
+                            onClick={() =>
+                              setSelectedActor((prev) => (prev === actor ? null : actor))
+                            }
+                            className={`rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
+                              selectedActor === actor
+                                ? "border-[#E6B84C] bg-[#E6B84C]/20 text-white"
+                                : "border-white/12 bg-white/[0.06] text-white/90 hover:border-white/30 hover:bg-white/[0.12]"
+                            }`}
+                          >
+                            {actor}
+                          </button>
+                        ))}
+                      </dd>
                     </div>
                   )}
                   {enrichedAnchor.genres && enrichedAnchor.genres.length > 0 && (
@@ -1105,7 +996,7 @@ export function SimilarPodiumView({
                   <button
                     type="button"
                     onClick={() => onOpenMovie(enrichedAnchor)}
-                    className="min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-bold text-white transition-colors hover:bg-[#F40612]"
+                    className="min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-xs font-bold text-[#09090B] transition-colors hover:bg-[#F2CA63]"
                   >
                     Watch &amp; Full Details
                   </button>
@@ -1128,7 +1019,7 @@ export function SimilarPodiumView({
               <button
                 type="button"
                 onClick={() => setPickerOpen(true)}
-                className="mt-4 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-bold text-white hover:bg-[#F40612]"
+                className="mt-4 min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-xs font-bold text-[#09090B] hover:bg-[#F2CA63]"
               >
                 Choose Anchor Movie
               </button>
@@ -1136,6 +1027,20 @@ export function SimilarPodiumView({
           )}
         </div>
       </div>
+
+      {/* Inline Complete Actor Filmography by Genre when a cast member is tapped */}
+      {selectedActor && (
+        <ActorGenreFilmographyView
+          actorName={selectedActor}
+          catalog={catalog}
+          watchlistIds={watchlistIds}
+          ratings={ratings}
+          isTv={isTv}
+          onOpenMovie={onOpenMovie}
+          onQuickToggleWatchlist={onToggleWatchlist}
+          onClose={() => setSelectedActor(null)}
+        />
+      )}
 
       {/* Dedicated Franchise / Universe Strip (separated from Similar Discovery grid, preserves watched sequels) */}
       {effectiveFranchiseName && franchiseSiblings.length > 0 && matchMode !== "franchise" && (
@@ -1302,17 +1207,6 @@ export function SimilarPodiumView({
             <div className="inline-flex rounded-xl border border-white/[0.1] bg-[#141414] p-1">
               <button
                 type="button"
-                onClick={() => setLanguageScope("all")}
-                className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
-                  languageScope === "all"
-                    ? "bg-white/[0.16] text-white"
-                    : "text-[#A3A3A3] hover:text-white"
-                }`}
-              >
-                All Languages
-              </button>
-              <button
-                type="button"
                 onClick={() => setLanguageScope("same")}
                 className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                   languageScope === "same"
@@ -1322,7 +1216,46 @@ export function SimilarPodiumView({
               >
                 Same Language ({formatLangLabel(enrichedAnchor?.original_language || enrichedAnchor?.lang_code)})
               </button>
+              <button
+                type="button"
+                onClick={() => setLanguageScope("all")}
+                className={`min-h-[44px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  languageScope === "all"
+                    ? "bg-white/[0.16] text-white"
+                    : "text-[#A3A3A3] hover:text-white"
+                }`}
+              >
+                All Languages
+              </button>
             </div>
+
+            <button
+              type="button"
+              aria-pressed={allowPre2000}
+              onClick={() => setAllowPre2000((v) => !v)}
+              className={`min-h-[44px] rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                allowPre2000
+                  ? "border-white bg-white text-black"
+                  : "border-white/[0.1] bg-[#141414] text-[#CCCCCC] hover:border-white/30 hover:text-white"
+              }`}
+            >
+              {allowPre2000 ? "Pre-2000 Included" : "Include Pre-2000"}
+            </button>
+
+            {excludedIds && excludedIds.size > 0 && (
+              <button
+                type="button"
+                aria-pressed={hideWatched}
+                onClick={() => setHideWatched((v) => !v)}
+                className={`min-h-[44px] rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                  hideWatched
+                    ? "border-[#46D369]/70 bg-[#46D369]/15 text-[#46D369]"
+                    : "border-white/[0.1] bg-[#141414] text-[#CCCCCC] hover:border-white/30 hover:text-white"
+                }`}
+              >
+                {hideWatched ? "Watched & Disliked Hidden" : "Hide Watched"}
+              </button>
+            )}
 
             {isTv ? (
               <div
@@ -1480,7 +1413,7 @@ export function SimilarPodiumView({
                   data-rail-id="similar-matches-grid"
                   data-rail-item={idx}
                   onClick={() => onOpenMovie(movie)}
-                  className="relative aspect-[16/10] w-full overflow-hidden bg-[#1E1E1E] text-left focus-visible:outline-2 focus-visible:outline-[#E50914]"
+                  className="relative aspect-[16/10] w-full overflow-hidden bg-[#1E1E1E] text-left focus-visible:outline-2 focus-visible:outline-[#E6B84C]"
                 >
                   {selectTmdbImageWidth(movie.backdrop_url || movie.poster_url, "still_frame", isCompactViewport) && !failedImages[movie.id] ? (
                     <img
@@ -1605,6 +1538,29 @@ export function SimilarPodiumView({
                       )
                     )}
 
+                    {/* 3-Axis Craft / Theme / Vibe Similarity Breakdown + Anti-Hype Gem badge */}
+                    {matchBreakdown &&
+                      typeof matchBreakdown.themePct === "number" &&
+                      typeof matchBreakdown.craftPct === "number" &&
+                      typeof matchBreakdown.moodPct === "number" && (
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-medium text-[#A3A3A3] ht-tabular">
+                          <span>
+                            Story <strong className="text-white">{matchBreakdown.themePct}%</strong>
+                          </span>
+                          <span>
+                            Craft <strong className="text-white">{matchBreakdown.craftPct}%</strong>
+                          </span>
+                          <span>
+                            Vibe <strong className="text-white">{matchBreakdown.moodPct}%</strong>
+                          </span>
+                          {matchBreakdown.antiHypeGem && (
+                            <span className="rounded bg-[#46D369]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#46D369]">
+                              Hidden Gem
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                     {/* Director, Cast & Genres */}
                     <div className="space-y-0.5 text-xs text-[#B3B3B3]">
                       {(movie.director || castList.length > 0) && (
@@ -1659,7 +1615,7 @@ export function SimilarPodiumView({
                                 directOtt.launch_url
                               )
                             }
-                            className="min-h-[44px] w-full whitespace-nowrap rounded-lg bg-[#E50914] px-3 text-xs font-bold text-white transition-colors hover:bg-[#f40612] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E50914]"
+                            className="min-h-[44px] w-full whitespace-nowrap rounded-lg bg-[#E6B84C] px-3 text-xs font-bold text-[#09090B] transition-colors hover:bg-[#F2CA63] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B84C]"
                           >
                             {directOtt.is_direct
                               ? `Watch on ${directOtt.shortLabel}`
@@ -1872,7 +1828,7 @@ export function SimilarPodiumView({
                       setFloatingOpen(false);
                       onOpenMovie(enrichedAnchor);
                     }}
-                    className="min-h-[44px] flex-1 whitespace-nowrap rounded-xl bg-[#E50914] px-3 text-xs font-bold text-white transition-colors hover:bg-[#f40612]"
+                    className="min-h-[44px] flex-1 whitespace-nowrap rounded-xl bg-[#E6B84C] px-3 text-xs font-bold text-[#09090B] transition-colors hover:bg-[#F2CA63]"
                   >
                     Watch / Details
                   </button>
@@ -1904,7 +1860,7 @@ export function SimilarPodiumView({
               aria-expanded={floatingOpen}
               aria-label={`Current anchor movie: ${enrichedAnchor.title}. ${floatingOpen ? "Close" : "Open"} quick movie switcher`}
               onClick={() => setFloatingOpen((v) => !v)}
-              className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#E50914] bg-[#161616] shadow-[0_8px_28px_rgba(0,0,0,0.65)] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-[60px] sm:w-[60px]"
+              className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#E6B84C] bg-[#161616] shadow-[0_8px_28px_rgba(0,0,0,0.65)] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-[60px] sm:w-[60px]"
             >
               {anchorPosterSrc ? (
                 <img

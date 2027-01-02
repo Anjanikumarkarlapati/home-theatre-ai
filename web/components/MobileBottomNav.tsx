@@ -82,7 +82,7 @@ export function MobileBottomNav({ activeTab, onSelect }: MobileBottomNavProps) {
             aria-current={active ? "page" : undefined}
             onClick={() => onSelect(tab.key)}
             className={`flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-transform duration-100 active:scale-[0.94] ${
-              active ? "font-semibold text-[#E50914]" : "text-[#B3B3B3]"
+              active ? "font-semibold text-[#E6B84C]" : "text-[#B3B3B3]"
             }`}
           >
             {tab.icon(active)}

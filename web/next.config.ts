@@ -72,24 +72,51 @@ function loadRootServerFallbackEnv(): void {
 loadRootServerFallbackEnv();
 
 const isStandalone = !isStaticExport && process.env.NEXT_OUTPUT_STANDALONE === "1";
+const isIframePreviewRuntime =
+  !process.env.VERCEL &&
+  process.env.HT_ENFORCE_STRICT_FRAME_DENY !== "1" &&
+  (process.env.NODE_ENV !== "production" ||
+    Boolean(process.env.APP_URL) ||
+    Boolean(process.env.K_SERVICE));
+
+const PAGE_FRAME_ANCESTORS = isIframePreviewRuntime
+  ? "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.run.app"
+  : "frame-ancestors 'none'";
+const PAGE_SCRIPT_SRC =
+  process.env.NODE_ENV !== "production"
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+    : "script-src 'self' 'unsafe-inline'";
 
 const BASE_PAGE_CSP =
-  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://home-theatre-ai.vercel.app https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'";
+  `default-src 'self'; base-uri 'self'; object-src 'none'; ${PAGE_FRAME_ANCESTORS}; frame-src 'none'; form-action 'self'; ${PAGE_SCRIPT_SRC}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org https://lh3.googleusercontent.com data: blob:; media-src 'self' blob:; connect-src 'self' https://home-theatre-ai.vercel.app https://*.neon.tech https://*.supabase.co wss://*.supabase.co https://*.onrender.com https://*.railway.app https://*.fly.dev https://*.run.app; worker-src 'self'; manifest-src 'self'`;
 const PAGE_CSP =
   process.env.VERCEL === "1" || process.env.HT_ENFORCE_HTTPS_CSP === "1"
     ? `${BASE_PAGE_CSP}; upgrade-insecure-requests`
     : BASE_PAGE_CSP;
 const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
-const GLOBAL_SECURITY_HEADERS = [
+const SHARED_SECURITY_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Permissions-Policy", value: "camera=(), geolocation=(), payment=(), usb=(), browsing-topics=(), microphone=(self)" },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
-  { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
   { key: "X-DNS-Prefetch-Control", value: "off" },
+];
+
+const PAGE_SECURITY_HEADERS = [
+  ...SHARED_SECURITY_HEADERS,
+  ...(!isIframePreviewRuntime ? [{ key: "X-Frame-Options", value: "DENY" }] : []),
+  {
+    key: "Cross-Origin-Resource-Policy",
+    value: isIframePreviewRuntime ? "cross-origin" : "same-origin",
+  },
+];
+
+const API_SECURITY_HEADERS = [
+  ...SHARED_SECURITY_HEADERS,
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
 ];
 
 const nextConfig: NextConfig = {
@@ -128,15 +155,14 @@ const nextConfig: NextConfig = {
             {
               source: "/:path*",
               headers: [
-                ...GLOBAL_SECURITY_HEADERS,
+                ...PAGE_SECURITY_HEADERS,
                 { key: "Content-Security-Policy", value: PAGE_CSP },
               ],
             },
             {
               source: "/api/:path*",
               headers: [
-                ...GLOBAL_SECURITY_HEADERS,
-                { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+                ...API_SECURITY_HEADERS,
                 { key: "Content-Security-Policy", value: API_CSP },
                 { key: "Cache-Control", value: "no-store, max-age=0" },
                 { key: "Pragma", value: "no-cache" },

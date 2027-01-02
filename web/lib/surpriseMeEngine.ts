@@ -18,6 +18,10 @@
 
 import { matchesLanguageSelection } from "./artworkSegregation";
 import { getCatalogFastIndex, type PrecomputedMovieEntry } from "./catalogIndex";
+import {
+  computeConnectedOttBonus,
+  computeLanguageInversePopularityNovelty,
+} from "./nextWatchPredictor";
 import { assessIndianOttAvailability } from "./outlierDetector";
 import { matchPlatformFilter, normalizeOttKey } from "./ottPlatforms";
 import { RECSYS_CONTRACT } from "./recsysContract";
@@ -55,6 +59,8 @@ export interface SurpriseMeOptions {
   activeLang?: "all" | "te" | "hi" | "en";
   activePlatform?: string;
   activeMood?: string;
+  /** Optional user-connected Indian OTT subscriptions for gentle availability boosting. */
+  connectedOtts?: string[];
   /** Optional explicit recent IDs (for deterministic tests / SSR). Falls back to device localStorage. */
   recentIds?: number[];
   /** Optional shared movie IDs from device share history (for deterministic tests). */
@@ -226,8 +232,19 @@ function extractDeviceMicroSignals(
     if (watchlistIds.size > 0) signalLabels.add("your My List");
     if ((profile.dislikes || []).length > 0) signalLabels.add("your dislikes");
 
-    // Weight recent in-progress OTT launches strongly
+    const negativeIds = new Set<number>([
+      ...(profile.dislikes || []),
+      ...(profile.ignored || []),
+      ...(profile.abandoned || []),
+    ]);
+    for (const [k, stars] of Object.entries(profile.ratings || {})) {
+      const id = Number(k);
+      if (Number.isInteger(id) && id > 0 && Number(stars) <= 2) negativeIds.add(id);
+    }
+
+    // Weight recent in-progress OTT launches strongly (excluding disliked/abandoned titles)
     for (const ip of profile.inProgress || []) {
+      if (negativeIds.has(ip.movie_id)) continue;
       const mv = byId.get(ip.movie_id);
       if (mv) {
         bumpMovieTraits(mv, 0.85);
@@ -259,7 +276,7 @@ function extractDeviceMicroSignals(
           for (const t of tokens.slice(0, 6)) searchTokens.add(t);
           signalLabels.add("recent searches");
         }
-      } else if (ev.item_id) {
+      } else if (ev.item_id && !negativeIds.has(ev.item_id)) {
         const mv = byId.get(ev.item_id);
         if (!mv) continue;
         if (ev.type === "ott_launch") {
@@ -406,6 +423,7 @@ export function pickPersonalizedSurpriseMovie(
     ...model.negativeIds,
     ...(profile?.dislikes || []),
     ...(profile?.ignored || []),
+    ...(profile?.abandoned || []),
   ]);
   const seenOrRatedIds = new Set<number>([
     ...(profile?.watched || []),
@@ -508,9 +526,18 @@ export function pickPersonalizedSurpriseMovie(
       }
     }
 
+    // 7. Language-calibrated inverse-popularity novelty & Connected OTT subscription nudge
+    const noveltyNudge = computeLanguageInversePopularityNovelty(mv) * 0.14;
+    const { bonus: connectedOttBonus } = computeConnectedOttBonus(mv, opts.connectedOtts);
+
     return {
       movie: mv,
-      score: base + deviceBoost + (ott.availableInIndia ? 0.06 : -0.1),
+      score:
+        base +
+        deviceBoost +
+        noveltyNudge +
+        connectedOttBonus * 0.75 +
+        (ott.availableInIndia ? 0.06 : -0.1),
       ottLabel: ott.primaryShortLabel || "",
       availableInIndia: ott.availableInIndia,
       matchedSearchToken,
@@ -553,9 +580,22 @@ export function pickPersonalizedSurpriseMovie(
 
   activePool.sort((a, b) => b.score - a.score || a.movie.id - b.movie.id);
 
-  // Sample from the top-K personalized shortlist using softmax weighting (temperature = 0.22)
+  // Sample from a director-diverse top-K personalized shortlist using softmax weighting (temperature = 0.22)
   // so every Surprise Me pick is high-accuracy while still feeling genuinely surprising!
-  const topK = activePool.slice(0, Math.min(18, activePool.length));
+  const maxPerDir = RECSYS_CONTRACT.director_fatigue_cap_per_rail;
+  const dirSeen = new Map<string, number>();
+  const topK: ScoredSurprise[] = [];
+  for (const item of activePool) {
+    const d = (item.movie.director || "").split(",")[0]?.trim().toLowerCase() || "";
+    if (d) {
+      const c = dirSeen.get(d) || 0;
+      if (c >= maxPerDir) continue;
+      dirSeen.set(d, c + 1);
+    }
+    topK.push(item);
+    if (topK.length >= Math.min(18, activePool.length)) break;
+  }
+  if (topK.length === 0) topK.push(activePool[0]);
   const maxScore = topK[0].score;
   const temperature = 0.22;
   const weights = topK.map((item, idx) => {

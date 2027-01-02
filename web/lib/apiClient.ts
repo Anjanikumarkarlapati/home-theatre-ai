@@ -1,4 +1,5 @@
 import { authFetch, getAuthApiBase, normalizeSafeServiceUrl } from "./authClient";
+import { istTodayIso } from "./newThisWeek";
 import type {
   CatalogMeta,
   ConciergeResponse,
@@ -203,6 +204,9 @@ export interface RemoteProfileState {
   ignored: number[];
   watched: number[];
   watchlist: number[];
+  abandoned?: number[];
+  ottImportMeta?: ProfileData["ottImportMeta"];
+  sync_rev?: number;
   inProgress: InProgressEntry[];
   customItems: CustomMovieItem[];
   pendingShares: PendingShareItem[];
@@ -273,6 +277,10 @@ export async function saveNeonProfileState(
     ignored: data.ignored || [],
     watched: data.watched || [],
     watchlist: data.watchlist || [],
+    ...(data.abandoned && data.abandoned.length > 0 ? { abandoned: data.abandoned } : {}),
+    ...(data.ottImportMeta && Object.keys(data.ottImportMeta).length > 0
+      ? { ottImportMeta: data.ottImportMeta }
+      : {}),
     inProgress: data.inProgress || [],
     customItems: data.customItems || [],
     pendingShares: data.pendingShares || [],
@@ -305,6 +313,158 @@ export async function saveNeonProfileState(
   );
   if (!res.ok) throw new ApiError(`Profile state save failed (${res.status})`, res.status);
   return res.json() as Promise<RemoteProfileState>;
+}
+
+/**
+ * Subscribe to real-time cross-device profile sync revision updates via SSE.
+ * Works with both same-origin HttpOnly cookies and cross-origin Bearer tokens.
+ */
+export function subscribeProfileSyncStream(opts: {
+  sinceRev?: number;
+  token?: string | null;
+  onSyncUpdate: (syncRev: number) => void;
+  onConnected?: (syncRev: number) => void;
+}): () => void {
+  if (typeof window === "undefined" || typeof fetch !== "function") {
+    return () => {};
+  }
+  const controller = new AbortController();
+  let stopped = false;
+  let lastRev = opts.sinceRev ?? 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryDelayMs = 2000;
+
+  const connect = async () => {
+    if (stopped || controller.signal.aborted) return;
+    try {
+      const crossOrigin = isCrossOriginWebApi();
+      const url = getWebApiUrl(`/api/profile/stream/?since_rev=${encodeURIComponent(String(lastRev))}`);
+      const res = await fetch(url, {
+        method: "GET",
+        mode: crossOrigin ? "cors" : undefined,
+        credentials: crossOrigin ? "omit" : "same-origin",
+        headers: {
+          Accept: "text/event-stream",
+          "X-Requested-With": "HomeTheatreAI",
+          ...(opts.token ? { Authorization: `Bearer ${opts.token.trim()}` } : {}),
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          stopped = true;
+          return;
+        }
+        throw new Error(`SSE HTTP ${res.status}`);
+      }
+
+      retryDelayMs = 2000;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (!stopped && !controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          let eventName = "message";
+          let dataLine = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+          }
+          if (!dataLine) continue;
+          try {
+            const parsed = JSON.parse(dataLine) as { sync_rev?: unknown };
+            const rev = typeof parsed.sync_rev === "number" ? parsed.sync_rev : 0;
+            if (eventName === "connected") {
+              if (rev > lastRev) lastRev = rev;
+              opts.onConnected?.(rev);
+            } else if (eventName === "sync_update" && rev > lastRev) {
+              lastRev = rev;
+              opts.onSyncUpdate(rev);
+            }
+          } catch {
+            // Ignore malformed SSE frame
+          }
+        }
+      }
+    } catch {
+      // Fall through to bounded reconnect backoff
+    }
+
+    if (!stopped && !controller.signal.aborted) {
+      reconnectTimer = setTimeout(() => {
+        void connect();
+      }, retryDelayMs);
+      retryDelayMs = Math.min(30_000, Math.round(retryDelayMs * 1.6));
+    }
+  };
+
+  void connect();
+
+  return () => {
+    stopped = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    controller.abort();
+  };
+}
+
+export interface RemoteRelayPayload {
+  command_id: string;
+  code: string;
+  type: "voice_query" | "share_link";
+  query: string;
+  share_url?: string;
+  ts: number;
+  source: "remote" | "agentphone";
+}
+
+export async function pushRemoteRelayCommand(cmd: RemoteRelayPayload): Promise<boolean> {
+  if (typeof fetch !== "function") return false;
+  try {
+    const crossOrigin = isCrossOriginWebApi();
+    const res = await fetch(getWebApiUrl("/api/remote/relay/"), {
+      method: "POST",
+      mode: crossOrigin ? "cors" : undefined,
+      credentials: crossOrigin ? "omit" : "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "HomeTheatreAI",
+      },
+      body: JSON.stringify(cmd),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function pollRemoteRelayCommands(
+  code: string,
+  sinceTs = 0
+): Promise<RemoteRelayPayload[]> {
+  if (typeof fetch !== "function" || !code.trim()) return [];
+  try {
+    const crossOrigin = isCrossOriginWebApi();
+    const url = getWebApiUrl(
+      `/api/remote/relay/?code=${encodeURIComponent(code.trim().toUpperCase())}&since=${encodeURIComponent(String(sinceTs))}`
+    );
+    const res = await fetch(url, {
+      method: "GET",
+      mode: crossOrigin ? "cors" : undefined,
+      credentials: crossOrigin ? "omit" : "same-origin",
+      headers: { "X-Requested-With": "HomeTheatreAI" },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { commands?: RemoteRelayPayload[] };
+    return Array.isArray(data.commands) ? data.commands : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function saveProfileRating(
@@ -461,8 +621,23 @@ export async function askVoiceAssistant(payload: {
 }
 
 export async function postEventsBatch(
-  events: Array<Record<string, unknown>>
+  events: Array<Record<string, unknown>>,
+  neonToken?: string | null
 ): Promise<{ accepted: number; acked_ids?: string[] }> {
+  if (!getApiBase()) {
+    const res = await fetch(getWebApiUrl("/api/profile/events/"), {
+      method: "POST",
+      mode: isCrossOriginWebApi() ? "cors" : undefined,
+      credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
+      headers: {
+        ...buildJsonHeaders(),
+        ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
+      },
+      body: JSON.stringify({ events }),
+    });
+    if (!res.ok) throw new ApiError(`Events batch failed (${res.status})`, res.status);
+    return res.json() as Promise<{ accepted: number; acked_ids?: string[] }>;
+  }
   const res = await authFetch(`${getApiBase()}/api/v1/events/batch`, {
     method: "POST",
     headers: buildJsonHeaders(),
@@ -523,70 +698,82 @@ export async function setProfilePasswordRemote(
   return res.status === 204 ? null : res.json();
 }
 
-const CATALOG_CACHE_NAME = "ht_catalog_swr_v1";
+const CATALOG_CACHE_NAME = "ht_catalog_netfirst_v2";
 
-async function fetchJsonSwr<T>(
+function appendDailyCacheBuster(url: string, version?: string): string {
+  const token = (version || istTodayIso()).replace(/[^a-zA-Z0-9._:-]/g, "");
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}d=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Network-First catalog JSON loader with IST daily cache-busting and offline CacheStorage fallback.
+ * Guarantees 12:00 AM IST CI/CD catalog refreshes appear immediately without serving yesterday's stale JSON.
+ */
+async function fetchJsonNetworkFirst<T>(
   assetPath: string,
-  opts?: { allowFallbackEmpty?: boolean; revalidate?: boolean }
+  opts?: { allowFallbackEmpty?: boolean; cacheVersion?: string }
 ): Promise<T> {
-  const url = withBasePath(assetPath);
+  const baseUrl = withBasePath(assetPath);
+  const networkUrl = appendDailyCacheBuster(baseUrl, opts?.cacheVersion);
   const canUseCache =
     typeof window !== "undefined" &&
     "caches" in window &&
     typeof window.caches?.open === "function";
 
+  let cache: Cache | null = null;
   if (canUseCache) {
     try {
-      const cache = await window.caches.open(CATALOG_CACHE_NAME);
-      const cachedRes = await cache.match(url);
-      if (cachedRes && cachedRes.ok) {
-        const data = (await cachedRes.json()) as T;
-        // Background revalidate so daily CI/CD updates refresh transparently
-        if (opts?.revalidate !== false) {
-          void fetch(url, { cache: "no-cache" })
-            .then((fresh) => {
-              if (fresh.ok) void cache.put(url, fresh.clone());
-            })
-            .catch(() => {
-              // Offline / transient failure: keep cached payload
-            });
-        }
-        return data;
-      }
-      const networkRes = await fetch(url);
-      if (!networkRes.ok) {
-        if (opts?.allowFallbackEmpty) return [] as unknown as T;
-        throw new Error(`Failed to load ${assetPath} (${networkRes.status})`);
-      }
-      void cache.put(url, networkRes.clone()).catch(() => undefined);
-      return (await networkRes.json()) as T;
-    } catch (err) {
-      if (opts?.allowFallbackEmpty) return [] as unknown as T;
-      // Fall through to plain fetch if CacheStorage is blocked (e.g., private mode)
-      if (err instanceof Error && err.message.startsWith("Failed to load")) throw err;
+      cache = await window.caches.open(CATALOG_CACHE_NAME);
+    } catch {
+      cache = null;
     }
   }
 
-  const res = await fetch(url);
-  if (!res.ok) {
+  try {
+    const networkRes = await fetch(networkUrl, { cache: "no-cache" });
+    if (networkRes.ok) {
+      if (cache) {
+        void cache.put(baseUrl, networkRes.clone()).catch(() => undefined);
+      }
+      return (await networkRes.json()) as T;
+    }
     if (opts?.allowFallbackEmpty) return [] as unknown as T;
-    throw new Error(`Failed to load ${assetPath} (${res.status})`);
+    throw new Error(`Failed to load ${assetPath} (${networkRes.status})`);
+  } catch (networkErr) {
+    if (cache) {
+      try {
+        const cachedRes = (await cache.match(baseUrl)) || (await cache.match(networkUrl));
+        if (cachedRes && cachedRes.ok) {
+          return (await cachedRes.json()) as T;
+        }
+      } catch {
+        // Ignore CacheStorage read errors and rethrow original network error
+      }
+    }
+    if (opts?.allowFallbackEmpty) return [] as unknown as T;
+    throw networkErr;
   }
-  return res.json() as Promise<T>;
 }
 
-export async function fetchCatalogMeta(): Promise<CatalogMeta> {
-  return fetchJsonSwr<CatalogMeta>("/data/meta.json");
+export async function fetchCatalogMeta(cacheVersion?: string): Promise<CatalogMeta> {
+  return fetchJsonNetworkFirst<CatalogMeta>("/data/meta.json", { cacheVersion });
 }
 
-export async function fetchCatalogLanguage(lang: "te" | "hi" | "en"): Promise<Movie[]> {
-  return fetchJsonSwr<Movie[]>(`/data/catalog-${lang}.json`);
+export async function fetchCatalogLanguage(
+  lang: "te" | "hi" | "en",
+  cacheVersion?: string
+): Promise<Movie[]> {
+  return fetchJsonNetworkFirst<Movie[]>(`/data/catalog-${lang}.json`, { cacheVersion });
 }
 
-export async function fetchCatalogDubbed(): Promise<Movie[]> {
-  return fetchJsonSwr<Movie[]>("/data/catalog-dubs.json", { allowFallbackEmpty: true });
+export async function fetchCatalogDubbed(cacheVersion?: string): Promise<Movie[]> {
+  return fetchJsonNetworkFirst<Movie[]>("/data/catalog-dubs.json", {
+    allowFallbackEmpty: true,
+    cacheVersion,
+  });
 }
 
-export async function fetchFullCatalog(): Promise<Movie[]> {
-  return fetchJsonSwr<Movie[]>("/data/catalog.json");
+export async function fetchFullCatalog(cacheVersion?: string): Promise<Movie[]> {
+  return fetchJsonNetworkFirst<Movie[]>("/data/catalog.json", { cacheVersion });
 }

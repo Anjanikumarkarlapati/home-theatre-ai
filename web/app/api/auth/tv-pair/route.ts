@@ -41,6 +41,8 @@ interface TvPairRecord {
   status: "pending" | "approved";
   createdAt: number;
   approvedAt?: number;
+  auth_provider?: "google" | "local";
+  username?: string;
   profile_id?: string;
   user?: {
     id: string;
@@ -241,6 +243,12 @@ export async function GET(request: NextRequest) {
           profile_id: consumed.profile_id,
           user: consumed.user,
           bridge_token: consumed.bridge_token,
+          ...(consumed.auth_provider === "local"
+            ? {
+                auth_provider: "local" as const,
+                ...(consumed.username ? { username: consumed.username } : {}),
+              }
+            : {}),
         },
         { status: 200, headers: SECURITY_HEADERS }
       ),

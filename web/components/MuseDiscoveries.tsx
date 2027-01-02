@@ -71,7 +71,7 @@ export function MuseDiscoveries({
                   onClick={() => onSelectPlatform(selected ? "ALL" : ott.filterValue)}
                   className={`inline-flex min-h-[44px] shrink-0 items-center gap-2.5 rounded-xl px-3.5 text-left transition-colors ${
                     selected
-                      ? "bg-[#E50914] text-white"
+                      ? "bg-[#E6B84C] text-[#09090B]"
                       : "bg-[#181818] text-white ring-1 ring-white/[0.08] hover:bg-[#232323]"
                   }`}
                 >
@@ -119,7 +119,7 @@ export function MuseDiscoveries({
             <button
               type="button"
               onClick={() => onSelectPlatform("ALL")}
-              className="mt-3 min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#F40612]"
+              className="mt-3 min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-xs font-semibold text-[#09090B] transition-colors hover:bg-[#F2CA63]"
             >
               Show All Platforms
             </button>

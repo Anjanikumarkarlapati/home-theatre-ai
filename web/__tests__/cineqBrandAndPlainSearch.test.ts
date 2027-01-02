@@ -14,7 +14,7 @@ describe("Task 3.1: CineQ Rebrand, Luxury CQ Logo & Surgical Plain Search Box", 
   it("uses the simple, minimalistic CineQ geometric SVG emblem", () => {
     const svg = readFileSync(resolve(WEB_ROOT, "public/logo.svg"), "utf-8");
     expect(svg).toContain('aria-label="CineQ"');
-    expect(svg).toContain("#E50914");
+    expect(svg).toContain("#E6B84C");
     expect(svg).toContain("<circle");
     expect(svg).not.toContain("<linearGradient");
   });

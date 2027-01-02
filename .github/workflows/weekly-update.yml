@@ -308,6 +308,11 @@ jobs:
       - name: Classifier accuracy gate (menu coherence)
         run: python tools/audit_classifier.py --label-f1 0.60 --seed-keep 0.75 --gold-f1 0.50
 
+      - name: Anti-Hype, Calibration & OTT Rail RecSys gate
+        run: |
+          python tools/eval_antihype_recsys.py --write-report
+          python -m pytest tests/test_antihype_ci_gate.py -q
+
       - name: Launch-URL gate (fresh build)
         run: python -m pytest tests/test_ott_platforms.py -q
 
@@ -455,13 +460,16 @@ jobs:
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           git -c "http.https://github.com/.extraheader=$AUTH_HEADER" pull --rebase --autostash origin main
           git add index.html web/public/data/*.json data/ott_seen_dates.json shared/mirofish_persona_report.json
+          if [ -f shared/antihype_eval_report.json ]; then
+            git add shared/antihype_eval_report.json
+          fi
           if [ -f data/tmdb_metadata_cache.json ]; then
             git add data/tmdb_metadata_cache.json
           fi
           if git diff --cached --quiet; then
-            echo "No changes to index.html, web/public/data/*.json, data/ott_seen_dates.json, or shared/mirofish_persona_report.json"
+            echo "No changes to index.html, web/public/data/*.json, data/ott_seen_dates.json, or persona/anti-hype reports"
           else
-            git commit -m "chore: daily OTT new-this-week update, recommendations refresh & persona report"
+            git commit -m "chore: daily OTT new-this-week update, anti-hype recommendations refresh & reports"
             git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin main
           fi
 

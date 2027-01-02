@@ -24,6 +24,10 @@ import {
   formatPlotTropeLabel,
   type NluConstraints,
 } from "./nlpTypes";
+import {
+  orderInvariantFuzzyScore,
+  resolveEffectiveMinYear,
+} from "./nlpTokenizer";
 import type { Movie, TasteModel } from "./types";
 
 export interface ParsedSearchIntent {
@@ -73,6 +77,7 @@ export interface SmartSearchOptions {
   nearbyLimit?: number;
   nluConstraints?: NluConstraints | null;
   tasteModel?: TasteModel | null;
+  allowPre2000?: boolean;
 }
 
 export interface SmartSearchResult {
@@ -140,17 +145,24 @@ const INDIAN_CINEMA_TITLE_ALIASES: Array<[RegExp, string]> = [
   [/\bavesham\b/gi, "aavesham"],
   [/\bsalar\b/gi, "salaar"],
   [/\bkantaraa\b/gi, "kantara"],
+  [/\bhanu[\s-]?man\b/gi, "hanu-man"],
+  [/\bkalki\s*2898\b/gi, "kalki 2898 ad"],
+  [/\bkgf\b/gi, "k.g.f"],
 ];
 
 const INDIAN_CINEMA_PEOPLE_ALIASES: Array<[RegExp, string]> = [
   [/\bfafa\b|\bfahad\s*fasil\b/i, "Fahadh Faasil"],
-  [/\brajamoli\b|\bssr\b/i, "Rajamouli"],
+  [/\brajamoli\b|\bs\.?\s*s\.?\s*rajamouli\b|\bssr\b/i, "Rajamouli"],
   [/\bprabas\b/i, "Prabhas"],
   [/\btrivikram\b/i, "Trivikram"],
   [/\blokesh\b|\blcu\b/i, "Lokesh Kanagaraj"],
   [/\bmahesh\s*babu\b/i, "Mahesh Babu"],
   [/\ballu\s*arjun\b/i, "Allu Arjun"],
-  [/\bjr\s*ntr\b/i, "N. T. Rama Rao Jr."],
+  [/\bjr\.?\s*ntr\b/i, "N. T. Rama Rao Jr."],
+  [/\bram\s*charan\b/i, "Ram Charan"],
+  [/\bvijay\s*deverakonda\b|\bvijay\s*devarakonda\b/i, "Vijay Deverakonda"],
+  [/\bdulquer\b|\bdq\b/i, "Dulquer Salmaan"],
+  [/\bvijay\s*sethupathi\b|\bvjs\b/i, "Vijay Sethupathi"],
 ];
 
 const PLOT_TROPE_PATTERNS: Array<{ key: string; queryRe: RegExp; movieRe: RegExp }> = [
@@ -637,25 +649,45 @@ export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
     plotExceptions.add("no_crime");
   }
 
-  // Parse runtime cap ("under 2 hours", "under 2h", "under 90 min", "short movie")
+  // Parse runtime cap ("under 1.5 hours", "under 2 hours", "under 2h", "<= 120 min", "90 min thriller", "short movie")
   let maxRuntimeMin: number | null = null;
-  const hrMatch = cleaned.match(/\b(?:under|below|less than|max|sub)\s*(\d(?:\.\d)?)\s*(?:h|hr|hrs|hour|hours)\b/i);
-  const minMatch = cleaned.match(/\b(?:under|below|less than|max)\s*(\d{2,3})\s*(?:m|min|mins|minute|minutes)\b/i);
+  const hrMatch =
+    rawQuery.match(/\b(?:under|below|less than|max|sub|within)\s*(\d(?:\.\d)?)\s*-?\s*(?:h|hr|hrs|hour|hours)\b/i) ||
+    rawQuery.match(/(?:<=?|<)\s*(\d(?:\.\d)?)\s*(?:h|hr|hrs|hour|hours)\b/i) ||
+    cleaned.match(/\b(?:under|below|less than|max|sub|within)\s*(\d)\s*-?\s*(?:h|hr|hrs|hour|hours)\b/i);
+  const minMatch =
+    rawQuery.match(/\b(?:under|below|less than|max|within)\s*(\d{2,3})\s*-?\s*(?:m|min|mins|minute|minutes)\b/i) ||
+    rawQuery.match(/(?:<=?|<)\s*(\d{2,3})\s*(?:m|min|mins|minute|minutes)\b/i) ||
+    cleaned.match(/\b(\d{2,3})\s*-?\s*(?:min|mins|minute|minutes)\s+(?:movie|movies|film|films|watch|thriller|comedy|drama|action)\b/i);
   if (minMatch) {
     const val = Number(minMatch[1]);
     if (val >= 45 && val <= 240) maxRuntimeMin = val;
   } else if (hrMatch) {
     const val = Math.round(Number(hrMatch[1]) * 60);
     if (val >= 45 && val <= 240) maxRuntimeMin = val;
-  } else if (/\b(short movie|short film|quick watch|weeknight)\b/i.test(cleaned)) {
+  } else if (/\b(short movie|short film|quick watch|weeknight|crisp watch)\b/i.test(cleaned)) {
     maxRuntimeMin = 120;
   }
 
-  // Parse decade / year range
+  // Parse decade / explicit year range ("2010s", "after 2020", "since 2022", "2018-2023", "before 2015")
   let minYear: number | null = null;
   let maxYear: number | null = null;
+  const rangeMatch =
+    cleaned.match(/\b(?:from\s+)?(20\d{2})\s*(?:to|-)\s*(20\d{2})\b/i);
+  const afterMatch =
+    cleaned.match(/\b(?:after|since|post|from)\s+(20\d{2})\b/i) ||
+    cleaned.match(/\b(20\d{2})\s+onwards\b/i);
+  const beforeMatch = cleaned.match(/\b(?:before|pre|until|upto|up to)\s+(20\d{2})\b/i);
   const decadeMatch = cleaned.match(/\b(20(?:0|1|2)0)s\b/);
-  if (decadeMatch) {
+  if (rangeMatch) {
+    const y1 = Number(rangeMatch[1]);
+    const y2 = Number(rangeMatch[2]);
+    minYear = Math.min(y1, y2);
+    maxYear = Math.max(y1, y2);
+  } else if (afterMatch || beforeMatch) {
+    if (afterMatch) minYear = Number(afterMatch[1]);
+    if (beforeMatch) maxYear = Number(beforeMatch[1]);
+  } else if (decadeMatch) {
     minYear = Number(decadeMatch[1]);
     maxYear = minYear + 9;
   } else if (/\b(recent|latest|brand new)\b/i.test(cleaned)) {
@@ -703,10 +735,19 @@ export function parseSearchIntent(rawQuery: string): ParsedSearchIntent {
     }
   }
 
-  // Handle two-word OTT & mood phrases
-  if (positiveText.includes("prime video")) ottKeys.add("prime");
+  // Handle multi-word Indian & global OTT & mood phrases
+  if (positiveText.includes("prime video") || positiveText.includes("amazon prime")) ottKeys.add("prime");
   if (positiveText.includes("apple tv")) ottKeys.add("appletv");
   if (positiveText.includes("jio hotstar") || positiveText.includes("disney hotstar")) ottKeys.add("jiohotstar");
+  if (positiveText.includes("sun nxt")) ottKeys.add("sunnxt");
+  if (positiveText.includes("sony liv")) ottKeys.add("sonyliv");
+  if (positiveText.includes("etv win")) ottKeys.add("etvwin");
+  if (positiveText.includes("mx player")) ottKeys.add("mxplayer");
+  if (positiveText.includes("manorama max")) ottKeys.add("manoramamax");
+  if (positiveText.includes("lionsgate play")) ottKeys.add("lionsgate");
+  if (positiveText.includes("vi movies")) ottKeys.add("vimovies");
+  if (positiveText.includes("google play")) ottKeys.add("googleplay");
+  if (positiveText.includes("zee 5")) ottKeys.add("zee5");
   if (positiveText.includes("feel good")) {
     moods.add("feel-good");
     plotTropes.add("feel_good");
@@ -875,8 +916,13 @@ export function searchMoviesWithNearby(
   const activePlotExceptions = parsedIntent.plotExceptions;
   const activeExclusions = parsedIntent.exclusions;
   const activeMaxRuntime = parsedIntent.maxRuntimeMin;
-  const activeMinYear = parsedIntent.minYear;
-  const activeMaxYear = parsedIntent.maxYear;
+  const yearWindow = resolveEffectiveMinYear({
+    query,
+    nlu: { year_min: parsedIntent.minYear, year_max: parsedIntent.maxYear },
+    allowPre2000Override: opts.allowPre2000,
+  });
+  const effectiveMinYear = yearWindow.minYear;
+  const activeMaxYear = parsedIntent.maxYear ?? yearWindow.maxYear;
 
   // Locate explicit reference-title seed movies from the full catalog BEFORE applying target language/OTT filters
   // so queries like "like RRR but in Hindi on Netflix" inherit RRR's vibe while filtering results to Hindi/Netflix!
@@ -924,7 +970,7 @@ export function searchMoviesWithNearby(
       return false;
     }
     const mvYr = Number(mv.year);
-    if (activeMinYear && Number.isFinite(mvYr) && mvYr < activeMinYear) {
+    if (Number.isFinite(mvYr) && mvYr > 0 && mvYr < effectiveMinYear) {
       return false;
     }
     if (activeMaxYear && Number.isFinite(mvYr) && mvYr > activeMaxYear) {
@@ -1043,35 +1089,46 @@ export function searchMoviesWithNearby(
         matchType = "fuzzy";
         matchReason = "Close spelling match";
       } else {
-        const titleWords = entry ? entry.titleWords : titleNorm.split(/[\s-]+/).filter((w) => w.length >= 1);
-        let bestWordSim = 0;
-        let fuzzyWordHits = 0;
-        for (const qt of meaningfulTokens) {
-          if (qt.length < 2 && !/^\d$/.test(qt)) continue;
-          let tokBest = 0;
-          for (const tw of titleWords) {
-            if (tw === qt || (qt.length >= 2 && tw.startsWith(qt))) {
-              tokBest = Math.max(tokBest, 0.9);
-            } else if (
-              qt.length >= 3 &&
-              tw.length >= 3 &&
-              Math.abs(qt.length - tw.length) <= Math.max(2, Math.ceil(Math.max(qt.length, tw.length) * 0.35)) &&
-              (qt[0] === tw[0] || qt[qt.length - 1] === tw[tw.length - 1] || tw.includes(qt.slice(0, 2)))
-            ) {
-              tokBest = Math.max(tokBest, fuzzyNormalizedSimilarity(qt, tw));
+        // Order-invariant bipartite Damerau-Levenshtein + consonant-skeleton matching
+        // Handles "gril next dor" -> "The Girl Next Door", "DOOR NEXT GIRL", "SUNDARANIKI ANTE"
+        const oiScore = orderInvariantFuzzyScore(normalizedQuery, mv.title);
+        const oiOrigScore = mv.original_title ? orderInvariantFuzzyScore(normalizedQuery, mv.original_title) : 0;
+        const bestOi = Math.max(oiScore, oiOrigScore);
+        if (bestOi >= 0.68) {
+          score += 58 + bestOi * 44;
+          matchType = bestOi >= 0.94 ? "token" : "fuzzy";
+          matchReason = bestOi >= 0.94 ? "Title match" : "Close spelling match";
+        } else {
+          const titleWords = entry ? entry.titleWords : titleNorm.split(/[\s-]+/).filter((w) => w.length >= 1);
+          let bestWordSim = 0;
+          let fuzzyWordHits = 0;
+          for (const qt of meaningfulTokens) {
+            if (qt.length < 2 && !/^\d$/.test(qt)) continue;
+            let tokBest = 0;
+            for (const tw of titleWords) {
+              if (tw === qt || (qt.length >= 2 && tw.startsWith(qt))) {
+                tokBest = Math.max(tokBest, 0.9);
+              } else if (
+                qt.length >= 3 &&
+                tw.length >= 3 &&
+                Math.abs(qt.length - tw.length) <= Math.max(2, Math.ceil(Math.max(qt.length, tw.length) * 0.35)) &&
+                (qt[0] === tw[0] || qt[qt.length - 1] === tw[tw.length - 1] || tw.includes(qt.slice(0, 2)))
+              ) {
+                tokBest = Math.max(tokBest, fuzzyNormalizedSimilarity(qt, tw));
+              }
             }
+            if (tokBest > bestWordSim) bestWordSim = tokBest;
+            if (tokBest >= 0.76) fuzzyWordHits += 1;
           }
-          if (tokBest > bestWordSim) bestWordSim = tokBest;
-          if (tokBest >= 0.76) fuzzyWordHits += 1;
-        }
-        if (fuzzyWordHits === meaningfulTokens.length && meaningfulTokens.length >= 2) {
-          score += 52 + fuzzyWordHits * 16;
-          matchType = "fuzzy";
-          matchReason = "Partial / close title match";
-        } else if (bestWordSim >= 0.76) {
-          score += 36 + bestWordSim * 28;
-          matchType = "fuzzy";
-          matchReason = "Close title match";
+          if (fuzzyWordHits === meaningfulTokens.length && meaningfulTokens.length >= 2) {
+            score += 52 + fuzzyWordHits * 16;
+            matchType = "fuzzy";
+            matchReason = "Partial / close title match";
+          } else if (bestWordSim >= 0.76) {
+            score += 36 + bestWordSim * 28;
+            matchType = "fuzzy";
+            matchReason = "Close title match";
+          }
         }
       }
     }
@@ -1113,11 +1170,10 @@ export function searchMoviesWithNearby(
       }
     }
 
-    // 3. Cast match (exact, substring, or fuzzy typo e.g. "prabas" -> "Prabhas")
+    // 3. Cast match (exact, substring, or fuzzy typo across FULL cast list)
     let matchedActor: string | null = null;
     if (score < 105) {
-      const maxCastCheck = Math.min(castNorms.length, 6);
-      for (let aIdx = 0; aIdx < maxCastCheck; aIdx++) {
+      for (let aIdx = 0; aIdx < castNorms.length; aIdx++) {
         const actor = castNorms[aIdx];
         if (actor.norm.includes(normalizedQuery) && normalizedQuery.length >= 3) {
           score += 58;
@@ -1420,7 +1476,7 @@ export function searchMoviesWithNearby(
     if (directIds.has(mv.id)) continue;
     const entry = fastIdx.entryById.get(mv.id);
     const mvYear = entry ? entry.yearNum : Number(mv.year);
-    if (!mv.is_released || mvYear < 2000) continue;
+    if (!mv.is_released || (mvYear > 0 && mvYear < effectiveMinYear)) continue;
 
     const ott =
       entry && activePlatform === "ALL" ? entry.ott : assessIndianOttAvailability(mv, activePlatform);

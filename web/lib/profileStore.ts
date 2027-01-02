@@ -44,6 +44,9 @@ export function createEmptyProfileData(): ProfileData {
     watched: [],
     watchlist: [],
     inProgress: [],
+    abandoned: [],
+    ottImportMeta: {},
+    syncRev: 0,
     customItems: [],
     pendingShares: [],
     addons: [],
@@ -81,6 +84,21 @@ export function isGoogleProfile(profile: Profile | null | undefined): boolean {
   );
 }
 
+export function isLocalAccountProfile(profile: Profile | null | undefined): boolean {
+  if (!profile) return false;
+  if (isGoogleProfile(profile)) return false;
+  return (
+    profile.id.startsWith("local_") ||
+    profile.id.startsWith("local:") ||
+    Boolean(profile.localUsername && profile.localUsername.trim().length > 0)
+  );
+}
+
+export function isCentralSyncProfile(profile: Profile | null | undefined): boolean {
+  if (!profile || isGuestProfile(profile)) return false;
+  return isGoogleProfile(profile) || isLocalAccountProfile(profile);
+}
+
 /**
  * Determines whether a profile is operating as a Guest session (browser-local,
  * no Google sign-in and no password protection).
@@ -90,6 +108,7 @@ export function isGoogleProfile(profile: Profile | null | undefined): boolean {
 export function isGuestProfile(profile: Profile | null | undefined): boolean {
   if (!profile) return true;
   if (isGoogleProfile(profile)) return false;
+  if (isLocalAccountProfile(profile)) return false;
   if (profile.accountType === "guest") return !profile.passwordHash;
   if (profile.passwordHash) return false;
   if (profile.accountType === "household") return false;
@@ -98,13 +117,13 @@ export function isGuestProfile(profile: Profile | null | undefined): boolean {
 
 /**
  * Authoritative persistence boundary:
- * - Google accounts -> central Neon PostgreSQL database ("neon_central")
- * - Guest accounts  -> strictly device-local localStorage ("device_local")
+ * - Google & Local Username accounts -> central Neon PostgreSQL database ("neon_central")
+ * - Guest accounts -> strictly device-local localStorage ("device_local")
  */
 export function getProfileStorageMode(profile: Profile | null | undefined): ProfileStorageMode {
   if (!profile || isGuestProfile(profile)) return "device_local";
-  if (isGoogleProfile(profile)) return "neon_central";
-  // Household/PIN profiles stay strictly device_local on Vercel/Pages unless an external FastAPI URL is configured.
+  if (isCentralSyncProfile(profile)) return "neon_central";
+  // Legacy household/PIN profiles stay strictly device_local on Vercel/Pages unless an external FastAPI URL is configured.
   const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
   return /^https?:\/\//i.test(apiBase) ? "neon_central" : "device_local";
 }
@@ -452,6 +471,12 @@ function normalizeProfile(raw: Partial<Profile>): Profile {
       watched: uniqPositiveInts(data.watched),
       watchlist: uniqPositiveInts(data.watchlist),
       inProgress: normalizeInProgress(data.inProgress),
+      abandoned: uniqPositiveInts(data.abandoned),
+      ottImportMeta:
+        data.ottImportMeta && typeof data.ottImportMeta === "object" && !Array.isArray(data.ottImportMeta)
+          ? { ...data.ottImportMeta }
+          : {},
+      syncRev: Number.isFinite(Number(data.syncRev)) && Number(data.syncRev) >= 0 ? Math.floor(Number(data.syncRev)) : 0,
       customItems: sanitizeCustomItems(data.customItems),
       pendingShares: sanitizePendingShares(data.pendingShares),
       addons: sanitizeAddons(data.addons),
@@ -497,6 +522,12 @@ export function mergeProfileData(base: ProfileData, incoming: ProfileData): Prof
     watched: uniqPositiveInts([...(base.watched || []), ...(incoming.watched || [])]),
     watchlist: uniqPositiveInts([...(base.watchlist || []), ...(incoming.watchlist || [])]),
     inProgress: normalizeInProgress([...(base.inProgress || []), ...(incoming.inProgress || [])]),
+    abandoned: uniqPositiveInts([...(base.abandoned || []), ...(incoming.abandoned || [])]),
+    ottImportMeta: {
+      ...(base.ottImportMeta || {}),
+      ...(incoming.ottImportMeta || {}),
+    },
+    syncRev: Math.max(Number(base.syncRev) || 0, Number(incoming.syncRev) || 0),
     customItems: mergedCustom,
     pendingShares: sanitizePendingShares([
       ...(base.pendingShares || []),
@@ -589,6 +620,15 @@ export function applyRemoteProfileState(
       watched: uniqPositiveInts(remote.watched),
       watchlist: uniqPositiveInts(remote.watchlist),
       inProgress: normalizeInProgress(remote.inProgress),
+      abandoned: uniqPositiveInts(remote.abandoned ?? profile.data.abandoned),
+      ottImportMeta:
+        remote.ottImportMeta && typeof remote.ottImportMeta === "object"
+          ? { ...(profile.data.ottImportMeta || {}), ...remote.ottImportMeta }
+          : profile.data.ottImportMeta || {},
+      syncRev: Math.max(
+        Number(profile.data.syncRev) || 0,
+        Number.isFinite(Number(remote.syncRev)) ? Math.floor(Number(remote.syncRev)) : 0
+      ),
       customItems: sanitizeCustomItems(remote.customItems),
       pendingShares: sanitizePendingShares(remote.pendingShares),
       addons: sanitizeAddons(remote.addons),
@@ -1211,6 +1251,11 @@ export function importProfileJson(raw: string): Partial<ProfileData> | null {
     watched: uniqPositiveInts(src.watched),
     watchlist: uniqPositiveInts(src.watchlist),
     inProgress: normalizeInProgress(src.inProgress),
+    abandoned: uniqPositiveInts(src.abandoned),
+    ottImportMeta:
+      src.ottImportMeta && typeof src.ottImportMeta === "object" && !Array.isArray(src.ottImportMeta)
+        ? (src.ottImportMeta as ProfileData["ottImportMeta"])
+        : {},
     customItems: sanitizeCustomItems(src.customItems),
     addons: sanitizeAddons(src.addons),
   };

@@ -137,7 +137,7 @@ describe("Search box & form focus styling (no red AI-slop)", () => {
     }
 
     expect(smartSearchBox).toContain("focus:border-white/40");
-    expect(appleSearchView).toContain("focus-within:border-white/40");
+    expect(appleSearchView).toMatch(/focus-within:border-(white\/40|\[#E6B84C\])/);
     expect(pageTsx).toContain("focus:border-white/40");
     expect(globalsCss).toContain("--color-focus-ring: #f5c518;");
     expect(globalsCss).toContain("rgba(245, 197, 24, 0.72)");

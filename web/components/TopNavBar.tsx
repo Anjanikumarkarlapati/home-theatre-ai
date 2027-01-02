@@ -28,6 +28,7 @@ interface TopNavBarProps {
   activePlatform: string;
   onSelectPlatform: (platform: string) => void;
   onOpenVoice: () => void;
+  onOpenPairTv?: () => void;
   onOpenAccount: () => void;
   onLockSwitch: () => void;
   syncStatus?: {
@@ -72,6 +73,7 @@ export function TopNavBar({
   activePlatform,
   onSelectPlatform,
   onOpenVoice,
+  onOpenPairTv,
   onOpenAccount,
   onLockSwitch,
   syncStatus,
@@ -136,7 +138,7 @@ export function TopNavBar({
       <header
         id="ht-top-nav"
         aria-label="Primary Navigation"
-        className={`ht-desktop-topbar ht-glass ht-scroll-edge-top sticky top-0 z-40 hidden border-b transition-transform duration-200 md:block ${
+        className={`ht-desktop-topbar ht-glass ht-scroll-edge-top sticky top-0 z-40 hidden border-b border-[#E6B84C]/14 transition-transform duration-200 md:block ${
           compactScroll ? "-translate-y-1.5 opacity-95" : "translate-y-0 opacity-100"
         }`}
         style={{
@@ -187,21 +189,28 @@ export function TopNavBar({
                 className={isTv ? "h-9 w-9 shrink-0 rounded-lg" : "h-7 w-7 shrink-0 rounded-lg"}
               />
               <span
-                className={`whitespace-nowrap font-bold tracking-[-0.02em] text-white ${
+                className={`whitespace-nowrap font-bold tracking-[-0.02em] text-[#F5F2EB] ${
                   isTv ? "text-[22px]" : "text-[16px]"
                 }`}
               >
-                Cine<span className="text-[#E50914]">Q</span>
+                Cine<span className="text-[#E6B84C]">Q</span>
               </span>
-              {(isTv || tvEdition) && (
+              {(isTv || tvEdition) ? (
                 <span className="ht-tv-badge" aria-label="TV Cinema Edition">
                   TV
+                </span>
+              ) : (
+                <span
+                  className="hidden rounded-md border border-[#E6B84C]/35 bg-[#E6B84C]/12 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#E6B84C] md:inline-flex lg:hidden"
+                  aria-label="Tablet layout"
+                >
+                  TAB
                 </span>
               )}
             </button>
           </div>
 
-          {/* Center Zone: 4 clean Apple TV single-line destinations */}
+          {/* Center Zone: 5 clean editorial destinations */}
           <nav
             aria-label="Sections"
             className={`flex items-center ${isTv ? "gap-2.5" : "gap-1 lg:gap-2"}`}
@@ -222,20 +231,20 @@ export function TopNavBar({
                       : "min-h-[44px] px-2.5 text-sm lg:px-4 lg:text-[15px]"
                   } ${
                     active
-                      ? "bg-white/[0.15] text-white"
-                      : "text-[#C8C8CE] hover:bg-white/[0.08] hover:text-white"
+                      ? "bg-[#E6B84C]/12 text-[#F5F2EB]"
+                      : "text-[#C2BEB6] hover:bg-white/[0.06] hover:text-[#F5F2EB]"
                   }`}
                 >
                   <span>{dest.label}</span>
                   {dest.key === "list" && watchlistCount > 0 && (
-                    <span className="ht-tabular text-xs font-semibold text-[#B3B3B3]">
+                    <span className="ht-tabular text-xs font-semibold text-[#E6B84C]">
                       {watchlistCount}
                     </span>
                   )}
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-4 bottom-0.5 h-[2.5px] rounded-full bg-[#E50914]"
+                      className="absolute inset-x-4 bottom-0.5 h-[2.5px] rounded-full bg-[#E6B84C]"
                     />
                   )}
                 </button>
@@ -269,8 +278,8 @@ export function TopNavBar({
                 isTv ? "h-12 w-12" : "h-11 w-11"
               } ${
                 voiceListening
-                  ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
-                  : "border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.14]"
+                  ? "ht-voice-pulse border-[#E6B84C]/70 bg-[#1D1D23] text-[#E6B84C]"
+                  : "border-[#E6B84C]/20 bg-[#131317]/80 text-[#F5F2EB] hover:border-[#E6B84C]/50 hover:bg-[#1D1D23]"
               }`}
             >
               <svg viewBox="0 0 20 20" fill="none" className="h-[18px] w-[18px]" aria-hidden="true">
@@ -309,8 +318,8 @@ export function TopNavBar({
                 />
               ) : (
                 <span
-                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white ${
-                    isGuest ? "bg-[#2D2D2D]" : "bg-[#E50914]"
+                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                    isGuest ? "bg-[#2D2D2D] text-[#F5F2EB]" : "bg-[#E6B84C] text-[#09090B]"
                   }`}
                 >
                   {initial}
@@ -347,14 +356,14 @@ export function TopNavBar({
           <div
             id="ht-tv-remote-hints"
             aria-label="TV remote controls"
-            className="mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between border-t border-[#F5C518]/20 py-2 text-[15px] font-medium text-[#D4D4D8]"
+            className="mx-auto flex max-w-[var(--stage-max-width)] items-center justify-between border-t border-[#E6B84C]/22 py-2 text-[15px] font-medium text-[#D4D4D8]"
           >
             <span>
-              <span className="font-bold text-[#F5C518]">D-Pad</span> Move ·{" "}
-              <span className="font-bold text-[#F5C518]">OK</span> Open ·{" "}
-              <span className="font-bold text-[#F5C518]">Back</span> Return
+              <span className="font-bold text-[#E6B84C]">D-Pad</span> Move ·{" "}
+              <span className="font-bold text-[#E6B84C]">OK</span> Open ·{" "}
+              <span className="font-bold text-[#E6B84C]">Back</span> Return
             </span>
-            <span className="text-[#B3B3B3]">Keys 1–9 Quick Moods · QR Mic &amp; Google Sync Ready</span>
+            <span className="text-[#C2BEB6]">Keys 1–9 Mood Theatre · QR Mic &amp; Google Sync Ready</span>
           </div>
         )}
       </header>
@@ -380,7 +389,7 @@ export function TopNavBar({
             className="h-6 w-6 rounded-md"
           />
           <span className="whitespace-nowrap text-[15px] font-bold tracking-[-0.02em] text-white">
-            Cine<span className="text-[#E50914]">Q</span>
+            Cine<span className="text-[#E6B84C]">Q</span>
           </span>
         </button>
 
@@ -389,14 +398,30 @@ export function TopNavBar({
             <SyncStatusPill {...syncStatus} />
           )}
           <PWAInstallButton compact />
+          {onOpenPairTv && (
+            <button
+              type="button"
+              id="ht-mobile-tv-pair-btn"
+              aria-label="Pair Smart TV via QR or 6-digit code"
+              title="TV Pair"
+              onClick={onOpenPairTv}
+              className="flex h-11 items-center gap-1 rounded-full border border-[#E6B84C]/30 bg-[#E6B84C]/12 px-3 text-[11px] font-bold text-[#F2CA63] transition-transform active:scale-[0.95]"
+            >
+              <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                <rect x="2.5" y="4" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="1.7" />
+                <path d="M7 16.5h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+              <span>TV</span>
+            </button>
+          )}
           <button
             type="button"
             aria-label={voiceLabel}
             onClick={onOpenVoice}
             className={`relative flex h-11 w-11 items-center justify-center rounded-full border transition-transform active:scale-[0.94] ${
               voiceListening
-                ? "ht-voice-pulse border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
-                : "border-white/[0.12] bg-white/[0.06] text-white"
+                ? "ht-voice-pulse border-[#E6B84C]/70 bg-[#1D1D23] text-[#E6B84C]"
+                : "border-[#E6B84C]/22 bg-[#131317]/80 text-[#F5F2EB]"
             }`}
           >
             <svg viewBox="0 0 20 20" fill="none" className="h-[18px] w-[18px]" aria-hidden="true">
@@ -414,7 +439,7 @@ export function TopNavBar({
             type="button"
             aria-label={`Account & Settings (${profileName})`}
             onClick={onOpenAccount}
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] active:scale-[0.94]"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#E6B84C]/25 bg-[#131317]/80 active:scale-[0.94]"
           >
             {profileAvatarUrl && !avatarFailed ? (
               <img
@@ -430,8 +455,8 @@ export function TopNavBar({
               />
             ) : (
               <span
-                className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold text-white ${
-                  isGuest ? "bg-[#2D2D2D]" : "bg-[#E50914]"
+                className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
+                  isGuest ? "bg-[#2D2D2D] text-[#F5F2EB]" : "bg-[#E6B84C] text-[#09090B]"
                 }`}
               >
                 {initial}
@@ -472,7 +497,7 @@ export function TopNavBar({
                 decoding="async"
                 className="h-7 w-7 rounded-lg"
               />
-              <span className="text-base font-bold text-white">Cine<span className="text-[#E50914]">Q</span></span>
+              <span className="text-base font-bold text-white">Cine<span className="text-[#E6B84C]">Q</span></span>
             </div>
             <button
               type="button"
@@ -497,7 +522,7 @@ export function TopNavBar({
                   }}
                   className={`flex min-h-[46px] w-full items-center justify-between rounded-xl px-3.5 text-left text-[15px] font-semibold transition-colors ${
                     active
-                      ? "bg-[#E50914] text-white"
+                      ? "bg-[#E6B84C] text-[#09090B]"
                       : "text-[#B3B3B3] hover:bg-white/[0.07] hover:text-white"
                   }`}
                 >
@@ -563,8 +588,8 @@ export function TopNavBar({
               className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-white/[0.06]"
             >
               <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${
-                  isGuest ? "bg-[#2D2D2D]" : "bg-[#E50914]"
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                  isGuest ? "bg-[#2D2D2D] text-[#F5F2EB]" : "bg-[#E6B84C] text-[#09090B]"
                 }`}
               >
                 {initial}

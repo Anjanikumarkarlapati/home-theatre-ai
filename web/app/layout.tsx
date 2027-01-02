@@ -59,7 +59,7 @@ export const metadata: Metadata = {
     siteName: "CineQ",
     title: "CineQ — Smart Movie Discovery & OTT Companion",
     description:
-      "Color-coded mood & genre discovery, 6-dimension Similar engine, franchise finder, and Instagram-to-Watchlist sharing.",
+      "8-mode Similar engine, Actor-by-Genre discovery, and OTT & Social Link-to-My-List sharing across Telugu, Hindi & English cinema.",
     url: siteOrigin,
   },
   twitter: {
@@ -91,7 +91,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#141414",
+  themeColor: "#09090B",
   colorScheme: "dark",
 };
 
@@ -103,6 +103,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`dark ${cineqFraktur.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
       <head>
@@ -118,7 +119,10 @@ export default function RootLayout({
           href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
         />
       </head>
-      <body className="min-h-screen bg-[#141414] font-sans text-[#FFFFFF] antialiased selection:bg-[#E50914]/40 selection:text-[#FFFFFF]">
+      <body
+        suppressHydrationWarning
+        className="min-h-screen bg-[#09090B] font-sans text-[#F5F2EB] antialiased selection:bg-[#E6B84C]/35 selection:text-[#F5F2EB]"
+      >
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{

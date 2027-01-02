@@ -51,7 +51,7 @@ describe("Minimalistic Logo & Age-Inclusive Meta/Netflix UI Polish", () => {
   it("ships a clean, minimalistic CineQ SVG mark with <= 5 geometric primitives", () => {
     const svg = readFileSync(resolve(WEB_ROOT, "public/logo.svg"), "utf-8");
     expect(svg).toContain('aria-label="CineQ"');
-    expect(svg).toContain("#E50914");
+    expect(svg).toContain("#E6B84C");
     expect(svg).not.toContain("<linearGradient");
     const shapeMatches = svg.match(/<(rect|circle|path|line|polygon)\b/g) || [];
     expect(shapeMatches.length).toBeGreaterThanOrEqual(2);

@@ -23,7 +23,8 @@ export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const CORS_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
 const CORS_ALLOW_HEADERS = "Authorization, Content-Type, X-Requested-With, X-TV-Poll-Secret, X-Expected-Profile-Email, X-Expected-Local-User, X-Expected-Profile-Id, X-Request-Id";
-const CORS_EXPOSE_HEADERS = "Retry-After, X-CineQ-LLM-Tier, X-Request-Id, X-API-Version, X-RateLimit-Limit, X-RateLimit-Remaining, Server-Timing, X-Response-Time-Ms, X-Cache";
+const CORS_EXPOSE_HEADERS =
+  "Retry-After, X-CineQ-LLM-Tier, X-Request-Id, X-API-Version, X-RateLimit-Limit, X-RateLimit-Remaining, X-Total-Count, X-Limit, X-Offset, X-Next-Offset, X-Min-Release-Year, Server-Timing, X-Response-Time-Ms, X-Cache";
 
 export function resolveRequestId(req?: Request): string {
   const raw = (req?.headers.get("x-request-id") || "").trim();
@@ -66,12 +67,21 @@ function getAllowedOriginSet(): Set<string> {
     if (canonical) origins.add(canonical);
   }
 
-  // Allow only THIS deployment's exact Vercel hostnames (never other accounts' home-theatre-* projects).
+  // Allow only THIS deployment's exact Vercel / APP_URL hostnames (never wildcard third-party origins).
   for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]) {
     const clean = (host || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
     if (clean) {
       const canonical = parseCanonicalOrigin(`https://${clean}`);
       if (canonical) origins.add(canonical);
+    }
+  }
+  const appUrlRaw = (process.env.APP_URL || "").trim();
+  if (appUrlRaw) {
+    try {
+      const canonical = parseCanonicalOrigin(new URL(appUrlRaw).origin);
+      if (canonical) origins.add(canonical);
+    } catch {
+      // Ignore malformed APP_URL
     }
   }
 

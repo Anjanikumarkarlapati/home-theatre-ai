@@ -1,0 +1,54 @@
+{
+  "baseline_mean_pop_propensity": 0.968,
+  "catalog_size": 1350,
+  "diversity_score": 0.9444,
+  "genre_coverage": 1.0,
+  "hidden_gems_pool": 351,
+  "new_this_week_count": 12,
+  "personas": [
+    {
+      "abandoned_leaks": 0,
+      "baseline_pop_propensity": 0.968,
+      "calibrated_kl": 1.3346,
+      "disliked_leaks": 0,
+      "greedy_kl": 1.3727,
+      "max_director_repeat": 1,
+      "mean_pop_propensity": 0.1791,
+      "persona": "telugu_noir_and_scifi_auteur",
+      "top_k": 20
+    },
+    {
+      "abandoned_leaks": 0,
+      "baseline_pop_propensity": 0.968,
+      "calibrated_kl": 0.4789,
+      "disliked_leaks": 0,
+      "greedy_kl": 1.6282,
+      "max_director_repeat": 2,
+      "mean_pop_propensity": 0.2043,
+      "persona": "hindi_comfort_and_mystery",
+      "top_k": 20
+    },
+    {
+      "abandoned_leaks": 0,
+      "baseline_pop_propensity": 0.968,
+      "calibrated_kl": 0.1222,
+      "disliked_leaks": 0,
+      "greedy_kl": 0.1572,
+      "max_director_repeat": 2,
+      "mean_pop_propensity": 0.2716,
+      "persona": "crime_and_arthouse_gem_hunter",
+      "top_k": 20
+    }
+  ],
+  "pre_2000_count": 0,
+  "top_ott_platforms": {
+    "Amazon Prime Video": 421,
+    "Apple TV": 31,
+    "JioHotstar": 331,
+    "Netflix": 350,
+    "SonyLIV": 40,
+    "Sun NXT": 84,
+    "ZEE5": 112,
+    "aha": 36
+  }
+}

@@ -117,7 +117,7 @@ function MovieCardInner({
       {rankNumber && (
         <span
           aria-hidden="true"
-          className="ht-tabular pointer-events-none select-none pb-12 text-[52px] font-bold leading-none tracking-[-0.06em] text-white/22 sm:text-[64px]"
+          className="ht-tabular pointer-events-none select-none pb-12 text-[52px] font-bold leading-none tracking-[-0.06em] text-[#E6B84C]/30 sm:text-[64px]"
         >
           {rankNumber}
         </span>
@@ -144,7 +144,7 @@ function MovieCardInner({
         >
           {/* Artwork tile with locked aspect ratio & zero layout shift */}
           <div
-            className={`relative w-full overflow-hidden rounded-[12px] bg-[#181818] ring-1 ring-white/[0.08] ${artwork.aspectClass}`}
+            className={`relative w-full overflow-hidden rounded-[12px] bg-[#131317] ring-1 ring-[#F5F2EB]/[0.09] transition-shadow duration-200 group-hover/card:ring-[#E6B84C]/40 ${artwork.aspectClass}`}
           >
             {/* Compositor-only TV dual focus halo */}
             <div aria-hidden="true" className="ht-card-halo" />
@@ -209,7 +209,7 @@ function MovieCardInner({
                 className="absolute inset-x-3 bottom-3 h-1 overflow-hidden rounded-full bg-white/25"
               >
                 <div
-                  className="h-full rounded-full bg-[#E50914]"
+                  className="h-full rounded-full bg-[#E6B84C]"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -233,7 +233,7 @@ function MovieCardInner({
                     : "bottom-2 left-2"
                 } ${
                   badge === "Today"
-                    ? "bg-[#E50914] text-white"
+                    ? "bg-[#E6B84C] text-[#09090B]"
                     : badge === "This Week"
                       ? "bg-[#F5C518] text-[#111111]"
                       : "bg-[#111111]/92 text-white ring-1 ring-white/25"
@@ -244,7 +244,7 @@ function MovieCardInner({
             )}
 
             {userRating && userRating > 0 && (
-              <span className="ht-tabular absolute right-2 top-2 rounded-md bg-[#E50914] px-1.5 py-0.5 text-xs font-bold text-white shadow">
+              <span className="ht-tabular absolute right-2 top-2 rounded-md bg-[#E6B84C] px-1.5 py-0.5 text-xs font-bold text-[#09090B] shadow">
                 {userRating}★
               </span>
             )}
@@ -368,7 +368,7 @@ function MovieCardInner({
               e.stopPropagation();
               onDismiss(movie);
             }}
-            className="ht-card-quick-action absolute right-1.5 top-1.5 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-black/80 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E50914] focus:opacity-100 group-hover/card:opacity-100 sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:opacity-85"
+            className="ht-card-quick-action absolute right-1.5 top-1.5 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-black/80 text-sm font-semibold text-white opacity-0 ring-1 ring-white/25 transition-opacity hover:bg-[#E6B84C] hover:text-[#09090B] focus:opacity-100 group-hover/card:opacity-100 sm:h-10 sm:w-10 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:opacity-85"
           >
             ×
           </button>

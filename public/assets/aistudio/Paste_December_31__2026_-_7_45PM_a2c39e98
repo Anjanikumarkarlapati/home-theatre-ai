@@ -1,0 +1,474 @@
+CineQ / Home Theatre AI — Master Architecture, RecSys, Share-Link, NLP, Premium UI & Muse-Glimmer Colab Plan
+
+For agentic workers: REQUIRED SUB-SKILL: Use superpowers:executing-plans (recommended native single-session orchestrator with colab-muse-glimmer writer + Antigravity verifier) or superpowers:subagent-driven-development to implement this plan task-by-task after user approval. Steps use checkbox (- [ ]) syntax for tracking.
+
+Goal: Deliver a production-hardened, visually redesigned movie discovery platform with accurate anti-popularity personal recommendations, reliable cross-origin sync and Continue Watching, end-to-end outbound/inbound movie link sharing with rich dynamic metadata and clean labels, typo/order-invariant NLP/NLU/NLG, complete genre-partitioned actor filmographies on Search and Similar, pure 8-mode Similar matching, a dedicated movie-choice stage, a conditional year >= 2000 gate, compliant OTT history imports, and a Colab-hosted Muse Glimmer 1.5 deployment + Antigravity verification workflow.
+
+Architecture: Fix state-sync, CORS/CSRF parity, Continue Watching, and movie share-link pipeline bugs first; expand the 3-language catalog and int8 embeddings via compliant public research (Reddit + TMDB + Docker-isolated blood-browser) with two-sided Empirical-Bayes/MAD outlier filtering; unify Search, Similar, and complete Actor-by-Genre filmographies behind an order-invariant bigram/edit-distance tokenizer and conditional effectiveMinYear (2000 default, <2000 only on explicit request); rank all Home rails and the Choose-a-Movie stage with a sequential Next-Watch + Inverse-Popularity Novelty model and disjoint View All pools; apply a strict 8-point grid, 4-size type scale (28/20/16/13px), layered 5–10% white glass, and single-focal-point ambient lighting without altering layout structure; and deploy Muse Glimmer 1.5 on Colab Pro behind an authenticated HTTPS tunnel with Antigravity AST/test/security verification gates.
+
+Tech Stack: Next.js 16 / React 19 / TypeScript / Tailwind CSS v4 (web/), FastAPI / Python 3.12 / scikit-learn / numpy (backend/, recsys_models/, tools/), Neon Postgres 17 (pgvector halfvec(768) + RLS), Upstash Redis, Colab Pro (vLLM / OpenAI-compatible Muse Glimmer 1.5 + colab-muse-glimmer MCP), Vitest, Pytest, Playwright (1280x800 & 390x844).
+
+Spec: Consolidated user requirements in conversation 6ed11063-3c89-4a94-9dcd-aaa09677d57a + AGENTS.md + recsys_contract.json.
+
+Global Constraints
+Security & Compliance Boundary: Zero DRM circumvention, zero OTT video stream extraction, zero credential scraping, and zero anti-bot/CAPTCHA bypasses. OTT watch/like/dislike ingestion uses official user-exported CSV/JSON/text files + user-selected OTT subscriptions; link prediction uses our catalog deep-link reverse index + URL slugs + public <meta property="og:title"> (credentials: "omit", strict SSRF host allowlist + per-hop DNS private-IP rejection).
+Conditional year >= 2000 Invariant: Default effectiveMinYear = 2000 across Home, My List, Search, Similar, and Actor Filmography. Movies released < 2000 are returned only on Search or Similar when the user explicitly requests a pre-2000 year/decade/phrase (e.g., "90s", "1994", "before 2000", "80s action") or toggles an explicit "Include Pre-2000" filter chip.
+Zero Omitted Movies for Actor & Similar Queries: Never silently cap actor filmographies at limit=8 or top-6 billed cast; merge 100% of local CatalogFastIndex cast matches with cached TMDB /3/person/{id}/movie_credits (X-Total-Count exposed via CORS) and group all qualifying released feature films by Genre (Comedy, Action, Thriller, Drama, Sci-Fi & Fantasy, Romance, Crime & Mystery).
+Bidirectional Movie Link Sharing & Metadata Parity: Outbound shared movie links must stay compact (< 220 chars via ?movie=<id>&... while maintaining 100% backwards compatibility with ?rec=<base64url>), render dynamic movie OpenGraph/Twitter poster/title/year/OTT metadata on Vercel, survive <ProfileGate /> and Google OAuth redirects via sessionStorage, and resolve cleanly when pasted back into My List or shared via the PWA /share/ target alongside public OTT and social links.
+Premium Visual Design Constraints (Visual-Only, Same Structure & Functionality):
+Visual hierarchy: Primary number largest/boldest (28px / 700 tabular numerals), secondary info muted, one focal point per screen.
+8-point grid: Every padding, margin, and gap in multiples of 8px (8 / 16 / 24 / 32 / 48px).
+4-Size Type Scale: Strictly 28px (700), 20px (600), 16px (500), and 13px (400, auto-floored to >=18px inside .ht-tv-mode for 10-foot Smart TV legibility).
+Layered glass & ambient light: Cards with rgba(255, 255, 255, 0.05..0.10), backdrop-filter: blur(20px) (disabled in .ht-tv-mode), 1px solid rgba(255, 255, 255, 0.10) border, soft elevation shadow, consistent 16px/8px radii, aligned edges, dark obsidian background (#08080C), and soft radial ambient glow behind the screen's single focal element.
+CORS & Secret Hygiene: Never emit Access-Control-Allow-Origin: *; keep Next.js cors.ts, vercel.json, and FastAPI main.py allowlists/headers synchronized; pass all provider & Colab LLM keys strictly in HTTP headers (x-goog-api-key, Authorization: Bearer).
+Review Focus
+Movie share links failing across outbound copy, inbound paste, OAuth unlock, and server resolution:
+Pasting a CineQ share URL (home-theatre-ai.vercel.app/?rec=... or ?movie=...) into My List or /share/ failed with "Unsupported host" (shareMatcher.ts:53-104);
+shareMatcher.ts:1593 and page.tsx:2267,2429 omitted X-Requested-With: HomeTheatreAI, causing llmRouteGuard.ts:96,101 to reject cookie-authenticated / origin-less WebView POSTs with HTTP 403;
+page.tsx:2607 wiped ?rec= from the URL before profile unlock/OAuth login without saving to sessionStorage, losing the shared movie;
+1,600-char ?rec= URLs truncated in messaging apps and unfurled generic static site OG tags -> all 4 fixed and pinned by Task 4A tests!
+Short-word transposition typos ("gril next dor", "sundarniki ante"): 3-char trigrams share 0 overlap between "gril" and "girl" -> fixed with character bigrams + consonant skeletons + order-invariant bipartite Damerau-Levenshtein (Task 6).
+Actor searches ("Adam Sandler", "Robert Downey Jr.") omitting movies or flattening genres: Fixed by full-cast local indexing + /api/actor/ TMDB movie_credits hydration + Genre-grouped rails (Comedy, Action, Thriller, etc.) on both Search and Similar (Task 7).
+Pre-2000 leakage vs explicit pre-2000 query blocking: "Adam Sandler" shows >= 2000 movies by default, while "90s Adam Sandler comedies" unlocks pre-2000 comedies -> pinned by Tasks 6 & 7 tests.
+Legitimate 3 -> 0 inProgress/pendingShares clear triggering HTTP 409 & watchlisted items vanishing from Continue Watching: Scoped wipe guard in profileStateService.ts + decoupled continueWatchingEngine.ts (Tasks 1 & 2).
+Audited Root Causes & Optimal Engineering Solutions
+Subsystem	Audited Root Cause (file:line)	Optimal Engineering Solution
+1. Movie Share Links, Metadata & Labels Not Working	(a) shareMatcher.ts:53-104 & share/page.tsx:25 reject CineQ's own domains (home-theatre-ai.vercel.app, anjanikumarkarlapati.github.io) and OTT URLs (netflix.com, jiohotstar.com, primevideo.com, aha.video, zee5.com, sonyliv.com).
+(b) shareMatcher.ts:1593 & page.tsx:2267,2429 omit X-Requested-With: HomeTheatreAI, failing llmRouteGuard.ts:96,101 (403 when no-referrer/WebView omits Origin).
+(c) page.tsx:2607 deletes ?rec= before <ProfileGate /> unlock/OAuth redirect.
+(d) 1,600-char ?rec= URLs truncate in messengers and render stale static layout.tsx:62 OG tags & raw "te"/"Watchlist" labels.	(a) Allowlist CineQ self-origins + 10 Indian/global OTT domains in ALLOWED_SHARE_HOSTS and intercept ?movie= / ?rec= directly in /share/ and My List.
+(b) Attach X-Requested-With: HomeTheatreAI on every /api/resolve-shared-link/ and /api/share/match/ call.
+(c) Persist incoming shared movie payloads in sessionStorage (ht_pending_rec_v1) across ProfileGate/OAuth until accepted or dismissed.
+(d) Emit compact truncation-proof /share/movie?id=<tmdbId>&t=...&y=...&l=...&from=... links (keeping ?rec= backwards-compatible) with server generateMetadata dynamic movie poster/year/rating OpenGraph + Twitter cards, 1-tap Copy Link + Share, and unified human labels (My List, full language names, 2h 56m runtime, verified OTT badges).
+2. Data Sync Failures	profileStore.ts:104 & page.tsx:1318 block local: accounts; profileStateService.ts:90 returns HTTP 409 on inProgress/pendingShares 3 -> 0; page.tsx:1585 never flushes events without external FastAPI.	Add isCentralSyncProfile(), scope >=3 -> 0 wipe guard strictly to ratings/watchlist/watched, and add CORS-wrapped POST /api/profile/events/ idempotent Neon ack endpoint.
+3. Continue Watching Drops	tasteEngine.ts:902 excludes model.excludedIds (which includes watchlist and ratings).	Build continueWatchingEngine.ts excluding only watched, dislikes, ignored, ratings <= 2, and >30d stale launches, preserving exact launched OTT badges and HLC merge.
+4. Thin Catalog & Outliers	catalog.json (1,350 items) lacks Ante Sundaraniki (800345) and >50% of Reddit community anchors; <55m short spikes & plot-contradicting comedy tags skew rankings.	Expand te/hi/en catalog to >= 1,750 verified films via Reddit + Docker blood-browser + TMDB (Authorization: Bearer), refresh embeddings.bin, and add two-sided Empirical-Bayes + MAD + runtime/contradiction outlier penalties.
+5. Misspelled & Out-of-Order Search/Similar	catalogIndex.ts:678 3-char trigrams drop "gril" vs "girl"; similarMovies.ts:278 uses whole-string .includes(q).	Shared nlpTokenizer.ts indexing character bigrams + phonetic tokens + consonant skeletons + order-invariant bipartite Damerau-Levenshtein across Search, Similar picker, NLU, and movie_search.py.
+6. Incomplete Actor Results & No Genre Grouping	Top-6 cast slice + 24-item cap omits movies for Adam Sandler / Robert Downey Jr. and renders a flat grid.	Full local cast index + cached TMDB /3/person/{id}/movie_credits via /api/actor/ & FastAPI /api/v1/catalog/actor-filmography -> <ActorGenreFilmographyView /> divided into Comedy, Action, Thriller, Drama, Sci-Fi rails on both Search and Similar.
+7. Biased Similar Page & OTT-Popular Home Rails	Similar lacks "franchise" chip, injects personal tasteTie/personaTie, and leaks dubs; Home renders "Just Added", repeats popular OTT titles, and duplicates reel items in View All.	Expose all 8 Similar modes with 0% personal taste bias and native-language default; remove "Just Added"; score Home rails & ChooseMovieStage via nextWatchPredictor.ts (Markov transition + inverse-popularity novelty); split View All via splitReelAndViewAll.
+Mandatory 7-Check RecSys Audit Evidence Table (auditing-tv-recsys)
+#	Mandatory Check	file:line	Status	Concrete Fix	Gate / Test
+1	Dead-wire feedback loops & sync	page.tsx:1318,1585, profileStore.ts:104, profileStateService.ts:90	FAIL	Enable /api/profile/state/ for Google + Local accounts; add /api/profile/events/ idempotent ack route; scope >=3 -> 0 wipe guard to ratings/watchlist/watched.	Vitest stateSyncAndExclusionInvariants.test.ts
+2	TV D-pad & autoplay poisoning	impressionTracker.ts:38-100	PASS	Keep 400ms preview debounce / 1500ms dwell threshold; wire undoable inline Dismiss on Continue Watching & Home rails.	Vitest syncAndImpressions.test.ts
+3	Multilingual / dubbed entity dedup	canonicalEntity.ts, similarMovies.ts:195	PARTIAL FAIL	Keep canonical dedup on Home; enforce strict native original_language match ("exact" vs "dub") on Similar languageScope="same".	Vitest similarMovies.test.ts
+4	Velocity vs cumulative / synthetic buzz	tasteEngine.ts:981-1003	PARTIAL FAIL	Keep buzz_source="unavailable" honest; apply language-calibrated inverse-popularity novelty weighting on Home discovery rails.	Vitest nextWatchAndChooseStage.test.ts
+5	Pipeline stage order & dropped outputs	tasteEngine.ts:902, page.tsx:5082-5126	FAIL	Pre-score conditional effectiveMinYear filter; stop dropping watchlist/rated items in Continue Watching; preserve full category pool for disjoint View All.	Vitest continueWatchingEngine.test.ts & moodColorRailsAndViewAll.test.ts
+6	Hot-path refitting & cache state	recommendations.py:493-618	PASS	Keep train_models=False on hot path; extend recsys_eval.py with temporal HitRate@10, Novelty@10, and F-ECE@10 gates.	Pytest test_recsys_eval.py
+7	Local-first privacy & profile scoping	route.ts:67-116, cors.ts:93-160	PASS	Keep ^guest[-_] local-only; enforce server-derived profile_id, X-Expected-* 409 mismatch cookie wipe, and synchronized CORS/CSRF headers.	Vitest corsDistributedStoreAndLlmAuth.test.ts
+Master System Design (CORS, Share Pipeline, Backend, Frontend, UI & Colab Muse-Glimmer)
+Bite-Sized TDD Implementation Tasks
+Task 1: Unified CORS Parity, Multi-Account State Sync, Idempotent Event Ack Route & Scoped Wipe Guard
+
+Files:
+
+Modify: web/lib/server/cors.ts:16-30
+Modify: web/lib/profileStore.ts:74-115
+Modify: web/lib/server/profileStateService.ts:84-113
+Create: web/app/api/profile/events/route.ts
+Modify: web/lib/apiClient.ts
+Modify: web/app/page.tsx:1085-1635
+Modify: backend/config.py
+Test: web/__tests__/stateSyncAndExclusionInvariants.test.ts & web/__tests__/corsDistributedStoreAndLlmAuth.test.ts
+
+Interfaces:
+
+Produces:
+
+isCentralSyncProfile(profile: Profile | null | undefined): boolean in web/lib/profileStore.ts
+DURABLE_WIPE_GUARD_KEYS = ["ratings", "watchlist", "watched"] as const in web/lib/server/profileStateService.ts
+OPTIONS + POST /api/profile/events/ wrapped in applyCorsHeaders(..., { credentials: true }) returning { ok: true, acked_ids: string[], accepted: number }
+Synchronized CORS_EXPOSE_HEADERS (X-Total-Count, X-Limit, X-Offset, X-Next-Offset, X-Min-Release-Year) across web/lib/server/cors.ts and backend/main.py
+
+ Step 1: Write failing sync, wipe-guard, and CORS header parity tests
+
+ Step 2: Run tests to verify failure Run: npm --prefix web test -- --run web/__tests__/stateSyncAndExclusionInvariants.test.ts web/__tests__/corsDistributedStoreAndLlmAuth.test.ts Expected: FAIL.
+
+ Step 3: Implement CORS parity, isCentralSyncProfile, scoped detectSuspiciousMassWipe, /api/profile/events/route.ts, and page.tsx sync wiring
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/stateSyncAndExclusionInvariants.test.ts web/__tests__/corsDistributedStoreAndLlmAuth.test.ts web/__tests__/profileStateRoute.test.ts web/__tests__/localAccountSyncAndUsername.test.ts Expected: PASS.
+
+Task 2: Rewrite & Debug "Continue Watching" Engine (continueWatchingEngine.ts)
+
+Files:
+
+Create: web/lib/continueWatchingEngine.ts
+Modify: web/lib/types.ts
+Modify: web/lib/profileStore.ts:163-185,929-985
+Modify: web/lib/hlcSync.ts
+Modify: web/lib/tasteEngine.ts:892-915
+Modify: web/app/page.tsx:3495-3504,4276-4296,4800-4823
+Create: web/__tests__/continueWatchingEngine.test.ts
+
+Interfaces:
+
+Produces:
+
+buildContinueWatchingRail(catalog: Movie[], profileData: ProfileData, opts?: { activePlatform?: string; nowMs?: number; maxAgeDays?: number; limit?: number }): RankedCard[]
+mergeInProgressWithHlc(local: InProgressEntry[], remote: InProgressEntry[], terminalExcludedIds: Set<number>): InProgressEntry[]
+removeContinueWatchingEntry(profile: Profile, movieId: number, markWatched?: boolean, nowMs?: number): Profile
+
+ Step 1: Write failing tests in web/__tests__/continueWatchingEngine.test.ts
+
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/continueWatchingEngine.test.ts Expected: FAIL.
+
+ Step 3: Implement continueWatchingEngine.ts and wire into tasteEngine.ts, hlcSync.ts, profileStore.ts, and page.tsx
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/continueWatchingEngine.test.ts web/__tests__/surfaceRecsys.test.ts Expected: PASS.
+
+Task 3: Expand 3-Language Catalog (Reddit + Docker blood-browser + TMDB) & Upgrade Two-Sided Outlier Detection
+
+Files:
+
+Modify: data/telugu_dubbed_and_gems.json
+Modify: tools/curate_dubbed_and_gems.py
+Modify: tools/enrich_catalog_metadata.py
+Modify: tools/export_web_catalog.py
+Modify: web/lib/outlierDetector.ts
+Test: tests/test_web_catalog_export.py & web/__tests__/outlierAndOttRecs.test.ts
+
+Interfaces:
+
+Produces:
+
+Expanded 3-language static catalog (>= 1,750 year >= 2000 released films across te, hi, en, and verified Telugu dubs) including missing Reddit community benchmarks (Ante Sundaraniki 800345, Sammohanam, Ashoka Vanamlo Arjuna Kalyanam, Miss Shetty Mr Polishetty, Writer Padmabhushan, Oke Oka Jeevitham, Music Shop Murthy, An Action Hero, Lootcase, Badhaai Do, Easy A, EuroTrip, Booksmart, plus major Adam Sandler, Robert Downey Jr., and Nani post-2000 feature films) + regenerated web/public/data/embeddings.bin.
+Two-sided outlier & metadata anomaly detector in assessMovieQualityAndOutliers (runtime < 55 || runtime > 260, low-vote <= 5 rating spikes, and bleak/horror/gore plots mislabeled feel-good/comedy).
+
+ Step 1: Write failing catalog coverage & outlier tests
+
+ Step 2: Run tests to verify failure Run: npm --prefix web test -- --run web/__tests__/outlierAndOttRecs.test.ts; pytest tests/test_web_catalog_export.py Expected: FAIL.
+
+ Step 3: Implement header-safe TMDB enrichment, curate expanded te/hi/en seeds, export split catalogs + int8 embeddings, and update outlierDetector.ts
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/outlierAndOttRecs.test.ts; pytest tests/test_web_catalog_export.py Expected: PASS.
+
+Task 4A: Fix Bidirectional Movie Link Sharing, Dynamic OpenGraph Metadata, Session Survival & Unified Share Labels
+
+Files:
+
+Modify: web/lib/movieShareLink.ts
+Create: web/app/share/movie/page.tsx
+Modify: web/app/share/page.tsx
+Modify: web/app/layout.tsx
+Modify: web/app/manifest.ts
+Modify: web/lib/shareMatcher.ts:39-145,1585-1610
+Modify: web/lib/server/sharedLinkResolver.ts:92-260
+Modify: web/components/RecommendedMoviePrompt.tsx
+Modify: web/components/MovieDetailModal.tsx:450-540
+Modify: web/components/ShareResolutionDrawer.tsx
+Modify: web/app/page.tsx:1955-2055,2130-2280,2598-2650,4140-4260
+Modify: web/__tests__/movieShareLink.test.ts
+Modify: web/__tests__/movieShareMicroInteractionAndInstagram.test.ts
+Modify: web/__tests__/seoAndManifestShortcuts.test.ts
+Create: web/__tests__/shareLinkEndToEndAndMetadata.test.ts
+
+Interfaces:
+
+Produces:
+
+Compact + Backwards-Compatible Share URLs (web/lib/movieShareLink.ts):
+buildMovieShareUrl(movie, senderName, baseAppUrl, opts?: { compact?: boolean }): string — generates compact truncation-proof URLs (< 220 chars: ?movie=<id>&from=<sender>&t=<title>&y=<year>&l=<lang>&s=<score>&p=<posterPath>&ott=<platforms>, or /share/movie?movie=<id>&... on SSR Vercel for dynamic OpenGraph unfurling) while parseMovieShareFromSearch(searchOrUrl) parses both compact ?movie=... params and legacy ?rec=<base64url> tokens!
+buildSharedMovieMetadataSummary(movie, senderName): { pageTitle: string; ogTitle: string; ogDescription: string; ogImage: string | null; languageLabel: string; runtimeLabel: string | null; ottLabel: string } — formats clean human labels ("Telugu" instead of "TE", "2h 56m" instead of "176 min", "Streaming on Netflix" or INDIAN_OTT_UNAVAILABLE_MSG).
+Dynamic OpenGraph & App Metadata (web/app/share/movie/page.tsx, web/app/layout.tsx, web/app/manifest.ts):
+Server generateMetadata on /share/movie (gracefully static-compatible under HT_STATIC_EXPORT=1) emitting exact og:title, og:description, og:image (validated https://image.tmdb.org/t/p/w780/...), and twitter:card = "summary_large_image" for the shared movie, then handing off seamlessly into the main shell.
+Updated web/app/layout.tsx & web/app/manifest.ts metadata and labels: updates stale "6-dimension Similar engine... Instagram-to-Watchlist" copy to "8-mode Similar engine, Actor-by-Genre discovery, and OTT & Social Link-to-My-List sharing", aligns themeColor / background_color to #08080C, and standardizes "My List" shortcut/UI labels.
+Inbound Self-Link + OTT-Link + CSRF Header Fixes (web/lib/shareMatcher.ts, web/app/share/page.tsx, web/app/page.tsx):
+Adds CineQ hosts (home-theatre-ai.vercel.app, anjanikumarkarlapati.github.io, localhost, 127.0.0.1) and public OTT hosts (netflix.com, jiohotstar.com, hotstar.com, primevideo.com, amazon.in, aha.video, zee5.com, sonyliv.com, sunnxt.com, tv.apple.com, etvwin.com, mubi.com) to ALLOWED_SHARE_HOSTS.
+When a user pastes a CineQ share URL (?movie=... or ?rec=...) into My List (#ht-share-url-input) or shares it via /share/, resolves the movie deterministically in 0ms (tier: "auto_add", confidence: 1.0) without unnecessary LLM calls!
+Adds "X-Requested-With": "HomeTheatreAI" to every /api/resolve-shared-link/ and /api/share/match/ fetch call in shareMatcher.ts and page.tsx so withLlmAuthAndLimits never returns HTTP 403 when no-referrer or mobile WebViews omit Origin.
+ProfileGate / OAuth Survival & 1-Tap Copy Link (web/app/page.tsx, MovieDetailModal.tsx, RecommendedMoviePrompt.tsx):
+Persists incoming ?movie= / ?rec= payloads in sessionStorage (ht_pending_rec_v1) until the user unlocks a profile and explicitly clicks + Yes, add to My List or Not now (enriching missing catalog/TMDB metadata automatically).
+Adds an explicit Copy Link button alongside Share in MovieDetailModal.tsx (with instant "Copied ✓" feedback) and updates My List share-box labels ("Add from CineQ, Netflix, JioHotstar, Prime Video, Instagram, YouTube, Reddit, X, or IMDb"), while keeping the verified micro-interaction attribution contract in RecommendedMoviePrompt.tsx.
+
+ Step 1: Write failing share-link, metadata, label, and CSRF header tests in web/__tests__/shareLinkEndToEndAndMetadata.test.ts and web/__tests__/movieShareLink.test.ts
+
+ts
+it("round-trips compact truncation-proof ?movie= URLs AND legacy ?rec= URLs with formatted language/runtime/OTT metadata", () => {
+  const url = buildMovieShareUrl(sampleMovie, "Anjani కుమార్", "https://home-theatre-ai.vercel.app/", { compact: true });
+  expect(url.length).toBeLessThan(240);
+  const parsed = parseMovieShareFromSearch(url);
+  expect(parsed?.id).toBe(834654);
+  expect(parsed?.from).toBe("Anjani కుమార్");
+  expect(parsed?.title).toBe("Ante... Sundaraniki!");
+  const meta = buildSharedMovieMetadataSummary(sampleMovie, "Anjani");
+  expect(meta.languageLabel).toBe("Telugu");
+  expect(meta.runtimeLabel).toBe("2h 56m");
+  expect(meta.ogImage).toBe("https://image.tmdb.org/t/p/w780/sample-bg.jpg");
+});
+it("resolves pasted CineQ share links and public JioHotstar/Netflix movie links in My List and sends X-Requested-With on server calls", async () => {
+  const cineqUrl = buildMovieShareUrl(sampleMovie, "Priya", "https://home-theatre-ai.vercel.app/");
+  const validated = extractAndValidateSharePayload({ text: `Watch this! ${cineqUrl}` });
+  expect(validated.ok).toBe(true);
+  const seenHeaders: Array<Record<string, string>> = [];
+  const res = await resolveShareViaPipeline({
+    raw: { text: "https://www.instagram.com/reel/C9abc123/" },
+    catalog: [sampleMovie],
+    moviesById: new Map([[sampleMovie.id, sampleMovie]]),
+    resolveEndpointUrl: "https://home-theatre-ai.vercel.app/api/resolve-shared-link/",
+    matchEndpointUrl: "https://home-theatre-ai.vercel.app/api/share/match/",
+    isSignedIn: true,
+    crossOrigin: false,
+    fallbackCandidates: () => [],
+    fetchImpl: (async (_u, init) => {
+      seenHeaders.push((init?.headers || {}) as Record<string, string>);
+      return new Response(JSON.stringify({ ok: true, mode: "pending", tier: "pending" }), { status: 200 });
+    }) as typeof fetch,
+  });
+  expect(res.validated?.ok).toBe(true);
+  expect(seenHeaders[0]?.["X-Requested-With"]).toBe("HomeTheatreAI");
+});
+ Step 2: Run tests to verify failure Run: npm --prefix web test -- --run web/__tests__/shareLinkEndToEndAndMetadata.test.ts web/__tests__/movieShareLink.test.ts Expected: FAIL (compact option & buildSharedMovieMetadataSummary missing; home-theatre-ai.vercel.app rejected as unsupported host; X-Requested-With header missing).
+ Step 3: Implement compact + legacy share links, /share/movie dynamic OpenGraph metadata, self-link + OTT-link resolution, X-Requested-With header fix, sessionStorage ProfileGate persistence, 1-tap Copy Link, and updated metadata/labels
+ Step 4: Run all share, metadata, and manifest tests to verify 100% pass Run: npm --prefix web test -- --run web/__tests__/shareLinkEndToEndAndMetadata.test.ts web/__tests__/movieShareLink.test.ts web/__tests__/movieShareMicroInteractionAndInstagram.test.ts web/__tests__/seoAndManifestShortcuts.test.ts web/__tests__/shareMatcherAndPwa.test.ts web/__tests__/sharePipelineAccuracy.test.ts web/__tests__/resolveSharedLink.test.ts Expected: PASS.
+Task 4B: Compliant Multi-Platform Watch/Like/Dislike History Importer & Connected OTT Subscriptions
+
+Files:
+
+Create: web/lib/watchHistoryImporter.ts
+Modify: web/components/PlusProfileModal.tsx
+Modify: web/lib/uiPreferences.ts
+Create: web/__tests__/watchHistoryImporter.test.ts
+
+Interfaces:
+
+Produces:
+
+parseMultiPlatformWatchHistory(rawText: string, formatHint?: "auto" | "netflix_csv" | "imdb_csv" | "letterboxd_csv" | "trakt_json" | "text_lines"): ParsedHistoryEntry[] (strips TV series episodes from NetflixViewingHistory.csv and extracts watched, liked >=4★, and disliked <=2★ movie signals).
+applyImportedHistoryToProfile(profile: Profile, entries: ParsedHistoryEntry[], catalog: Movie[]): ImportHistoryReceipt.
+Connected OTT Subscriptions (connectedOtts: KnownOttKey[] for Netflix, JioHotstar, Prime Video, Aha, ZEE5, SonyLIV, Sun NXT, Apple TV+, ETV Win, MUBI) + Watch/Like/Dislike Import Wizard in PlusProfileModal.tsx.
+
+ Step 1: Write failing tests in web/__tests__/watchHistoryImporter.test.ts
+
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/watchHistoryImporter.test.ts Expected: FAIL.
+
+ Step 3: Implement watchHistoryImporter.ts and wire Connected OTTs + Import Wizard into PlusProfileModal.tsx
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/watchHistoryImporter.test.ts web/__tests__/libs.test.ts Expected: PASS.
+
+Task 5: Shared Typo/Word-Order-Invariant NLP Tokenizer, Conditional year >= 2000 Parser & NLU/NLG Preference Grounding
+
+Files:
+
+Create: web/lib/nlpTokenizer.ts
+Modify: web/lib/catalogIndex.ts:350-740
+Modify: web/lib/smartSearch.ts:537-1220
+Modify: web/lib/similarMovies.ts:228-315
+Modify: web/lib/nlg.ts
+Modify: web/app/api/nlp/nlu/route.ts
+Modify: backend/services/movie_search.py
+Modify: backend/routers/nlp.py
+Create: web/__tests__/nlpTokenizerAndConditionalYearGate.test.ts
+
+Interfaces:
+
+Produces:
+
+tokenizeNormalized(raw: string) & orderInvariantFuzzyScore(queryTokens: string[], targetTokens: string[]) in web/lib/nlpTokenizer.ts (character bigrams + phonetic + consonant skeleton + 1–2 edit Damerau-Levenshtein without first-character lock).
+resolveEffectiveMinYear(opts: { query?: string; nlu?: NluConstraints | null; allowPre2000Override?: boolean }): { minYear: number; maxYear: number | null; explicitPre2000: boolean } — enforces minYear = 2000 by default and unlocks < 2000 only on explicit pre-2000 queries ("90s", "1995", "before 2000") or chip toggle.
+Lexicon spell-correction pre-pass in NLU + user-ID/movie-ID preference-grounded NLG summaries in web/lib/nlg.ts.
+
+ Step 1: Write failing tests in web/__tests__/nlpTokenizerAndConditionalYearGate.test.ts
+
+ts
+it("matches transposed, misspelled, out-of-order, and uppercase queries identically across Search and Similar", () => {
+  for (const q of ["gril next dor", "DOOR NEXT GIRL", "the gurl nxt door"]) {
+    expect(searchMoviesWithNearby(fullCatalog, q).directMatches[0]?.movie.title).toBe("The Girl Next Door");
+    expect(searchAnchorMovies(q, fullCatalog, 5)[0]?.title).toBe("The Girl Next Door");
+  }
+  for (const q of ["ante sundarniki", "SUNDARANIKI ANTE"]) {
+    expect(searchAnchorMovies(q, fullCatalog, 5)[0]?.title).toBe("Ante Sundaraniki");
+  }
+});
+it("enforces year >= 2000 by default and unlocks pre-2000 ONLY on explicit pre-2000 queries", () => {
+  expect(resolveEffectiveMinYear({ query: "Adam Sandler comedies" })).toEqual({
+    minYear: 2000,
+    maxYear: null,
+    explicitPre2000: false,
+  });
+  expect(resolveEffectiveMinYear({ query: "90s Adam Sandler comedies" })).toEqual({
+    minYear: 1990,
+    maxYear: 1999,
+    explicitPre2000: true,
+  });
+});
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/nlpTokenizerAndConditionalYearGate.test.ts Expected: FAIL.
+ Step 3: Implement nlpTokenizer.ts, bigram/skeleton recall in catalogIndex.ts, resolveEffectiveMinYear across frontend & FastAPI movie_search.py, and NLU/NLG grounding
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/nlpTokenizerAndConditionalYearGate.test.ts web/__tests__/smartSearch.test.ts web/__tests__/nlpSearch.test.ts web/__tests__/nlgHumanReplies.test.ts; pytest tests/test_search.py tests/test_nlp_router.py Expected: PASS.
+Task 6: Complete Zero-Omission Actor Filmography Divided by Genre on Both Search & Similar Pages
+
+Files:
+
+Create: web/lib/actorFilmography.ts
+Create: web/app/api/actor/route.ts
+Create: web/components/ActorGenreFilmographyView.tsx
+Modify: backend/routers/catalog.py
+Modify: web/components/AppleSearchView.tsx
+Modify: web/components/SimilarPodiumView.tsx
+Create: web/__tests__/actorGenreFilmography.test.ts
+
+Interfaces:
+
+Produces:
+
+ActorGenreBucket = { genreKey: string; genreLabel: string; movies: Movie[] } (Comedy, Action, Thriller, Drama, Sci-Fi & Fantasy, Romance, Crime & Mystery, Family & Animation) + complete allMovies: Movie[] (totalCount: number).
+buildLocalActorFilmographyByGenre(query: string, catalog: Movie[], opts) + mergeLocalAndRemoteActorFilmography(local, remote, opts) merging 100% of local full-cast matches with 24h-cached TMDB /3/person/{id}/movie_credits (GET /api/actor/ & FastAPI GET /api/v1/catalog/actor-filmography with X-Total-Count CORS header), enforcing year >= 2000 by default and unlocking < 2000 on explicit request.
+Shared <ActorGenreFilmographyView /> rendered on both Search and Similar when searching/selecting an actor (Adam Sandler, Robert Downey Jr., Nani, etc.).
+
+ Step 1: Write failing tests in web/__tests__/actorGenreFilmography.test.ts
+
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/actorGenreFilmography.test.ts Expected: FAIL.
+
+ Step 3: Implement actorFilmography.ts, /api/actor/route.ts, FastAPI /api/v1/catalog/actor-filmography, and <ActorGenreFilmographyView /> on Search & Similar
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/actorGenreFilmography.test.ts Expected: PASS.
+
+Task 7: Pure Cinema-Fit 8-Mode Similar Engine (Zero Truncation, Zero Personal Bias, Same-Language Default & Conditional year >= 2000)
+
+Files:
+
+Modify: web/lib/similarMovies.ts
+Modify: web/components/SimilarPodiumView.tsx
+Modify: web/lib/server/globalSimilarService.ts
+Modify: web/app/api/similar/route.ts
+Test: web/__tests__/similarMovies.test.ts & web/__tests__/similarSixDimensionsAndBatman.test.ts
+
+Interfaces:
+
+Produces:
+
+All 8 modes permanently in SIMILAR_MATCH_OPTIONS: all, franchise, genre, cast, director, vibe, era, timeline.
+Zero personal-profile dependence (tasteTie, personaTie, and excludedIds removed from Similar ranking).
+Full candidate loading with progressive 24-card pagination (zero omitted movies), strict native original_language default (te -> te for Ante Sundaraniki, en -> en for The Girl Next Door), and conditional allowPre2000 support.
+
+ Step 1: Write failing 8-mode, zero-bias, Telugu-default, zero-truncation, and conditional-year tests in web/__tests__/similarMovies.test.ts
+
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/similarMovies.test.ts Expected: FAIL.
+
+ Step 3: Implement 8-mode pure cinema similarity, full match pagination, and conditional allowPre2000 across similarMovies.ts, globalSimilarService.ts, /api/similar/route.ts, and SimilarPodiumView.tsx
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/similarMovies.test.ts web/__tests__/similarSixDimensionsAndBatman.test.ts web/__tests__/deepSimilarAndFranchise.test.ts Expected: PASS.
+
+Task 8: Remove "Just Added", Deduplicate Underrated Rails & Enforce Disjoint "View All" Overflow Pools
+
+Files:
+
+Modify: web/lib/categoryRails.ts
+Modify: web/lib/underratedGems.ts
+Modify: web/lib/comebackCatalog.ts
+Modify: web/components/MovieRail.tsx
+Modify: web/components/TasteHomeShelf.tsx
+Modify: web/components/GenreShowcaseModal.tsx
+Modify: web/app/page.tsx
+Test: web/__tests__/moodColorRailsAndViewAll.test.ts
+
+Interfaces:
+
+Produces:
+
+splitReelAndViewAll<T extends { id: number }>(fullRankedPool: T[], reelCount: number): { reelMovies: T[]; viewAllMovies: T[] } (reelIds ∩ viewAllIds === ∅).
+Complete removal of "Just Added" (new_arrivals) and the duplicate second Underrated rail from Home.
+
+ Step 1: Write failing tests in web/__tests__/moodColorRailsAndViewAll.test.ts
+
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/moodColorRailsAndViewAll.test.ts Expected: FAIL.
+
+ Step 3: Remove "Just Added" & duplicate Underrated rail, uncap category pools, and wire splitReelAndViewAll across every Home rail
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/moodColorRailsAndViewAll.test.ts Expected: PASS.
+
+Task 9: Anti-Popularity Sequential Next-Watch Predictor, Persona Calibration & Dedicated "Choose Movie" Stage
+
+Files:
+
+Create: web/lib/nextWatchPredictor.ts
+Create: web/components/ChooseMovieStage.tsx
+Modify: web/lib/tasteEngine.ts
+Modify: web/lib/comebackCatalog.ts
+Modify: web/lib/underratedGems.ts
+Modify: web/lib/surpriseMeEngine.ts
+Modify: web/lib/mirofishPersonaEngine.ts
+Modify: web/app/page.tsx
+Modify: recsys_models/ensemble.py
+Modify: recsys_eval.py
+Create: web/__tests__/nextWatchAndChooseStage.test.ts
+
+Interfaces:
+
+Produces:
+
+predictNextWatchScore(movie: Movie, ctx: NextWatchScoringContext) (Markov last-5 embedding/craft transition + HLC TasteModel + language-calibrated Inverse-Popularity Novelty + strict Persona negative vetoes) powering all Home rails (Movies for Your Taste, Comeback, Underrated, te/hi/en category shelves).
+Dedicated ChooseMovieStage.tsx (Mood/Occasion + Runtime + Language/OTT -> 1 focal winning movie card with 28px/700 Match % + 2 runner-ups + zero-repeat re-spin).
+Offline temporal accuracy & novelty harness in recsys_eval.py (HitRate@10, Novelty@10, F-ECE@10 <= 0.08, ZeroSeenLeakage).
+
+ Step 1: Write failing tests in web/__tests__/nextWatchAndChooseStage.test.ts and tests/test_recsys_eval.py
+
+ Step 2: Run tests to verify failure Run: npm --prefix web test -- --run web/__tests__/nextWatchAndChooseStage.test.ts; pytest tests/test_recsys_eval.py Expected: FAIL.
+
+ Step 3: Implement nextWatchPredictor.ts, ChooseMovieStage.tsx, rail scoring updates, and recsys_eval.py metrics
+
+ Step 4: Run tests to verify pass Run: npm --prefix web test -- --run web/__tests__/nextWatchAndChooseStage.test.ts web/__tests__/comebackRail.test.ts web/__tests__/mirofishPersonaAndControls.test.ts; pytest tests/test_recsys_eval.py Expected: PASS.
+
+Task 10: Premium Visual UI Redesign (8-Point Grid, 4-Size Type Scale, Layered Glass, Ambient Light & Single Focal Point)
+
+Files:
+
+Modify: web/app/globals.css
+Modify: web/components/TopNavBar.tsx
+Modify: web/components/HeroSpotlight.tsx
+Modify: web/components/TasteHomeShelf.tsx
+Modify: web/components/MovieRail.tsx
+Modify: web/components/MovieCard.tsx
+Modify: web/components/SimilarPodiumView.tsx
+Modify: web/components/AppleSearchView.tsx
+Modify: web/components/ChooseMovieStage.tsx
+Modify: web/components/MovieDetailModal.tsx
+Modify: web/components/RecommendedMoviePrompt.tsx
+Modify: web/components/GenreShowcaseModal.tsx
+Modify: web/app/page.tsx
+Modify: web/__tests__/designTokens.test.ts
+
+Interfaces & Visual Tokens (Visual-Only, Preserving Layout/Data/Functionality):
+
+8pt spacing: 8 / 16 / 24 / 32 / 48px; Radii: 16px cards/modals, 8px controls/chips.
+
+4-Size Type Scale: 28px/700 (primary numbers/focal titles), 20px/600 (rail/modal headings), 16px/500 (body/card titles/inputs), 13px/400 (muted metadata; >=18px inside .ht-tv-mode).
+
+Layered Glass & Ambient Light: #08080C dark canvas, rgba(255,255,255,0.06..0.09) cards, backdrop-filter: blur(20px) (disabled in .ht-tv-mode), 1px solid rgba(255,255,255,0.10) border, soft shadow, and single-focal-point radial ambient glow.
+
+ Step 1: Write failing design-system token assertions in web/__tests__/designTokens.test.ts
+
+ Step 2: Run test to verify failure Run: npm --prefix web test -- --run web/__tests__/designTokens.test.ts Expected: FAIL.
+
+ Step 3: Apply the 8pt grid, 4-size type scale, layered glass, single-focal-point hierarchy, and ambient glow across globals.css and UI components
+
+ Step 4: Run design-token, TV-edition, and UI parity tests Run: npm --prefix web test -- --run web/__tests__/designTokens.test.ts web/__tests__/tvCinemaEditionAndUiUxProMax.test.ts web/__tests__/appleTvOverhaul.test.ts Expected: PASS.
+
+Task 11: Muse Glimmer 1.5 Colab Pro Deployment Package, Runtime Failover Connector & Antigravity Verifier Harness
+
+Files:
+
+Create: tools/colab/muse_glimmer_15_colab_deploy.ipynb
+
+Create: tools/colab/verify_muse_patch.py
+
+Create: web/lib/server/colabMuseServer.ts
+
+Modify: web/lib/server/llmFailover.ts
+
+Modify: backend/services/llm_router.py
+
+Modify: docs/SYSTEM_DESIGN.md
+
+Create: tests/test_colab_muse_deployment_and_verifier.py
+
+ Step 1: Write failing SSRF, Bearer-header, circuit-breaker, and patch-verifier tests in tests/test_colab_muse_deployment_and_verifier.py
+
+ Step 2: Run test to verify failure Run: pytest tests/test_colab_muse_deployment_and_verifier.py -v Expected: FAIL.
+
+ Step 3: Implement Colab deployment notebook (Drive weight cache + quantized vLLM/llama.cpp + Cloudflare Named HTTPS Tunnel + Bearer auth), colabMuseServer.ts, llm_router.py 2.5s circuit breaker, and verify_muse_patch.py
+
+ Step 4: Run tests to verify pass Run: pytest tests/test_colab_muse_deployment_and_verifier.py -v; npm --prefix web test -- --run web/__tests__/distributedRoundRobinLlmMesh.test.ts web/__tests__/nimFailover.test.ts Expected: PASS.
+
+Task 12: Full Regression Suite, Playwright E2E (1280x800 & 390x844) & Graphify/Memory Sync
+ Step 1: Run tsc --noEmit, full Vitest suite (incl. all share-link & metadata tests), Next.js SSR build, HT_STATIC_EXPORT=1 TV build, and full Pytest suite
+ Step 2: Run Playwright 1280x800 & 390x844 E2E verification across Home, Choose Stage, Search, Similar, My List, Outbound/Inbound Movie Share Links (?movie= & ?rec=), Dynamic /share/movie OpenGraph tags, and Continue Watching
+ Step 3: Run graphify update ., update ignored local working.md, and generate walkthrough.md complete this task accurately @using-superpowers @ecl-harness-engineer @papers-skill @gsd-verifier @context7-auto-research 

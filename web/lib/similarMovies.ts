@@ -9,6 +9,7 @@ import {
   type TonePolarity,
 } from "@/lib/catalogIndex";
 import { resolveMovieFranchise, type FranchiseResolution } from "@/lib/franchiseGraph";
+import { orderInvariantFuzzyScore, resolveEffectiveMinYear } from "@/lib/nlpTokenizer";
 import type { Movie, TasteModel } from "@/lib/types";
 
 export type SimilarMatchMode =
@@ -35,6 +36,13 @@ export interface SimilarMatchBreakdown {
   sameLanguage: boolean;
   tasteAligned: boolean;
   signals: string[];
+  /** 4-Axis Similarity Breakdown (0-100): Story/Theme, Craft/Director/Cast, Vibe/Tone, Personal Taste */
+  themePct?: number;
+  craftPct?: number;
+  moodPct?: number;
+  tastePct?: number;
+  /** True when candidate is an under-the-radar high-craft twin rather than generic mainstream hype */
+  antiHypeGem?: boolean;
 }
 
 export interface SimilarMovieMatch {
@@ -71,6 +79,19 @@ export interface SimilarRankOptions {
   includeWatchedInFranchise?: boolean;
   /** Max results per director in "all" mode (default 2 per recsys_contract.json) */
   maxPerDirector?: number;
+  /**
+   * Pure cinema-fit mode (default true on Similar page): 0% personal taste/persona bias,
+   * zero watched/watchlist exclusions, and strict native language matching when languageScope="same".
+   */
+  pureCinema?: boolean;
+  /** When true (or when pureCinema=true), languageScope="same" enforces strict native original_language match. */
+  strictNativeLanguage?: boolean;
+  /** Explicit pre-2000 opt-in (defaults to false -> year >= 2000 gate). */
+  allowPre2000?: boolean;
+  /** Optional explicit user toggle to hide already-watched titles even in Pure Cinema mode (default false). */
+  hideWatched?: boolean;
+  /** Optional set of explicitly disliked IDs to suppress when user opts into personal filtering. */
+  suppressDislikedIds?: Set<number> | null;
 }
 
 export const SIMILAR_MATCH_OPTIONS: Array<{
@@ -79,6 +100,7 @@ export const SIMILAR_MATCH_OPTIONS: Array<{
   description: string;
 }> = [
   { key: "all", label: "All Similar", description: "Balanced language, franchise, craft & plot match" },
+  { key: "franchise", label: "Same Franchise", description: "Sequels, prequels & cinematic universe" },
   { key: "genre", label: "Same Genre", description: "Shared genre DNA" },
   { key: "cast", label: "Same Cast", description: "Shared actors" },
   { key: "director", label: "Same Director", description: "Same filmmaker" },
@@ -146,6 +168,60 @@ function getEffectivePolarity(entry: PrecomputedMovieEntry): TonePolarity {
 
 const POLARITY_CACHE = new WeakMap<Movie, TonePolarity>();
 const TIMELINE_CACHE = new WeakMap<Movie, Set<string>>();
+
+/**
+ * 12-bit precompiled Cinema Narrative Archetypes for O(1) bitwise trope precision.
+ * Captures canonical narrative sub-genres that pure bag-of-words TF-IDF misses across synonyms.
+ */
+const NARRATIVE_ARCHETYPES: ReadonlyArray<{ bit: number; label: string; re: RegExp }> = [
+  { bit: 1 << 0, label: "Investigation", re: /\b(detective|serial killer|homicide|murder mystery|forensic|investigat\w*|whodunit|cold case|missing person|cop|police officer)\b/i },
+  { bit: 1 << 1, label: "Heist & Con", re: /\b(heist|bank robbery|vault|con artist|scam|mastermind|robbery|counterfeit|smuggl\w*)\b/i },
+  { bit: 1 << 2, label: "Espionage", re: /\b(spy|espionage|secret agent|raw agent|intelligence agency|undercover|covert|assassin|hitman|mi6|cia)\b/i },
+  { bit: 1 << 3, label: "Mythological Epic", re: /\b(mytholog\w*|kingdom|empire|dynasty|ancient|warrior|throne|prophecy|reincarnation|divine|folklore|devotional)\b/i },
+  { bit: 1 << 4, label: "Courtroom & Justice", re: /\b(courtroom|lawyer|attorney|trial|verdict|judge|wrongful\w*|legal battle|justice system)\b/i },
+  { bit: 1 << 5, label: "Time & Sci-Fi", re: /\b(time travel|time loop|multiverse|wormhole|parallel universe|artificial intelligence|cyberpunk|dystopi\w*|spacecraft|astronaut|alien)\b/i },
+  { bit: 1 << 6, label: "Survival", re: /\b(survival|stranded|wilderness|shipwreck|apocalypse|pandemic|outbreak|trapped|rescue mission|hostage)\b/i },
+  { bit: 1 << 7, label: "Sports Drama", re: /\b(cricket|boxing|wrestling|football|championship|tournament|coach|athlete|kabaddi|underdog team|olympic)\b/i },
+  { bit: 1 << 8, label: "Gangster Underworld", re: /\b(gangster|mafia|cartel|underworld|crime syndicate|don|mob boss|drug lord|turf war)\b/i },
+  { bit: 1 << 9, label: "Family Bonds", re: /\b(father-daughter|father-son|mother-son|joint family|family drama|estranged father|single father|wedding|parenthood)\b/i },
+  { bit: 1 << 10, label: "Coming of Age", re: /\b(coming of age|college|campus|friendship|teenage|first love|hostel|school days|growing up|youth)\b/i },
+  { bit: 1 << 11, label: "Supernatural Horror", re: /\b(haunted|possession|exorcism|ghost|curse|paranormal|occult|demon|witch|supernatural)\b/i },
+];
+
+const ARCHETYPE_MASK_CACHE = new WeakMap<Movie, number>();
+
+function getNarrativeArchetypeMask(movie: Movie, blob: string): number {
+  const hit = ARCHETYPE_MASK_CACHE.get(movie);
+  if (hit !== undefined) return hit;
+  let mask = 0;
+  for (let i = 0; i < NARRATIVE_ARCHETYPES.length; i++) {
+    if (NARRATIVE_ARCHETYPES[i].re.test(blob)) {
+      mask |= NARRATIVE_ARCHETYPES[i].bit;
+    }
+  }
+  ARCHETYPE_MASK_CACHE.set(movie, mask);
+  return mask;
+}
+
+function countBits12(mask: number): number {
+  let n = mask;
+  let count = 0;
+  while (n !== 0) {
+    n &= n - 1;
+    count++;
+  }
+  return count;
+}
+
+function firstArchetypeLabel(mask: number): string | null {
+  if (mask === 0) return null;
+  for (let i = 0; i < NARRATIVE_ARCHETYPES.length; i++) {
+    if ((mask & NARRATIVE_ARCHETYPES[i].bit) !== 0) {
+      return NARRATIVE_ARCHETYPES[i].label;
+    }
+  }
+  return null;
+}
 
 function classifyPolarityFallback(
   movie: Movie,
@@ -282,8 +358,15 @@ export function searchAnchorMovies(
     else if (qCompact.length >= 3 && entry.titleCompact.startsWith(qCompact)) rank = 80;
     else if (entry.titleNorm.includes(q) || (entry.origNorm && entry.origNorm.includes(q))) rank = 64;
     else if (qPhon.length >= 3 && entry.titlePhonetic.includes(qPhon)) rank = 56;
-    else if (entry.directorNorm.includes(q)) rank = 48;
-    else if (entry.castNorms.some((c) => c.norm.includes(q))) rank = 42;
+    else {
+      const oi = Math.max(
+        orderInvariantFuzzyScore(q, movie.title),
+        movie.original_title ? orderInvariantFuzzyScore(q, movie.original_title) : 0
+      );
+      if (oi >= 0.68) rank = 58 + oi * 40;
+      else if (entry.directorNorm.includes(q)) rank = 48;
+      else if (entry.castNorms.some((c) => c.norm.includes(q))) rank = 42;
+    }
 
     if (rank > 0) {
       const langTie =
@@ -381,8 +464,31 @@ export function rankSimilarMovies(
 ): SimilarMovieMatch[] {
   const languageScope: SimilarLanguageScope = options?.languageScope ?? "all";
   const maxPerDirector = options?.maxPerDirector ?? 2;
-  const tasteModel = options?.tasteModel ?? null;
-  const persona = options?.persona ?? null;
+  const pureCinema = options?.pureCinema === true;
+  const strictNativeLanguage = options?.strictNativeLanguage ?? pureCinema;
+  const effectiveMinYear = resolveEffectiveMinYear({
+    allowPre2000Override: options?.allowPre2000,
+  }).minYear;
+  const tasteModel = pureCinema ? null : (options?.tasteModel ?? null);
+  const persona = pureCinema ? null : (options?.persona ?? null);
+  const effectiveExcludedIds = (() => {
+    if (pureCinema) {
+      if (!options?.hideWatched) return undefined;
+      const merged = new Set<number>(excludedIds ?? []);
+      const modelExcluded = options?.tasteModel?.excludedIds;
+      if (modelExcluded) {
+        for (const id of modelExcluded) merged.add(id);
+      }
+      return merged.size > 0 ? merged : undefined;
+    }
+    if (options?.hideWatched && options?.tasteModel?.excludedIds?.size) {
+      const merged = new Set<number>(excludedIds ?? []);
+      for (const id of options.tasteModel.excludedIds) merged.add(id);
+      return merged;
+    }
+    return excludedIds;
+  })();
+  const suppressDislikedIds = options?.suppressDislikedIds ?? null;
   const semanticBoostById = options?.semanticBoostById ?? null;
 
   // Ultra-fast <0.01ms memo fast-path checked BEFORE index/franchise lookups
@@ -391,7 +497,8 @@ export function rankSimilarMovies(
     !tasteModel &&
     !persona &&
     !semanticBoostById &&
-    (!excludedIds || excludedIds.size <= 48);
+    !suppressDislikedIds &&
+    (!effectiveExcludedIds || effectiveExcludedIds.size <= 48);
   let memoKey = "";
   let catalogMemo: Map<string, SimilarMovieMatch[]> | undefined;
   if (canMemo) {
@@ -400,7 +507,7 @@ export function rankSimilarMovies(
       catalogMemo = new Map();
       RANK_MEMO.set(catalog, catalogMemo);
     }
-    memoKey = `${anchor.id}|${mode}|${languageScope}|${options?.activeLang || ""}|${limit}|${maxPerDirector}|${buildExcludedSignature(excludedIds)}`;
+    memoKey = `${anchor.id}|${mode}|${languageScope}|${strictNativeLanguage ? 1 : 0}|${effectiveMinYear}|${options?.activeLang || ""}|${limit}|${maxPerDirector}|${buildExcludedSignature(effectiveExcludedIds)}`;
     const cached = catalogMemo.get(memoKey);
     if (cached) return cached;
   }
@@ -410,8 +517,8 @@ export function rankSimilarMovies(
 
   if (mode === "franchise") {
     if (!franchise) return [];
-    const keepWatched = options?.includeWatchedInFranchise ?? false;
-    const minYear = 2000;
+    const keepWatched = pureCinema || (options?.includeWatchedInFranchise ?? false);
+    const minYear = effectiveMinYear;
     const aEntry = fastIdx.entryById.get(anchor.id);
     const aGenres = aEntry ? aEntry.genreSet : new Set((anchor.genres || []).map(norm));
     const aMoods = aEntry ? aEntry.moodSet : new Set((anchor.moods || []).map(norm));
@@ -534,6 +641,7 @@ export function rankSimilarMovies(
     ? anchorEntry.timelineTags
     : timelineTagsFallback(anchor, anchorBlob);
   const anchorTimelineArr = anchorTimeline.size > 0 ? Array.from(anchorTimeline) : null;
+  const anchorArchetypeMask = getNarrativeArchetypeMask(anchor, anchorBlob);
 
   const anchorCastLower = anchorEntry
     ? anchorEntry.castListLower
@@ -605,7 +713,7 @@ export function rankSimilarMovies(
   const hasAnchorCast = anchorCastRank.size > 0;
   const hasAnchorDirs = anchorDirsSet.size > 0;
   const hasFranchisePeers = franchisePeerIds.size > 0;
-  const hasExcluded = Boolean(excludedIds && excludedIds.size > 0);
+  const hasExcluded = Boolean(effectiveExcludedIds && effectiveExcludedIds.size > 0);
   const hasTaste = Boolean(tasteModel && tasteModel.signalCount > 0);
 
   // Populate O(1) typed-array scratch buffers from anchorEntry (always cleaned up in try/finally)
@@ -643,8 +751,10 @@ export function rankSimilarMovies(
     const entry = candidateEntries[cIdx];
     const movie = entry.movie;
     if (movie.id === anchor.id) continue;
-    if (hasExcluded && excludedIds!.has(movie.id)) continue;
-    if (tasteModel?.negativeIds.has(movie.id)) continue;
+    if (entry.yearNum > 0 && entry.yearNum < effectiveMinYear) continue;
+    if (hasExcluded && effectiveExcludedIds!.has(movie.id)) continue;
+    if (suppressDislikedIds && suppressDislikedIds.has(movie.id)) continue;
+    if (!pureCinema && tasteModel?.negativeIds.has(movie.id)) continue;
 
     const mGenresLower = entry.genresLower;
     const mGenreSet = entry.genreSet;
@@ -813,7 +923,27 @@ export function rankSimilarMovies(
     const inSameFranchise = hasFranchisePeers && franchisePeerIds.has(movie.id);
     const quality = Number(movie.bayesian_quality) || 0;
 
-    const semanticBoost = semanticBoostById ? Math.max(0, Math.min(1, semanticBoostById[movie.id] || 0)) * 3.0 : 0;
+    const sharedArchetypeMask =
+      anchorArchetypeMask !== 0
+        ? anchorArchetypeMask & getNarrativeArchetypeMask(movie, entry.plotBlob)
+        : 0;
+    const sharedArchetypeCount = sharedArchetypeMask !== 0 ? countBits12(sharedArchetypeMask) : 0;
+    const archetypeBoost = sharedArchetypeCount > 0 ? Math.min(3.3, sharedArchetypeCount * 1.65) : 0;
+
+    // Contrastive semantic embedding scaling: sharpens separation for real 768d cosine similarity ([0.45..0.95])
+    // while remaining fully compatible with normalized [0..1] boosts
+    let semanticBoost = 0;
+    if (semanticBoostById) {
+      const rawSem = Math.max(0, Math.min(1, semanticBoostById[movie.id] || 0));
+      if (rawSem > 0) {
+        const contrastive = rawSem > 0.45 ? ((rawSem - 0.45) / 0.55) * 4.8 : 0;
+        const linear = rawSem * 2.4;
+        semanticBoost = Math.max(linear, contrastive);
+        if (rawSem >= 0.72 && (sharedGenreCount > 0 || sharedArchetypeCount > 0)) {
+          semanticBoost += 1.1;
+        }
+      }
+    }
     const ottAvailable = entry.ott.availableInIndia;
     // Never penalize movies unavailable on Indian OTT — global/theatrical picks compete strictly on cinema fit
     const tasteTie = hasTaste ? computeTasteTieBreak(movie, entry, tasteModel) : 0;
@@ -853,13 +983,13 @@ export function rankSimilarMovies(
           ? -6
           : 0;
     const mediumToneMismatchPenalty =
-      (!anchorIsAnimated && anchorPolarity === "dark" && (mIsAnimated || mIsFamily) && !inSameFranchise
+      (!anchorIsAnimated && effAnchorPolarity === "dark" && (mIsAnimated || mIsFamily) && !inSameFranchise
         ? -12
         : liveActionAnimatedPenalty) + documentaryMismatchPenalty;
     const oppositePolarityPenalty =
-      anchorPolarity === "dark" && mPolarity === "light" && !inSameFranchise
+      effAnchorPolarity === "dark" && mPolarity === "light" && !inSameFranchise
         ? -8
-        : anchorPolarity === "light" && mPolarity === "dark" && !inSameFranchise
+        : effAnchorPolarity === "light" && mPolarity === "dark" && !inSameFranchise
           ? -6
           : 0;
 
@@ -909,6 +1039,7 @@ export function rankSimilarMovies(
           (primaryGenreMatch ? 2.6 : 0) +
           plotSim * 3.2 +
           keywordPrecisionBoost * 0.7 +
+          archetypeBoost * 0.5 +
           semanticBoost +
           langBonus * 0.75 +
           quality +
@@ -940,7 +1071,13 @@ export function rankSimilarMovies(
         break;
       }
       case "vibe": {
-        if (sharedMoodCount === 0 && mPolarity !== effAnchorPolarity && plotSim < 0.12 && sharedKeywordCount === 0) {
+        if (
+          sharedMoodCount === 0 &&
+          mPolarity !== effAnchorPolarity &&
+          plotSim < 0.12 &&
+          sharedKeywordCount === 0 &&
+          sharedArchetypeCount === 0
+        ) {
           continue;
         }
         const polarityBonus = mPolarity === effAnchorPolarity && effAnchorPolarity !== "neutral" ? 3.5 : 0;
@@ -949,6 +1086,7 @@ export function rankSimilarMovies(
           polarityBonus +
           plotSim * 4.4 +
           keywordPrecisionBoost * 0.8 +
+          archetypeBoost * 0.75 +
           runtimeBonus * 0.6 +
           semanticBoost +
           langBonus * 0.65 +
@@ -958,14 +1096,17 @@ export function rankSimilarMovies(
           oppositePolarityPenalty;
         const mLabel0 = formatMoodLabel(sm0);
         const mLabel1 = formatMoodLabel(sm1);
+        const archLabel = firstArchetypeLabel(sharedArchetypeMask);
         reason =
           sharedMoodCount > 0
             ? mLabel1
               ? `${mLabel0} · ${mLabel1}`
               : mLabel0
-            : plotSim >= 0.16 || sharedKeywordCount >= 2
-              ? "Similar story & tone"
-              : `${effAnchorPolarity === "dark" ? "Dark & Gritty" : "Warm & Light"} vibe`;
+            : archLabel
+              ? `${archLabel} tone`
+              : plotSim >= 0.16 || sharedKeywordCount >= 2
+                ? "Similar story & tone"
+                : `${effAnchorPolarity === "dark" ? "Dark & Gritty" : "Warm & Light"} vibe`;
         break;
       }
       case "era": {
@@ -1008,27 +1149,52 @@ export function rankSimilarMovies(
           sharedGenreCount === 0 &&
           sharedMoodCount === 0 &&
           sharedKeywordCount === 0 &&
+          sharedArchetypeCount === 0 &&
           plotSim < 0.14
         ) {
           continue;
         }
-        const polarityBonus = mPolarity === anchorPolarity && anchorPolarity !== "neutral" ? 2.8 : 0;
+        const polarityBonus = mPolarity === effAnchorPolarity && effAnchorPolarity !== "neutral" ? 2.8 : 0;
         const franchiseBonus = inSameFranchise
           ? !anchorIsAnimated && mIsAnimated
             ? 3.0
             : 14.0
           : 0;
+
+        // Cast precision: dampen off-genre actor-only matches; reward actor+genre/archetype signature reunions
+        const rawCastScore = sharedCastCount * 3.8 + (leadCastOverlap ? 2.4 : 0);
+        const isOffGenreCastOnly =
+          sharedCastCount > 0 &&
+          sharedGenreCount === 0 &&
+          sharedDirCount === 0 &&
+          !inSameFranchise &&
+          plotSim < 0.12 &&
+          sharedKeywordCount === 0 &&
+          sharedArchetypeCount === 0;
+        const effectiveCastScore = isOffGenreCastOnly ? rawCastScore * 0.55 : rawCastScore;
+        const castGenreSynergy =
+          sharedCastCount > 0 && (primaryGenreMatch || sharedArchetypeCount > 0) ? 1.35 : 0;
+
         // Multi-signal coherence synergy: rewards true narrative/tonal twins over shallow single-signal matches
-        const thematicAlignment = plotSim >= 0.14 || sharedKeywordCount >= 2;
+        const thematicAlignment = plotSim >= 0.14 || sharedKeywordCount >= 2 || sharedArchetypeCount > 0;
         const multiSignalSynergy =
-          (thematicAlignment && primaryGenreMatch && mPolarity === anchorPolarity ? 1.6 : 0) +
-          (sharedDirCount > 0 && primaryGenreMatch ? 0.9 : 0);
+          (thematicAlignment && primaryGenreMatch && mPolarity === effAnchorPolarity ? 1.7 : 0) +
+          (sharedDirCount > 0 && primaryGenreMatch ? 0.95 : 0) +
+          (sharedArchetypeCount > 0 && sharedGenreCount >= 2 ? 0.9 : 0);
+
+        // Gentle MACR popularity debiasing: prevents mega-hyped unrelated blockbusters from
+        // outranking genuine craft/narrative twins (never penalizes same-franchise, same-director, or high plotSim).
+        const candVotes = Number(movie.vote_count) || 0;
+        const macrPopPenalty =
+          !inSameFranchise && sharedDirCount === 0 && plotSim < 0.22 && sharedArchetypeCount === 0 && candVotes > 3500
+            ? -Math.min(0.85, (Math.log1p(candVotes) - Math.log1p(3500)) * 0.28)
+            : 0;
 
         score =
           franchiseBonus +
           sharedDirCount * 6.5 +
-          sharedCastCount * 3.8 +
-          (leadCastOverlap ? 2.4 : 0) +
+          effectiveCastScore +
+          castGenreSynergy +
           sharedGenreCount * 2.0 +
           genreJaccard * 2.6 +
           (primaryGenreMatch ? 1.8 : 0) +
@@ -1036,6 +1202,7 @@ export function rankSimilarMovies(
           polarityBonus +
           plotSim * 5.4 +
           keywordPrecisionBoost +
+          archetypeBoost +
           multiSignalSynergy +
           semanticBoost +
           langBonus +
@@ -1045,13 +1212,16 @@ export function rankSimilarMovies(
           quality * 1.1 +
           tasteTie +
           personaTie +
+          macrPopPenalty +
           mediumToneMismatchPenalty +
           oppositePolarityPenalty +
           genreContradictionPenalty;
 
+        const archLabel = firstArchetypeLabel(sharedArchetypeMask);
         if (inSameFranchise) reason = franchiseLabel;
         else if (sharedDirCount > 0) reason = `Dir. ${sd0}`;
-        else if (sharedCastCount > 0) reason = `With ${sc0}`;
+        else if (sharedCastCount > 0 && !isOffGenreCastOnly) reason = `With ${sc0}`;
+        else if (archLabel && sharedGenreCount > 0) reason = `${archLabel} · ${sg0}`;
         else if ((plotSim >= 0.2 || sharedKeywordCount >= 2) && sharedGenreCount > 0) {
           reason = `Similar plot · ${sg0}`;
         } else if (sharedMoodCount > 0) {
@@ -1060,6 +1230,7 @@ export function rankSimilarMovies(
           reason = ml1 ? `${ml0} · ${ml1}` : ml0;
         }
         else if (sharedGenreCount > 0) reason = sg1 ? `${sg0} · ${sg1}` : sg0;
+        else if (archLabel) reason = `${archLabel} themes`;
         else reason = "Similar story & themes";
         break;
       }
@@ -1072,7 +1243,7 @@ export function rankSimilarMovies(
       reason,
       indiaAvailable: ottAvailable,
     };
-    if (sameOrDubLang || inSameFranchise) {
+    if (strictNativeLanguage ? sameLang : (sameOrDubLang || inSameFranchise)) {
       sameLangBucket.push(item);
     } else {
       crossLangBucket.push(item);
@@ -1100,8 +1271,10 @@ export function rankSimilarMovies(
   let merged: SimilarMovieMatch[];
   if (languageScope === "same") {
     sameLangBucket.sort((a, b) => b.score - a.score || a.movie.id - b.movie.id);
-    // Strictly prioritize same-language & dub-compatible matches; only backfill cross-language if < 6 matches exist
-    if (sameLangBucket.length >= Math.min(6, limit)) {
+    if (strictNativeLanguage) {
+      // Strict native original_language match (zero cross-language contamination)
+      merged = sameLangBucket;
+    } else if (sameLangBucket.length >= Math.min(6, limit)) {
       merged = sameLangBucket;
     } else {
       crossLangBucket.sort((a, b) => b.score - a.score || a.movie.id - b.movie.id);
@@ -1228,10 +1401,17 @@ export function rankSimilarMovies(
     const tasteScore = hasTaste ? computeTasteTieBreak(mv, mEntry, tasteModel) : 0;
     const tasteAligned = tasteScore >= 0.35;
 
+    const sharedArchMask =
+      anchorArchetypeMask !== 0 && mEntry
+        ? anchorArchetypeMask & getNarrativeArchetypeMask(mv, mEntry.plotBlob)
+        : 0;
+    const sharedArchLabel = firstArchetypeLabel(sharedArchMask);
+
     const signals: string[] = [];
     if (isFranchise) signals.push(franchiseLabel);
     if (sharedDirector) signals.push(`Same Director · ${sharedDirector}`);
     if (sharedCast.length > 0) signals.push(`Shared Cast · ${sharedCast[0]}`);
+    if (sharedArchLabel) signals.push(`Theme · ${sharedArchLabel}`);
     if (plotSimilarityPct >= 28) signals.push(`Plot Match ${plotSimilarityPct}%`);
     if (sharedKeywords.length > 0) signals.push(`Themes: ${sharedKeywords.slice(0, 2).join(", ")}`);
     if (sharedGenres.length > 0) signals.push(sharedGenres.slice(0, 2).join(" & "));
@@ -1251,12 +1431,61 @@ export function rankSimilarMovies(
       (isFranchise ? 0.35 : 0) +
       (sharedDirector ? 0.25 : 0) +
       (sharedCast.length > 0 ? 0.16 : 0) +
+      (sharedArchMask !== 0 ? 0.14 : 0) +
       Math.min(0.24, sharedGenres.length * 0.08 + sharedMoods.length * 0.06) +
       Math.min(0.18, plotSim * 0.45 + sharedKeywords.length * 0.05);
     const calibratedRatio = ratio * 0.72 + Math.min(1, evidenceFloor) * 0.28;
     const computed = isFranchise
       ? 97 - Math.min(5, idx)
       : Math.round(64 + calibratedRatio * 31);
+
+    // 4-Axis Similarity Breakdown for transparent UI bars (Theme, Craft, Vibe, Taste)
+    const themePct = Math.max(
+      18,
+      Math.min(
+        98,
+        Math.round(
+          plotSimilarityPct * 0.56 +
+            Math.min(36, sharedKeywords.length * 14) +
+            (sharedArchMask !== 0 ? 18 : 0) +
+            Math.min(28, sharedGenres.length * 11) +
+            (isFranchise ? 24 : 0)
+        )
+      )
+    );
+    const craftPct = Math.max(
+      15,
+      Math.min(
+        98,
+        Math.round(
+          (sharedDirector ? 54 : 0) +
+            Math.min(34, sharedCast.length * 18) +
+            (sameEra ? 14 : 0) +
+            (sameLanguage ? 16 : 6) +
+            Math.round((Number(mv.bayesian_quality) || 0.5) * 18)
+        )
+      )
+    );
+    const mPol = mEntry ? mEntry.effectivePolarity : "neutral";
+    const moodPct = Math.max(
+      18,
+      Math.min(
+        98,
+        Math.round(
+          Math.min(52, sharedMoods.length * 26) +
+            (mPol === effAnchorPolarity && effAnchorPolarity !== "neutral" ? 30 : 12) +
+            Math.min(18, sharedGenres.length * 8)
+        )
+      )
+    );
+    const tastePct = hasTaste
+      ? Math.max(12, Math.min(98, Math.round(52 + tasteScore * 28)))
+      : undefined;
+    const antiHypeGem =
+      !isFranchise &&
+      (Number(mv.vote_count) || 0) < 2500 &&
+      (Number(mv.bayesian_quality) || 0) >= 0.62 &&
+      (themePct >= 52 || craftPct >= 58);
 
     return {
       ...item,
@@ -1273,6 +1502,11 @@ export function rankSimilarMovies(
         sameLanguage,
         tasteAligned,
         signals: signals.slice(0, 4),
+        themePct,
+        craftPct,
+        moodPct,
+        tastePct,
+        antiHypeGem,
       },
     };
   });
@@ -1286,4 +1520,167 @@ export function rankSimilarMovies(
   }
 
   return calibrated;
+}
+
+/**
+ * Reciprocal Rank Fusion (RRF) + Title/Year Canonical Deduplication for blending
+ * Local catalog Similar matches with Live Global TMDB Similar matches.
+ *
+ * Guarantees:
+ * - Zero duplicate titles across synthetic local IDs vs canonical TMDB IDs.
+ * - Verified Local + Global consensus matches receive a decisive RRF consensus boost.
+ * - Preserves strict continuous ranking order instead of quantized integer matchPct ties.
+ */
+export function blendLocalAndGlobalSimilarMatches(opts: {
+  anchor: Movie;
+  localMatches: SimilarMovieMatch[];
+  globalMatches: SimilarMovieMatch[];
+  languageScope: SimilarLanguageScope;
+  allowPre2000?: boolean;
+  hideWatched?: boolean;
+  excludedIds?: Set<number>;
+  negativeIds?: Set<number>;
+}): SimilarMovieMatch[] {
+  const {
+    anchor,
+    localMatches,
+    globalMatches,
+    languageScope,
+    allowPre2000 = false,
+    hideWatched = false,
+    excludedIds,
+    negativeIds,
+  } = opts;
+
+  const minReleaseYear = allowPre2000 ? 1950 : 2000;
+  const anchorNativeLang = (anchor.original_language || anchor.lang_code || "").toLowerCase();
+
+  const isEligible = (m: Movie): boolean => {
+    if (m.id === anchor.id) return false;
+    if (m.is_released === false) return false;
+    const yr = Number(String(m.year || m.release_date || "").slice(0, 4));
+    return Number.isFinite(yr) && yr >= minReleaseYear;
+  };
+
+  const titleYearKey = (m: Movie): string => {
+    const cleanTitle = fastNormalize(m.title || "").replace(/\s+/g, "");
+    const yr = String(m.year || m.release_date || "").slice(0, 4);
+    return cleanTitle && yr ? `${cleanTitle}:${yr}` : "";
+  };
+
+  const RRF_K = 40;
+  interface BlendedEntry {
+    item: SimilarMovieMatch;
+    rrfScore: number;
+    hasLocal: boolean;
+    hasGlobal: boolean;
+    isFranchise: boolean;
+  }
+
+  const byId = new Map<number, BlendedEntry>();
+  const idByTitleYear = new Map<string, number>();
+
+  localMatches.forEach((lm, idx) => {
+    if (!isEligible(lm.movie)) return;
+    const rrf = 1.15 / (RRF_K + idx + 1);
+    const isFranchise = Boolean(lm.matchBreakdown?.sameFranchise);
+    byId.set(lm.movie.id, {
+      item: lm,
+      rrfScore: rrf + (isFranchise ? 0.08 : 0),
+      hasLocal: true,
+      hasGlobal: false,
+      isFranchise,
+    });
+    const tyKey = titleYearKey(lm.movie);
+    if (tyKey && !idByTitleYear.has(tyKey)) {
+      idByTitleYear.set(tyKey, lm.movie.id);
+    }
+  });
+
+  globalMatches.forEach((gm, idx) => {
+    if (!isEligible(gm.movie)) return;
+    if (hideWatched && (excludedIds?.has(gm.movie.id) || negativeIds?.has(gm.movie.id))) {
+      return;
+    }
+    if (languageScope === "same" && anchorNativeLang) {
+      const gLang = (gm.movie.original_language || gm.movie.lang_code || "").toLowerCase();
+      if (gLang && gLang !== anchorNativeLang && !gm.reason.toLowerCase().includes("franchise")) {
+        return;
+      }
+    }
+
+    const rrf = 1.0 / (RRF_K + idx + 1);
+    const isFranchise = Boolean(gm.matchBreakdown?.sameFranchise);
+    const tyKey = titleYearKey(gm.movie);
+    const matchedId = byId.has(gm.movie.id)
+      ? gm.movie.id
+      : tyKey && idByTitleYear.has(tyKey)
+        ? idByTitleYear.get(tyKey)!
+        : null;
+
+    if (matchedId !== null) {
+      const existing = byId.get(matchedId)!;
+      const mergedSignals = Array.from(
+        new Set([
+          ...(existing.item.matchBreakdown?.signals || []),
+          ...(gm.matchBreakdown?.signals || []),
+          "Verified Local + Global Match",
+        ])
+      ).slice(0, 4);
+
+      const mergedItem: SimilarMovieMatch = {
+        ...existing.item,
+        score: Number((existing.item.score + 3.2).toFixed(4)),
+        matchPct: Math.min(99, Math.max(existing.item.matchPct || 80, gm.matchPct || 80) + 3),
+        matchBreakdown: existing.item.matchBreakdown
+          ? {
+              ...existing.item.matchBreakdown,
+              sameFranchise: existing.item.matchBreakdown.sameFranchise || isFranchise,
+              sharedKeywords: Array.from(
+                new Set([
+                  ...existing.item.matchBreakdown.sharedKeywords,
+                  ...(gm.matchBreakdown?.sharedKeywords || []),
+                ])
+              ).slice(0, 4),
+              signals: mergedSignals,
+            }
+          : gm.matchBreakdown,
+      };
+      byId.set(matchedId, {
+        item: mergedItem,
+        rrfScore: existing.rrfScore + rrf + 0.015 + (isFranchise && !existing.isFranchise ? 0.08 : 0),
+        hasLocal: true,
+        hasGlobal: true,
+        isFranchise: existing.isFranchise || isFranchise,
+      });
+    } else {
+      byId.set(gm.movie.id, {
+        item: gm,
+        rrfScore: rrf + (isFranchise ? 0.08 : 0),
+        hasLocal: false,
+        hasGlobal: true,
+        isFranchise,
+      });
+      if (tyKey) idByTitleYear.set(tyKey, gm.movie.id);
+    }
+  });
+
+  const sorted = Array.from(byId.values()).sort((a, b) => {
+    if (a.isFranchise !== b.isFranchise) return a.isFranchise ? -1 : 1;
+    if (Math.abs(b.rrfScore - a.rrfScore) > 1e-6) return b.rrfScore - a.rrfScore;
+    if (Math.abs(b.item.score - a.item.score) > 1e-4) return b.item.score - a.item.score;
+    return (b.item.matchPct ?? 0) - (a.item.matchPct ?? 0);
+  });
+
+  // Ensure displayed matchPct never increases as rank decreases (strict monotonicity)
+  let ceiling = 99;
+  return sorted.map((entry) => {
+    const rawPct = entry.item.matchPct ?? 72;
+    const monotonicPct = Math.max(62, Math.min(ceiling, rawPct));
+    ceiling = monotonicPct;
+    return {
+      ...entry.item,
+      matchPct: monotonicPct,
+    };
+  });
 }

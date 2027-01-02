@@ -342,7 +342,12 @@ function mapGenres(raw: TmdbRawMovie): { genres: string[]; genreIds: number[] } 
   return { genres, genreIds };
 }
 
-function isEligibleTmdbMovie(raw: TmdbRawMovie, todayIso: string, allowLowVotes = false): boolean {
+function isEligibleTmdbMovie(
+  raw: TmdbRawMovie,
+  todayIso: string,
+  allowLowVotes = false,
+  minReleaseYear: number = MIN_RELEASE_YEAR
+): boolean {
   if (!raw || raw.adult === true) return false;
   if (!Number.isInteger(raw.id) || (raw.id ?? 0) <= 0) return false;
   const title = String(raw.title || "").trim();
@@ -350,7 +355,7 @@ function isEligibleTmdbMovie(raw: TmdbRawMovie, todayIso: string, allowLowVotes 
   const releaseDate = String(raw.release_date || "").trim();
   if (!releaseDate || releaseDate.length < 4) return false;
   const yearNum = Number.parseInt(releaseDate.slice(0, 4), 10);
-  if (!Number.isFinite(yearNum) || yearNum < MIN_RELEASE_YEAR) return false;
+  if (!Number.isFinite(yearNum) || yearNum < minReleaseYear) return false;
   if (releaseDate > todayIso) return false;
   const voteCount = Number(raw.vote_count ?? 0);
   if (!allowLowVotes && voteCount < 20) return false;
@@ -544,6 +549,7 @@ export async function fetchGlobalSimilarMovies(params: {
   tmdbId: number;
   mode?: SimilarMatchMode;
   limit?: number;
+  allowPre2000?: boolean;
   fetchImpl?: FetchLike;
 }): Promise<GlobalSimilarResult> {
   const apiKey = getTmdbKey();
@@ -553,7 +559,8 @@ export async function fetchGlobalSimilarMovies(params: {
 
   const mode: SimilarMatchMode = params.mode || "all";
   const limit = Math.max(4, Math.min(24, params.limit ?? 16));
-  const cacheKey = `${params.tmdbId}:${mode}:${limit}`;
+  const minReleaseYear = params.allowPre2000 ? 1950 : MIN_RELEASE_YEAR;
+  const cacheKey = `${params.tmdbId}:${mode}:${limit}:${minReleaseYear}`;
   const cached = similarCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { ...cached.value, cached: true };
@@ -654,7 +661,7 @@ export async function fetchGlobalSimilarMovies(params: {
   ) => {
     const id = Number(raw.id);
     if (!Number.isInteger(id) || id <= 0 || id === params.tmdbId) return;
-    if (!isEligibleTmdbMovie(raw, todayIso, source === "collection")) return;
+    if (!isEligibleTmdbMovie(raw, todayIso, source === "collection", minReleaseYear)) return;
 
     const existing = candidates.get(id);
     const { genreIds } = mapGenres(raw);

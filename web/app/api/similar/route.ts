@@ -57,10 +57,12 @@ function getOptionalNeonSql(): ReturnType<typeof neon> | null {
  */
 async function fetchOptionalSemanticBoosts(
   anchorTmdbId: number,
-  topK: number
+  topK: number,
+  allowPre2000 = false
 ): Promise<Record<number, number>> {
   const sql = getOptionalNeonSql();
   if (!sql) return {};
+  const minYear = allowPre2000 ? 1950 : 2000;
   try {
     const queryPromise = sql.query(
       `
@@ -72,12 +74,12 @@ async function fetchOptionalSemanticBoosts(
       CROSS JOIN anchor a
       JOIN public.catalog_movies m ON m.tmdb_id = e.tmdb_id
       WHERE e.tmdb_id <> $1
-        AND m.year >= 2000
+        AND m.year >= $3
         AND COALESCE(lower(m.metadata->>'is_released') NOT IN ('false', '0', 'no'), true)
       ORDER BY e.embedding <=> a.embedding ASC
       LIMIT $2
       `,
-      [anchorTmdbId, Math.max(12, Math.min(48, topK * 2))]
+      [anchorTmdbId, Math.max(12, Math.min(48, topK * 2)), minYear]
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     const rows = await Promise.race([
@@ -107,7 +109,8 @@ async function fetchOptionalSemanticBoosts(
 function buildTimingHeaders(
   startedAt: number,
   requestId: string,
-  cached?: boolean
+  cached?: boolean,
+  extra?: { totalCount?: number; minReleaseYear?: number }
 ): Record<string, string> {
   const dur = Math.max(0.1, Number((performance.now() - startedAt).toFixed(2)));
   return {
@@ -116,6 +119,10 @@ function buildTimingHeaders(
     "Server-Timing": `total;dur=${dur}`,
     "X-Response-Time-Ms": String(dur),
     "X-Cache": cached ? "HIT" : "MISS",
+    ...(typeof extra?.totalCount === "number" ? { "X-Total-Count": String(extra.totalCount) } : {}),
+    ...(typeof extra?.minReleaseYear === "number"
+      ? { "X-Min-Release-Year": String(extra.minReleaseYear) }
+      : {}),
   };
 }
 
@@ -203,10 +210,14 @@ export async function GET(req: NextRequest) {
 
     const rawLimit = Number.parseInt(searchParams.get("limit") || "16", 10);
     const limit = Number.isInteger(rawLimit) ? Math.max(4, Math.min(24, rawLimit)) : 16;
+    const rawPre2000 = (searchParams.get("allowPre2000") || "").trim().toLowerCase();
+    const allowPre2000 = rawPre2000 === "1" || rawPre2000 === "true";
 
     const [result, semanticBoostById] = await Promise.all([
-      fetchGlobalSimilarMovies({ tmdbId, mode, limit }),
-      mode === "franchise" ? Promise.resolve<Record<number, number>>({}) : fetchOptionalSemanticBoosts(tmdbId, limit),
+      fetchGlobalSimilarMovies({ tmdbId, mode, limit, allowPre2000 }),
+      mode === "franchise"
+        ? Promise.resolve<Record<number, number>>({})
+        : fetchOptionalSemanticBoosts(tmdbId, limit, allowPre2000),
     ]);
 
     const payload =
@@ -218,7 +229,10 @@ export async function GET(req: NextRequest) {
       req,
       NextResponse.json(payload, {
         status: 200,
-        headers: buildTimingHeaders(startedAt, requestId, result.cached),
+        headers: buildTimingHeaders(startedAt, requestId, result.cached, {
+          totalCount: Array.isArray(result.items) ? result.items.length : 0,
+          minReleaseYear: allowPre2000 ? 1950 : 2000,
+        }),
       })
     );
   } catch {

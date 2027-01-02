@@ -1,7 +1,7 @@
-/* CineQ — PWA Service Worker v3 (offline static chunks, catalog SWR, Web Share Target & bounded pruning) */
-const CACHE_NAME = "ht-pwa-shell-v3";
-const STATIC_CACHE_NAME = "ht-pwa-static-v3";
-const DATA_CACHE_NAME = "ht-pwa-data-v3";
+/* CineQ — PWA Service Worker v4 (offline static chunks, Network-First daily catalog JSON, Web Share Target & bounded pruning) */
+const CACHE_NAME = "ht-pwa-shell-v4";
+const STATIC_CACHE_NAME = "ht-pwa-static-v4";
+const DATA_CACHE_NAME = "ht-pwa-data-v4";
 const KEEP_CACHES = new Set([CACHE_NAME, STATIC_CACHE_NAME, DATA_CACHE_NAME]);
 const MAX_STATIC_ENTRIES = 80;
 
@@ -67,21 +67,21 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static split catalog JSON files (instant load on slow TV/mobile networks)
+  // Network-first for daily 12:00 AM IST catalog JSON files so fresh releases appear immediately, with offline cache fallback
   if (url.pathname.includes("/data/") && url.pathname.endsWith(".json")) {
+    const canonicalKey = `${url.origin}${url.pathname}`;
     event.respondWith(
       caches.open(DATA_CACHE_NAME).then((cache) =>
-        cache.match(req).then((cached) => {
-          const networkPromise = fetch(req)
-            .then((res) => {
-              if (res.ok) {
-                cache.put(req, res.clone()).catch(() => undefined);
-              }
-              return res;
-            })
-            .catch(() => cached);
-          return cached || networkPromise;
-        })
+        fetch(req, { cache: "no-cache" })
+          .then((res) => {
+            if (res.ok) {
+              cache.put(canonicalKey, res.clone()).catch(() => undefined);
+            }
+            return res;
+          })
+          .catch(() =>
+            cache.match(canonicalKey).then((cached) => cached || cache.match(req))
+          )
       )
     );
     return;

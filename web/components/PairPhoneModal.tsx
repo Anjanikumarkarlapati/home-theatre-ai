@@ -3,10 +3,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { withBasePath } from "@/lib/apiClient";
 import { isApiBaseConfigured, mintPairingCode } from "@/lib/authClient";
+import { formatPairingCode, VOICE_AND_PAIRING_CONFIG } from "@/lib/cineqConfig";
 import {
   buildTvGoogleLoginUrl,
   pollTvGooglePair,
   startTvGooglePair,
+  watchTvPairStream,
   type NeonAuthUser,
 } from "@/lib/neonAuth";
 import { generateQrMatrix, qrMatrixToSvgPath } from "@/lib/qrSvg";
@@ -26,7 +28,10 @@ interface PairPhoneModalProps {
     profileId: string;
     user: NeonAuthUser;
     bridgeToken: string;
+    authProvider?: "google" | "local";
+    username?: string;
   }) => void;
+  onVoicePairCodeChange?: (code: string) => void;
   onClose: () => void;
 }
 
@@ -42,6 +47,7 @@ export function PairPhoneModal({
   isTv = false,
   mode = "voice",
   onGoogleAuthenticated,
+  onVoicePairCodeChange,
   onClose,
 }: PairPhoneModalProps) {
   const isGoogleLogin = mode === "google-login";
@@ -49,9 +55,13 @@ export function PairPhoneModal({
   const [copied, setCopied] = useState(false);
   const [qrState, setQrState] = useState<"loading" | "waiting" | "expired" | "error">("loading");
   const [qrError, setQrError] = useState<string | null>(null);
-  const [remainingSec, setRemainingSec] = useState(300);
+  const [remainingSec, setRemainingSec] = useState<number>(
+    VOICE_AND_PAIRING_CONFIG.qrRefreshIntervalSec
+  );
   const [expiresAtMs, setExpiresAtMs] = useState(0);
   const [startNonce, setStartNonce] = useState(0);
+  const [pairingMethod, setPairingMethod] = useState<"qr" | "code">("qr");
+  const [voiceNonce, setVoiceNonce] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const retryBtnRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef(onClose);
@@ -126,13 +136,17 @@ export function PairPhoneModal({
   useEffect(() => {
     if (!open || isGoogleLogin) return;
     setCopied(false);
-    setCode(newPairCode());
+    const localCode = newPairCode();
+    setCode(localCode);
+    onVoicePairCodeChange?.(localCode);
     let cancelled = false;
     if (isApiBaseConfigured()) {
       void mintPairingCode()
         .then((res) => {
           if (!cancelled && res?.code) {
-            setCode(res.code.toUpperCase());
+            const nextCode = res.code.toUpperCase();
+            setCode(nextCode);
+            onVoicePairCodeChange?.(nextCode);
           }
         })
         .catch(() => {
@@ -142,7 +156,7 @@ export function PairPhoneModal({
     return () => {
       cancelled = true;
     };
-  }, [open, isGoogleLogin]);
+  }, [open, isGoogleLogin, voiceNonce, onVoicePairCodeChange]);
 
   useEffect(() => {
     if (!open || !isGoogleLogin) return;
@@ -181,6 +195,7 @@ export function PairPhoneModal({
     if (!open || !isGoogleLogin || qrState !== "waiting" || !code || expiresAtMs <= 0) return;
     let cancelled = false;
     let consecutiveFailures = 0;
+    let hadValidPending = false;
     let pollInFlight = false;
 
     const tickCountdown = () => {
@@ -191,6 +206,7 @@ export function PairPhoneModal({
         cancelled = true;
         window.clearInterval(countdownId);
         window.clearInterval(pollId);
+        stopStream();
         pollSecretRef.current = "";
         setQrError(null);
         setQrState("expired");
@@ -205,10 +221,15 @@ export function PairPhoneModal({
         if (cancelled) return;
         consecutiveFailures = 0;
         setQrError(null);
+        if (res.status === "pending") {
+          hadValidPending = true;
+          return;
+        }
         if (res.status === "expired") {
           cancelled = true;
           window.clearInterval(countdownId);
           window.clearInterval(pollId);
+          stopStream();
           pollSecretRef.current = "";
           setQrState("expired");
           return;
@@ -217,16 +238,30 @@ export function PairPhoneModal({
           cancelled = true;
           window.clearInterval(countdownId);
           window.clearInterval(pollId);
+          stopStream();
           pollSecretRef.current = "";
           onGoogleAuthenticatedRef.current?.({
             profileId: res.profileId,
             user: res.user,
             bridgeToken: res.bridgeToken,
+            ...(res.authProvider ? { authProvider: res.authProvider } : {}),
+            ...(res.username ? { username: res.username } : {}),
           });
           closeRef.current();
         }
-      } catch {
+      } catch (err) {
         if (cancelled) return;
+        const msg = err instanceof Error ? err.message : "";
+        if (hadValidPending && /invalid code or poll secret/i.test(msg)) {
+          cancelled = true;
+          window.clearInterval(countdownId);
+          window.clearInterval(pollId);
+          stopStream();
+          pollSecretRef.current = "";
+          setQrError(null);
+          setQrState("expired");
+          return;
+        }
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
           setQrError("Connection issue — still checking for phone approval…");
@@ -236,14 +271,25 @@ export function PairPhoneModal({
       }
     };
 
+    const stopStream = pollSecretRef.current
+      ? watchTvPairStream(code, pollSecretRef.current, () => {
+          void runPoll();
+        })
+      : () => {};
+
     const countdownId = window.setInterval(tickCountdown, 1000);
     const pollId = window.setInterval(() => {
       void runPoll();
-    }, 2500);
+    }, 1800);
+    const firstPollId = window.setTimeout(() => {
+      void runPoll();
+    }, 400);
     tickCountdown();
 
     return () => {
       cancelled = true;
+      stopStream();
+      window.clearTimeout(firstPollId);
       window.clearInterval(countdownId);
       window.clearInterval(pollId);
     };
@@ -269,7 +315,7 @@ export function PairPhoneModal({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(fullRemoteUrl);
+      await navigator.clipboard.writeText(isGoogleLogin && loginUrl ? loginUrl : fullRemoteUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2500);
     } catch {
@@ -293,7 +339,7 @@ export function PairPhoneModal({
         ref={panelRef}
         className={`max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl border bg-[#0E0E14] p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-center text-[#FFFFFF] sm:rounded-2xl sm:p-6 ${
           isTv
-            ? "max-w-3xl border-[#F5C518]/50 bg-[#08080C] shadow-[0_28px_80px_rgba(0,0,0,0.92)] sm:px-8 sm:py-7"
+            ? "max-w-3xl border-[#F5C518]/50 bg-[#09090B] shadow-[0_28px_80px_rgba(0,0,0,0.92)] sm:px-8 sm:py-7"
             : "max-w-md border-[#FFFFFF]/15 bg-[#181818]"
         }`}
       >
@@ -326,12 +372,46 @@ export function PairPhoneModal({
           </p>
         )}
 
+        {/* Toggle cleanly between Scan QR and 6-Digit TV Pairing Code */}
+        <div
+          role="group"
+          aria-label="Pairing method"
+          className="mx-auto mt-3 inline-flex items-center rounded-xl border border-[#E6B84C]/22 bg-[#09090B] p-1"
+        >
+          <button
+            type="button"
+            id="ht-pair-view-qr"
+            aria-pressed={pairingMethod === "qr"}
+            onClick={() => setPairingMethod("qr")}
+            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              pairingMethod === "qr"
+                ? "bg-[#E6B84C] text-[#09090B]"
+                : "text-[#A6A29A] hover:text-[#F5F2EB]"
+            }`}
+          >
+            {isGoogleLogin ? "Sign in via QR" : "Scan QR"}
+          </button>
+          <button
+            type="button"
+            id="ht-pair-view-code"
+            aria-pressed={pairingMethod === "code"}
+            onClick={() => setPairingMethod("code")}
+            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              pairingMethod === "code"
+                ? "bg-[#E6B84C] text-[#09090B]"
+                : "text-[#A6A29A] hover:text-[#F5F2EB]"
+            }`}
+          >
+            Use Phone / TV Code
+          </button>
+        </div>
+
         {isGoogleLogin ? (
           <div className={isTv ? "mt-4 grid grid-cols-1 items-center gap-7 text-left md:grid-cols-[auto_1fr]" : ""}>
             <div className="flex flex-col items-center">
-              {qrSvgData && qrState === "waiting" && (
-                <div className="mt-2 flex justify-center">
-                  <div className="rounded-2xl bg-white p-3 shadow-lg">
+              {pairingMethod === "qr" && qrSvgData && qrState === "waiting" && (
+                <div className="mt-3 flex justify-center">
+                  <div className="rounded-2xl border-2 border-[#E6B84C]/35 bg-white p-3 shadow-lg">
                     <svg
                       id="ht-pair-qr"
                       viewBox={qrSvgData.viewBox}
@@ -341,7 +421,7 @@ export function PairPhoneModal({
                       shapeRendering="crispEdges"
                     >
                       <rect width="100%" height="100%" fill="#FFFFFF" />
-                      <path d={qrSvgData.path} fill="#141414" />
+                      <path d={qrSvgData.path} fill="#09090B" />
                     </svg>
                   </div>
                 </div>
@@ -349,13 +429,16 @@ export function PairPhoneModal({
 
               <div
                 id="ht-pair-code"
-                className={`ht-tabular my-4 w-full rounded-2xl border bg-[#141414] px-5 py-3.5 text-center text-4xl font-bold tracking-[0.35em] ${
+                data-raw-code={code}
+                className={`ht-tabular my-4 w-full rounded-2xl border bg-[#09090B] px-5 py-3.5 text-center font-mono font-bold tracking-[0.22em] ${
+                  pairingMethod === "code" ? "py-6 text-4xl sm:text-5xl" : "text-3xl sm:text-4xl"
+                } ${
                   qrState === "expired" || qrState === "error"
                     ? "border-[#FFFFFF]/15 text-[#9CA3AF]"
-                    : "border-[#F5C518]/50 text-[#F5C518]"
+                    : "border-[#E6B84C]/55 text-[#E6B84C]"
                 }`}
               >
-                {code || "------"}
+                {code ? formatPairingCode(code) : "--- · ---"}
               </div>
             </div>
 
@@ -368,7 +451,7 @@ export function PairPhoneModal({
                   </li>
                   <li className="flex items-start gap-3">
                     <span className="ht-tv-keycap shrink-0">2</span>
-                    <span>Sign in with your Google account on your phone.</span>
+                    <span>Sign in with Google or your CineQ account on your phone.</span>
                   </li>
                   <li className="flex items-start gap-3">
                     <span className="ht-tv-keycap shrink-0">3</span>
@@ -403,9 +486,20 @@ export function PairPhoneModal({
                     ref={retryBtnRef}
                     type="button"
                     onClick={() => setStartNonce((n) => n + 1)}
-                    className="min-h-[52px] w-full rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
+                    className="min-h-[52px] w-full rounded-xl bg-[#E6B84C] px-4 text-sm font-semibold text-[#09090B] hover:bg-[#F2CA63]"
                   >
                     Get New QR Code
+                  </button>
+                )}
+
+                {qrState === "waiting" && loginUrl && (
+                  <button
+                    type="button"
+                    id="ht-pair-copy-login-btn"
+                    onClick={() => void handleCopy()}
+                    className="min-h-[48px] w-full rounded-xl border border-white/20 bg-white/[0.06] px-4 text-sm font-semibold text-white transition-colors hover:border-[#F5C518] hover:bg-white/[0.12]"
+                  >
+                    {copied ? "Copied Sign-In Link ✓" : "Copy Sign-In Link"}
                   </button>
                 )}
 
@@ -422,9 +516,9 @@ export function PairPhoneModal({
         ) : (
           <div className={isTv ? "mt-4 grid grid-cols-1 items-start gap-7 text-left md:grid-cols-[auto_1fr]" : ""}>
             <div className="flex flex-col items-center">
-              {qrSvgData && (
+              {pairingMethod === "qr" && qrSvgData && (
                 <div className={isTv ? "mt-1 flex justify-center" : "mt-4 flex justify-center"}>
-                  <div className="rounded-2xl bg-white p-2.5 shadow-lg">
+                  <div className="rounded-2xl border-2 border-[#E6B84C]/35 bg-white p-2.5 shadow-lg">
                     <svg
                       id="ht-pair-qr"
                       viewBox={qrSvgData.viewBox}
@@ -434,7 +528,7 @@ export function PairPhoneModal({
                       shapeRendering="crispEdges"
                     >
                       <rect width="100%" height="100%" fill="#FFFFFF" />
-                      <path d={qrSvgData.path} fill="#141414" />
+                      <path d={qrSvgData.path} fill="#09090B" />
                     </svg>
                   </div>
                 </div>
@@ -442,18 +536,32 @@ export function PairPhoneModal({
 
               <div
                 id="ht-pair-code"
-                className={`ht-tabular w-full rounded-2xl border border-[#F5C518]/50 bg-[#141414] px-4 text-center font-bold tracking-[0.35em] text-[#F5C518] ${
-                  isTv ? "mt-3 py-2.5 text-3xl" : "my-4 py-3.5 text-4xl"
+                data-raw-code={code}
+                className={`ht-tabular w-full rounded-2xl border border-[#E6B84C]/55 bg-[#09090B] px-4 text-center font-mono font-bold tracking-[0.22em] text-[#E6B84C] ${
+                  pairingMethod === "code"
+                    ? "my-4 py-5 text-4xl"
+                    : isTv
+                      ? "mt-3 py-2.5 text-3xl"
+                      : "my-4 py-3.5 text-3xl"
                 }`}
               >
-                {code}
+                {code ? formatPairingCode(code) : "--- · ---"}
               </div>
+
+              <button
+                type="button"
+                id="ht-pair-refresh-btn"
+                onClick={() => setVoiceNonce((n) => n + 1)}
+                className="mb-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-3 text-xs font-semibold text-[#C2BEB6] hover:border-[#E6B84C]/45 hover:text-[#F5F2EB]"
+              >
+                <span>↻ Refresh QR Code</span>
+              </button>
             </div>
 
             <div className="flex flex-col gap-2.5">
               <a
                 href={remoteHref}
-                className="inline-flex min-h-[50px] w-full items-center justify-center rounded-xl bg-[#E50914] px-4 text-sm font-semibold text-white hover:bg-[#F40612]"
+                className="inline-flex min-h-[50px] w-full items-center justify-center rounded-xl bg-[#E6B84C] px-4 text-sm font-semibold text-[#09090B] hover:bg-[#F2CA63]"
               >
                 Open Phone Remote
               </a>
@@ -461,7 +569,7 @@ export function PairPhoneModal({
               <button
                 type="button"
                 onClick={() => void handleCopy()}
-                className="min-h-[48px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#0D0D0D] px-4 text-sm font-semibold text-[#FFFFFF] hover:border-[#F5C518]"
+                className="min-h-[48px] w-full rounded-xl border border-[#FFFFFF]/20 bg-[#09090B] px-4 text-sm font-semibold text-[#F5F2EB] hover:border-[#E6B84C]"
               >
                 {copied ? "Copied Remote Link ✓" : "Copy Remote Link"}
               </button>

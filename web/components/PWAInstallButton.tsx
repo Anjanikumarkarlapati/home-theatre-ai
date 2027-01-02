@@ -71,7 +71,7 @@ export function PWAInstallButton({ compact = false, className = "" }: PWAInstall
             <button
               type="button"
               onClick={() => setShowIosGuide(false)}
-              className="mt-4 min-h-[44px] w-full rounded-xl bg-[#E50914] text-sm font-semibold text-white"
+              className="mt-4 min-h-[44px] w-full rounded-xl bg-[#E6B84C] text-sm font-semibold text-[#09090B]"
             >
               Got it
             </button>

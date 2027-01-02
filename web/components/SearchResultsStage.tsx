@@ -249,7 +249,7 @@ export function SearchResultsStage({
               <button
                 type="button"
                 onClick={onClearSearch}
-                className="min-h-[44px] rounded-xl bg-[#E50914] px-5 text-xs font-semibold text-white"
+                className="min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-xs font-semibold text-[#09090B]"
               >
                 Reset search
               </button>

@@ -617,7 +617,7 @@ export function PendingShareInbox({
                   onClick={() => void handleStartAudioListen(item)}
                   className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-bold transition-colors disabled:opacity-50 ${
                     isListening
-                      ? "bg-[#E50914] text-white hover:bg-[#F40612]"
+                      ? "bg-[#E6B84C] text-[#09090B] hover:bg-[#F2CA63]"
                       : "bg-white text-black hover:bg-white/90"
                   }`}
                 >
@@ -666,7 +666,7 @@ export function PendingShareInbox({
               {isListening && (
                 <div className="mt-2.5 overflow-hidden rounded-full bg-white/[0.1] h-1.5">
                   <div
-                    className="h-full bg-[#E50914] transition-all duration-1000"
+                    className="h-full bg-[#E6B84C] transition-all duration-1000"
                     style={{
                       width: `${Math.max(10, Math.round(((LISTEN_DURATION_SEC - listenSecondsLeft) / LISTEN_DURATION_SEC) * 100))}%`,
                     }}
@@ -770,7 +770,7 @@ export function PendingShareInbox({
                         activeScreenshotItemRef.current = item;
                         screenshotInputRef.current?.click();
                       }}
-                      className="min-h-[40px] rounded-lg border border-white/[0.12] bg-white/[0.06] px-3 text-xs font-semibold text-white hover:bg-white/[0.12] disabled:opacity-45"
+                      className="min-h-[44px] rounded-lg border border-white/[0.12] bg-white/[0.06] px-3 text-xs font-semibold text-white hover:bg-white/[0.12] disabled:opacity-45"
                     >
                       {screenshotBusy ? "Analyzing image…" : "Upload Screenshot"}
                     </button>

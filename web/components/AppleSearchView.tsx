@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActorGenreFilmographyView } from "@/components/ActorGenreFilmographyView";
 import { MovieCard } from "@/components/MovieCard";
 import { MovieRail } from "@/components/MovieRail";
 import { OttLogo } from "@/components/OttLogo";
+import { CineqButton } from "@/components/ui/CineqButton";
+import { CineqChip } from "@/components/ui/CineqChip";
+import { VOICE_AND_PAIRING_CONFIG } from "@/lib/cineqConfig";
+import { detectActorQueryInCatalog } from "@/lib/actorFilmography";
 import type { SmartSearchApiItem, SmartSearchApiResponse } from "@/lib/apiClient";
 import {
   formatDubbedLabel,
@@ -65,14 +70,7 @@ function saveRecentSearch(query: string): string[] {
   return next;
 }
 
-const VOICE_PROMPTS = [
-  "Comedy without dark trauma",
-  "Telugu thriller with plot twist",
-  "Dubbed movies in Telugu",
-  "Girls night out rom-com under 2 hours",
-  "Like Drishyam on Prime Video",
-  "Top Hindi movies on Netflix",
-];
+const VOICE_PROMPTS = VOICE_AND_PAIRING_CONFIG.sampleVoiceQueries;
 
 const BROWSE_CATEGORIES: Array<{
   label: string;
@@ -84,7 +82,7 @@ const BROWSE_CATEGORIES: Array<{
     label: "Dubbed Movies",
     subtitle: "Acclaimed Films in Telugu Audio",
     query: "dubbed",
-    gradient: "from-[#E50914]/35 via-[#2A1215] to-[#181818]",
+    gradient: "from-[#E6B84C]/25 via-[#241E12] to-[#131317]",
   },
   {
     label: "Bedtime & Wind-Down",
@@ -164,12 +162,14 @@ interface AppleSearchViewProps {
   voiceListening: boolean;
   voiceTranscript?: string;
   voiceLabel: string;
+  catalog?: Movie[];
   derivedIndex: Map<number, MovieDerivedEntry>;
   watchlistIds: Set<number>;
   ratings: Record<string, number>;
   preferredPlatform?: string;
   userSignals?: NlgUserSignals | null;
   onTriggerVoice: () => void;
+  onOpenPairMic?: () => void;
   onRemoveConstraintChip?: (chip: NluConstraintChip) => void;
   onApplyFollowUp?: (followUp: string) => void;
   onSubmitConversationalSearch?: (query: string) => void;
@@ -204,12 +204,14 @@ export function AppleSearchView({
   voiceListening,
   voiceTranscript,
   voiceLabel,
+  catalog = [],
   derivedIndex,
   watchlistIds,
   ratings,
   preferredPlatform,
   userSignals = null,
   onTriggerVoice,
+  onOpenPairMic,
   onRemoveConstraintChip,
   onApplyFollowUp,
   onSubmitConversationalSearch,
@@ -224,6 +226,8 @@ export function AppleSearchView({
   const inputRef = useRef<HTMLInputElement>(null);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [topHitImgFailed, setTopHitImgFailed] = useState(false);
+  const [simIndex, setSimIndex] = useState(0);
+  const [simulatingVoice, setSimulatingVoice] = useState(false);
 
   useEffect(() => {
     setRecentSearches(loadRecentSearches());
@@ -264,6 +268,10 @@ export function AppleSearchView({
   const nearbySubtitles = Object.fromEntries(
     result.nearbyMovies.map((n) => [n.movie.id, n.nearbyReason])
   );
+  const detectedActorName = useMemo(() => {
+    if (!hasQuery || catalog.length === 0) return null;
+    return detectActorQueryInCatalog(trimmed, catalog);
+  }, [hasQuery, trimmed, catalog]);
 
   const topHitOtt = topHit ? assessIndianOttAvailability(topHit.movie, preferredPlatform) : null;
   const topHitActions = topHit ? resolveMovieOttActions(topHit.movie) : [];
@@ -316,72 +324,145 @@ export function AppleSearchView({
 
   return (
     <section id="section-apple-search" aria-label="Search Movies" className="ht-view-enter">
-      {/* Oversized Apple TV Search & Voice Bar */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (trimmed.length >= 2) {
-            setRecentSearches(saveRecentSearch(trimmed));
-            onSubmitConversationalSearch?.(trimmed);
-          }
-        }}
-        className="mb-7 flex items-center gap-2.5 rounded-2xl border border-white/[0.12] bg-[#161618] px-4 py-2.5 focus-within:border-white/40"
-      >
-        <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5 shrink-0 text-[#8C8C8C]" aria-hidden="true">
-          <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.8" />
-          <path d="m13.4 13.4 3.4 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
+      {/* Natural-Language Search Bar + Frosted Cinema Mic (QR) Status Card */}
+      <div className="mb-7 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (trimmed.length >= 2) {
+              setRecentSearches(saveRecentSearch(trimmed));
+              onSubmitConversationalSearch?.(trimmed);
+            }
+          }}
+          className="flex items-center gap-2.5 rounded-2xl border border-[#E6B84C]/22 bg-[#131317] px-4 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.38)] focus-within:border-[#E6B84C]/65"
+        >
+          <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5 shrink-0 text-[#E6B84C]" aria-hidden="true">
+            <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.8" />
+            <path d="m13.4 13.4 3.4 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
 
-        <input
-          ref={inputRef}
-          id="ht-apple-search-input"
-          type="search"
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
-          placeholder="Movies, actors, directors, dubbed movies, OTT apps…"
-          aria-label="Search movies, cast, director, dubbed films, or streaming app"
-          autoComplete="off"
-          className="min-h-[44px] w-full bg-transparent text-base font-medium text-white placeholder:text-[#8C8C8C] focus:outline-none sm:text-lg"
-        />
+          <input
+            ref={inputRef}
+            id="ht-apple-search-input"
+            type="search"
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+            placeholder="Movies, actors, directors, dubbed movies, OTT apps…"
+            aria-label="Search movies, cast, director, dubbed films, or streaming app"
+            autoComplete="off"
+            className="min-h-[44px] w-full bg-transparent text-base font-medium text-[#F5F2EB] placeholder:text-[#8E8A82] focus:outline-none sm:text-lg"
+          />
 
-        {query && (
+          {query.trim().length > 0 && (
+            <button
+              type="button"
+              id="ht-search-clear-btn"
+              aria-label="Clear search"
+              onClick={() => {
+                onQueryChange("");
+                inputRef.current?.focus();
+              }}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.06] text-base font-semibold text-[#C2BEB6] hover:border-[#E6B84C]/50 hover:bg-white/[0.12] hover:text-[#F5F2EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
+            >
+              ×
+            </button>
+          )}
+
           <button
             type="button"
-            aria-label="Clear search"
-            onClick={() => {
-              onQueryChange("");
-              inputRef.current?.focus();
-            }}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-base font-semibold text-[#B3B3B3] hover:bg-white/[0.16] hover:text-white"
+            id="ht-search-voice-btn"
+            aria-label={voiceLabel}
+            title={voiceLabel}
+            onClick={onTriggerVoice}
+            className={`relative flex h-11 shrink-0 items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] ${
+              voiceListening || simulatingVoice
+                ? "ht-voice-pulse border border-[#E6B84C]/70 bg-[#1D1D23] text-[#E6B84C]"
+                : "border border-[#E6B84C]/28 bg-[#E6B84C]/12 text-[#F2CA63] hover:bg-[#E6B84C]/22"
+            }`}
           >
-            ×
+            <svg viewBox="0 0 20 20" fill="none" className="h-[18px] w-[18px]" aria-hidden="true">
+              <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+              <path
+                d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4M7.5 17.4h5"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="hidden sm:inline">
+              {voiceListening || simulatingVoice ? "Listening…" : isTv ? "TV Mic" : "Voice"}
+            </span>
           </button>
-        )}
+        </form>
 
-        <button
-          type="button"
-          id="ht-search-voice-btn"
-          aria-label={voiceLabel}
-          title={voiceLabel}
-          onClick={onTriggerVoice}
-          className={`relative flex h-11 shrink-0 items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors active:scale-[0.96] ${
-            voiceListening
-              ? "ht-voice-pulse border border-[#F5C518]/60 bg-[#232323] text-[#F5C518]"
-              : "bg-white/[0.1] text-white hover:bg-white/[0.18]"
-          }`}
+        {/* Cinema Mic (QR) Status Card + Live Voice-Query Simulator */}
+        <div
+          id="ht-cinema-mic-card"
+          className="ht-glass-l2 flex flex-col justify-between gap-2.5 rounded-2xl border border-[#E6B84C]/20 p-3.5"
         >
-          <svg viewBox="0 0 20 20" fill="none" className="h-[18px] w-[18px]" aria-hidden="true">
-            <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
-            <path
-              d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4M7.5 17.4h5"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-            />
-          </svg>
-          <span className="hidden sm:inline">{voiceListening ? "Listening…" : isTv ? "TV Mic" : "Voice"}</span>
-        </button>
-      </form>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${
+                  voiceListening || simulatingVoice
+                    ? "ht-voice-pulse border-[#E6B84C] bg-[#E6B84C]/20 text-[#E6B84C]"
+                    : "border-[#E6B84C]/35 bg-[#09090B] text-[#E6B84C]"
+                }`}
+                aria-hidden="true"
+              >
+                <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+                  <rect x="7.5" y="3" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+                  <path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                </svg>
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#F5F2EB]">Cinema Mic (QR)</p>
+                <p className="truncate text-[11px] text-[#A6A29A]">
+                  {voiceListening || simulatingVoice
+                    ? "Listening for movie mood…"
+                    : "Phone-to-TV voice search ready"}
+                </p>
+              </div>
+            </div>
+            <span className="ht-tabular rounded-md border border-[#38C976]/35 bg-[#38C976]/12 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#38C976]">
+              Live
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <CineqButton
+              id="ht-simulate-voice-btn"
+              variant="primary"
+              size="sm"
+              loading={simulatingVoice}
+              loadingLabel="Listening…"
+              className="flex-1"
+              onClick={() => {
+                const sample = VOICE_PROMPTS[simIndex % VOICE_PROMPTS.length];
+                setSimulatingVoice(true);
+                setSimIndex((i) => i + 1);
+                window.setTimeout(() => {
+                  setSimulatingVoice(false);
+                  applyQuery(sample);
+                  onSubmitConversationalSearch?.(sample);
+                }, 320);
+              }}
+            >
+              Test Voice Query
+            </CineqButton>
+            {onOpenPairMic && (
+              <CineqButton
+                id="ht-search-pair-mic-btn"
+                variant="glass"
+                size="sm"
+                onClick={onOpenPairMic}
+              >
+                Pair QR
+              </CineqButton>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Live Voice Interim Transcript Banner */}
       {voiceListening && (
@@ -443,15 +524,13 @@ export function AppleSearchView({
             </h2>
             <div data-rail-id="search-prompts-rail" className="flex flex-wrap gap-2">
               {VOICE_PROMPTS.map((prompt) => (
-                <button
+                <CineqChip
                   key={prompt}
-                  type="button"
                   data-rail-item="true"
                   onClick={() => applyQuery(prompt)}
-                  className="min-h-[44px] rounded-xl border border-white/[0.08] bg-[#181818] px-4 text-sm font-medium text-[#E5E5E5] transition-colors hover:border-white/25 hover:bg-[#232323] hover:text-white active:scale-[0.97]"
                 >
                   &ldquo;{prompt}&rdquo;
-                </button>
+                </CineqChip>
               ))}
             </div>
           </div>
@@ -601,6 +680,20 @@ export function AppleSearchView({
             </div>
           </div>
 
+          {/* Complete Zero-Omission Actor Filmography Divided by Genre */}
+          {detectedActorName && catalog.length > 0 && (
+            <ActorGenreFilmographyView
+              actorName={detectedActorName.actorName}
+              catalog={catalog}
+              derivedIndex={derivedIndex}
+              watchlistIds={watchlistIds}
+              ratings={ratings}
+              isTv={isTv}
+              onOpenMovie={(m) => onOpenMovie(m, "actor_filmography", 0)}
+              onQuickToggleWatchlist={onQuickToggleWatchlist}
+            />
+          )}
+
           {/* Apple TV Top Result Spotlight Card */}
           {topHit && topHitArt && (
             <div className="overflow-hidden rounded-[20px] border border-white/[0.1] bg-[#181818]">
@@ -632,7 +725,7 @@ export function AppleSearchView({
                 </button>
 
                 <div className="flex flex-col justify-center p-5 sm:p-6">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#FF4D57]">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#E6B84C]">
                     Top Result · {topHit.matchReason}
                   </p>
                   <h3 className="mt-1 text-2xl font-bold tracking-[-0.02em] text-white sm:text-3xl">
@@ -672,7 +765,7 @@ export function AppleSearchView({
                         launchOttDeepLink(platform, topHitPrimary?.package, topHitPrimary?.tv_url, url);
                         if (topHitPrimary?.is_direct) onOttLaunch?.(topHit.movie, topHitPrimary.platform);
                       }}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white hover:bg-[#F40612] active:scale-[0.97]"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E6B84C] px-5 text-sm font-semibold text-[#09090B] hover:bg-[#F2CA63] active:scale-[0.97]"
                     >
                       <OttLogo platform={topHitPrimary ? topHitPrimary.platform : "YouTube"} size={16} />
                       <span>{topHitPrimary ? getOttActionLabel(topHitPrimary) : "Watch Trailer"}</span>
@@ -846,7 +939,7 @@ export function AppleSearchView({
                   <button
                     type="button"
                     onClick={() => onQueryChange("")}
-                    className="min-h-[44px] rounded-xl bg-[#E50914] px-5 text-sm font-semibold text-white hover:bg-[#F40612]"
+                    className="min-h-[44px] rounded-xl bg-[#E6B84C] px-5 text-sm font-semibold text-[#09090B] hover:bg-[#F2CA63]"
                   >
                     Back to Categories
                   </button>

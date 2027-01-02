@@ -1,5 +1,8 @@
 -- Migration 020: Durable TV QR Pairing, Real-Time Sync Delta Ledger, OTT Connections & Remote Command Relay
 -- Additive, idempotent migration safe to apply on Neon Postgres 17.
+-- Hardened with ENABLE + FORCE Row-Level Security matching migration 019.
+
+BEGIN;
 
 -- 1. Durable TV QR pairing sessions (replaces volatile L1 in-memory fallback across serverless instances)
 CREATE TABLE IF NOT EXISTS public.tv_pair_sessions (
@@ -78,3 +81,75 @@ CREATE TABLE IF NOT EXISTS public.remote_command_queue (
 
 CREATE INDEX IF NOT EXISTS idx_remote_command_queue_code_id
     ON public.remote_command_queue (pair_code, id);
+
+-- 6. Guarantee idempotent impressions upsert index exists
+CREATE UNIQUE INDEX IF NOT EXISTS uq_impressions_profile_client_id
+    ON public.impressions (profile_id, client_impression_id)
+    WHERE (client_impression_id IS NOT NULL);
+
+-- 7. Enforce ENABLE + FORCE Row-Level Security across all 4 new tables (matching migration 019)
+ALTER TABLE public.tv_pair_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tv_pair_sessions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tv_pair_sessions_service_manage ON public.tv_pair_sessions;
+CREATE POLICY tv_pair_sessions_service_manage
+    ON public.tv_pair_sessions
+    FOR ALL
+    USING (
+        current_user IN ('neondb_owner', 'ht_runtime')
+        OR current_setting('app.bypass_rls', true) = 'on'
+    )
+    WITH CHECK (
+        current_user IN ('neondb_owner', 'ht_runtime')
+        OR current_setting('app.bypass_rls', true) = 'on'
+    );
+
+ALTER TABLE public.profile_sync_deltas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profile_sync_deltas FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS profile_sync_deltas_tenant_isolation ON public.profile_sync_deltas;
+CREATE POLICY profile_sync_deltas_tenant_isolation
+    ON public.profile_sync_deltas
+    FOR ALL
+    USING (
+        current_user = 'neondb_owner'
+        OR current_setting('app.bypass_rls', true) = 'on'
+        OR NULLIF(current_setting('app.profile_id', true), '') = profile_id
+    )
+    WITH CHECK (
+        current_user = 'neondb_owner'
+        OR current_setting('app.bypass_rls', true) = 'on'
+        OR NULLIF(current_setting('app.profile_id', true), '') = profile_id
+    );
+
+ALTER TABLE public.profile_ott_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profile_ott_connections FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS profile_ott_connections_tenant_isolation ON public.profile_ott_connections;
+CREATE POLICY profile_ott_connections_tenant_isolation
+    ON public.profile_ott_connections
+    FOR ALL
+    USING (
+        current_user = 'neondb_owner'
+        OR current_setting('app.bypass_rls', true) = 'on'
+        OR NULLIF(current_setting('app.profile_id', true), '') = profile_id
+    )
+    WITH CHECK (
+        current_user = 'neondb_owner'
+        OR current_setting('app.bypass_rls', true) = 'on'
+        OR NULLIF(current_setting('app.profile_id', true), '') = profile_id
+    );
+
+ALTER TABLE public.remote_command_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.remote_command_queue FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS remote_command_queue_service_manage ON public.remote_command_queue;
+CREATE POLICY remote_command_queue_service_manage
+    ON public.remote_command_queue
+    FOR ALL
+    USING (
+        current_user IN ('neondb_owner', 'ht_runtime')
+        OR current_setting('app.bypass_rls', true) = 'on'
+    )
+    WITH CHECK (
+        current_user IN ('neondb_owner', 'ht_runtime')
+        OR current_setting('app.bypass_rls', true) = 'on'
+    );
+
+COMMIT;

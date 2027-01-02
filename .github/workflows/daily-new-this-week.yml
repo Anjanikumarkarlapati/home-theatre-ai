@@ -155,7 +155,16 @@ jobs:
             echo "Catalog already up to date for ${TODAY_IST}."
           else
             git commit -m "chore(daily-ott): 12 AM IST New This Week Telugu & Dubbed refresh (${TODAY_IST})"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin main
+            for attempt in 1 2 3; do
+              if git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin main; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                exit 1
+              fi
+              git -c "http.https://github.com/.extraheader=$AUTH_HEADER" pull --rebase --autostash origin main
+              sleep $((attempt * 5))
+            done
             echo "published=true" >> "$GITHUB_OUTPUT"
           fi
 

@@ -198,3 +198,19 @@ def test_export_web_catalog_use_ist_today_advances_build_day_and_stamps_refresh(
     assert meta.get("daily_refresh_ist", "").endswith("+05:30")
     assert (out_dir / "catalog-te.json").exists()
     assert (out_dir / "catalog-dubs.json").exists()
+
+
+def test_weekly_update_avoids_midnight_cron_collision_brittle_greps_and_ignore_drift() -> None:
+    weekly_text = (REPO_ROOT / ".github" / "workflows" / "weekly-update.yml").read_text(encoding="utf-8")
+    daily_text = DAILY_WORKFLOW.read_text(encoding="utf-8")
+
+    # Daily 12 AM IST workflow exclusively owns 30 18 * * *
+    assert 'cron: "30 18 * * *"' in daily_text
+    assert 'cron: "30 18 * * *"' not in weekly_text
+
+    # No brittle rotating movie title greps in CI gates
+    assert "Definitely, Maybe" not in weekly_text
+    assert "The Girl Next Door" not in weekly_text
+
+    # Explicit pipeline test allowlist instead of 40+ --ignore= exclusions
+    assert weekly_text.count("--ignore=") < 5

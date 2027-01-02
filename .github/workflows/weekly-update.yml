@@ -18,13 +18,11 @@ on:
       - "backend/requirements-pipeline.txt"
       - ".github/workflows/weekly-update.yml"
   schedule:
-    # Daily at 00:00 IST (18:30 UTC): refresh every movie, rebuild the "New This Week"
-    # and "Just Added" rails, re-rank all mood/genre rails and refresh live social pulse.
-    - cron: "30 18 * * *"
+    # Midnight 12:00 AM IST (18:30 UTC) is owned exclusively by daily-new-this-week.yml to avoid push collisions.
     # Daily at 12:00 IST (06:30 UTC): catch midday digital/OTT premieres and Telugu dubs.
     - cron: "30 6 * * *"
-    # Twice weekly, six hours later, for the full Gemini + link-verification rebuild.
-    - cron: "0 0 * * 0,3"
+    # Twice weekly for the full Gemini + link-verification rebuild.
+    - cron: "0 1 * * 0,3"
     # Monthly: month rollover — the Telugu releases calendar resets on the 1st.
     - cron: "0 6 1 * *"
   workflow_dispatch:
@@ -69,65 +67,34 @@ jobs:
           restore-keys: |
             recsys-caches-
 
-      - name: Run unit tests
-        # UI tests run in ui-tests.yml with a real Chromium; browser suites must
-        # not block the catalog refresh.
+      - name: Run pipeline unit tests
+        # Explicit allowlist scoped to pipeline/catalog dependencies; UI & backend suites run in ci.yml / ui-tests.yml.
         run: >-
           python -m pytest -q
-          --ignore=tests/test_scroll_smoothness.py
-          --ignore=tests/test_new_arrivals_and_recs.py
-          --ignore=tests/test_recommendation_quality.py
-          --ignore=tests/test_likes_picker.py
-          --ignore=tests/test_ratings.py
-          --ignore=tests/test_search_similar.py
-          --ignore=tests/test_ux_genre_and_scroll_lock.py
-          --ignore=tests/test_rating_alike.py
-          --ignore=tests/test_ott_redirects.py
-          --ignore=tests/test_recommendation_experience.py
-          --ignore=tests/test_search.py
-          --ignore=tests/test_taste_home.py
-          --ignore=tests/test_tv_nav_and_mobile_polish.py
-          --ignore=tests/test_ui_rating_and_animations.py
-          --ignore=tests/test_profile_store_migration.py
-          --ignore=tests/test_sync_and_impressions.py
-          --ignore=tests/test_plus_data_ui.py
-          --ignore=tests/test_multi_ratio_layout.py
-          --ignore=tests/test_virtual_tv_e2e.py
-          --ignore=tests/test_recsys_models.py
-          --ignore=tests/test_recsys_api.py
-          --ignore=tests/test_fastapi_backend.py
-          --ignore=tests/test_embeddings.py
-          --ignore=tests/test_muse_agent.py
-          --ignore=tests/test_nextjs_parity.py
-          --ignore=tests/test_profile_gate_ui.py
-          --ignore=tests/test_stage0_engine.py
-          --ignore=tests/test_profile_passwords.py
-          --ignore=tests/test_recsys_serving_architecture.py
-          --ignore=tests/test_catalog_integrity_fixes.py
-          --ignore=tests/test_rec_release_and_year_gates.py
-          --ignore=tests/test_social_pulse_provenance.py
-          --ignore=tests/test_trending_velocity.py
-          --ignore=tests/test_cache_and_search.py
-          --ignore=tests/test_jwt_auth.py
-          --ignore=tests/test_hybrid_rag.py
-          --ignore=tests/test_nlp_router.py
-          --ignore=tests/test_db_durability.py
-          --ignore=tests/test_recsys_feedback_loop.py
-          --ignore=tests/test_security_invariants.py
-          --ignore=tests/test_cineq_e2e_mobile_tv_security.py
-          --ignore=tests/test_supreme_security_cors_jwt.py
-          --ignore=tests/test_workflow_sha_pins.py
-          --ignore=tests/test_docker_k8s_and_model_perf.py
-          --ignore=tests/test_microservices_docker_k8s.py
-          --ignore=tests/test_research_models_and_k8s_predictions.py
-          --ignore=tests/test_rag_classifier_recsys_upgrades.py
-          --ignore=tests/test_wave12_api_security.py
+          tests/test_recommender.py
+          tests/test_ott_platforms.py
+          tests/test_new_this_week_pipeline.py
+          tests/test_web_catalog_export.py
+          tests/test_antihype_ci_gate.py
+          tests/test_daily_new_this_week_ci_cd.py
 
       - name: Generate Telugu OTT movie feed
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python generate_feed.py
+        run: |
+          attempt=1
+          max_attempts=3
+          until python generate_feed.py; do
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "generate_feed.py failed after ${max_attempts} attempts" >&2
+              exit 1
+            fi
+            sleep_sec=$((attempt * 20))
+            echo "Transient error on attempt ${attempt}; retrying in ${sleep_sec}s..."
+            sleep "$sleep_sec"
+            attempt=$((attempt + 1))
+          done
 
       - name: Export split static JSON catalog for Next.js
         env:
@@ -325,8 +292,6 @@ jobs:
           grep -q 'ht_rating_ts_v1' index.html
           grep -q 'ratingRecencyWeight' index.html
           grep -q 'tasteSharedSignalsScore' index.html
-          grep -q 'Definitely, Maybe' index.html
-          grep -q 'The Girl Next Door' index.html
           grep -q 'ht-taste-home-empty' index.html
           grep -q 'ht-taste-home-reset-filters' index.html
           grep -q 'ht-global-empty' index.html
@@ -470,7 +435,16 @@ jobs:
             echo "No changes to index.html, web/public/data/*.json, data/ott_seen_dates.json, or persona/anti-hype reports"
           else
             git commit -m "chore: daily OTT new-this-week update, anti-hype recommendations refresh & reports"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin main
+            for attempt in 1 2 3; do
+              if git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin main; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                exit 1
+              fi
+              git -c "http.https://github.com/.extraheader=$AUTH_HEADER" pull --rebase --autostash origin main
+              sleep $((attempt * 5))
+            done
           fi
 
       - name: Upload build diagnostics on failure

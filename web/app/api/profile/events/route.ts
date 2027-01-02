@@ -26,18 +26,25 @@ const ALLOWED_EVENT_TYPES = new Set([
   "like",
   "unlike",
   "dislike",
+  "undislike",
+  "watch",
+  "unwatch",
   "ignore",
   "unignore",
   "dismiss",
-  "watch",
-  "unwatch",
-  "watchlist",
-  "unwatchlist",
-  "movie_open",
+  "watchlist_add",
+  "watchlist_remove",
   "ott_launch",
   "search",
   "skip",
+  "movie_open",
+  "profile_info_update",
 ]);
+
+const LEGACY_EVENT_TYPE_MAP: Record<string, string> = {
+  watchlist: "watchlist_add",
+  unwatchlist: "watchlist_remove",
+};
 
 const MAX_EVENTS_PER_BATCH = 200;
 const MAX_META_BYTES = 4096;
@@ -100,7 +107,8 @@ function sanitizeIncomingEvents(rawEvents: unknown): {
     const raw = sliced[i];
     if (!raw || typeof raw !== "object") continue;
     const rec = raw as Record<string, unknown>;
-    const rawType = String(rec.event_type ?? rec.type ?? "").trim().toLowerCase();
+    const rawTypeRaw = String(rec.event_type ?? rec.type ?? "").trim().toLowerCase();
+    const rawType = LEGACY_EVENT_TYPE_MAP[rawTypeRaw] ?? rawTypeRaw;
     if (!ALLOWED_EVENT_TYPES.has(rawType)) continue;
 
     const rawId = Number(rec.tmdb_id ?? rec.item_id ?? 0);
@@ -124,13 +132,19 @@ function sanitizeIncomingEvents(rawEvents: unknown): {
       return { ok: false, status: 422, error: "Event metadata exceeds 4096 bytes." };
     }
 
-    const rawTs = Number(rec.ts ?? rec.created_at ?? nowMs);
-    const tsMs =
-      Number.isFinite(rawTs) && rawTs > 0
-        ? rawTs < 10_000_000_000
-          ? Math.round(rawTs * 1000)
-          : Math.round(rawTs)
-        : nowMs;
+    const rawTsVal = rec.occurred_at ?? rec.ts ?? rec.created_at ?? nowMs;
+    let tsMs = nowMs;
+    if (typeof rawTsVal === "string" && rawTsVal.trim()) {
+      const asNum = Number(rawTsVal);
+      if (Number.isFinite(asNum) && asNum > 0) {
+        tsMs = asNum < 10_000_000_000 ? Math.round(asNum * 1000) : Math.round(asNum);
+      } else {
+        const parsedMs = Date.parse(rawTsVal);
+        if (Number.isFinite(parsedMs) && parsedMs > 0) tsMs = Math.round(parsedMs);
+      }
+    } else if (typeof rawTsVal === "number" && Number.isFinite(rawTsVal) && rawTsVal > 0) {
+      tsMs = rawTsVal < 10_000_000_000 ? Math.round(rawTsVal * 1000) : Math.round(rawTsVal);
+    }
 
     out.push({
       clientEventId,

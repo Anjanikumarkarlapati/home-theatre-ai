@@ -1774,6 +1774,7 @@ export default function HomePage() {
       unsubscribe = subscribeProfileSyncStream({
         sinceRev: Math.max(lastSyncedRevRef.current, activeProfile.data.syncRev ?? 0),
         token,
+        refreshToken: () => getNeonAuthToken(),
         onConnected: (rev) => {
           if (rev > lastSyncedRevRef.current) lastSyncedRevRef.current = rev;
         },
@@ -1819,45 +1820,69 @@ export default function HomePage() {
     };
   }, [hydrated, activeProfile?.id, storageMode, serializeCentralProfileState]);
 
-  // Opt-in idempotent sync flush (strictly disabled for device-local Guests)
+  // Opt-in idempotent sync flush (supports both direct-Neon Vercel routes & FastAPI; strictly disabled for device-local Guests)
   useEffect(() => {
     if (
       isGuest ||
       storageMode === "device_local" ||
       !syncState.optInEnabled ||
       !activeProfile ||
-      !isApiBaseConfigured()
+      (!isCentralSyncProfile(activeProfile) && !isApiBaseConfigured())
     ) {
       return;
     }
+    const targetId = activeProfile.id;
     const pendingEvents = activeProfile.data.events.filter((e) => e.synced !== true);
     const pendingImps = queuedImpressions.filter((i) => i.synced !== true);
     if (pendingEvents.length === 0 && pendingImps.length === 0) return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
+      const token = await getNeonAuthToken().catch(() => null);
+      if (cancelled) return;
+      const latestProfile = profilesRef.current.find((p) => p.id === targetId) ?? activeProfile;
+      const expHeaders: Record<string, string> = {};
+      if (latestProfile.id.includes("@")) {
+        expHeaders["X-Expected-Profile-Email"] = latestProfile.id;
+      } else if (latestProfile.id.startsWith("local_")) {
+        expHeaders["X-Expected-Local-User"] = latestProfile.id.slice(6);
+      } else if (latestProfile.localUsername) {
+        expHeaders["X-Expected-Local-User"] = latestProfile.localUsername;
+      }
       const result = await flushSyncQueueWithRetry({
         optInEnabled: syncState.optInEnabled,
         storageMode,
-        events: activeProfile.data.events,
+        events: latestProfile.data.events,
         impressions: queuedImpressions,
         maxAttempts: 3,
         baseDelayMs: 250,
         transport: {
-          sendEvents: postEventsBatch,
-          sendImpressions: postImpressionsBatch,
+          sendEvents: (evs) => postEventsBatch(evs, token, expHeaders),
+          sendImpressions: (imps) => postImpressionsBatch(imps, token, expHeaders),
         },
       });
       if (cancelled || !result.attempted) return;
 
       if (result.ackedEventIds.length > 0) {
-        handleUpdateProfile({
-          ...activeProfile,
-          data: { ...activeProfile.data, events: result.events },
-        });
+        const current = profilesRef.current.find((p) => p.id === targetId);
+        if (current) {
+          const ackSet = new Set(result.ackedEventIds);
+          const mergedEvents = current.data.events.map((ev) =>
+            ev.client_event_id && ackSet.has(ev.client_event_id) ? { ...ev, synced: true } : ev
+          );
+          handleUpdateProfile({
+            ...current,
+            data: { ...current.data, events: mergedEvents },
+          });
+        }
       }
       if (result.ackedImpressionIds.length > 0) {
-        setQueuedImpressions(result.impressions);
+        setQueuedImpressions((prev) => {
+          const ackSet = new Set(result.ackedImpressionIds);
+          return prev.map((imp) =>
+            ackSet.has(imp.client_impression_id) ? { ...imp, synced: true } : imp
+          );
+        });
       }
 
       const remaining =

@@ -322,6 +322,8 @@ export async function saveNeonProfileState(
 export function subscribeProfileSyncStream(opts: {
   sinceRev?: number;
   token?: string | null;
+  refreshToken?: () => Promise<string | null>;
+  expectedHeaders?: Record<string, string>;
   onSyncUpdate: (syncRev: number) => void;
   onConnected?: (syncRev: number) => void;
 }): () => void {
@@ -331,6 +333,8 @@ export function subscribeProfileSyncStream(opts: {
   const controller = new AbortController();
   let stopped = false;
   let lastRev = opts.sinceRev ?? 0;
+  let currentToken = opts.token ?? null;
+  let refreshedOnce = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelayMs = 2000;
 
@@ -346,11 +350,25 @@ export function subscribeProfileSyncStream(opts: {
         headers: {
           Accept: "text/event-stream",
           "X-Requested-With": "HomeTheatreAI",
-          ...(opts.token ? { Authorization: `Bearer ${opts.token.trim()}` } : {}),
+          ...(opts.expectedHeaders || {}),
+          ...(currentToken ? { Authorization: `Bearer ${currentToken.trim()}` } : {}),
         },
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {
+        if (res.status === 401 && opts.refreshToken && !refreshedOnce) {
+          refreshedOnce = true;
+          const nextToken = await opts.refreshToken().catch(() => null);
+          if (nextToken && nextToken.trim() && nextToken.trim() !== (currentToken ?? "").trim()) {
+            currentToken = nextToken.trim();
+            if (!stopped && !controller.signal.aborted) {
+              void connect();
+            }
+            return;
+          }
+          stopped = true;
+          return;
+        }
         if (res.status === 401 || res.status === 403 || res.status === 404) {
           stopped = true;
           return;
@@ -622,7 +640,8 @@ export async function askVoiceAssistant(payload: {
 
 export async function postEventsBatch(
   events: Array<Record<string, unknown>>,
-  neonToken?: string | null
+  neonToken?: string | null,
+  expectedHeaders?: Record<string, string>
 ): Promise<{ accepted: number; acked_ids?: string[] }> {
   if (!getApiBase()) {
     const res = await fetch(getWebApiUrl("/api/profile/events/"), {
@@ -631,6 +650,8 @@ export async function postEventsBatch(
       credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
       headers: {
         ...buildJsonHeaders(),
+        "X-Requested-With": "HomeTheatreAI",
+        ...(expectedHeaders || {}),
         ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
       },
       body: JSON.stringify({ events }),
@@ -648,8 +669,26 @@ export async function postEventsBatch(
 }
 
 export async function postImpressionsBatch(
-  impressions: Array<Record<string, unknown>>
+  impressions: Array<Record<string, unknown>>,
+  neonToken?: string | null,
+  expectedHeaders?: Record<string, string>
 ): Promise<{ accepted: number; acked_ids?: string[] }> {
+  if (!getApiBase()) {
+    const res = await fetch(getWebApiUrl("/api/profile/impressions/"), {
+      method: "POST",
+      mode: isCrossOriginWebApi() ? "cors" : undefined,
+      credentials: isCrossOriginWebApi() ? "omit" : "same-origin",
+      headers: {
+        ...buildJsonHeaders(),
+        "X-Requested-With": "HomeTheatreAI",
+        ...(expectedHeaders || {}),
+        ...(neonToken ? { Authorization: `Bearer ${neonToken.trim()}` } : {}),
+      },
+      body: JSON.stringify({ impressions }),
+    });
+    if (!res.ok) throw new ApiError(`Impressions batch failed (${res.status})`, res.status);
+    return res.json() as Promise<{ accepted: number; acked_ids?: string[] }>;
+  }
   const res = await authFetch(`${getApiBase()}/api/v1/impressions/batch`, {
     method: "POST",
     headers: buildJsonHeaders(),

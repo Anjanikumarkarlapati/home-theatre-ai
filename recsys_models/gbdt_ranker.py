@@ -74,6 +74,7 @@ class LinUCBScorer:
         self.alpha = float(alpha)
         self.reg_lambda = float(reg_lambda)
         self._theta: np.ndarray | None = None
+        self._intercept: float = 0.0
         self._a_inv: np.ndarray | None = None
         self._a_mat: np.ndarray | None = None
         self._b_vec: np.ndarray | None = None
@@ -95,6 +96,14 @@ class LinUCBScorer:
         raw_a = payload.get("linucb_a")
         raw_b = payload.get("linucb_b")
         raw_w = payload.get("ridge_w")
+        meta = payload.get("state_meta") if isinstance(payload.get("state_meta"), Mapping) else {}
+        raw_intercept = meta.get("linucb_intercept", 0.0)
+        try:
+            intercept = float(raw_intercept)
+            if not math.isfinite(intercept):
+                intercept = 0.0
+        except (TypeError, ValueError):
+            intercept = 0.0
         if not isinstance(raw_a, list) or not isinstance(raw_b, list) or not raw_a or not raw_b:
             return False
         try:
@@ -125,6 +134,7 @@ class LinUCBScorer:
         self._b_vec = b_vec.astype(np.float32)
         self._a_inv = a_inv.astype(np.float32)
         self._theta = theta.astype(np.float32)
+        self._intercept = intercept
         return True
 
     def score_cached(self, item_matrix: np.ndarray) -> np.ndarray | None:
@@ -134,7 +144,7 @@ class LinUCBScorer:
         if item_matrix.shape[1] != self._theta.shape[0]:
             return None
         x_all = np.asarray(item_matrix, dtype=np.float32)
-        mean = x_all @ self._theta
+        mean = float(self._intercept) + (x_all @ self._theta)
         var = np.sum((x_all @ self._a_inv) * x_all, axis=1)
         ucb = mean + self.alpha * np.sqrt(np.maximum(0.0, var))
         return np.clip(ucb, 0.0, 1.0).astype(np.float32)
@@ -151,12 +161,14 @@ class LinUCBScorer:
 
         obs_x: list[np.ndarray] = []
         obs_y: list[float] = []
+        obs_w: list[float] = []
         for ev in state.get("labeled_events") or ():
             idx = id_to_idx.get(ev["item_id"])
             if idx is None:
                 continue
             obs_x.append(item_matrix[idx])
             obs_y.append(float(ev["label"]))
+            obs_w.append(max(0.05, float(ev.get("weight", 1.0))))
 
         if not obs_x:
             cached = self.score_cached(item_matrix)
@@ -166,18 +178,29 @@ class LinUCBScorer:
 
         x_mat = np.stack(obs_x, axis=0).astype(np.float64)
         y_vec = np.asarray(obs_y, dtype=np.float64)
+        w_vec = np.asarray(obs_w, dtype=np.float64)
 
-        a_mat = self.reg_lambda * np.eye(dim, dtype=np.float64) + x_mat.T @ x_mat
-        b_vec = x_mat.T @ y_vec
+        # Weighted Empirical-Bayes centering prevents ridge shrinkage from dragging positive users toward 0
+        w_sum = max(1e-9, float(w_vec.sum()))
+        y_prior = float(np.sum(w_vec * y_vec) / w_sum)
+        # Shrink prior gently toward neutral 0.5 for very small histories
+        prior_strength = min(1.0, len(obs_y) / 8.0)
+        y_mean = prior_strength * y_prior + (1.0 - prior_strength) * 0.5
+        y_centered = y_vec - y_mean
+
+        wx_mat = x_mat * w_vec[:, None]
+        a_mat = self.reg_lambda * np.eye(dim, dtype=np.float64) + x_mat.T @ wx_mat
+        b_vec = wx_mat.T @ y_centered
         a_inv = np.linalg.inv(a_mat)
         theta = a_inv @ b_vec
         self._a_mat = a_mat.astype(np.float32)
         self._b_vec = b_vec.astype(np.float32)
         self._a_inv = a_inv.astype(np.float32)
         self._theta = theta.astype(np.float32)
+        self._intercept = float(np.clip(y_mean, 0.05, 0.95))
 
         x_all = np.asarray(item_matrix, dtype=np.float32)
-        mean = x_all @ self._theta
+        mean = self._intercept + (x_all @ self._theta)
         # Vectorized x^T A^-1 x
         var = np.sum((x_all @ self._a_inv) * x_all, axis=1)
         ucb = mean + self.alpha * np.sqrt(np.maximum(0.0, var))
@@ -277,20 +300,23 @@ class GBDTMetaRanker:
                 "labeled_events": len(x_rows),
             }
 
-        # Add modest sampled pseudo-negatives when user history is heavily positive-skewed
+        # Add modest balanced pseudo-negatives when user history is heavily positive-skewed
         rng = np.random.default_rng(seed)
         n_neg_explicit = sum(1 for y in y_rows if y <= 0.35)
         if n_neg_explicit < 4 and feature_matrix.shape[0] > len(used_idx):
             pool = [i for i in range(feature_matrix.shape[0]) if i not in used_idx]
-            n_add = min(len(pool), max(6, len(x_rows) // 2))
+            n_add = min(len(pool), max(4, len(x_rows) // 3))
+            pos_w_sum = sum(w for y, w in zip(y_rows, w_rows) if y >= 0.6)
+            pseudo_w = min(0.35, (0.40 * max(1.0, pos_w_sum)) / max(1, n_add))
             for idx in rng.choice(pool, size=n_add, replace=False).tolist():
                 x_rows.append(feature_matrix[idx])
-                y_rows.append(0.1)
-                w_rows.append(0.45)
+                y_rows.append(0.22)
+                w_rows.append(pseudo_w)
 
         x_train = np.stack(x_rows, axis=0).astype(np.float32)
         y_train = np.asarray(y_rows, dtype=np.float32)
         w_train = np.asarray(w_rows, dtype=np.float32)
+        small_sample = len(x_train) < 60
 
         if float(np.std(y_train)) <= 1e-6:
             self.model = None
@@ -302,12 +328,12 @@ class GBDTMetaRanker:
         if xgb is not None:
             try:
                 model = xgb.XGBRegressor(
-                    n_estimators=50,
-                    max_depth=3,
-                    learning_rate=0.08,
-                    subsample=0.9,
-                    colsample_bytree=0.9,
-                    reg_lambda=1.5,
+                    n_estimators=30 if small_sample else 50,
+                    max_depth=2 if small_sample else 3,
+                    learning_rate=0.06 if small_sample else 0.08,
+                    subsample=0.85,
+                    colsample_bytree=0.85,
+                    reg_lambda=3.0 if small_sample else 1.5,
                     random_state=seed,
                     n_jobs=1,
                     verbosity=0,
@@ -323,11 +349,11 @@ class GBDTMetaRanker:
 
         try:
             model = HistGradientBoostingRegressor(
-                max_iter=60,
-                max_depth=4,
-                learning_rate=0.08,
-                min_samples_leaf=max(2, min(5, len(x_train) // 5)),
-                l2_regularization=1.0,
+                max_iter=30 if small_sample else 60,
+                max_depth=3 if small_sample else 4,
+                learning_rate=0.06 if small_sample else 0.08,
+                min_samples_leaf=max(2, min(6, len(x_train) // 4)) if small_sample else max(2, min(5, len(x_train) // 5)),
+                l2_regularization=3.0 if small_sample else 1.0,
                 random_state=seed,
             )
             model.fit(x_train, y_train, sample_weight=w_train)
@@ -337,7 +363,7 @@ class GBDTMetaRanker:
             self.train_rows = len(x_train)
             return {"active": True, "backend": self.backend_name, "train_rows": self.train_rows}
         except Exception:
-            model = Ridge(alpha=1.5, random_state=seed)
+            model = Ridge(alpha=2.0 if small_sample else 1.5, random_state=seed)
             model.fit(x_train, y_train, sample_weight=w_train)
             self.model = model
             self.backend_name = "ridge"
@@ -345,15 +371,18 @@ class GBDTMetaRanker:
             self.train_rows = len(x_train)
             return {"active": True, "backend": self.backend_name, "train_rows": self.train_rows}
 
-    def predict(self, feature_matrix: np.ndarray, *, blend_with_stage0: float = 0.25) -> np.ndarray:
+    def predict(self, feature_matrix: np.ndarray, *, blend_with_stage0: float | None = None) -> np.ndarray:
         base = stage0_blend(feature_matrix)
         if not self.active or self.model is None or feature_matrix.shape[0] == 0:
             return base
         raw = np.asarray(self.model.predict(feature_matrix), dtype=np.float32)
         if not np.all(np.isfinite(raw)):
             return base
-        # Preserve small Stage 0 prior so unvisited regions never collapse arbitrarily
-        alpha = max(0.0, min(1.0, float(blend_with_stage0)))
+        # Adaptive Empirical-Bayes shrinkage toward Stage 0 prior on small histories
+        if blend_with_stage0 is None:
+            alpha = 0.55 if self.train_rows < 35 else (0.35 if self.train_rows < 80 else 0.25)
+        else:
+            alpha = max(0.0, min(1.0, float(blend_with_stage0)))
         combined = (1.0 - alpha) * np.clip(raw, 0.0, 1.0) + alpha * base
         return np.clip(combined, 0.0, 1.0).astype(np.float32)
 

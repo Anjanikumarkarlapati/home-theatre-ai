@@ -81,10 +81,16 @@ export function MobileBottomNav({ activeTab, onSelect }: MobileBottomNavProps) {
             data-mobile-tab={tab.key}
             aria-current={active ? "page" : undefined}
             onClick={() => onSelect(tab.key)}
-            className={`flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-transform duration-100 active:scale-[0.94] ${
-              active ? "font-semibold text-[#E6B84C]" : "text-[#B3B3B3]"
+            className={`relative flex min-h-[54px] cursor-pointer flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-[color,transform] duration-150 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E6B84C] ${
+              active ? "font-semibold text-[#E6B84C]" : "text-[#C2BEB6] hover:text-[#F5F2EB]"
             }`}
           >
+            {active && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-4 top-0 h-[2.5px] rounded-b-full bg-[#E6B84C]"
+              />
+            )}
             {tab.icon(active)}
             <span className="leading-none">{tab.label}</span>
           </button>

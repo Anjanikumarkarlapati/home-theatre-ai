@@ -128,10 +128,10 @@ export function ActorGenreFilmographyView({
             type="button"
             aria-pressed={allowPre2000}
             onClick={() => setAllowPre2000((v) => !v)}
-            className={`min-h-[40px] rounded-lg px-3.5 text-[13px] font-medium transition-colors ${
+            className={`${isTv ? "min-h-[50px] px-4 text-[16px]" : "min-h-[44px] px-3.5 text-[13px]"} cursor-pointer rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] ${
               allowPre2000
-                ? "bg-white text-black"
-                : "border border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12] hover:text-white"
+                ? "bg-[#F5F2EB] text-[#09090B]"
+                : "border border-white/15 bg-white/[0.06] text-[#F5F2EB]/85 hover:bg-white/[0.12] hover:text-[#F5F2EB]"
             }`}
           >
             {allowPre2000 ? "Including Pre-2000" : "Include Pre-2000"}
@@ -140,7 +140,7 @@ export function ActorGenreFilmographyView({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] rounded-lg border border-white/15 bg-white/[0.06] px-3 text-[13px] font-medium text-white/80 hover:bg-white/[0.12] hover:text-white"
+              className={`${isTv ? "min-h-[50px] px-4 text-[16px]" : "min-h-[44px] px-3.5 text-[13px]"} cursor-pointer rounded-lg border border-white/15 bg-white/[0.06] font-medium text-[#F5F2EB]/85 transition-colors hover:bg-white/[0.12] hover:text-[#F5F2EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]`}
             >
               Close
             </button>
@@ -156,10 +156,10 @@ export function ActorGenreFilmographyView({
             role="tab"
             aria-selected={activeGenreKey === "all"}
             onClick={() => setActiveGenreKey("all")}
-            className={`min-h-[38px] rounded-lg px-3 text-[13px] font-medium transition-colors ${
+            className={`${isTv ? "min-h-[50px] px-4 text-[16px]" : "min-h-[44px] px-3.5 text-[13px]"} cursor-pointer rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] ${
               activeGenreKey === "all"
-                ? "bg-[#E6B84C] text-[#09090B]"
-                : "border border-white/10 bg-white/[0.05] text-white/75 hover:bg-white/[0.1] hover:text-white"
+                ? "bg-[#E6B84C] font-semibold text-[#09090B]"
+                : "border border-white/10 bg-white/[0.05] text-[#C2BEB6] hover:bg-white/[0.1] hover:text-[#F5F2EB]"
             }`}
           >
             All Genres ({filmography.totalCount})
@@ -171,10 +171,10 @@ export function ActorGenreFilmographyView({
               role="tab"
               aria-selected={activeGenreKey === bucket.key}
               onClick={() => setActiveGenreKey(bucket.key)}
-              className={`min-h-[38px] rounded-lg px-3 text-[13px] font-medium transition-colors ${
+              className={`${isTv ? "min-h-[50px] px-4 text-[16px]" : "min-h-[44px] px-3.5 text-[13px]"} cursor-pointer rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] ${
                 activeGenreKey === bucket.key
-                  ? "bg-white text-black"
-                  : "border border-white/10 bg-white/[0.05] text-white/75 hover:bg-white/[0.1] hover:text-white"
+                  ? "bg-[#F5F2EB] font-semibold text-[#09090B]"
+                  : "border border-white/10 bg-white/[0.05] text-[#C2BEB6] hover:bg-white/[0.1] hover:text-[#F5F2EB]"
               }`}
             >
               {bucket.label} ({bucket.movies.length})

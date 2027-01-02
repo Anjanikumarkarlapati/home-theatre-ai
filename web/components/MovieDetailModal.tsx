@@ -720,7 +720,7 @@ export function MovieDetailModal({
                 onShareMovie(movie, clean || undefined);
                 setShareOpen(false);
               }}
-              className="mt-3 rounded-2xl border border-white/12 bg-[#141414] p-4"
+              className="mt-3 rounded-2xl border border-[#E6B84C]/16 bg-[#131317] p-4"
             >
               <label
                 htmlFor="ht-share-username-input"
@@ -772,11 +772,11 @@ export function MovieDetailModal({
           {/* Single-row 5-star rating strip */}
           <div
             id="ht-rate-control"
-            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#141414] px-4 py-3.5 ring-1 ring-white/[0.08]"
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#131317] px-4 py-3.5 ring-1 ring-[#F5F2EB]/[0.08]"
           >
             <div>
-              <div className="text-sm font-semibold text-white">Rate this title</div>
-              <div className="text-xs text-[#8C8C8C]">
+              <div className="text-sm font-semibold text-[#F5F2EB]">Rate this title</div>
+              <div className="text-xs text-[#A6A29A]">
                 Updates Taste Home &amp; Personal Recommendations right away
               </div>
             </div>
@@ -795,12 +795,12 @@ export function MovieDetailModal({
                       window.setTimeout(() => setPopStar(null), 260);
                       onRate(movie, star === userRating ? 0 : star);
                     }}
-                    className={`ht-rate-star flex h-11 w-11 items-center justify-center rounded-xl text-lg transition-colors ${
+                    className={`ht-rate-star flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] ${
                       popStar === star ? "ht-pop-active " : ""
                     }${
                       filled
-                        ? "bg-[#F5C518]/20 text-[#F5C518] ring-1 ring-[#F5C518]/60"
-                        : "bg-[#232323] text-[#8C8C8C] hover:text-[#F5C518]"
+                        ? "bg-[#E6B84C]/22 text-[#F2CA63] ring-1 ring-[#E6B84C]/65"
+                        : "bg-[#1D1D23] text-[#A6A29A] hover:text-[#F2CA63]"
                     }`}
                   >
                     ★
@@ -813,7 +813,7 @@ export function MovieDetailModal({
                   type="button"
                   aria-label="Clear rating"
                   onClick={() => onRate(movie, 0)}
-                  className="ml-1 inline-flex min-h-[44px] items-center rounded-xl bg-[#232323] px-3 text-xs font-medium text-[#B3B3B3] ring-1 ring-white/10 transition-colors hover:bg-[#2E2E2E] hover:text-white"
+                  className="ml-1 inline-flex min-h-[44px] cursor-pointer items-center rounded-xl bg-[#1D1D23] px-3 text-xs font-medium text-[#C2BEB6] ring-1 ring-white/12 transition-colors hover:bg-[#26262F] hover:text-[#F5F2EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
                 >
                   Clear
                 </button>
@@ -861,24 +861,24 @@ export function MovieDetailModal({
           {(buzzPct > 0 || confPct > 0) && (
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               {confPct > 0 && (
-                <div className="rounded-xl bg-[#141414] p-3.5 ring-1 ring-white/[0.06]">
-                  <div className="mb-1.5 flex justify-between text-xs text-[#B3B3B3]">
+                <div className="rounded-xl bg-[#131317] p-3.5 ring-1 ring-[#F5F2EB]/[0.07]">
+                  <div className="mb-1.5 flex justify-between text-xs text-[#C2BEB6]">
                     <span>Mood match confidence</span>
-                    <span className="tabular-nums font-semibold text-white">{confPct}%</span>
+                    <span className="ht-tabular font-semibold text-[#F5F2EB]">{confPct}%</span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#232323]">
-                    <div className="h-full bg-[#46D369]" style={{ width: `${confPct}%` }} />
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1D1D23]">
+                    <div className="h-full rounded-full bg-[#38C976]" style={{ width: `${confPct}%` }} />
                   </div>
                 </div>
               )}
               {buzzPct > 0 && (
-                <div className="rounded-xl bg-[#141414] p-3.5 ring-1 ring-white/[0.06]">
-                  <div className="mb-1.5 flex justify-between text-xs text-[#B3B3B3]">
+                <div className="rounded-xl bg-[#131317] p-3.5 ring-1 ring-[#F5F2EB]/[0.07]">
+                  <div className="mb-1.5 flex justify-between text-xs text-[#C2BEB6]">
                     <span>Community buzz</span>
-                    <span className="tabular-nums font-semibold text-white">{buzzPct}%</span>
+                    <span className="ht-tabular font-semibold text-[#F5F2EB]">{buzzPct}%</span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#232323]">
-                    <div className="h-full bg-[#E6B84C]" style={{ width: `${buzzPct}%` }} />
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1D1D23]">
+                    <div className="h-full rounded-full bg-[#E6B84C]" style={{ width: `${buzzPct}%` }} />
                   </div>
                 </div>
               )}
@@ -890,7 +890,7 @@ export function MovieDetailModal({
             <div id="ht-modal-similar-section" className="mt-8">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3">
-                  <h3 className="text-base font-semibold text-white">
+                  <h3 className="text-base font-semibold text-[#F5F2EB]">
                     {similarTab === "franchise" && franchiseInfo
                       ? franchiseInfo.franchiseLabel
                       : "More like this"}
@@ -900,10 +900,10 @@ export function MovieDetailModal({
                       type="button"
                       id="ht-modal-open-similar-btn"
                       onClick={() => onExploreSimilar(movie)}
-                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white transition-colors hover:border-[#F5C518]/60 hover:bg-white/[0.12] sm:min-h-[36px]"
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-lg border border-[#E6B84C]/28 bg-white/[0.06] px-3 text-xs font-semibold text-[#F5F2EB] transition-colors hover:border-[#E6B84C]/65 hover:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] sm:pointer-fine:min-h-[38px]"
                     >
                       <span>Open Full Similar</span>
-                      <span aria-hidden="true">→</span>
+                      <span aria-hidden="true" className="text-[#E6B84C]">→</span>
                     </button>
                   )}
                 </div>
@@ -911,25 +911,27 @@ export function MovieDetailModal({
                   {franchiseInfo && (
                     <button
                       type="button"
+                      aria-pressed={similarTab === "franchise"}
                       onClick={() => setSimilarTab("franchise")}
-                      className={`min-h-[44px] shrink-0 rounded-full px-3.5 text-xs font-semibold transition-colors sm:pointer-fine:min-h-[36px] ${
+                      className={`min-h-[44px] shrink-0 cursor-pointer rounded-full px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] sm:pointer-fine:min-h-[38px] ${
                         similarTab === "franchise"
-                          ? "bg-[#F5C518] text-black"
-                          : "bg-[#F5C518]/15 text-[#FDE68A] ring-1 ring-[#F5C518]/40 hover:bg-[#F5C518]/25"
+                          ? "bg-[#E6B84C] text-[#09090B]"
+                          : "bg-[#E6B84C]/15 text-[#F2CA63] ring-1 ring-[#E6B84C]/40 hover:bg-[#E6B84C]/25"
                       }`}
                     >
                       Same Franchise
                     </button>
                   )}
-                  {SIMILAR_MATCH_OPTIONS.map((opt) => (
+                  {SIMILAR_MATCH_OPTIONS.filter((opt) => opt.key !== "franchise").map((opt) => (
                     <button
                       key={opt.key}
                       type="button"
+                      aria-pressed={similarTab === opt.key}
                       onClick={() => setSimilarTab(opt.key)}
-                      className={`min-h-[44px] shrink-0 rounded-full px-3.5 text-xs font-medium transition-colors sm:pointer-fine:min-h-[36px] ${
+                      className={`min-h-[44px] shrink-0 cursor-pointer rounded-full px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] sm:pointer-fine:min-h-[38px] ${
                         similarTab === opt.key
-                          ? "bg-white text-black"
-                          : "bg-white/[0.06] text-[#B3B3B3] hover:bg-white/[0.14] hover:text-white"
+                          ? "bg-[#F5F2EB] text-[#09090B] font-semibold"
+                          : "bg-white/[0.06] text-[#C2BEB6] hover:bg-white/[0.14] hover:text-[#F5F2EB]"
                       }`}
                     >
                       {opt.label.replace("Same ", "")}
@@ -942,14 +944,14 @@ export function MovieDetailModal({
                   id="ht-modal-similar-grid"
                   className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
                 >
-                  {alikeMatches.map(({ movie: item, reason }) => {
+                  {alikeMatches.map(({ movie: item, reason, matchPct }) => {
                     const thumb = isSafeHttpsUrl(item.poster_url) ? item.poster_url.trim() : "";
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => onOpenMovie(item)}
-                        className="flex min-h-[68px] items-center gap-3 rounded-xl bg-[#141414] p-2.5 text-left ring-1 ring-white/[0.08] transition-colors hover:bg-[#232323]"
+                        className="flex min-h-[72px] cursor-pointer items-center gap-3 rounded-xl bg-[#131317] p-2.5 text-left ring-1 ring-[#F5F2EB]/[0.08] transition-colors hover:bg-[#1D1D23] hover:ring-[#E6B84C]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
                       >
                         {thumb ? (
                           <img
@@ -960,18 +962,25 @@ export function MovieDetailModal({
                             loading="lazy"
                             decoding="async"
                             referrerPolicy="no-referrer"
-                            className="h-14 w-10 shrink-0 rounded-md bg-[#232323] object-cover"
+                            className="h-14 w-10 shrink-0 rounded-md bg-[#1D1D23] object-cover"
                           />
                         ) : (
-                          <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-[#232323] text-xs text-[#9CA3AF]">
-                            Film
+                          <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-[#1D1D23] text-xs font-semibold text-[#A6A29A]">
+                            CQ
                           </div>
                         )}
-                        <div className="min-w-0">
-                          <span className="line-clamp-1 text-sm font-semibold text-white">
-                            {item.title}
-                          </span>
-                          <span className="mt-0.5 block truncate text-xs tabular-nums text-[#9CA3AF]">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="line-clamp-1 text-sm font-semibold text-[#F5F2EB]">
+                              {item.title}
+                            </span>
+                            {typeof matchPct === "number" && matchPct > 0 && (
+                              <span className="ht-tabular shrink-0 rounded bg-[#E6B84C]/14 px-1.5 py-0.5 text-[11px] font-bold text-[#E6B84C]">
+                                {matchPct}%
+                              </span>
+                            )}
+                          </div>
+                          <span className="mt-0.5 block truncate text-xs ht-tabular text-[#A6A29A]">
                             {item.year} · {item.lang_code.toUpperCase()}
                             {reason ? ` · ${reason}` : ""}
                           </span>
@@ -981,14 +990,14 @@ export function MovieDetailModal({
                   })}
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/12 bg-[#141414] px-4 py-3">
-                  <p className="text-xs text-[#B3B3B3]">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/14 bg-[#131317] px-4 py-3">
+                  <p className="text-xs text-[#C2BEB6]">
                     No exact matches for this filter in the current catalog.
                   </p>
                   <button
                     type="button"
                     onClick={() => setSimilarTab("all")}
-                    className="min-h-[44px] rounded-lg bg-white px-3.5 text-xs font-semibold text-black hover:bg-white/90"
+                    className="min-h-[44px] cursor-pointer rounded-lg bg-[#E6B84C] px-3.5 text-xs font-semibold text-[#09090B] hover:bg-[#F2CA63] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
                   >
                     Show All Similar
                   </button>

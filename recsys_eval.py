@@ -162,15 +162,24 @@ def temporal_cv(
         }
 
     item_by_id = {int(m["id"]): m for m in catalog_items if m.get("id")}
-    cat_mean_pop = sum(float(m.get("popularity") or 0.0) for m in catalog_items) / len(catalog_items)
+    def _item_pop(m: dict[str, Any]) -> float:
+        raw_p = float(m.get("popularity") or 0.0)
+        if raw_p > 0.0:
+            return raw_p
+        return math.log1p(max(0.0, float(m.get("vote_count") or m.get("votes") or 0.0)))
+
+    cat_mean_pop = sum(_item_pop(m) for m in catalog_items) / len(catalog_items)
 
     ndcgs: list[float] = []
+    disc_ndcgs: list[float] = []
+    mrrs: list[float] = []
     hits: list[float] = []
     novelties: list[float] = []
     y_true: list[float] = []
     y_pred: list[float] = []
     ece_probs: list[float] = []
     ece_labels: list[float] = []
+    briers: list[float] = []
     slice_ece_data: dict[str, tuple[list[float], list[float]]] = {}
     kls: list[float] = []
     ilds: list[float] = []
@@ -186,11 +195,13 @@ def temporal_cv(
 
         scores = scorer_fn(train_ev, catalog_items)
         # Exclude already-seen training items from top-k ranking (keeping tid eligible if repeat-rated)
-        train_seen_ids = {
+        train_seen_ids_strict = {
             int(e.get("itemId") or e.get("tmdb_id") or 0)
             for e in train_ev
             if int(e.get("itemId") or e.get("tmdb_id") or 0) > 0
         }
+        train_seen_ids = set(train_seen_ids_strict)
+        is_repeat = tid in train_seen_ids_strict
         train_seen_ids.discard(tid)
         eligible_items = [m for m in catalog_items if int(m["id"]) not in train_seen_ids] or catalog_items
         ranked = sorted(eligible_items, key=lambda m: -float(scores.get(int(m["id"]), -1e9)))
@@ -205,21 +216,30 @@ def temporal_cv(
         )
         raw_pred = float(scores.get(tid, 0.0))
         prob_pred = min(1.0, max(0.0, raw_pred)) if 0.0 <= raw_pred <= 1.0 else (1.0 / (1.0 + math.exp(-max(-10.0, min(10.0, raw_pred)))))
+        label_f = 1.0 if is_pos else 0.0
         ece_probs.append(prob_pred)
-        ece_labels.append(1.0 if is_pos else 0.0)
+        ece_labels.append(label_f)
+        briers.append((prob_pred - label_f) ** 2)
         lang_slice = str(item_by_id[tid].get("lang_code") or item_by_id[tid].get("original_language") or "other").lower()
         sp, sl = slice_ece_data.setdefault(lang_slice, ([], []))
         sp.append(prob_pred)
-        sl.append(1.0 if is_pos else 0.0)
+        sl.append(label_f)
 
         if is_pos:
             if tid in top_ids:
                 rank_pos = top_ids.index(tid) + 1
-                ndcgs.append(1.0 / math.log2(rank_pos + 1.0))
+                step_ndcg = 1.0 / math.log2(rank_pos + 1.0)
+                ndcgs.append(step_ndcg)
+                mrrs.append(1.0 / rank_pos)
                 hits.append(1.0)
+                if not is_repeat:
+                    disc_ndcgs.append(step_ndcg)
             else:
                 ndcgs.append(0.0)
+                mrrs.append(0.0)
                 hits.append(0.0)
+                if not is_repeat:
+                    disc_ndcgs.append(0.0)
 
         if ttype == "rate" and target.get("value") is not None:
             y_true.append(float(target["value"]))
@@ -238,15 +258,22 @@ def temporal_cv(
         ilds.append(_ild(top_k))
         novelties.append(novelty_at_k(top_k, catalog_items))
         if top_k:
-            pops.append(sum(float(m.get("popularity") or 0.0) for m in top_k) / len(top_k))
+            pops.append(sum(_item_pop(m) for m in top_k) / len(top_k))
 
-    # Scale [0, 1] probability/affinity predictions onto the 1..5 star scale before computing MAE
+    # Per-row safe conversion onto the 1..5 star scale before computing MAE
     if y_true:
-        preds_on_star_scale = (
-            [1.0 + 4.0 * p for p in y_pred]
-            if all(0.0 <= p <= 1.0 for p in y_pred) and any(t > 1.0 for t in y_true)
-            else y_pred
-        )
+        star_mode = any(t > 1.0 for t in y_true)
+        preds_on_star_scale = []
+        for p in y_pred:
+            if not star_mode:
+                preds_on_star_scale.append(p)
+            elif 0.0 <= p <= 1.0:
+                preds_on_star_scale.append(1.0 + 4.0 * p)
+            elif 1.0 < p <= 5.0:
+                preds_on_star_scale.append(p)
+            else:
+                sig = 1.0 / (1.0 + math.exp(-max(-10.0, min(10.0, p))))
+                preds_on_star_scale.append(1.0 + 4.0 * sig)
         mae = sum(abs(a - b) for a, b in zip(y_true, preds_on_star_scale)) / len(y_true)
     else:
         mae = 0.0
@@ -266,12 +293,15 @@ def temporal_cv(
         "mode": "real",
         "evaluated_steps": len(kls),
         "ndcg_at_k": round(sum(ndcgs) / len(ndcgs), 4) if ndcgs else 0.0,
+        "discovery_ndcg_at_k": round(sum(disc_ndcgs) / len(disc_ndcgs), 4) if disc_ndcgs else 0.0,
+        "mrr_at_k": round(sum(mrrs) / len(mrrs), 4) if mrrs else 0.0,
         "hit_rate_at_k": round(sum(hits) / len(hits), 4) if hits else 0.0,
         "novelty_at_k": round(sum(novelties) / len(novelties), 4) if novelties else 0.0,
         "rating_mae": round(mae, 4),
         "rating_spearman": round(sp_corr, 4),
         "calibration_kl": round(sum(kls) / len(kls), 4) if kls else 0.0,
         "calibration_ece": round(_compute_ece(ece_probs, ece_labels), 4),
+        "brier_score": round(sum(briers) / len(briers), 4) if briers else 0.0,
         "slice_ece": slice_ece,
         "ild": round(sum(ilds) / len(ilds), 4) if ilds else 0.0,
         "catalog_coverage": round(len(recommended_ids) / max(1, len(catalog_items)), 4),

@@ -1251,9 +1251,19 @@ export function searchMoviesWithNearby(
     }
 
     for (const g of parsedIntent.genres) {
-      if (genresLower.some((mg) => mg.includes(g))) {
+      const gn = g.toLowerCase();
+      const matched = genresLower.some((mg) => {
+        if (mg.includes(gn)) return true;
+        if (gn === "science fiction" || gn === "sci-fi" || gn === "scifi") {
+          return mg === "sci-fi" || mg.includes("science fiction") || mg.includes("sci-fi");
+        }
+        return false;
+      });
+      if (matched) {
         score += 20;
-        intentReasons.push(g.charAt(0).toUpperCase() + g.slice(1));
+        intentReasons.push(
+          gn === "science fiction" ? "Sci-Fi" : g.charAt(0).toUpperCase() + g.slice(1)
+        );
       }
     }
 

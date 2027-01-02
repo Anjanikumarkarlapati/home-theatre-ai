@@ -108,6 +108,7 @@ class TwoTowerNCFModel:
         self.net: TwoTowerNCF | None = None
         self.trained: bool = False
         self.item_dim: int = 0
+        self._real_event_count: int = 0
 
     def fit(
         self,
@@ -151,33 +152,57 @@ class TwoTowerNCFModel:
         rng = np.random.default_rng(seed)
         excluded_for_neg = set(pos_idx) | set(neg_idx)
         pool = [i for i in range(n_items) if i not in excluded_for_neg]
-        n_sample = min(len(pool), max(len(pos_idx) * 3, 12))
+        n_sample = min(len(pool), max(len(pos_idx) * 2, 10))
         sampled_neg_idx = rng.choice(pool, size=n_sample, replace=False).tolist() if pool and n_sample > 0 else []
 
+        pos_w_sum = max(1e-6, float(sum(pos_weights)))
+        neg_w_sum = float(sum(neg_weights))
+        # Balance sampled pseudo-negatives so they never crush predicted positive probabilities toward 0
+        pseudo_budget = max(0.0, 0.85 * pos_w_sum - neg_w_sum)
+        per_pseudo_w = (pseudo_budget / len(sampled_neg_idx)) if (sampled_neg_idx and pseudo_budget > 0.0) else 0.0
+
         x_list = [item_matrix[i] for i in pos_idx] + [item_matrix[i] for i in neg_idx] + [item_matrix[i] for i in sampled_neg_idx]
-        y_list = pos_targets + neg_targets + [0.05] * len(sampled_neg_idx)
-        w_list = pos_weights + neg_weights + [0.65] * len(sampled_neg_idx)
+        y_list = pos_targets + neg_targets + [0.22] * len(sampled_neg_idx)
+        w_list = pos_weights + neg_weights + [per_pseudo_w if per_pseudo_w > 0.0 else 0.15] * len(sampled_neg_idx)
 
         if hard_neg_vecs is not None and len(hard_neg_vecs) > 0:
-            for hv in hard_neg_vecs[: min(len(hard_neg_vecs), 16)]:
+            hard_slice = hard_neg_vecs[: min(len(hard_neg_vecs), 12)]
+            hard_w = min(0.35, (0.35 * pos_w_sum) / max(1, len(hard_slice)))
+            for hv in hard_slice:
                 x_list.append(np.asarray(hv, dtype=np.float32))
-                y_list.append(0.1)
-                w_list.append(0.85)
+                y_list.append(0.18)
+                w_list.append(hard_w)
 
         x_items = torch.from_numpy(np.stack(x_list, axis=0).astype(np.float32))
         y_t = torch.tensor(y_list, dtype=torch.float32)
         w_t = torch.tensor(w_list, dtype=torch.float32)
         u_t = torch.from_numpy(np.asarray(user_vec, dtype=np.float32)).unsqueeze(0)
 
-        optimizer = torch.optim.AdamW(self.net.parameters(), lr=self.lr, weight_decay=1e-2)
+        total_real = len(pos_idx) + len(neg_idx)
+        self._real_event_count = total_real
+        small_profile = total_real < 40
+        fit_lr = min(self.lr, 4e-3) if small_profile else self.lr
+        fit_wd = 0.15 if small_profile else 2e-2
+        fit_epochs = min(self.epochs, 6) if small_profile else self.epochs
+        fit_dropout = 0.25 if small_profile else 0.10
+
+        self.net = TwoTowerNCF(
+            item_dim=dim,
+            user_dim=dim,
+            hidden_dim=self.hidden_dim,
+            emb_dim=self.emb_dim,
+            dropout=fit_dropout,
+        )
+        optimizer = torch.optim.AdamW(self.net.parameters(), lr=fit_lr, weight_decay=fit_wd)
         self.net.train()
         final_loss = 0.0
-        for _ in range(self.epochs):
+        for _ in range(fit_epochs):
             optimizer.zero_grad()
             logits, _ = self.net(u_t, x_items)
             loss_vec = F.binary_cross_entropy_with_logits(logits, y_t, reduction="none")
             loss = (loss_vec * w_t).mean()
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.net.parameters(), 1.0)
             optimizer.step()
             final_loss = float(loss.item())
 
@@ -194,13 +219,21 @@ class TwoTowerNCFModel:
         n = item_matrix.shape[0]
         if n == 0:
             return np.zeros(0, dtype=np.float32)
+        cos_np = np.clip(
+            0.5 * ((np.asarray(item_matrix, dtype=np.float32) @ np.asarray(user_vec, dtype=np.float32)) + 1.0),
+            0.0,
+            1.0,
+        ).astype(np.float32)
         if not self.trained or self.net is None:
-            cos = item_matrix @ np.asarray(user_vec, dtype=np.float32)
-            return np.clip(0.5 * (cos + 1.0), 0.0, 1.0).astype(np.float32)
+            return cos_np
         with torch.no_grad():
             self.net.eval()
             u_t = torch.from_numpy(np.asarray(user_vec, dtype=np.float32)).unsqueeze(0)
             v_t = torch.from_numpy(np.asarray(item_matrix, dtype=np.float32))
             logits, _ = self.net(u_t, v_t)
             probs = torch.sigmoid(logits).cpu().numpy().astype(np.float32)
-        return np.clip(probs, 0.0, 1.0)
+        # Anchor small-profile NCF predictions to semantic cosine geometry to prevent memorization flips
+        if self._real_event_count < 40:
+            prior_w = max(0.25, 0.72 - 0.011 * self._real_event_count)
+            probs = prior_w * cos_np + (1.0 - prior_w) * probs
+        return np.clip(probs, 0.0, 1.0).astype(np.float32)

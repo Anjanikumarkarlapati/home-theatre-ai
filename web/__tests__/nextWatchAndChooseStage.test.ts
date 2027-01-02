@@ -143,4 +143,49 @@ describe("Anti-Popularity Sequential Next-Watch Predictor & Choose Movie Stage",
     expect(src).toContain("Two Strong Runner-Ups");
     expect(src).toContain("seenWinnerIds");
   });
+
+  it("aligns mood buckets with real catalog mood tags and normalizes sparse metadata & mixed timestamps", () => {
+    const edgeThriller = makeMovie({
+      id: 201,
+      title: "Midnight Twist",
+      genres: ["Drama"],
+      moods: ["edge_of_seat"],
+      cast: "",
+      keywords: [],
+      director: "",
+    });
+    const familyGem = makeMovie({
+      id: 202,
+      title: "Warm Home",
+      genres: ["Drama"],
+      moods: ["family"],
+    });
+    const rankedThriller = rankNextWatchCandidates([edgeThriller, familyGem], {
+      mood: "thriller",
+      activeLang: "te",
+    });
+    expect(rankedThriller.map((r) => r.movie.id)).toContain(201);
+    expect(rankedThriller.map((r) => r.movie.id)).not.toContain(202);
+
+    const rankedFeelGood = rankNextWatchCandidates([edgeThriller, familyGem], {
+      mood: "feelgood",
+      activeLang: "te",
+    });
+    expect(rankedFeelGood.map((r) => r.movie.id)).toContain(202);
+    expect(rankedFeelGood.map((r) => r.movie.id)).not.toContain(201);
+
+    // Sparse-metadata regional gem should not suffer fixed-denominator penalty in Markov flow
+    const sparseTwin = makeMovie({
+      id: 203,
+      title: "Sparse Drama",
+      genres: ["Drama"],
+      moods: [],
+      director: "",
+      cast: "",
+      keywords: [],
+      year: "2023",
+    });
+    const mk = computeMarkovLast5Transition(sparseTwin, [edgeThriller]);
+    expect(mk.score).toBeGreaterThan(0.8);
+  });
 });

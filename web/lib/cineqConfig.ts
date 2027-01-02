@@ -92,7 +92,7 @@ export const MOOD_PRESETS: readonly MoodPresetConfig[] = [
     aiPromptTag: "gripping late-night thriller with plot twists",
     accentGlow: "rgba(230, 184, 76, 0.24)",
     matchGenres: ["thriller", "crime", "mystery", "horror"],
-    matchMoods: ["gripping", "twisty", "suspense", "dark", "intense", "thriller"],
+    matchMoods: ["gripping", "twisty", "suspense", "dark", "intense", "thriller", "edge_of_seat"],
     matchKeywords: ["investigation", "detective", "twist", "murder", "crime", "mystery"],
   },
   {
@@ -103,7 +103,7 @@ export const MOOD_PRESETS: readonly MoodPresetConfig[] = [
     aiPromptTag: "warm feel-good family movie for living room",
     accentGlow: "rgba(56, 201, 118, 0.22)",
     matchGenres: ["family", "comedy", "romance", "drama"],
-    matchMoods: ["feel-good", "warm", "heartwarming", "uplifting", "light", "family", "funny"],
+    matchMoods: ["feel-good", "warm", "heartwarming", "uplifting", "light", "family", "funny", "comedy", "romance"],
     matchKeywords: ["family", "friendship", "heartwarming", "wedding", "comfort", "feel-good"],
   },
   {
@@ -114,7 +114,7 @@ export const MOOD_PRESETS: readonly MoodPresetConfig[] = [
     aiPromptTag: "mind-bending sci-fi or high-concept cerebral cinema",
     accentGlow: "rgba(96, 165, 250, 0.22)",
     matchGenres: ["science fiction", "sci-fi", "fantasy", "mystery"],
-    matchMoods: ["cerebral", "mind-bending", "sci-fi", "twisty", "thought-provoking"],
+    matchMoods: ["cerebral", "mind-bending", "sci-fi", "twisty", "thought-provoking", "edge_of_seat"],
     matchKeywords: ["time", "future", "space", "ai", "simulation", "dream", "parallel", "sci-fi"],
   },
   {
@@ -125,7 +125,7 @@ export const MOOD_PRESETS: readonly MoodPresetConfig[] = [
     aiPromptTag: "big-screen weekend mass action spectacle",
     accentGlow: "rgba(245, 158, 11, 0.24)",
     matchGenres: ["action", "adventure", "war"],
-    matchMoods: ["adrenaline", "epic", "mass", "action", "heroic", "spectacle"],
+    matchMoods: ["adrenaline", "epic", "mass", "action", "heroic", "spectacle", "adventure"],
     matchKeywords: ["action", "revenge", "epic", "heist", "battle", "warrior", "chase"],
   },
 ] as const;

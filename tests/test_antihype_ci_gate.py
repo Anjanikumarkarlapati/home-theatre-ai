@@ -97,3 +97,15 @@ def test_antihype_ranker_strictly_blocks_disliked_and_abandoned_and_caps_directo
     # Top 4 should favor craft-matched indie gems over mega-hype action blockbusters
     top4_ids = rec_ids[:4]
     assert not any(mid >= 200 and mid < 300 for mid in top4_ids)
+
+
+def test_antihype_normalizes_science_fiction_and_scifi_synonyms():
+    assert gate.normalize_genre("Science Fiction") == "sci-fi"
+    assert gate.normalize_genre("Sci-Fi") == "sci-fi"
+    catalog = json.loads(gate.CATALOG_PATH.read_text(encoding="utf-8"))
+    meta = json.loads(gate.META_PATH.read_text(encoding="utf-8")) if gate.META_PATH.exists() else {}
+    report = gate.evaluate_catalog(catalog, meta)
+    scifi_persona = next(p for p in report["personas"] if p["persona"] == "telugu_noir_and_scifi_auteur")
+    assert scifi_persona["target_genre_recall"] >= 0.99
+    assert scifi_persona["calibrated_kl"] < 0.60
+    assert scifi_persona["ild"] > 0.30

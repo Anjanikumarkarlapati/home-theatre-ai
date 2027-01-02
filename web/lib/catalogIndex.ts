@@ -162,7 +162,7 @@ const GENRE_BIT_BY_NAME = new Map<string, number>([
   ["mystery", 1 << 12],
   ["romance", 1 << 13],
   ["science fiction", 1 << 14],
-  ["sci-fi", 1 << 15],
+  ["sci-fi", 1 << 14],
   ["thriller", 1 << 16],
   ["war", 1 << 17],
   ["western", 1 << 18],

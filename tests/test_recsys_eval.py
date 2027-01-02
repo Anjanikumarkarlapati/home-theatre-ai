@@ -101,3 +101,31 @@ def test_stage1_gate_rejects_model_that_hurts_calibration_even_if_ndcg_up() -> N
 def test_zero_real_events_labels_run_fixture_only() -> None:
     res = ev.temporal_cv([], _catalog_items(10), lambda tr, items: {m["id"]: 1.0 for m in items})
     assert res["mode"] == "fixture_only"
+
+
+def test_temporal_cv_reports_mrr_brier_discovery_ndcg_and_vote_fallback_pop_lift() -> None:
+    items = [
+        {
+            "id": 200 + i,
+            "genres": ["Sci-Fi"] if i % 2 == 0 else ["Comedy"],
+            "vote_count": 5000 if i % 2 == 0 else 50,
+            "lang_code": "te",
+        }
+        for i in range(24)
+    ]
+    events = [
+        {"type": "rate", "itemId": 200 + i, "value": 5 if i % 2 == 0 else 1, "ts": 1_700_000_000 + i * 3600}
+        for i in range(10)
+    ]
+
+    def scorer(train_events, cat_items):
+        # Mix one out-of-range logit (1.2) with [0,1] scores to verify per-row MAE conversion
+        return {m["id"]: (1.2 if m["id"] == 208 else (0.85 if "Sci-Fi" in m["genres"] else 0.15)) for m in cat_items}
+
+    res = ev.temporal_cv(events, items, scorer, min_train=5, k=5)
+    assert res["mode"] == "real"
+    assert 0.0 <= res["mrr_at_k"] <= 1.0
+    assert 0.0 <= res["discovery_ndcg_at_k"] <= 1.0
+    assert 0.0 <= res["brier_score"] <= 1.0
+    assert res["rating_mae"] < 2.0
+    assert res["pop_lift"] > 0.0

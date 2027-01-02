@@ -76,7 +76,7 @@
 
   --text-primary: #f5f2eb;
   --text-secondary: #c2beb6;
-  --text-muted: #8e8a82;
+  --text-muted: #98938a;
 
   --accent-primary: #e6b84c;
   --accent-primary-hover: #f2ca63;
@@ -554,7 +554,13 @@ body {
     radial-gradient(ellipse 76% 42% at 50% -8%, var(--ambient-crimson), transparent 64%),
     radial-gradient(ellipse 58% 34% at 86% 6%, var(--ambient-gold), transparent 62%),
     radial-gradient(ellipse 48% 30% at 14% 24%, var(--ambient-soft), transparent 60%);
-  background-attachment: fixed;
+  background-attachment: scroll;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+  body {
+    background-attachment: fixed;
+  }
 }
 
 button,
@@ -727,7 +733,7 @@ select {
   top: 100%;
   height: 20px;
   pointer-events: none;
-  background: linear-gradient(to bottom, rgba(20, 20, 20, 0.65), transparent);
+  background: linear-gradient(to bottom, rgba(9, 9, 11, 0.72), transparent);
 }
 
 .ht-tv-mode .ht-scroll-edge-top::after {
@@ -1141,6 +1147,10 @@ select {
     opacity: 0.92;
   }
 
+  .ht-card-focus:hover .ht-card-img {
+    transform: scale(1.035);
+  }
+
   .group\/card:hover .ht-card-hover-actions,
   .group\/card:focus-within .ht-card-hover-actions {
     opacity: 1;
@@ -1267,6 +1277,31 @@ select {
   -webkit-overflow-scrolling: touch;
 }
 .ht-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle horizontal scroll edge-fade affordance cues (hidden on TV / reduced-motion) */
+.ht-rail-edge {
+  position: absolute;
+  top: 0;
+  bottom: 20px;
+  width: 36px;
+  z-index: 12;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-apple-quart);
+}
+
+.ht-rail-edge-left {
+  left: 0;
+  background: linear-gradient(to right, rgba(9, 9, 11, 0.88), transparent);
+}
+
+.ht-rail-edge-right {
+  right: 0;
+  background: linear-gradient(to left, rgba(9, 9, 11, 0.88), transparent);
+}
+
+.ht-tv-mode .ht-rail-edge {
   display: none;
 }
 

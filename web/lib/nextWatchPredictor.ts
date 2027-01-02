@@ -97,32 +97,44 @@ export function extractLast5PositiveMovies(
     }
   }
 
+  // Normalize timestamps into milliseconds so ratingTs (ms) and event ts (s or ms) sort cleanly.
+  const toMs = (raw: number | undefined): number => {
+    const n = Number(raw || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return n < 1e11 ? n * 1000 : n;
+  };
+
   const timed: Array<{ id: number; ts: number }> = [];
 
   for (const [rawId, stars] of Object.entries(profile.ratings || {})) {
     const id = Number(rawId);
     if (!Number.isInteger(id) || id <= 0 || Number(stars) < 4 || negativeIds.has(id)) continue;
-    const ts = Number(profile.ratingTs?.[rawId] || 0);
+    const ts = toMs(profile.ratingTs?.[rawId]);
     timed.push({ id, ts });
   }
 
   for (const ev of profile.events || []) {
     if (!ev.item_id || negativeIds.has(ev.item_id)) continue;
     if (ev.type === "ott_launch" || ev.type === "like" || ev.type === "watchlist") {
-      timed.push({ id: ev.item_id, ts: Number(ev.ts || 0) });
+      timed.push({ id: ev.item_id, ts: toMs(ev.ts) });
     }
   }
 
   for (const ip of profile.inProgress || []) {
     if (ip.movie_id && !negativeIds.has(ip.movie_id)) {
-      timed.push({ id: ip.movie_id, ts: Number(ip.launched_at || 0) });
+      timed.push({ id: ip.movie_id, ts: toMs(ip.launched_at) });
     }
   }
 
-  // Fallback to watched & likes tail if timestamps are sparse (strictly excluding negative items)
-  const tailIds = [...(profile.watched || []).slice(-6), ...(profile.likes || []).slice(-6)];
-  tailIds.forEach((id, idx) => {
-    if (!negativeIds.has(id)) timed.push({ id, ts: idx + 1 });
+  // Fallback to watched & likes tail when timestamps are sparse (strictly excluding negative items)
+  // Interleave tail positions symmetrically so untimestamped likes do not unconditionally bury watched items.
+  const watchedTail = (profile.watched || []).slice(-6);
+  const likesTail = (profile.likes || []).slice(-6);
+  watchedTail.forEach((id, idx) => {
+    if (!negativeIds.has(id)) timed.push({ id, ts: (idx + 1) * 2 });
+  });
+  likesTail.forEach((id, idx) => {
+    if (!negativeIds.has(id)) timed.push({ id, ts: (idx + 1) * 2 - 1 });
   });
 
   timed.sort((a, b) => b.ts - a.ts);
@@ -211,15 +223,26 @@ export function computeMarkovLast5Transition(
     const dirMatch = cDir && pDir && cDir === pDir ? 1 : 0;
     const eraProx = Math.max(0, 1 - Math.abs(cYear - pYear) / 15);
 
-    const stepAffinity = Math.min(
-      1,
-      0.38 * genreJacc +
-        0.22 * moodJacc +
-        0.16 * dirMatch +
-        0.10 * castHit +
-        0.08 * kwJacc +
-        0.06 * eraProx
-    );
+    // Active-feature weight normalization so sparse-metadata regional gems aren't artificially penalized
+    let rawSum = 0.38 * genreJacc + 0.06 * eraProx;
+    let activeW = 0.38 + 0.06;
+    if (cMoods.size > 0 && pMoods.size > 0) {
+      rawSum += 0.22 * moodJacc;
+      activeW += 0.22;
+    }
+    if (cDir && pDir) {
+      rawSum += 0.16 * dirMatch;
+      activeW += 0.16;
+    }
+    if (cCast.size > 0 && prev.cast) {
+      rawSum += 0.10 * castHit;
+      activeW += 0.10;
+    }
+    if (cKeywords.size > 0 && Array.isArray(prev.keywords) && prev.keywords.length > 0) {
+      rawSum += 0.08 * kwJacc;
+      activeW += 0.08;
+    }
+    const stepAffinity = Math.min(1, activeW > 0 ? rawSum / activeW : 0);
     const contrib = stepAffinity * stepDecay;
     weightedSum += contrib;
     weightTotal += stepDecay;
@@ -263,29 +286,39 @@ function matchesMoodBucket(movie: Movie, mood: ChooseMoodKey): boolean {
   const genres = (movie.genres || []).map((g) => g.toLowerCase());
   const moods = (movie.moods || []).map((m) => m.toLowerCase());
   if (mood === "thriller") {
-    return genres.some((g) => g === "thriller" || g === "mystery" || g === "crime");
+    return (
+      genres.some((g) => g === "thriller" || g === "mystery" || g === "crime") ||
+      moods.some((m) => m === "thriller" || m === "edge_of_seat")
+    );
   }
   if (mood === "comedy") {
     return (
       (genres.includes("comedy") || moods.includes("comedy")) &&
       !genres.includes("horror") &&
+      !moods.includes("horror") &&
       !moods.includes("dark")
     );
   }
   if (mood === "feelgood") {
     return (
-      moods.some((m) => m === "feel-good" || m === "warm" || m === "light" || m === "cozy") ||
-      genres.some((g) => g === "family" || g === "romance")
+      !genres.includes("horror") &&
+      !moods.includes("horror") &&
+      (moods.some((m) => m === "family" || m === "romance" || m === "feel-good" || m === "warm" || m === "light" || m === "cozy") ||
+        genres.some((g) => g === "family" || g === "romance"))
     );
   }
   if (mood === "emotional") {
     return (
       genres.includes("drama") ||
-      moods.some((m) => m === "emotional" || m === "sad" || m === "thoughtful")
+      genres.includes("romance") ||
+      moods.some((m) => m === "romance" || m === "family" || m === "emotional" || m === "sad" || m === "thoughtful")
     );
   }
   if (mood === "action") {
-    return genres.some((g) => g === "action" || g === "adventure" || g === "sci-fi" || g === "science fiction");
+    return (
+      genres.some((g) => g === "action" || g === "adventure" || g === "sci-fi" || g === "science fiction") ||
+      moods.some((m) => m === "adventure")
+    );
   }
   return true;
 }
@@ -427,7 +460,7 @@ export function rankNextWatchCandidates(
 
     const matchPct = Math.max(
       64,
-      Math.min(98, Math.round(68 + Math.max(0, Math.min(1, (total - 0.18) / 0.72)) * 30))
+      Math.min(98, Math.round(64 + Math.max(0, Math.min(1, (total - 0.16) / 0.74)) * 34))
     );
 
     results.push({

@@ -109,6 +109,7 @@ class PersonalRecSysPipeline:
                 "labeled_count": int(fit.get("labeled_count") or 0),
                 "catalog_size": int(fit.get("catalog_size") or 0),
                 "active_models": list(fit.get("active_models") or []),
+                "linucb_intercept": round(float(getattr(self.linucb, "_intercept", 0.0)), 6),
             },
         }
 

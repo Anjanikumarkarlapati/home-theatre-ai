@@ -328,26 +328,32 @@ export function HeroSpotlight({
         className="ht-hero-container ht-hero relative z-10 isolate overflow-hidden rounded-[24px] border border-[#E6B84C]/22 bg-[#131317] shadow-[0_24px_64px_rgba(0,0,0,0.68)] md:grid md:grid-cols-[1.12fr_1fr] md:items-stretch"
       >
         {/* Left Column: Editorial Spotlight Info & Action Controls */}
-        <div className="relative z-10 flex flex-col justify-between gap-4 bg-gradient-to-br from-[#09090B] via-[#131317] to-[#131317] p-5 sm:p-7 lg:p-8">
+        <div
+          className="relative z-10 flex flex-col justify-between gap-4 bg-[#0E0E13] p-5 sm:p-7 lg:p-8"
+          style={{
+            backgroundImage:
+              "radial-gradient(ellipse 90% 80% at 0% 0%, rgba(230, 184, 76, 0.09), transparent 62%)",
+          }}
+        >
           <div>
             {/* Clean unboxed IMAX Prestige metadata line */}
             <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#A6A29A]">
               <span className="font-bold uppercase tracking-[0.16em] text-[#E6B84C]">
                 Cinema Spotlight
               </span>
-              <span aria-hidden="true" className="text-[#6F6B64]">·</span>
+              <span aria-hidden="true" className="text-[#8E8A82]">·</span>
               <span className="ht-tabular font-semibold text-[#E6B84C]">
                 {moodFitPct}% Mood Fit
               </span>
               {metaParts.map((part) => (
                 <React.Fragment key={part}>
-                  <span aria-hidden="true" className="text-[#6F6B64]">·</span>
+                  <span aria-hidden="true" className="text-[#8E8A82]">·</span>
                   <span className="text-[#F5F2EB]/92">{part}</span>
                 </React.Fragment>
               ))}
               {activeMovie.score && (
                 <>
-                  <span aria-hidden="true" className="text-[#6F6B64]">·</span>
+                  <span aria-hidden="true" className="text-[#8E8A82]">·</span>
                   <span
                     className="ht-tabular font-semibold text-[#38C976]"
                     aria-label={`Rating ${activeMovie.score}`}
@@ -356,7 +362,7 @@ export function HeroSpotlight({
                   </span>
                 </>
               )}
-              <span aria-hidden="true" className="text-[#6F6B64]">·</span>
+              <span aria-hidden="true" className="text-[#8E8A82]">·</span>
               <span className="ht-tabular text-[#C2BEB6]">4K · Dolby 5.1</span>
             </div>
 
@@ -452,7 +458,7 @@ export function HeroSpotlight({
                   <button
                     type="button"
                     onClick={handleCopyFallback}
-                    className="min-h-[32px] rounded-lg border border-[#E6B84C]/35 bg-[#131317] px-2.5 text-[11px] font-semibold text-[#F2CA63] hover:bg-[#1D1D23]"
+                    className="min-h-[44px] cursor-pointer rounded-lg border border-[#E6B84C]/35 bg-[#131317] px-3 text-[11px] font-semibold text-[#F2CA63] hover:bg-[#1D1D23] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] sm:min-h-[34px]"
                   >
                     {copiedUrl ? "✓ Copied" : "Copy Link"}
                   </button>
@@ -460,7 +466,7 @@ export function HeroSpotlight({
                     href={playUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[32px] items-center rounded-lg bg-[#E6B84C] px-2.5 text-[11px] font-bold text-[#09090B] hover:bg-[#F2CA63]"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#E6B84C] px-3 text-[11px] font-bold text-[#09090B] hover:bg-[#F2CA63] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] sm:min-h-[34px]"
                   >
                     Open Web ↗
                   </a>

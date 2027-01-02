@@ -74,6 +74,8 @@ function MovieRailInner({
   const [expanded, setExpanded] = useState(false);
   const batchSize = isTv ? 12 : 24;
   const [expandedLimit, setExpandedLimit] = useState(batchSize);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const leftMag = useMagneticHover<HTMLButtonElement>(2.5);
   const rightMag = useMagneticHover<HTMLButtonElement>(2.5);
 
@@ -107,6 +109,31 @@ function MovieRailInner({
     obs.observe(sentinel);
     return () => obs.disconnect();
   }, [expanded, expandedLimit, viewAllItems.length, batchSize]);
+
+  useEffect(() => {
+    if (expanded) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    const el = scrollerRef.current;
+    if (!el) return;
+    const syncEdges = () => {
+      setCanScrollLeft(el.scrollLeft > 8);
+      setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+    };
+    syncEdges();
+    el.addEventListener("scroll", syncEdges, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncEdges);
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener("scroll", syncEdges);
+      ro?.disconnect();
+    };
+  }, [expanded, reelItems.length, viewAllItems.length]);
 
   if (movies.length === 0 && !emptyMessage) return null;
 
@@ -151,7 +178,7 @@ function MovieRailInner({
               type="button"
               data-view-all-rail={railId}
               onClick={() => (onViewAll ? onViewAll() : setExpanded((v) => !v))}
-              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E6B84C]/22 bg-[#131317]/80 px-4 text-xs font-semibold text-[#F5F2EB]/92 transition-colors hover:border-[#E6B84C]/55 hover:bg-[#1D1D23] hover:text-[#F2CA63] sm:pointer-fine:min-h-[38px]"
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E6B84C]/22 bg-[#131317]/80 px-4 text-xs font-semibold text-[#F5F2EB]/92 transition-colors hover:border-[#E6B84C]/55 hover:bg-[#1D1D23] hover:text-[#F2CA63] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] sm:pointer-fine:min-h-[38px]"
             >
               <span>
                 {expanded && !onViewAll ? "Show Less" : "View All"}
@@ -169,18 +196,20 @@ function MovieRailInner({
               <button
                 type="button"
                 aria-label={`Scroll ${title} left`}
+                disabled={!canScrollLeft}
                 onClick={() => scrollBy(-1)}
                 {...leftMag}
-                className="ht-glass-elevated ht-magnetic flex h-9 w-9 items-center justify-center rounded-full border text-base text-white hover:bg-[#2d2d2d]/90"
+                className="ht-glass-elevated ht-magnetic flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border text-base text-[#F5F2EB] transition-opacity hover:bg-[#26262F]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] disabled:cursor-default disabled:opacity-30"
               >
                 ‹
               </button>
               <button
                 type="button"
                 aria-label={`Scroll ${title} right`}
+                disabled={!canScrollRight}
                 onClick={() => scrollBy(1)}
                 {...rightMag}
-                className="ht-glass-elevated ht-magnetic flex h-9 w-9 items-center justify-center rounded-full border text-base text-white hover:bg-[#2d2d2d]/90"
+                className="ht-glass-elevated ht-magnetic flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border text-base text-[#F5F2EB] transition-opacity hover:bg-[#26262F]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C] disabled:cursor-default disabled:opacity-30"
               >
                 ›
               </button>
@@ -193,7 +222,7 @@ function MovieRailInner({
         <div
           id={railId}
           data-rail-id={railId}
-          className="rounded-2xl border border-dashed border-white/15 bg-[#0D0D0D] px-5 py-6 text-sm text-[#B3B3B3]"
+          className="rounded-2xl border border-dashed border-white/15 bg-[#131317] px-5 py-6 text-sm text-[#C2BEB6]"
         >
           {emptyMessage}
         </div>
@@ -250,53 +279,63 @@ function MovieRailInner({
           )}
         </div>
       ) : (
-        <div
-          ref={scrollerRef}
-          id={railId}
-          data-rail-id={railId}
-          className="ht-rail-scroll flex gap-4 overflow-x-auto pb-5 pt-2.5 sm:gap-5 lg:gap-6"
-        >
-          {reelItems.map((mv, idx) => (
-            <MovieCard
-              key={mv.id}
-              movie={mv}
-              variant={variant}
-              rankNumber={numbered ? idx + 1 : undefined}
-              derived={derivedIndex?.get(mv.id)}
-              inWatchlist={watchlistIds?.has(mv.id)}
-              isCompactViewport={isCompactViewport}
-              preferredPlatform={preferredPlatform}
-              userRating={ratings[String(mv.id)]}
-              badge={badgesById?.[mv.id] ?? badge}
-              showProgress={showProgress}
-              subtitle={subtitlesById?.[mv.id]}
-              onOpen={(m) => onOpenMovie(m, idx)}
-              onQuickToggleWatchlist={onQuickToggleWatchlist}
-              onDismiss={onDismissMovie}
-              onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
-              onFocusEnd={onFocusEnd}
-            />
-          ))}
-          {!expanded && canViewAll && viewAllItems.length > 0 && (
-            <button
-              type="button"
-              data-rail-item="true"
-              data-focus-group="rail"
-              onClick={() => (onViewAll ? onViewAll() : setExpanded(true))}
-              aria-label={`View ${viewAllItems.length} more movies in ${title}`}
-              className="ht-card-focus flex shrink-0 snap-start flex-col items-center justify-center rounded-2xl border border-white/14 bg-white/[0.05] px-5 text-center transition-colors hover:border-white/32 hover:bg-white/[0.1]"
-              style={{
-                width: isLandscape ? "200px" : "152px",
-                minHeight: isLandscape ? "140px" : "220px",
-              }}
-            >
-              <span className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.09] text-lg font-semibold text-white ring-1 ring-white/15">
-                →
-              </span>
-              <span className="text-sm font-semibold text-white">View All</span>
-              <span className="ht-tabular mt-0.5 text-xs text-[#A8A8B2]">+{viewAllItems.length} more</span>
-            </button>
-          )}
+        <div className="ht-rail-edge-wrap relative">
+          <div
+            aria-hidden="true"
+            className={`ht-rail-edge ht-rail-edge-left ${canScrollLeft ? "opacity-100" : "opacity-0"}`}
+          />
+          <div
+            aria-hidden="true"
+            className={`ht-rail-edge ht-rail-edge-right ${canScrollRight ? "opacity-100" : "opacity-0"}`}
+          />
+          <div
+            ref={scrollerRef}
+            id={railId}
+            data-rail-id={railId}
+            className="ht-rail-scroll flex gap-4 overflow-x-auto pb-5 pt-2.5 sm:gap-5 lg:gap-6"
+          >
+            {reelItems.map((mv, idx) => (
+              <MovieCard
+                key={mv.id}
+                movie={mv}
+                variant={variant}
+                rankNumber={numbered ? idx + 1 : undefined}
+                derived={derivedIndex?.get(mv.id)}
+                inWatchlist={watchlistIds?.has(mv.id)}
+                isCompactViewport={isCompactViewport}
+                preferredPlatform={preferredPlatform}
+                userRating={ratings[String(mv.id)]}
+                badge={badgesById?.[mv.id] ?? badge}
+                showProgress={showProgress}
+                subtitle={subtitlesById?.[mv.id]}
+                onOpen={(m) => onOpenMovie(m, idx)}
+                onQuickToggleWatchlist={onQuickToggleWatchlist}
+                onDismiss={onDismissMovie}
+                onFocusStart={onFocusStart ? (mid) => onFocusStart(mid, idx) : undefined}
+                onFocusEnd={onFocusEnd}
+              />
+            ))}
+            {!expanded && canViewAll && viewAllItems.length > 0 && (
+              <button
+                type="button"
+                data-rail-item="true"
+                data-focus-group="rail"
+                onClick={() => (onViewAll ? onViewAll() : setExpanded(true))}
+                aria-label={`View ${viewAllItems.length} more movies in ${title}`}
+                className="ht-card-focus flex shrink-0 cursor-pointer snap-start flex-col items-center justify-center rounded-2xl border border-[#E6B84C]/22 bg-[#131317]/80 px-5 text-center transition-colors hover:border-[#E6B84C]/55 hover:bg-[#1D1D23] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
+                style={{
+                  width: isLandscape ? "200px" : "152px",
+                  minHeight: isLandscape ? "140px" : "220px",
+                }}
+              >
+                <span className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-[#E6B84C]/12 text-lg font-semibold text-[#E6B84C] ring-1 ring-[#E6B84C]/35">
+                  →
+                </span>
+                <span className="text-sm font-semibold text-[#F5F2EB]">View All</span>
+                <span className="ht-tabular mt-0.5 text-xs text-[#A6A29A]">+{viewAllItems.length} more</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>

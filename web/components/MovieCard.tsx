@@ -140,7 +140,8 @@ function MovieCardInner({
           onPointerEnter={parallax.onPointerEnter}
           onPointerMove={parallax.onPointerMove}
           onPointerLeave={parallax.onPointerLeave}
-          className="ht-card ht-card-focus relative flex h-full w-full flex-col rounded-[14px] text-left"
+          aria-label={`${movie.title}${movie.year ? ` (${movie.year})` : ""}${movie.score ? `, rated ${movie.score.split(" ")[0]}` : ""}${ott.availableInIndia && ott.primaryShortLabel ? `, on ${ott.primaryShortLabel}` : ""}`}
+          className="ht-card ht-card-focus relative flex h-full w-full cursor-pointer flex-col rounded-[14px] text-left"
         >
           {/* Artwork tile with locked aspect ratio & zero layout shift */}
           <div
@@ -175,19 +176,25 @@ function MovieCardInner({
                   decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setPosterFailed(true)}
-                  className={`h-full w-full object-cover ${artwork.objectPosition}`}
+                  className={`ht-card-img h-full w-full object-cover transition-transform duration-300 ${artwork.objectPosition}`}
                 />
               )
             ) : (
               /* Clean typographic monogram poster fallback */
-              <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#232323] to-[#141414] p-4 text-center">
-                <span className="ht-tabular text-2xl font-bold tracking-tight text-white/30">
+              <div
+                className="flex h-full w-full flex-col items-center justify-center bg-[#131317] p-4 text-center"
+                style={{
+                  backgroundImage:
+                    "radial-gradient(ellipse 85% 70% at 50% 25%, rgba(230, 184, 76, 0.12), transparent 72%)",
+                }}
+              >
+                <span className="ht-tabular text-2xl font-bold tracking-tight text-[#E6B84C]/55">
                   {initials || "CQ"}
                 </span>
-                <span className="mt-2 line-clamp-2 text-xs font-semibold text-white">
+                <span className="mt-2 line-clamp-2 text-xs font-semibold text-[#F5F2EB]">
                   {movie.title}
                 </span>
-                <span className="ht-tabular mt-1 text-[11px] text-[#8C8C8C]">{movie.year}</span>
+                <span className="ht-tabular mt-1 text-[11px] text-[#A6A29A]">{movie.year}</span>
               </div>
             )}
 
@@ -195,7 +202,11 @@ function MovieCardInner({
             {isLandscape && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/84 via-black/32 to-transparent"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
+                style={{
+                  backgroundImage:
+                    "linear-gradient(to top, rgba(9, 9, 11, 0.88), rgba(9, 9, 11, 0.34) 55%, transparent)",
+                }}
               />
             )}
 
@@ -261,22 +272,22 @@ function MovieCardInner({
 
           {/* Clean unboxed Netflix/Meta metadata caption strictly below artwork */}
           <div className="ht-card-caption mt-2.5 flex flex-1 flex-col px-0.5">
-            <h3 className="ht-card-title line-clamp-1 text-[14.5px] font-semibold tracking-[-0.01em] text-white sm:text-[15.5px]">
+            <h3 className="ht-card-title line-clamp-1 text-[14.5px] font-semibold tracking-[-0.01em] text-[#F5F2EB] sm:text-[15.5px]">
               {movie.title}
             </h3>
 
-            <div className="ht-card-meta mt-0.5 flex items-center gap-1.5 text-xs text-[#C6C6CC]">
+            <div className="ht-card-meta mt-0.5 flex items-center gap-1.5 text-xs text-[#C2BEB6]">
               <span className="ht-tabular">{showProgress ? "Resume" : movie.year}</span>
               {showProgress && movie.runtime ? (
                 <>
-                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span aria-hidden="true" className="text-[#8E8A82]">·</span>
                   <span className="ht-tabular">{movie.runtime} min</span>
                 </>
               ) : (
                 movie.score && (
                   <>
-                    <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
-                    <span className="ht-tabular font-semibold text-[#46D369]">
+                    <span aria-hidden="true" className="text-[#8E8A82]">·</span>
+                    <span className="ht-tabular font-semibold text-[#38C976]">
                       {movie.score.split(" ")[0]}
                     </span>
                   </>
@@ -284,7 +295,7 @@ function MovieCardInner({
               )}
               {!dubLabel && (
                 <>
-                  <span aria-hidden="true" className="text-[#8C8C8C]">·</span>
+                  <span aria-hidden="true" className="text-[#8E8A82]">·</span>
                   <span className="uppercase">{movie.lang_code}</span>
                 </>
               )}
@@ -296,23 +307,23 @@ function MovieCardInner({
             </div>
 
             {dubLabel && (
-              <p className="ht-card-meta mt-0.5 line-clamp-1 text-xs font-medium text-white/85">
+              <p className="ht-card-meta mt-0.5 line-clamp-1 text-xs font-medium text-[#F5F2EB]/85">
                 {dubLabel}
               </p>
             )}
 
             {!isLandscape &&
               (ott.availableInIndia && ott.primaryPlatform ? (
-                <div className="ht-card-meta mt-1 flex items-center gap-1.5 text-xs text-[#C6C6CC]">
+                <div className="ht-card-meta mt-1 flex items-center gap-1.5 text-xs text-[#C2BEB6]">
                   <OttLogo platform={ott.primaryPlatform} size={14} className="shrink-0" />
-                  <span className="min-w-0 truncate text-white/90">{ott.primaryShortLabel}</span>
+                  <span className="min-w-0 truncate text-[#F5F2EB]/90">{ott.primaryShortLabel}</span>
                   {accessType && (
-                    <span className="hidden truncate text-[#A3A3AD] sm:inline">· {accessType}</span>
+                    <span className="hidden truncate text-[#A6A29A] sm:inline">· {accessType}</span>
                   )}
                 </div>
               ) : (
                 <p
-                  className="ht-card-meta mt-1 line-clamp-1 text-xs font-medium text-[#F5C518]"
+                  className="ht-card-meta mt-1 line-clamp-1 text-xs font-medium text-[#E6B84C]"
                   data-ott-unavailable="true"
                 >
                   {INDIAN_OTT_UNAVAILABLE_MSG}
@@ -320,7 +331,7 @@ function MovieCardInner({
               ))}
 
             {subtitle && subtitle !== INDIAN_OTT_UNAVAILABLE_MSG && (
-              <p className="ht-card-meta mt-1 line-clamp-1 text-xs text-[#A3A3AD]">
+              <p className="ht-card-meta mt-1 line-clamp-1 text-xs text-[#A6A29A]">
                 {subtitle}
               </p>
             )}
